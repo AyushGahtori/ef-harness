@@ -161,3 +161,16 @@ describe("a message sorted by the model", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("a change that could mean many tasks", () => {
+  it("asks which one by name, without task ids", async () => {
+    const p = project();
+    for (const n of [1, 2, 3, 4]) {
+      p.db.writer.prepare("INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES (?, 'task', 1, 'h', ?, '', '{}', 'active', 'c', 1, 1)").run([`task-w${String(n)}`, `Weekly report part ${String(n)}`]);
+      p.db.writer.prepare("INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, 'F-w', 'READY', 'L1', 1, 0, 1)").run([`task-w${String(n)}`]);
+    }
+    const result = await p.say("change the weekly report");
+    expect(result.reply).toContain('Which part do you mean: "Weekly report part 1"');
+    expect(result.reply).not.toContain("task-w");
+  });
+});

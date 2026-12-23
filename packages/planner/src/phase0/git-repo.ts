@@ -119,13 +119,22 @@ export class GitIntegrationRepo {
   async addWorktree(branch: string, dest: string): Promise<void> {
     await deleteOwnedFolderAsync(dest, path.dirname(dest));
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    const existing = await this.git(["rev-parse", "--verify", "--quiet", branch]);
-    if (existing.code === 0) {
-      const removed = await this.git(["branch", "-D", branch]);
-      if (removed.code !== 0) throw new Phase0Error("git_branch", removed.stderr || removed.stdout);
+    // The setup tasks add their folders at the same moment, and git can refuse one of them for a lock another holds.
+    for (let attempt = 1; ; attempt += 1) {
+      const existing = await this.git(["rev-parse", "--verify", "--quiet", branch]);
+      if (existing.code === 0) {
+        const removed = await this.git(["branch", "-D", branch]);
+        if (removed.code !== 0) throw new Phase0Error("git_branch", removed.stderr || removed.stdout);
+      }
+      const added = await this.git(["worktree", "add", "-b", branch, dest, "HEAD"]);
+      if (added.code === 0) return;
+      // Its first line only says what git was about to do: the reason is what follows.
+      const why = (added.stderr || added.stdout).replace(/^Preparing worktree.*\r?\n/, "").trim();
+      if (attempt === 3) throw new Phase0Error("git_worktree", why);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+      await deleteOwnedFolderAsync(dest, path.dirname(dest));
+      await this.git(["worktree", "prune"]);
     }
-    const added = await this.git(["worktree", "add", "-b", branch, dest, "HEAD"]);
-    if (added.code !== 0) throw new Phase0Error("git_worktree", added.stderr || added.stdout);
   }
 
   async removeWorktree(dest: string, branch: string | null): Promise<void> {

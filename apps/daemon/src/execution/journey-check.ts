@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { AppBootPort } from "@ef-harness/integrator";
-import { parseJourneySteps, type JourneyStep } from "@ef-harness/planner";
+import { journeyGaps, parseJourneySteps, type CoverageRequirement, type JourneyStep } from "@ef-harness/planner";
 import { serverEnv } from "../preview/dev-process.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import {
@@ -54,14 +54,24 @@ interface JourneyLocator extends CheckLocator {
   fill(value: string, options: { timeout: number }): Promise<void>;
   click(options: { timeout: number }): Promise<void>;
   count?(): Promise<number>;
+  nth?(index: number): JourneyLocator;
+  isVisible?(): Promise<boolean>;
+  isChecked?(options: { timeout: number }): Promise<boolean>;
+  inputValue?(options: { timeout: number }): Promise<string>;
+  selectOption?(value: string, options: { timeout: number }): Promise<unknown>;
+  setInputFiles?(file: { name: string; mimeType: string; buffer: Buffer }, options: { timeout: number }): Promise<void>;
 }
 interface JourneyPage extends CheckPage {
   reload(options: { waitUntil: "domcontentloaded"; timeout: number }): Promise<unknown>;
   waitForLoadState(state: "networkidle", options: { timeout: number }): Promise<void>;
   waitForTimeout?(ms: number): Promise<void>;
 }
+interface Dialogs {
+  on(event: "dialog", handler: (dialog: { accept(): Promise<void> }) => void): void;
+}
 
 const STEP_TIMEOUT_MS = 5_000;
+const POLL_MS = 100;
 /** Words only a crash writes; "that name is not defined" is an ordinary message. */
 const RAW_JS_CRASH_RE = /Cannot read propert(?:y|ies) of (?:null|undefined)|\b(?:TypeError|ReferenceError):/;
 
@@ -89,15 +99,70 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
   }));
 }
 
+/** The finished app's journey for a feature, as the worker reads it before writing code. */
+export function journeyForWorker(db: ProjectStateDb, featureId: string): string {
+  const steps = readFeatureJourneys(db).find((journey) => journey.featureId === featureId)?.steps ?? [];
+  if (steps.length === 0) return "";
+  const line = (step: JourneyStep, index: number): string =>
+    `${String(index + 1)}. ${describeStep(step)}${step.do === "request" && step.body !== undefined ? ` sending ${step.body.slice(0, 160)}` : ""}`;
+  return `\n\n## How the finished app will be checked\nThese steps are run on the finished app, in order. Build it so that every one holds.\n${steps.map(line).join("\n")}`;
+}
+
+const UNPROVEN_SHOWN = 8;
+
+/**
+ * What the requirements promise and no passed journey has shown, in plain words. Read off the plan with no model
+ * call. A feature that was not tried at all is named elsewhere.
+ */
+export function unprovenBehaviours(db: ProjectStateDb, journeys: readonly FeatureJourney[], results: readonly JourneyResult[]): string[] {
+  const featureOf = new Map(
+    sqlAll(db, "SELECT src, dst FROM edges WHERE type = 'belongs_to' AND valid_to_rev IS NULL").map((row) => [String(row.src), String(row.dst)]),
+  );
+  const requirements = new Map<string, CoverageRequirement[]>();
+  const stores = new Set<string>();
+  for (const row of sqlAll(db, "SELECT id, kind, title, text, fields FROM nodes WHERE kind IN ('spec_item', 'edge_case', 'requirement', 'journey', 'entity') AND status = 'active' ORDER BY id")) {
+    const declared = fieldsOf(row.fields).feature;
+    const feature = typeof declared === "string" ? declared : featureOf.get(String(row.id));
+    if (feature === undefined) continue;
+    if (row.kind === "entity") {
+      stores.add(feature);
+      continue;
+    }
+    const list = requirements.get(feature) ?? [];
+    list.push({ id: String(row.id), title: String(row.title ?? ""), text: String(row.text ?? "") });
+    requirements.set(feature, list);
+  }
+  const passed = new Set(results.filter((result) => result.status === "passed").map((result) => result.featureId));
+  const unproven = journeys
+    .filter((journey) => passed.has(journey.featureId))
+    .flatMap((journey) =>
+      // The feature's own name promises something too ("Search recipes").
+      journeyGaps([...(requirements.get(journey.featureId) ?? []), { id: journey.featureId, text: journey.title }], journey.steps, { keeps: stores.has(journey.featureId) }).map(
+        (gap) => `${gap.phrase} in "${journey.title}"`,
+      ),
+    );
+  const more = unproven.length - UNPROVEN_SHOWN;
+  return more > 0 ? [...unproven.slice(0, UNPROVEN_SHOWN), `and ${String(more)} more like these`] : unproven;
+}
+
 export function describeStep(step: JourneyStep): string {
   if (step.do === "goto") return `open ${step.path}`;
   if (step.do === "fill") return `type "${step.value}" into ${step.target}`;
   if (step.do === "click") return `click ${step.target}`;
   if (step.do === "expectText") return `expect the text "${step.text}"`;
   if (step.do === "reload") return "reload the page";
-  if (step.do === "request") return `call ${step.method} ${step.path}`;
+  if (step.do === "request") return `call ${step.method} ${step.path}${step.cookie === "before" ? " with the cookie from before" : ""}`;
   if (step.do === "expectStatus") return `expect status ${String(step.status)}`;
-  return `expect "${step.contains}" in the answer`;
+  if (step.do === "expectBody") return `expect "${step.contains}" in the answer`;
+  if (step.do === "expectNoBody") return `expect "${step.contains}" not to be in the answer`;
+  if (step.do === "expectNoText") return `expect the text "${step.text}" to be gone`;
+  if (step.do === "expectGone") return `expect ${step.target} to be gone`;
+  if (step.do === "expectChecked") return `expect ${step.target} to be ${step.checked ? "ticked" : "not ticked"}`;
+  if (step.do === "expectValue") return `expect ${step.target} to hold "${step.value}"`;
+  if (step.do === "expectCount") return `expect ${String(step.count)} of ${step.target}`;
+  if (step.do === "expectOrder") return `expect this order: ${step.texts.join(", ")}`;
+  if (step.do === "run") return `run the command with ${step.args.join(" ") || "no options"}`;
+  return `expect the command to end with code ${String(step.code)}`;
 }
 
 export function parseTarget(target: string): UiLocator {
@@ -111,10 +176,14 @@ export function parseTarget(target: string): UiLocator {
   return { by: simple[1] as UiLocator["by"], value };
 }
 
-const needsBrowser = (step: JourneyStep): boolean => !["request", "expectStatus", "expectBody"].includes(step.do);
+const needsBrowser = (step: JourneyStep): boolean =>
+  !["request", "expectStatus", "expectBody", "expectNoBody", "expectOrder", "run", "expectExit"].includes(step.do);
+/** A journey of commands alone: nothing has to be started for it. */
+const onlyCommands = (journey: FeatureJourney): boolean => journey.steps.every((step) => ["run", "expectExit", "expectBody", "expectNoBody", "expectOrder"].includes(step.do));
 const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!;
 
-function storeCookies(response: Response, jar: Map<string, string>): void {
+/** `earlier` keeps each cookie the app has since taken away or replaced. */
+function storeCookies(response: Response, jar: Map<string, string>, earlier: Map<string, string>): void {
   const headers = response.headers as Headers & { getSetCookie?: () => string[] };
   const rawList =
     typeof headers.getSetCookie === "function"
@@ -129,7 +198,9 @@ function storeCookies(response: Response, jar: Map<string, string>): void {
     if (eq <= 0) continue;
     const name = pair.slice(0, eq).trim();
     const val = pair.slice(eq + 1).trim();
-    const expired = parts.some((p) => /^max-age=0$/i.test(p));
+    const expired = parts.some((p) => /^max-age=0$/i.test(p) || /^expires=.*\b19[67]\d\b/i.test(p));
+    const old = jar.get(name);
+    if (old !== undefined && (expired || val !== old)) earlier.set(name, old);
     if (expired || val === "") jar.delete(name);
     else jar.set(name, val);
   }
@@ -139,8 +210,74 @@ function cookieHeader(jar: ReadonlyMap<string, string>): string {
   return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
+/** The id of the thing an answer is about: `{ id }` or `{ data: { id } }`. */
+function idIn(body: string): string | null {
+  const found = fieldsOf(body);
+  const data = found.data !== null && typeof found.data === "object" ? (found.data as Record<string, unknown>) : {};
+  const id = found.id ?? data.id;
+  return typeof id === "number" || typeof id === "string" ? String(id) : null;
+}
+
+/** Looks again until it holds; the app may still be drawing. Returns what was seen last when it never does. */
+async function until(seen: () => Promise<string>): Promise<string> {
+  const deadline = Date.now() + STEP_TIMEOUT_MS;
+  for (;;) {
+    let problem: string;
+    try {
+      problem = await seen();
+    } catch (error) {
+      problem = firstLine(error);
+    }
+    if (problem === "" || Date.now() > deadline) return problem;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+}
+
+async function visibleCount(locator: JourneyLocator): Promise<number> {
+  const total = await locator.count!();
+  let shown = 0;
+  for (let index = 0; index < total; index += 1) if (await locator.nth!(index).isVisible!()) shown += 1;
+  return shown;
+}
+
+/** "" when each text comes after the one before it. */
+function outOfOrder(whole: string, texts: readonly string[]): string {
+  let from = 0;
+  for (const item of texts) {
+    const at = whole.indexOf(item, from);
+    if (at < 0) return `"${item}" does not come after the one before it`;
+    from = at + item.length;
+  }
+  return "";
+}
+
+/** Types into a box; a drop-down takes the choice and a file box takes a small file of that name. */
+async function fillIn(locator: JourneyLocator, value: string): Promise<void> {
+  try {
+    await locator.fill(value, { timeout: STEP_TIMEOUT_MS });
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    if (/type "?file"?/i.test(why) && locator.setInputFiles) await locator.setInputFiles({ name: value, mimeType: "text/plain", buffer: Buffer.from("test file\n") }, { timeout: STEP_TIMEOUT_MS });
+    else if (/not an? <input>|<select>/i.test(why) && locator.selectOption) await locator.selectOption(value, { timeout: STEP_TIMEOUT_MS });
+    else throw error;
+  }
+}
+
+/** Runs the project's command in a folder of its own, so what it writes stays out of the checkout. */
+async function runCommand(binPath: string, step: Extract<JourneyStep, { do: "run" }>): Promise<{ readonly status: number; readonly body: string }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-journey-run-"));
+  try {
+    for (const [name, content] of Object.entries(step.files ?? {})) fs.writeFileSync(path.join(dir, name), content, "utf8");
+    const done = await execNodeCli(binPath, step.args, dir);
+    if (done.exitCode !== 0 && CRASH_TRACE_RE.test(done.stderr)) throw new Error(`the command crashed: ${done.stderr.trim().slice(0, 300)}`);
+    return { status: done.exitCode, body: `${done.stdout}${done.stderr}` };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Runs one journey; returns "" when every step held, else the failed step and why. */
-async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser: AuditBrowser | null): Promise<string> {
+async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser: AuditBrowser | null, binPath: string | null = null): Promise<string> {
   const context = browser && steps.some(needsBrowser) ? await browser.newContext({ viewport: { width: 1440, height: 900 } }) : null;
   try {
     const page = context === null ? null : ((await context.newPage()) as unknown as JourneyPage);
@@ -161,11 +298,20 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
         errors.push(`Missing script/style HTTP 404 on ${url}`);
       }
     });
+    // A person who is asked "are you sure?" says yes.
+    (page as unknown as Dialogs | null)?.on("dialog", (dialog) => void dialog.accept().catch(() => undefined));
     const cookies = new Map<string, string>();
+    const earlierCookies = new Map<string, string>();
     let answer: { status: number; body: string } | null = null;
+    let lastId: string | null = null;
+    // Where the last thing done shows its result.
+    let onPage = true;
+    const all = (target: string): JourneyLocator => findOnPage(page!, parseTarget(target)) as JourneyLocator;
     const locate = (target: string): JourneyLocator => (findOnPage(page!, parseTarget(target)) as JourneyLocator).first();
     for (const [index, step] of steps.entries()) {
       try {
+        if (step.do === "goto" || step.do === "click" || step.do === "fill" || step.do === "reload") onPage = true;
+        if (step.do === "request" || step.do === "run") onPage = false;
         if (step.do === "goto") {
           const response = await page!.goto(new URL(step.path, baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 60_000 });
           if ((response?.status() ?? 0) >= 400) throw new Error(`the page answered HTTP ${String(response!.status())}`);
@@ -175,7 +321,9 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
             if (isBlank) throw new Error("the page rendered blank (no visible text or controls)");
           }
         } else if (step.do === "fill") {
-          await locate(step.target).fill(step.value, { timeout: STEP_TIMEOUT_MS });
+          await fillIn(locate(step.target), step.value);
+          // A list that follows the typing is drawn before the next look.
+          await page!.waitForTimeout?.(200);
         } else if (step.do === "click") {
           await locate(step.target).click({ timeout: STEP_TIMEOUT_MS });
           // A save started by the click must not be cut off by the next step.
@@ -191,24 +339,59 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
             if (isBlank) throw new Error("the page rendered blank after reload");
           }
         } else if (step.do === "request") {
-          const url = new URL(step.path, baseUrl);
+          if (step.path.includes("{id}") && lastId === null) throw new Error("no earlier answer had an id");
+          const url = new URL(step.path.replaceAll("{id}", encodeURIComponent(lastId ?? "")), baseUrl);
           // The daemon sends this itself, outside any sandbox: only ever to the app being tried.
           if (url.origin !== new URL(baseUrl).origin) throw new Error("the step points outside the app");
           const headers: Record<string, string> = {};
           if (step.body !== undefined && step.method !== "GET") headers["content-type"] = "application/json";
-          if (cookies.size > 0) headers.cookie = cookieHeader(cookies);
+          const sent = step.cookie === "before" ? new Map([...cookies, ...earlierCookies]) : cookies;
+          if (sent.size > 0) headers.cookie = cookieHeader(sent);
           const response = await fetch(url, {
             method: step.method,
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
             ...(step.body === undefined || step.method === "GET" ? {} : { body: step.body }),
             signal: AbortSignal.timeout(30_000),
           });
-          storeCookies(response, cookies);
+          // Trying an old cookie must not change what the journey is signed in with.
+          if (step.cookie !== "before") storeCookies(response, cookies, earlierCookies);
           answer = { status: response.status, body: await response.text() };
+          lastId = idIn(answer.body) ?? lastId;
+        } else if (step.do === "run") {
+          answer = await runCommand(binPath!, step);
+        } else if (step.do === "expectNoText" || step.do === "expectGone") {
+          const locator = step.do === "expectNoText" ? (findOnPage(page!, { by: "text", value: step.text }) as JourneyLocator) : all(step.target);
+          await page!.waitForTimeout?.(250);
+          const still = await until(async () => ((await visibleCount(locator)) === 0 ? "" : "it is still there"));
+          if (still !== "") throw new Error(still);
+        } else if (step.do === "expectCount") {
+          const wrong = await until(async () => {
+            const shown = await visibleCount(all(step.target));
+            return shown === step.count ? "" : `there are ${String(shown)}`;
+          });
+          if (wrong !== "") throw new Error(wrong);
+        } else if (step.do === "expectChecked") {
+          const wrong = await until(async () => ((await locate(step.target).isChecked!({ timeout: POLL_MS })) === step.checked ? "" : `it is ${step.checked ? "not ticked" : "ticked"}`));
+          if (wrong !== "") throw new Error(wrong);
+        } else if (step.do === "expectValue") {
+          const wrong = await until(async () => {
+            const held = await locate(step.target).inputValue!({ timeout: POLL_MS });
+            return held === step.value ? "" : `it holds "${held.slice(0, 80)}"`;
+          });
+          if (wrong !== "") throw new Error(wrong);
+        } else if (step.do === "expectOrder" && onPage && page !== null) {
+          const wrong = await until(async () => outOfOrder(await page.evaluate!<string>("document.body.innerText"), step.texts));
+          if (wrong !== "") throw new Error(wrong);
         } else {
           if (answer === null) throw new Error("no request was made before this step");
           if (step.do === "expectStatus" && answer.status !== step.status) throw new Error(`the answer was ${String(answer.status)}`);
+          if (step.do === "expectExit" && answer.status !== step.code) throw new Error(`the command ended with code ${String(answer.status)}`);
           if (step.do === "expectBody" && !answer.body.includes(step.contains)) throw new Error(`the answer was ${answer.body.slice(0, 200) || "empty"}`);
+          if (step.do === "expectNoBody" && answer.body.includes(step.contains)) throw new Error(`the answer was ${answer.body.slice(0, 200)}`);
+          if (step.do === "expectOrder") {
+            const wrong = outOfOrder(answer.body, step.texts);
+            if (wrong !== "") throw new Error(wrong);
+          }
         }
       } catch (error) {
         const why = step.do === "expectText" ? "it never appeared" : firstLine(error);
@@ -229,7 +412,7 @@ function discoverPostApiPaths(journeys: readonly FeatureJourney[], checkoutPath:
   const routes = new Set<string>();
   for (const j of journeys) {
     for (const step of j.steps) {
-      if (step.do === "request" && step.method.toUpperCase() === "POST" && step.path.startsWith("/api/")) {
+      if (step.do === "request" && step.method.toUpperCase() === "POST" && step.path.startsWith("/api/") && !step.path.includes("{")) {
         routes.add(step.path.split("?")[0]!);
       }
     }
@@ -412,9 +595,32 @@ export async function runJourneys(input: {
     status,
     detail,
   });
-  const planned = input.journeys.filter((journey) => journey.steps.length > 0);
+  let planned = input.journeys.filter((journey) => journey.steps.length > 0);
   const results = input.journeys.filter((journey) => journey.steps.length === 0).map((journey) => result(journey, "not_tested", "no journey was planned for it"));
   const all = (status: JourneyResult["status"], detail: string): JourneyResult[] => [...results, ...planned.map((journey) => result(journey, status, detail))];
+
+  const binPath = cliBinEntryOf(input.checkoutPath);
+  // Commands are run as they are: there is no server to start and no page to open.
+  const commands = packagesMissing(input.checkoutPath) ? [] : planned.filter(onlyCommands).filter((journey) => journey.steps.some((step) => step.do === "run"));
+  for (const journey of commands) {
+    try {
+      if (binPath === null) {
+        results.push(result(journey, "not_tested", "the project's package.json names no command to run"));
+        continue;
+      }
+      const problem = await runSteps(journey.steps, "http://127.0.0.1", null, binPath);
+      results.push(result(journey, problem === "" ? "passed" : "failed", problem));
+    } catch (error) {
+      results.push({ ...result(journey, "not_tested", `the test itself failed: ${firstLine(error)}`), couldNotRun: true });
+    }
+  }
+  if (commands.length > 0) {
+    planned = planned.filter((journey) => !commands.includes(journey));
+    if (planned.length === 0) {
+      const cliProblem = binPath === null ? "" : await verifyCliBinaryContract(input.checkoutPath, binPath);
+      return cliProblem === "" ? results : [...results, { featureId: "cli-contract", title: "The command-line tool", status: "failed", detail: cliProblem }];
+    }
+  }
 
   let boot = input.ports?.boot;
   if (boot === undefined) {
@@ -456,7 +662,7 @@ export async function runJourneys(input: {
             continue;
           }
         }
-        const problem = await runSteps(journey.steps, app.baseUrl!, browser);
+        const problem = await runSteps(journey.steps, app.baseUrl!, browser, binPath);
         if (problem === "" && journey.steps.some(needsBrowser)) anyBrowserJourneyPassed = true;
         results.push(result(journey, problem === "" ? "passed" : "failed", problem));
       } catch (error) {

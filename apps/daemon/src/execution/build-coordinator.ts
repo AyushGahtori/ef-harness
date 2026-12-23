@@ -1157,6 +1157,9 @@ export class BuildCoordinator {
     return emitCodedFiles(this, runtime, worktreePath, taskTitle, changedFiles);
   }
 
+  /** Tasks whose worker already said once that it is blocked. */
+  readonly blockedOnce = new Set<string>();
+
   /** Final checks of this run that could not run. */
   auditNotChecked: string[] = [];
 

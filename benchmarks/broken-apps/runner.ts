@@ -62,6 +62,7 @@ import type { BuildCoordinator } from "../../apps/daemon/src/execution/build-coo
 import type { PlannedTaskRow } from "../../apps/daemon/src/execution/build-coordinator-support.js";
 import { commandIn } from "../../apps/daemon/src/execution/build-coordinator-verify.js";
 import type { UiCheckSpec } from "../../apps/daemon/src/execution/browser-check.js";
+import { withPlannedJourneys } from "./planned-journeys.js";
 import {
   behaviourReport,
   contractOnlyTasks,
@@ -463,7 +464,9 @@ export async function runBenchmarkCase(input: {
   readonly browserSession: BenchmarkBrowserSession;
 }): Promise<VariantRunRecord> {
   const startedAll = Date.now();
-  const { app, variant, browserSession } = input;
+  const { variant, browserSession } = input;
+  // `planned`: the journeys the current planner rules ask for (planned-journeys.ts) instead of the old ones.
+  const app = process.env.EF_BENCH_JOURNEYS === "planned" ? withPlannedJourneys(input.app) : input.app;
   const caseId = variant?.id ?? `base-${app.id}`;
   const split = variant?.split ?? "base";
   const category = variant?.category ?? "base";

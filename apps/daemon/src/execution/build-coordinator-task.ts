@@ -39,6 +39,7 @@ import {
   type AcceptanceCheckSpec,
   type AcceptancePlan,
 } from "./acceptance-checks.js";
+import { journeyForWorker } from "./journey-check.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator, BuildRunOptions, RuntimeProbeRecord } from "./build-coordinator.js";
 import {
@@ -202,6 +203,8 @@ export async function runSingleTask(
   const adapterRef: { current: opencode.OpenCodeRuntimeAdapter | null } = { current: null };
   let sessionId: string | null = null;
   let spendStopped = false;
+  /** The worker said it cannot do this task. Its half-done work is not judged as if it were finished. */
+  let blockedBecause: string | null = null;
   let modelStop: CodingStop | null = null;
   self.upstreamFailure = null;
 
@@ -580,6 +583,7 @@ export async function runSingleTask(
         });
         modelStop = run.stop;
         spendStopped = run.result?.outcome === "budget_exhausted";
+        if (run.result?.outcome === "blocked") blockedBecause = run.result.reason.trim() || "it gave no reason";
       }
     }
 
@@ -600,6 +604,18 @@ export async function runSingleTask(
       self.emit([{ type: "build.task_held", payload: { taskId: task.taskId, reason: "spending_cap_reached" } }]);
       git.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
       return { taskId: task.taskId, outcome: "held" };
+    }
+
+    if (blockedBecause !== null) {
+      // Once more with its own words in the brief; a second time the person decides (stronger model, retry, leave out).
+      const again = !self.blockedOnce.has(task.taskId);
+      self.blockedOnce.add(task.taskId);
+      const said = `The last worker stopped and said it was blocked: ${blockedBecause}`;
+      self.recordInboxFinding(runtime.stateDb, task.taskId, "The worker says it is blocked", said);
+      self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
+      self.retryFeedback.set(task.taskId, said);
+      self.emit([{ type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "worker_blocked", detail: blockedBecause } }]);
+      return { taskId: task.taskId, outcome: again ? "retry" : "failed" };
     }
 
     const candidateSha = git.commitAll(
@@ -1060,7 +1076,8 @@ export function compileNarrowBrief(
 ): string {
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
-  const feedback = `${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
+  // Seen before the first line of code: what will be done to the finished app, and what must show.
+  const feedback = `${journeyForWorker(runtime.stateDb, task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   try {
     const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [

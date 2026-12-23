@@ -3227,6 +3227,8 @@ export class HarnessDaemon {
    */
   private async tryContinueBuild(runtime: ActiveProjectRuntime): Promise<{ readonly resumed: boolean; readonly message?: string }> {
     try {
+      // The button is the person's Resume: a project that was reopened does not ask for a second one.
+      if (!this.requireBuildCoordinator().isRunning) await this.requireSteeringHandler().resumeBuild(runtime, { action: "Resume" }, async () => undefined);
       return { resumed: await this.continueBuild(runtime) };
     } catch (error) {
       if (!(error instanceof RpcError)) throw error;

@@ -1,0 +1,242 @@
+/**
+ * Does the journey prove what the requirements promise? Read off the plan alone, with no model call.
+ *
+ * "It works, but wrongly" is only seen when the journey does a thing and then looks at the result: a tick that is
+ * still there after a reload, a deleted row that is gone while the others stay, a search that leaves something out.
+ */
+import type { JourneyStep } from "./journey-steps.js";
+
+export type Behaviour = "create" | "change" | "delete" | "tick" | "filter" | "search" | "sort" | "signIn" | "signOut" | "option" | "control";
+
+export interface CoverageRequirement {
+  readonly id: string;
+  readonly title?: string;
+  readonly text: string;
+}
+
+export interface JourneyGap {
+  readonly behaviour: Behaviour;
+  /** The command option, query value or control name it is about. */
+  readonly subject?: string;
+  readonly requirementId: string;
+  /** What stays unproven, in plain words. */
+  readonly phrase: string;
+}
+
+export interface CoverageOptions {
+  /** The feature stores data, whatever its requirements say. */
+  readonly keeps?: boolean;
+}
+
+const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
+  ["create", /\b(?:add(?:s|ing)?|create[sd]?|creating|save[sd]?|saving|submit(?:s|ted|ting)?|upload(?:s|ed|ing)?)\b/gi],
+  ["change", /\b(?:edit(?:s|ed|ing)?|updat(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|modif(?:y|ies|ied)|chang(?:e|es|ed|ing))\b/gi],
+  ["delete", /\b(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|discard(?:s|ed|ing)?|clear completed)\b/gi],
+  [
+    "tick",
+    /\b(?:(?:un)?tick(?:s|ed|ing)?|check(?:s|ed|ing)? off|toggl(?:e|es|ed|ing)|mark(?:s|ed|ing)? (?:[\w-]+ ){0,2}(?:as )?(?:done|complete|completed|read|paid)|complete[sd]? (?:or \w+ )?(?:a |an |the )?(?:task|todo|to-do|item|habit|chore)s?)\b/gi,
+  ],
+  ["filter", /\b(?:filter(?:s|ed|ing)?|shows? only|by category|by status)\b/gi],
+  ["search", /\b(?:search(?:es|ed|ing)?)\b/gi],
+  ["sort", /\b(?:sort(?:s|ed|ing)?|newest first|oldest first|alphabetical(?:ly)?|order(?:ed)? by)\b/gi],
+  ["signIn", /\b(?:sign(?:s|ed|ing)?[- ]in|log(?:s|ged|ging)?[- ]in|login)\b/gi],
+  ["signOut", /\b(?:sign(?:s|ed|ing)?[- ]out|log(?:s|ged|ging)?[- ]out|logout)\b/gi],
+];
+
+const KEPT = /\b(?:save[sd]?|saving|persist\w*|store[sd]?|keeps?|kept|remember\w*|reload\w*|refresh\w*|restart\w*|surviv\w*|database|local ?storage|still there)\b/i;
+const NOT_BEFORE = /\b(?:not|never|cannot|can't|without)\s+(?:\w+\s+)?$/i;
+const EDIT_TARGET = /edit|rename|update|change/i;
+const DELETE_TARGET = /delete|remove|clear|trash|discard/i;
+const SIGN_IN_TARGET = /sign[- ]?in|log[- ]?in|register|sign[- ]?up/i;
+const SIGN_OUT_TARGET = /sign[- ]?out|log[- ]?out/i;
+
+const PHRASES: Readonly<Record<Exclude<Behaviour, "option" | "control">, string>> = {
+  create: "that what is added is saved",
+  change: "that editing works",
+  delete: "that deleting works",
+  tick: "that ticking off is saved",
+  filter: "that the filter shows the right items",
+  search: "that search finds the right items",
+  sort: "that sorting puts items in the right order",
+  signIn: "that signing in works",
+  signOut: "that signing out ends the session",
+};
+
+const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`;
+
+function says(text: string, pattern: RegExp): boolean {
+  return [...text.matchAll(pattern)].some((match) => !NOT_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)));
+}
+
+interface Wanted {
+  readonly behaviour: Behaviour;
+  readonly subject?: string;
+  readonly requirementId: string;
+}
+
+/** What a person can see that the requirements promise: each behaviour once, with the requirement that first names it. */
+export function requiredBehaviours(requirements: readonly CoverageRequirement[]): Wanted[] {
+  const wanted = new Map<string, Wanted>();
+  const want = (behaviour: Behaviour, requirementId: string, subject?: string): void => {
+    const key = `${behaviour} ${subject ?? ""}`;
+    if (!wanted.has(key)) wanted.set(key, { behaviour, requirementId, ...(subject === undefined ? {} : { subject }) });
+  };
+  for (const requirement of requirements) {
+    const text = textOf(requirement);
+    for (const [behaviour, pattern] of VERBS) if (says(text, pattern)) want(behaviour, requirement.id);
+    for (const match of text.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) {
+      if (match[0] !== "--help" && match[0] !== "--version") want("option", requirement.id, match[0]);
+    }
+    for (const match of text.matchAll(/\?([a-z_][a-z0-9_]*)=/gi)) want("option", requirement.id, `?${match[1]!}=`);
+    for (const match of text.matchAll(/["“]([^"”\n]{2,40})["”]\s+(?:button|link|checkbox|filter|tab)\b/g)) want("control", requirement.id, match[1]!);
+  }
+  return [...wanted.values()];
+}
+
+type Step = JourneyStep;
+
+const isAction = (step: Step): boolean => ["goto", "click", "fill", "request", "run", "reload"].includes(step.do);
+const isPresent = (step: Step): boolean => ["expectText", "expectBody", "expectValue", "expectOrder", "expectChecked", "expectCount"].includes(step.do);
+const isAbsent = (step: Step): boolean => ["expectNoText", "expectNoBody", "expectGone", "expectCount"].includes(step.do);
+const isReread = (step: Step): boolean => step.do === "reload" || step.do === "goto" || (step.do === "request" && step.method === "GET");
+const isClick = (step: Step, target: RegExp): boolean => step.do === "click" && target.test(step.target);
+
+/** The expectations that follow step `index`, up to the next thing done. */
+function outcome(steps: readonly Step[], index: number): Step[] {
+  const found: Step[] = [];
+  for (let next = index + 1; next < steps.length && !isAction(steps[next]!); next += 1) found.push(steps[next]!);
+  return found;
+}
+
+const after = (steps: readonly Step[], index: number, test: (step: Step) => boolean): boolean => steps.slice(index + 1).some(test);
+
+/** Looked at again after reading the data afresh. */
+function stillSo(steps: readonly Step[], index: number, test: (step: Step) => boolean): boolean {
+  return steps.some((step, at) => at > index && isReread(step) && outcome(steps, at).some(test));
+}
+
+function proves(steps: readonly Step[], wanted: Wanted, kept: boolean): boolean {
+  const some = (test: (step: Step, index: number) => boolean): boolean => steps.some(test);
+  switch (wanted.behaviour) {
+    case "create":
+      return some((step, i) => {
+        if (step.do === "run") return outcome(steps, i).some(isPresent);
+        const writes = step.do === "click" || (step.do === "request" && (step.method === "POST" || step.method === "PUT"));
+        return writes && after(steps, i, isPresent) && (!kept || stillSo(steps, i, isPresent));
+      });
+    case "change":
+      return some((step, i) => {
+        const edits = (step.do === "request" && (step.method === "PATCH" || step.method === "PUT")) || isClick(step, EDIT_TARGET);
+        // The new value is there and the old one is not: an edit that makes a second copy is seen.
+        return edits && after(steps, i, isPresent) && after(steps, i, isAbsent) && (!kept || stillSo(steps, i, (s) => isPresent(s) || isAbsent(s)));
+      });
+    case "delete":
+      return some((step, i) => {
+        const deletes = (step.do === "request" && step.method === "DELETE") || isClick(step, DELETE_TARGET);
+        // The one deleted is gone and another one is still there.
+        return deletes && after(steps, i, isAbsent) && after(steps, i, isPresent) && (!kept || stillSo(steps, i, isAbsent));
+      });
+    case "tick":
+      return some((step, i) => step.do === "click" && after(steps, i, (s) => s.do === "expectChecked") && (!kept || stillSo(steps, i, (s) => s.do === "expectChecked")));
+    case "filter":
+    case "search":
+      return some((step, i) => {
+        const narrows =
+          step.do === "fill" ||
+          (step.do === "request" && step.method === "GET" && step.path.includes("?")) ||
+          // A button that saves or removes something is not a filter.
+          (wanted.behaviour === "filter" && step.do === "click" && !DELETE_TARGET.test(step.target) && !/add|save|submit|create/i.test(step.target));
+        if (!narrows) return false;
+        const seen = outcome(steps, i);
+        return seen.some(isAbsent) && seen.some(isPresent);
+      });
+    case "sort":
+      return some((step) => step.do === "expectOrder");
+    case "signIn":
+      return some((step, i) => {
+        const signs = isClick(step, SIGN_IN_TARGET) || (step.do === "request" && step.method === "POST" && /login|signin|sign-in|session|register/i.test(step.path));
+        return signs && after(steps, i, isPresent);
+      });
+    case "signOut":
+      return some((step, i) => {
+        const signsOut = isClick(step, SIGN_OUT_TARGET) || (step.do === "request" && /logout|signout|sign-out|session/i.test(step.path) && step.method !== "GET");
+        if (!signsOut) return false;
+        return steps.some((later, at) => {
+          if (at <= i) return false;
+          if (later.do === "request" && later.cookie === "before") return outcome(steps, at).some((s) => s.do === "expectNoBody" || (s.do === "expectStatus" && s.status >= 400));
+          return (later.do === "reload" || later.do === "goto") && outcome(steps, at).some(isAbsent);
+        });
+      });
+    case "option": {
+      const subject = wanted.subject!;
+      return some((step, i) => {
+        if (subject.startsWith("--")) return step.do === "run" && step.args.includes(subject) && outcome(steps, i).some((s) => s.do === "expectBody" || s.do === "expectNoBody" || s.do === "expectExit" || s.do === "expectOrder");
+        return step.do === "request" && step.path.includes(subject.slice(1)) && outcome(steps, i).some((s) => isAbsent(s) || s.do === "expectOrder");
+      });
+    }
+    case "control": {
+      const name = wanted.subject!.toLowerCase();
+      return some((step, i) => (step.do === "click" || step.do === "fill") && step.target.toLowerCase().includes(name) && after(steps, i, (s) => !isAction(s)));
+    }
+  }
+}
+
+const phraseOf = (wanted: Wanted): string =>
+  wanted.behaviour === "option" ? `what ${wanted.subject!.replace(/^\?|=$/g, "")} changes` : wanted.behaviour === "control" ? `what "${wanted.subject!}" does` : PHRASES[wanted.behaviour];
+
+/** Each promised behaviour the journey does not prove, and each thing it presses and never looks at. */
+export function journeyGaps(requirements: readonly CoverageRequirement[], steps: readonly JourneyStep[], options: CoverageOptions = {}): JourneyGap[] {
+  const kept = options.keeps === true || requirements.some((requirement) => KEPT.test(textOf(requirement)));
+  const gaps: JourneyGap[] = requiredBehaviours(requirements)
+    .filter((wanted) => !proves(steps, wanted, kept))
+    .map((wanted) => ({ ...wanted, phrase: phraseOf(wanted) }));
+  steps.forEach((step, index) => {
+    if (step.do !== "click" || after(steps, index, (s) => !isAction(s))) return;
+    const name = /name=["']?([^\]"']+)/.exec(step.target)?.[1] ?? step.target;
+    gaps.push({ behaviour: "control", subject: name, requirementId: requirements[0]?.id ?? "", phrase: `what "${name}" does` });
+  });
+  return gaps;
+}
+
+/**
+ * Adds the proofs that follow from the journey's own steps, so no model is asked again. Only what cannot fail on a
+ * correct app is added: a second look where the requirements say the data is kept.
+ */
+export function strengthenJourney(requirements: readonly CoverageRequirement[], steps: readonly JourneyStep[], options: CoverageOptions = {}): JourneyStep[] {
+  const out = [...steps];
+  if (out.length === 0) return out;
+  const all = requirements.map(textOf).join(" ");
+  const kept = options.keeps === true || KEPT.test(all);
+  const wanted = new Set(requiredBehaviours(requirements).map((item) => item.behaviour));
+  const typed = new Set(out.flatMap((step) => (step.do === "fill" && step.value.trim() !== "" ? [step.value] : [])));
+  // Some apps keep what was removed or ticked somewhere else on the screen; nothing is assumed there.
+  const movesAway = /\b(?:hide[sd]?|archive[sd]?|trash|undo|moves?|moved|disappear\w*)\b/i.test(all);
+
+  const last = out.at(-1)!;
+  const lastAction = [...out].reverse().find(isAction);
+  const reloaded = out.some((step) => step.do === "reload");
+  if (kept && !reloaded && lastAction?.do === "click") {
+    if (last.do === "expectText" && typed.has(last.text) && wanted.has("create")) out.push({ do: "reload" }, last);
+    else if (last.do === "expectNoText" && DELETE_TARGET.test(lastAction.target)) out.push({ do: "reload" }, last);
+  }
+  // A tick box that was the last thing pressed stays ticked.
+  if (wanted.has("tick") && !movesAway && last === lastAction && last.do === "click" && /checkbox/i.test(last.target)) {
+    out.push({ do: "expectChecked", target: last.target, checked: true });
+    if (kept) out.push({ do: "reload" }, { do: "expectChecked", target: last.target, checked: true });
+  }
+
+  // Signed out by request: the cookie from before no longer shows what was private.
+  const signOut = out.findIndex((step) => step.do === "request" && step.method !== "GET" && /logout|signout|sign-out/i.test(step.path));
+  if (signOut >= 0 && !out.some((step) => step.do === "request" && step.cookie === "before")) {
+    for (let index = signOut - 1; index >= 0; index -= 1) {
+      const step = out[index]!;
+      // Only an answer about the signed-in person: a public list stays the same after a sign-out.
+      if (step.do !== "request" || step.method !== "GET" || !/\/(?:me|whoami|session|account|profile)\b/i.test(step.path)) continue;
+      const seen = outcome(out, index).find((s) => s.do === "expectBody");
+      if (seen?.do !== "expectBody") continue;
+      out.push({ ...step, cookie: "before" }, { do: "expectNoBody", contains: seen.contains });
+      break;
+    }
+  }
+  return out;
+}

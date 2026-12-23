@@ -523,7 +523,9 @@ export class SteeringHandler {
         const affected = matched();
         if (affected.length === 0) return addTask(words, "No planned task covers that, so I added it as new");
         if (sorted.byWords && affected.length > MAX_WORD_MATCHES) {
-          return say(`Which part do you mean: ${affected.slice(0, 6).map(titled).join(", ")}? Nothing has changed yet.`);
+          // By name only: the person has never seen a task id.
+          const names = affected.slice(0, 6).map((id) => `"${shortTasks.find((task) => task.taskId === id)?.title ?? id}"`);
+          return say(`Which part do you mean: ${names.join(", ")}? Nothing has changed yet.`);
         }
         return changeTasks(affected, words);
       },

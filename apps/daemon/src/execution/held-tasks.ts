@@ -98,10 +98,14 @@ export function leaveOutTask(self: BuildCoordinator, runtime: ActiveProjectRunti
 }
 
 /** The senior level's model, when it is another one than this task has been getting. */
-function strongerModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, task: PlannedTaskRow): string | null {
+function modelUsed(self: BuildCoordinator, runtime: ActiveProjectRuntime, task: PlannedTaskRow): string | undefined {
   const crew = readBuildCrew(self.opts.getBroker?.());
-  const used = taskModelOverride(runtime.stateDb, task.taskId) ?? crew.levels?.[normalizeCrewLevel(task.level)]?.model ?? workerRoleModel(self);
-  const senior = crew.levels?.L3?.model;
+  return taskModelOverride(runtime.stateDb, task.taskId) ?? crew.levels?.[normalizeCrewLevel(task.level)]?.model ?? workerRoleModel(self);
+}
+
+function strongerModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, task: PlannedTaskRow): string | null {
+  const used = modelUsed(self, runtime, task);
+  const senior = readBuildCrew(self.opts.getBroker?.()).levels?.L3?.model;
   return senior !== undefined && senior !== used ? senior : null;
 }
 
@@ -113,9 +117,11 @@ export function retryTask(self: BuildCoordinator, runtime: ActiveProjectRuntime,
   const tasks = allTasks(self, runtime.stateDb);
   const task = findTask(tasks, taskId);
   if (DONE.has(task.state)) throw new Error(`"${task.title}" is already built.`);
-  const chosen = model ?? strongerModel(self, runtime, task);
-  if (chosen === null) return null;
-  runtime.stateDb.setMeta(TASK_MODELS, JSON.stringify({ ...readJson<Record<string, string>>(runtime.stateDb, TASK_MODELS, {}), [taskId]: chosen }));
+  const asked = model ?? strongerModel(self, runtime, task);
+  // A task the person left out never failed, so bringing it back needs no other model.
+  if (asked === null && !readLeftOut(runtime.stateDb).has(taskId)) return null;
+  const chosen = asked ?? modelUsed(self, runtime, task) ?? "the same model";
+  if (asked !== null) runtime.stateDb.setMeta(TASK_MODELS, JSON.stringify({ ...readJson<Record<string, string>>(runtime.stateDb, TASK_MODELS, {}), [taskId]: asked }));
   // Bringing a task back also brings back what it needs.
   const out = readLeftOut(runtime.stateDb);
   const back = [taskId];

@@ -506,6 +506,26 @@ export async function runQuickChange(input: QuickChangeInput): Promise<string> {
   }
 }
 
+/**
+ * A quick fix cut off by EF stopping leaves its working copy and its branch in the person's project. Nothing is waiting
+ * on them and only one quick fix runs at a time, so they are taken away before the next one.
+ */
+export function sweepQuickLeftovers(repo: string, slots: GitWorkspace, slotRoot: string): void {
+  const own = `${path.resolve(slotRoot).replaceAll("\\", "/").toLowerCase()}/attempts/quick-`;
+  for (const line of git(repo, ["worktree", "list", "--porcelain"]).out.split("\n")) {
+    const folder = line.startsWith("worktree ") ? line.slice("worktree ".length).trim() : "";
+    if (!folder || !path.resolve(folder).replaceAll("\\", "/").toLowerCase().startsWith(own)) continue;
+    try {
+      slots.removeSlot(folder);
+    } catch {
+      // Windows can hold the folder for a moment; the next quick fix tries again.
+    }
+  }
+  for (const name of git(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/harness/quick"]).out.split("\n")) {
+    if (name.trim()) slots.dropBranch(name.trim());
+  }
+}
+
 async function change(input: QuickChangeInput): Promise<string> {
   const { build, runtime, words, plan } = input;
   const repo = runtime.workspaceDir;
@@ -529,6 +549,7 @@ async function change(input: QuickChangeInput): Promise<string> {
   const title = plan?.title ?? words.replace(/\s+/g, " ").slice(0, 70);
   const dataDir = projectDataDirOf(runtime);
   const slots = new GitWorkspace(repo, path.join(dataDir, "slots"));
+  sweepQuickLeftovers(repo, slots, path.join(dataDir, "slots"));
   const brief = `${words}\n\n${plan?.brief ?? "Make only this change, as small as it can be. Keep the project's style. Do not add features."}\n\nThe files found for it: ${files.join(", ")}. Write only these files.`;
   const task: PlannedTaskRow = {
     taskId,

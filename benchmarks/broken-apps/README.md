@@ -23,8 +23,9 @@ fault count ("fault-specific").
 
 | Variable | Meaning |
 | --- | --- |
-| `EF_BENCH_FILTER` | `base`, `harmless`, `dev`, `held_back`, `new` or `all` |
+| `EF_BENCH_FILTER` | `base`, `harmless`, `dev`, `held_back`, `new`, `outcome` or `all`; commas join them |
 | `EF_BENCH_IDS` | comma-separated case ids, to rerun a few |
+| `EF_BENCH_JOURNEYS` | `planned` uses `planned-journeys.ts`: what the planner is now asked to write, not measured with a model |
 | `EF_BENCH_OUT` | where the result file goes |
 | `EF_BENCH_BASE_JSON` | the result file of the `base` run |
 | `EF_BENCH_REVEAL_HELD_BACK` | `1` puts the held-back cases into the result file |

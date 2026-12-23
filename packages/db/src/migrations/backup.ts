@@ -126,10 +126,10 @@ export function runBackupBefore(options: {
   const now = options.now ?? Date.now();
   fs.mkdirSync(options.backupsDir, { recursive: true });
   for (const name of fs.readdirSync(options.backupsDir)) {
-    if (!name.endsWith(".tmp")) continue;
+    if (!/\.(tmp|tmp-journal|restoring|restoring\.plans)$/.test(name)) continue;
     const half = path.join(options.backupsDir, name);
     // An hour old: not one another process is writing right now.
-    if (now - fs.statSync(half).mtimeMs > 3_600_000) fs.rmSync(half, { force: true });
+    if (now - fs.statSync(half).mtimeMs > 3_600_000) fs.rmSync(half, { recursive: true, force: true });
   }
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
   const destination = path.join(options.backupsDir, `before-${stamp}-${options.step.replace(/[^a-z0-9-]+/gi, "-")}.db`);
@@ -143,7 +143,11 @@ export function runBackupBefore(options: {
   fs.renameSync(temp, destination);
   if (options.planDir !== undefined && fs.existsSync(options.planDir)) fs.cpSync(options.planDir, planCopyOf(destination), { recursive: true });
   const all = fs.readdirSync(options.backupsDir).filter((name) => name.startsWith("before-") && name.endsWith(".db")).sort();
-  for (const old of all.slice(0, Math.max(0, all.length - BEFORE_BACKUP_RETENTION))) {
+  // Restoring saves a copy too. They are counted apart, or a few restores would push out the copies worth going back to.
+  const restores = all.filter((name) => name.endsWith("-restore.db"));
+  const others = all.filter((name) => !name.endsWith("-restore.db"));
+  const excess = (names: readonly string[]): readonly string[] => names.slice(0, Math.max(0, names.length - BEFORE_BACKUP_RETENTION));
+  for (const old of [...excess(others), ...excess(restores)]) {
     const gone = path.join(options.backupsDir, old);
     fs.rmSync(gone, { force: true });
     fs.rmSync(planCopyOf(gone), { recursive: true, force: true });

@@ -5,6 +5,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   dependency_pool_miss: "The app's packages were not ready. Resume the build.",
   dependency_population_none: "The app's packages were not ready. Resume the build.",
   missing_required_checks: "It has no check that proves it works. Retry planning.",
+  worker_blocked: "The model says it cannot do this task as planned. Try a stronger model, or leave the task out.",
   empty_candidate_diff: "The model changed no files. Try again, or choose a stronger model.",
   containment_escape_main_repo: "The model wrote into your own folder, so its work was refused. Build again.",
   out_of_scope_write: "The model changed files outside its job, so its work was refused. Build again.",

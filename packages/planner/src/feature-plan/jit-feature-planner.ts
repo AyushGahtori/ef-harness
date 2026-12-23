@@ -1,5 +1,6 @@
 import { FeaturePlanError } from "./errors.js";
 import { buildPlannerModelInput } from "./model-input.js";
+import { strengthenJourney } from "./journey-coverage.js";
 import { selectPlannerModel } from "./model-family.js";
 import type { FeatureArchitectureConsistency, PlanContext } from "./ports.js";
 import { FeaturePlannerV1Schema } from "./schema.js";
@@ -34,7 +35,7 @@ export class JitFeaturePlanner {
     });
     const document = FeaturePlannerV1Schema.parse(output, input.context.featureId);
     validateFeaturePlan(document, input.context);
-    return document;
+    return withProofs(document, input.context);
   }
 
   async replan(input: ReplanRun): Promise<FeaturePlanDocument> {
@@ -88,6 +89,13 @@ export class JitFeaturePlanner {
     validateFeaturePlan(merged, input.context);
     return merged;
   }
+}
+
+/** The journey with the second looks that follow from its own steps; no model call. */
+function withProofs(document: FeaturePlanDocument, context: PlanContext): FeaturePlanDocument {
+  if (document.journey === undefined) return document;
+  const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
+  return { ...document, journey: strengthenJourney(requirements, document.journey) };
 }
 
 function assertArchitectureReady(architecture: FeatureArchitectureConsistency, featureId: string): void {

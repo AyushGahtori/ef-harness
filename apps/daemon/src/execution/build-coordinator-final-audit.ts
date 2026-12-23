@@ -47,7 +47,7 @@ import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 import { classifyEntryPoint } from "./acceptance-checks.js";
-import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys } from "./journey-check.js";
+import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
@@ -141,6 +141,9 @@ export async function completionAudit(
       contractOnlyTasks(runtime.stateDb, self.loadWaveTasks(runtime.stateDb)),
     );
 
+    // What the app was never seen to do is said, so "it passed" is not read as "all of it works".
+    const unproven = unprovenBehaviours(runtime.stateDb, journeys, journeyResults);
+
     // The general rules that can be read off the code. A broken one blocks and goes to the repair rounds.
     // A rule check that cannot run must not take the rest of the final check down with it. It is named to the person.
     let rulesRan = true;
@@ -202,7 +205,7 @@ export async function completionAudit(
           }
         : {}),
       behaviour,
-      ...(self.auditNotChecked.length === 0 ? {} : { notChecked: [...self.auditNotChecked] }),
+      ...(self.auditNotChecked.length + unproven.length === 0 ? {} : { notChecked: [...self.auditNotChecked, ...unproven] }),
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
       layerB: layerBResult.summary,
       ...(layerBResult.summary.screenshots === undefined ? {} : { screenshots: layerBResult.summary.screenshots }),

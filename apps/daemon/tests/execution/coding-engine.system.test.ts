@@ -320,6 +320,18 @@ describe("model errors while coding (B10, S12)", () => {
 });
 
 describe("retrying a rejected task (S5)", () => {
+  it("gives a worker that says it is blocked one more try with its reason, then stops spending", async () => {
+    const reason = "The folder src/db is outside my write scope";
+    const { coordinator, runtime, calls, events } = await localBuild(() => tools(["harness_flag_blocked", { reason }]));
+    const result = await coordinator.startBuild(runtime, { skipPhase0: true });
+    expect(result.status).not.toBe("completed");
+    expect(result.failedTaskIds).toHaveLength(1);
+    const said = events.filter((event) => event.type === "build.task_failed").map((event) => (event.payload as { reason?: string; detail?: string }));
+    expect(said).toEqual([expect.objectContaining({ reason: "worker_blocked", detail: reason }), expect.objectContaining({ reason: "worker_blocked" })]);
+    expect(calls.length).toBeLessThanOrEqual(3);
+    expect(calls.at(-1)!.body).toContain(reason);
+  });
+
   it("keeps the first attempt's files and tells the second what failed", async () => {
     // The first attempt exports the wrong name, so its check fails; the second only renames.
     const rename = (file: string, from: string, to: string) => `${file}\n<<<<<<< SEARCH\n${from}\n=======\n${to}\n>>>>>>> REPLACE`;

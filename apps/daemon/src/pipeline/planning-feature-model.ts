@@ -17,6 +17,8 @@ import {
   deterministicFeaturePlan,
   deterministicOracle,
   deterministicOracleRepair,
+  journeyGaps,
+  parseJourneySteps,
   type StoredTaskDetail,
   type TaskAuthorCallMeta,
   type TaskAuthorNode,
@@ -312,6 +314,13 @@ export function guardFeatureModel(
           }),
         );
       };
+      // Unproven behaviour is mentioned only in a repair call that is being made anyway: it never causes one.
+      const unproven = (raw: Record<string, unknown>): string => {
+        if (context === null) return "";
+        const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
+        const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
+        return gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`;
+      };
       const note = (problems: readonly string[]): void =>
         self.modelGateway?.noteAnswerChecked?.({ projectId: self.stateDb.projectId, stage: "planning", label: featureId, problems });
       const accept = (raw: Record<string, unknown>): unknown => {
@@ -409,9 +418,10 @@ export function guardFeatureModel(
         }
         // Repairs continue the same conversation and ask for a patch of the first output.
         for (let attempt = 1; attempt <= MAX_FEATURE_REPAIRS; attempt += 1) {
+          const extra = unproven(base);
           const repaired = await modelCall(() =>
             session.repair({
-              violations: [message],
+              violations: extra === "" ? [message] : [message, extra],
               schemaId: request.role,
               ...common,
             }),
@@ -469,7 +479,7 @@ export function guardFeatureModel(
             });
             const repaired = await ask(
               1,
-              `The previous JSON failed validation: ${message}. Fix ONLY those issues. Return strictly conforming JSON.`,
+              `The previous JSON failed validation: ${message}. Fix ONLY those issues. ${unproven(firstParsed)} Return strictly conforming JSON.`,
             );
             const repairedParsed = isJsonRecord(repaired.parsed) ? repaired.parsed : null;
             if (repairedParsed) {

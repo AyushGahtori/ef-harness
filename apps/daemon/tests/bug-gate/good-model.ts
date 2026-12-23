@@ -44,6 +44,8 @@ export function goodAnswer(request: ModelRequest): { text: string } {
     const input = jsonTurn(request.turns);
     if (input) return json(featurePlan(input));
   }
+  // The last review of the finished code: a reviewer that found nothing still has to answer in full.
+  if (text.includes("final-project-auditor@1")) return json({ missing: [], stubbed: [], unhandled_edge_cases: [], weak_checks: [], verdict: "complete" });
   return { text: "{}" };
 }
 

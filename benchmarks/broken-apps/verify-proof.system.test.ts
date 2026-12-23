@@ -13,6 +13,7 @@ import { DEV_BROKEN_VARIANTS } from "./variants-dev.js";
 import { HARMLESS_VARIANTS } from "./variants-harmless.js";
 import { HELD_BACK_VARIANTS } from "./variants-held-back.js";
 import { NEW_BROKEN_VARIANTS, NEW_CORRECT_VARIANTS } from "./variants-new.js";
+import { OUTCOME_BROKEN_VARIANTS, OUTCOME_CORRECT_VARIANTS } from "./variants-outcome.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FILTER = (process.env.EF_BENCH_FILTER ?? "all").toLowerCase();
@@ -23,6 +24,8 @@ const OUT_FILE = process.env.EF_BENCH_OUT ?? path.join(__dirname, "results-lates
 const BASE_JSON = process.env.EF_BENCH_BASE_JSON ?? "";
 const REVEAL_HELD_BACK = process.env.EF_BENCH_REVEAL_HELD_BACK === "1";
 
+const GROUPS = new Set(FILTER.split(",").map((s) => s.trim()));
+const wantsGroup = (name: string): boolean => GROUPS.has("all") || GROUPS.has(name);
 const wantsId = (id: string): boolean => ONLY_IDS === null || ONLY_IDS.has(id);
 
 function pct(num: number, den: number): string {
@@ -133,6 +136,9 @@ describe("EF Harness broken-apps verification benchmark", () => {
     }
 
     const newFaultCaught = newBroken.filter((r) => faultSpecificMessages(r, baselines.get(r.appId)).messages.length > 0);
+    const outcomeBroken = records.filter((r) => r.split === "outcome_broken");
+    const outcomeCorrect = records.filter((r) => r.split === "outcome_harmless");
+    const outcomeCaught = outcomeBroken.filter((r) => faultSpecificMessages(r, baselines.get(r.appId)).messages.length > 0);
 
     const summary = {
       generatedAt: new Date().toISOString(),
@@ -167,6 +173,9 @@ describe("EF Harness broken-apps verification benchmark", () => {
         },
         newBroken: { total: newBroken.length, caught: newBroken.filter((r) => r.caught).length, faultSpecificCaught: newFaultCaught.length, faultSpecificRate: pct(newFaultCaught.length, newBroken.length) },
         newCorrect: { total: newCorrect.length, falseAlarms: newCorrect.filter((r) => r.caught).length, rate: pct(newCorrect.filter((r) => r.caught).length, newCorrect.length) },
+        outcomeBroken: { total: outcomeBroken.length, faultSpecificCaught: outcomeCaught.length, caughtIds: outcomeCaught.map((r) => r.id), missedIds: outcomeBroken.filter((r) => !outcomeCaught.includes(r)).map((r) => r.id) },
+        outcomeCorrect: { total: outcomeCorrect.length, falseAlarms: outcomeCorrect.filter((r) => r.caught).length },
+        newCaughtIds: newFaultCaught.map((r) => r.id),
         allBroken: {
           total: allBroken.length,
           caught: allBrokenCaught.length,
@@ -191,6 +200,9 @@ describe("EF Harness broken-apps verification benchmark", () => {
     console.log(`All broken:     raw=${String(allBrokenCaught.length)}/${String(allBroken.length)} (${pct(allBrokenCaught.length, allBroken.length)}), fault-specific=${String(allBrokenFaultCaught.length)}/${String(allBroken.length)} (${pct(allBrokenFaultCaught.length, allBroken.length)})`);
     console.log(`New broken:     raw=${String(newBroken.filter((r) => r.caught).length)}/${String(newBroken.length)}, fault-specific=${String(newFaultCaught.length)}/${String(newBroken.length)} (${pct(newFaultCaught.length, newBroken.length)})`);
     console.log(`New correct:    ${String(newCorrect.filter((r) => r.caught).length)}/${String(newCorrect.length)} false alarms`);
+    console.log(`Outcome broken: fault-specific=${String(outcomeCaught.length)}/${String(outcomeBroken.length)}; missed: ${outcomeBroken.filter((r) => !outcomeCaught.includes(r)).map((r) => r.id).join(", ")}`);
+    console.log(`Outcome correct: ${String(outcomeCorrect.filter((r) => r.caught).length)}/${String(outcomeCorrect.length)} false alarms`);
+    for (const r of outcomeCorrect.filter((c) => c.caught)) console.log(`  false alarm ${r.id} [${r.caughtBy.join(",")}] ${r.message.slice(0, 300)}`);
     if (newCorrect.some((r) => r.caught)) {
       console.log("New false alarms:", newCorrect.filter((r) => r.caught).map((r) => `${r.id} [${r.caughtBy.join(",")}] ${r.message.slice(0, 300)}`));
     }
@@ -203,7 +215,7 @@ describe("EF Harness broken-apps verification benchmark", () => {
     console.log(`Saved report to ${OUT_FILE}`);
   });
 
-  if (FILTER === "all" || FILTER === "base") {
+  if (wantsGroup("base")) {
     for (const app of BENCHMARK_APPS) {
       if (!wantsId(`base-${app.id}`) && !wantsId(app.id)) continue;
       it(`base: ${app.id}`, async () => {
@@ -214,7 +226,7 @@ describe("EF Harness broken-apps verification benchmark", () => {
     }
   }
 
-  if (FILTER === "all" || FILTER === "harmless") {
+  if (wantsGroup("harmless")) {
     for (const variant of HARMLESS_VARIANTS) {
       if (!wantsId(variant.id)) continue;
       it(`harmless: ${variant.id}`, async () => {
@@ -226,7 +238,7 @@ describe("EF Harness broken-apps verification benchmark", () => {
     }
   }
 
-  if (FILTER === "all" || FILTER === "dev") {
+  if (wantsGroup("dev")) {
     for (const variant of DEV_BROKEN_VARIANTS) {
       if (!wantsId(variant.id)) continue;
       it(`dev: ${variant.id}`, async () => {
@@ -238,7 +250,7 @@ describe("EF Harness broken-apps verification benchmark", () => {
     }
   }
 
-  if (FILTER === "all" || FILTER === "held_back") {
+  if (wantsGroup("held_back")) {
     for (const variant of HELD_BACK_VARIANTS) {
       if (!wantsId(variant.id)) continue;
       it(`held_back: ${variant.id}`, async () => {
@@ -250,7 +262,19 @@ describe("EF Harness broken-apps verification benchmark", () => {
     }
   }
 
-  if (FILTER === "all" || FILTER === "new") {
+  if (wantsGroup("outcome")) {
+    for (const variant of [...OUTCOME_BROKEN_VARIANTS, ...OUTCOME_CORRECT_VARIANTS]) {
+      if (!wantsId(variant.id)) continue;
+      it(`${variant.split}: ${variant.id}`, async () => {
+        const app = BENCHMARK_APP_BY_ID.get(variant.appId)!;
+        const record = await runBenchmarkCase({ app, variant, browserSession });
+        records.push(record);
+        expect(record.stages.length).toBe(8);
+      }, 120_000);
+    }
+  }
+
+  if (wantsGroup("new")) {
     for (const variant of [...NEW_BROKEN_VARIANTS, ...NEW_CORRECT_VARIANTS]) {
       if (!wantsId(variant.id)) continue;
       it(`${variant.split}: ${variant.id}`, async () => {

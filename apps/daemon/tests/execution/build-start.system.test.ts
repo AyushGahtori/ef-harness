@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { claimBuildFolder, preflightBuild, recordStarterCommit, starterFilesPresent, type PreflightPorts } from "../../src/execution/build-preflight.js";
+import { leaveOutTask, retryTask, waitingState } from "../../src/execution/held-tasks.js";
 import { BuildCoordinator, type BuildCoordinatorEvent, type BuildTaskExecutor } from "../../src/execution/build-coordinator.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
@@ -182,6 +183,13 @@ describe("a build that pauses or fails", () => {
     expect(reopened.phase).toBe("paused");
     const held = reopened.stateDb.writer.prepare("SELECT task FROM task_holds").all([]) as { task: string }[];
     expect(held.map((row) => row.task)).toEqual(["task-two"]);
+  });
+
+  it("brings a left-out task back without asking for a model", async () => {
+    const { runtime, coordinator } = await project();
+    leaveOutTask(coordinator, runtime, "task-two");
+    expect(retryTask(coordinator, runtime, "task-two")).not.toBeNull();
+    expect(waitingState(coordinator, runtime).leftOut).toEqual([]);
   });
 
   it("does not call a feature that is already merged a failed merge when built again", async () => {
