@@ -2,7 +2,7 @@ import {
   CompletenessGateRunner,
   type ChangedFile,
   type LeafAuditInput,
-  type ProducedSymbol,
+  type ProducedContract,
 } from "@ef-harness/completeness-gate";
 import type { CompletenessGateRunnerPort } from "./ports.js";
 
@@ -10,9 +10,9 @@ const CODE_FILE_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i;
 const SKIP_PRODUCE_RE = /(?:^|\/)(?:tests?|__tests__|__mocks__|fixtures?)\/|\.(?:test|spec|stories|config)\.[cm]?[jt]sx?$/i;
 
 /** Infers exported function names from changed code files so `ast.stub` runs even when callers omit `produces`. */
-function inferProducedFunctions(files: readonly ChangedFile[]): ProducedSymbol[] {
+function inferProducedFunctions(files: readonly ChangedFile[]): ProducedContract[] {
   const seen = new Set<string>();
-  const produced: ProducedSymbol[] = [];
+  const produced: ProducedContract[] = [];
   const add = (name: string): void => {
     if (!name || seen.has(name)) return;
     seen.add(name);
@@ -47,7 +47,7 @@ function inferProducedFunctions(files: readonly ChangedFile[]): ProducedSymbol[]
 export function verifierLeafAudit(
   overrides: Partial<LeafAuditInput> & Pick<LeafAuditInput, "taskId" | "files">,
 ): LeafAuditInput {
-  const produces =
+  const produces: readonly ProducedContract[] =
     overrides.produces !== undefined && overrides.produces.length > 0
       ? overrides.produces
       : inferProducedFunctions(overrides.files);
@@ -56,7 +56,6 @@ export function verifierLeafAudit(
     actor: "worker",
     baseRef: "base",
     candidateRef: "candidate",
-    produces,
     schemaFields: [],
     staticData: [],
     approvedDeferralIds: [],
