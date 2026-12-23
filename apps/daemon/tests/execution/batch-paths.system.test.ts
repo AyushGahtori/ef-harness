@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit";
 import { opencode } from "@ef-harness/runtime-adapters";
 import { buildSafeSpawnCommand } from "../../src/connections/cli-command-catalog.js";
-import { resolveCliInvocation } from "../../src/execution/foreign-runtime-registry.js";
+import { claudeSpawner, resolveCliInvocation } from "../../src/execution/foreign-runtime-registry.js";
 import { resolveCommandInvocation } from "../../src/execution/opencode-windows.js";
 
 /** A shim like npm's: it finds its script beside itself and hands the arguments to Node. */
@@ -36,6 +36,19 @@ describe.runIf(process.platform === "win32")("starting a .cmd tool", () => {
     ["the command-line connections", buildSafeSpawnCommand],
   ])("works for %s", (_name, invocation) => {
     expect(run(invocation(file(), ARGS))).toEqual(ARGS);
+  });
+
+  it("starts the tool on the PATH, not one of the same name in the project", async () => {
+    const folder = path.dirname(file());
+    const project = tempDir("ef-project");
+    fs.writeFileSync(path.join(project, "ef-spaced-tool.cmd"), "@echo HIJACKED\r\n");
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(key.toUpperCase())));
+    env.PATH = `${folder};${process.env.PATH ?? ""}`;
+    const child = claudeSpawner.spawn("ef-spaced-tool", ["--version"], { cwd: project, env } as never);
+    let out = "";
+    child.stdout?.on("data", (chunk: Buffer) => (out += String(chunk)));
+    await new Promise<void>((resolve) => child.once("exit", () => setTimeout(resolve, 200)));
+    expect(JSON.parse(out)).toEqual(["--version"]);
   });
 
   it("works for a bare name found on the PATH", () => {

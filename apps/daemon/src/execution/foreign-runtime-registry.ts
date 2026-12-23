@@ -113,6 +113,11 @@ export function resolveCliInvocation(
   return invoked;
 }
 
+/** The probe and the build start Claude Code the same way: npm installs it as claude.cmd, which needs the shell. */
+export const claudeSpawner: claudeCode.ProcessSpawner = {
+  spawn: (cmd, args, opts) => safeCliSpawn(cmd, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }) as ReturnType<claudeCode.ProcessSpawner["spawn"]>,
+};
+
 function safeCliSpawn(
   command: string,
   args: readonly string[],
@@ -121,6 +126,8 @@ function safeCliSpawn(
   const invoked = resolveCliInvocation(command, args);
   const child = spawn(invoked.command, invoked.args, {
     ...options,
+    // The shell looks in the current folder first, and that is the project: its own claude.cmd must never run instead.
+    env: { ...(options.env ?? process.env), NoDefaultCurrentDirectoryInExePath: "1" },
     windowsHide: true,
     shell: false,
     windowsVerbatimArguments: invoked.windowsVerbatimArguments,
@@ -211,12 +218,7 @@ export async function probeAllForeignRuntimes(
   const cursorInstalled = Boolean(input.cursorSdk) || cursorVersion !== null;
   const cursorSignedIn = hasBrokerConnection(input.broker, ["cursor"]);
 
-  const claudeAdapter = new claudeCode.ClaudeCodeRuntimeAdapter({
-    spawner: {
-      spawn: (cmd, args, opts) =>
-        safeCliSpawn(cmd, args, opts) as ReturnType<claudeCode.ProcessSpawner["spawn"]>,
-    },
-  });
+  const claudeAdapter = new claudeCode.ClaudeCodeRuntimeAdapter({ spawner: claudeSpawner });
   const claudeProbe = await claudeAdapter.probe();
   const claudeSignedIn = hasBrokerConnection(input.broker, ["anthropic"]);
 
@@ -431,7 +433,7 @@ export async function dispatchForeignRuntimeAttempt(
   }
 
   if (input.runtime === "claude-code") {
-    const adapter = new claudeCode.ClaudeCodeRuntimeAdapter();
+    const adapter = new claudeCode.ClaudeCodeRuntimeAdapter({ spawner: claudeSpawner });
     const session = await adapter.startSession({
       attemptId: input.attemptId,
       worktreeRoot: input.worktreePath,
