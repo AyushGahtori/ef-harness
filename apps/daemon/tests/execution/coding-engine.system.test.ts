@@ -39,7 +39,7 @@ interface Call {
   readonly path: string;
   readonly body: string;
 }
-type Answer = { status: number; body: string; headers?: Record<string, string> } | "drop";
+type Answer = { status: number; body: string; headers?: Record<string, string> } | "drop" | "silent";
 
 /** A provider that answers each coding call with the next thing `answer` says. */
 async function fakeProvider(answer: (call: Call, n: number) => Answer): Promise<{ url: string; calls: Call[] }> {
@@ -56,6 +56,7 @@ async function fakeProvider(answer: (call: Call, n: number) => Answer): Promise<
       const call = { path: req.url ?? "", body };
       calls.push(call);
       const said = answer(call, calls.length);
+      if (said === "silent") return; // never answers
       if (said === "drop") {
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(": started\n\n", () => res.destroy());
@@ -241,6 +242,21 @@ describe("model errors while coding (B10, S12)", () => {
     const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0 });
     expect(result, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
     expect(calls).toHaveLength(3);
+  });
+
+  it("ends the build on Stop while the model has not answered", async () => {
+    const { coordinator, runtime, calls, events } = await localBuild(() => "silent");
+    const running = coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0 });
+    await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 20_000 });
+    const stoppedAt = Date.now();
+    await coordinator.stop(runtime);
+    const result = await running;
+    // Long before the call would give up by itself.
+    expect(Date.now() - stoppedAt).toBeLessThan(10_000);
+    expect(result.status, JSON.stringify(events.slice(-8))).not.toBe("completed");
+    expect(events.some((e) => e.type === "build.stopped")).toBe(true);
+    // A stop is the person's own, never a fault of the connection.
+    expect(events.some((e) => JSON.stringify(e.payload).includes("model_"))).toBe(false);
   });
 
   it("waits out a short rate limit and carries on", async () => {

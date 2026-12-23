@@ -99,6 +99,8 @@ export interface NativeWorkerDriverInput {
   readonly onRateLimitWait?: (waitMs: number) => void;
   /** True once the build is paused or stopped: a wait ends at once. */
   readonly shouldStop?: () => boolean;
+  /** Aborted when the person stops the build: a call still waiting for its answer ends. */
+  readonly abortSignal?: AbortSignal;
   readonly sleep?: (ms: number) => Promise<void>;
   /** Observes each knowledge-base call (kb.*) the builder makes, with its request and delivery. Must not throw. */
   readonly onKnowledgeCall?: KnowledgeCallObserver;
@@ -424,6 +426,7 @@ function createProtocolModelStream(input: {
   readonly fetchImpl?: typeof fetch;
   readonly replaceModel?: (refused: string) => Promise<string | null>;
   readonly onModelError?: (error: unknown) => void;
+  readonly abortSignal?: AbortSignal | undefined;
   readonly telemetryDb?: TelemetryDb;
   readonly projectId?: string;
   readonly featureId?: string;
@@ -484,7 +487,7 @@ function createProtocolModelStream(input: {
         const callOptions: AdapterCallOptions = {
           baseUrl: input.baseUrl,
           apiKey: input.apiKey,
-          signal: options.signal,
+          signal: input.abortSignal && options.signal ? AbortSignal.any([options.signal, input.abortSignal]) : (input.abortSignal ?? options.signal),
           idleTimeoutMs: options.stallTimeoutMs,
           redactor,
           ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
@@ -792,6 +795,7 @@ export async function runNativeWorkerLoopAttempt(
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
       ...(input.replaceModel ? { replaceModel: input.replaceModel } : {}),
       ...(input.onModelError ? { onModelError: input.onModelError } : {}),
+      abortSignal: input.abortSignal,
     }),
     context: new LocalSixZoneContextBuilder(),
     budget: {

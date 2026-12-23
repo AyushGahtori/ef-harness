@@ -717,8 +717,17 @@ export class BuildCoordinator {
     this.emit([{ type: "build.paused", payload: { reason, timestamp: this.now() } }]);
   }
 
+  private stopping = new AbortController();
+
+  /** Ends a model call still waiting for its answer when the person stops the build. */
+  stopSignal(): AbortSignal {
+    if (this.stopping.signal.aborted && !this.stopped) this.stopping = new AbortController();
+    return this.stopping.signal;
+  }
+
   async stop(runtime?: ActiveProjectRuntime | null, reason = "user_stop"): Promise<void> {
     this.stopped = true;
+    this.stopping.abort();
     this.stopReason = reason;
     const targetRuntime = runtime ?? this.opts.projectRuntime.activeProject();
     if (targetRuntime) {

@@ -218,6 +218,7 @@ export async function runCodingWorker(
       onRateLimitWait: (waitMs) =>
         self.emit([{ type: "build.task_debug", payload: { taskId: input.taskId, reason: "model_rate_limit_wait", waitMs, retryAt: self.now() + waitMs } }]),
       shouldStop: () => self.paused || self.stopped,
+      abortSignal: self.stopSignal(),
       ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
       ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
     });
@@ -227,6 +228,7 @@ export async function runCodingWorker(
     if (!fromModel) throw error;
     failed = error;
   }
-  const stop = codingStop(result, driver.failure.error ?? failed, { connection: driver.name, model: driver.model, taskTitle });
+  // A call the person cut off by stopping is not a fault of the connection.
+  const stop = self.stopped ? null : codingStop(result, driver.failure.error ?? failed, { connection: driver.name, model: driver.model, taskTitle });
   return { result, stop };
 }
