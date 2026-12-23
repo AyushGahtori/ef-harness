@@ -1,18 +1,62 @@
 import {
   CompletenessGateRunner,
+  type ChangedFile,
   type LeafAuditInput,
+  type ProducedSymbol,
 } from "@ef-harness/completeness-gate";
 import type { CompletenessGateRunnerPort } from "./ports.js";
+
+const CODE_FILE_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i;
+const SKIP_PRODUCE_RE = /(?:^|\/)(?:tests?|__tests__|__mocks__|fixtures?)\/|\.(?:test|spec|stories|config)\.[cm]?[jt]sx?$/i;
+
+/** Infers exported function names from changed code files so `ast.stub` runs even when callers omit `produces`. */
+function inferProducedFunctions(files: readonly ChangedFile[]): ProducedSymbol[] {
+  const seen = new Set<string>();
+  const produced: ProducedSymbol[] = [];
+  const add = (name: string): void => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    produced.push({ kind: "function", name });
+  };
+  for (const file of files) {
+    if (file.status === "deleted") continue;
+    const normalized = file.path.replaceAll("\\", "/");
+    if (!CODE_FILE_RE.test(normalized) || SKIP_PRODUCE_RE.test(normalized)) continue;
+    const text = file.afterText ?? "";
+    if (!text) continue;
+    for (const m of text.matchAll(/\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+      add(m[1]!);
+    }
+    if (/\bexport\s+default\s+(?:async\s+)?function\s*\(/.test(text)) {
+      add("default");
+    }
+    for (const m of text.matchAll(
+      /\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g,
+    )) {
+      add(m[1]!);
+    }
+    for (const m of text.matchAll(
+      /\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?function\b/g,
+    )) {
+      add(m[1]!);
+    }
+  }
+  return produced;
+}
 
 export function verifierLeafAudit(
   overrides: Partial<LeafAuditInput> & Pick<LeafAuditInput, "taskId" | "files">,
 ): LeafAuditInput {
+  const produces =
+    overrides.produces !== undefined && overrides.produces.length > 0
+      ? overrides.produces
+      : inferProducedFunctions(overrides.files);
   return {
     featureId: "feature",
     actor: "worker",
     baseRef: "base",
     candidateRef: "candidate",
-    produces: [],
+    produces,
     schemaFields: [],
     staticData: [],
     approvedDeferralIds: [],
@@ -36,6 +80,7 @@ export function verifierLeafAudit(
     registry: { names: [] },
     vaultSecrets: [],
     ...overrides,
+    produces,
   };
 }
 
