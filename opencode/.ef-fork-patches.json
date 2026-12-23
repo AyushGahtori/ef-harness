@@ -1,0 +1,348 @@
+{
+  "upstreamVersion": "2.4.5",
+  "upstreamCommit": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+  "patches": [
+    {
+      "id": "F1",
+      "name": "app-id-isolation",
+      "files": [
+        "packages/client/test/service-fallback.test.ts",
+        "packages/util/src/global.ts",
+        "packages/client/src/service-probe.ts",
+        "packages/desktop/src/main/service/background-service.ts",
+        "packages/desktop/src/main/native/logging.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/desktop/perf/startup.bench.ts",
+        "packages/cli/src/services/service-config.ts",
+        "packages/app/src/runtime/server/registry.test.ts",
+        "packages/cli/test/service-config-ef-port.test.ts",
+        "packages/cli/test/debug-config.test.ts",
+        "packages/cli/test/debug-heap-dump.test.ts",
+        "packages/cli/test/debug-paths.test.ts",
+        "packages/cli/test/server-connection.test.ts",
+        "packages/cli/test/service-config.test.ts",
+        "packages/cli/test/service-lifecycle.test.ts",
+        "packages/cli/test/service.test.ts",
+        "packages/cli/test/service.test.ts",
+        "packages/cli/test/upgrade.test.ts",
+        "packages/core/test/preload.test.ts",
+        "packages/core/test/preload.ts",
+        "packages/core/script/test.ts"
+      ]
+    },
+    {
+      "id": "F2",
+      "name": "desktop-identity",
+      "files": [
+        "packages/desktop/src/main/identity.test.ts",
+        "packages/desktop/src/main/identity.ts",
+        "packages/desktop/src/main/windows/appearance.ts",
+        "packages/desktop/src/main/windows/early.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/desktop/perf/startup.bench.ts"
+      ]
+    },
+    {
+      "id": "F3",
+      "name": "electron-builder-identity-and-resources",
+      "files": [
+        "packages/desktop/electron-builder.config.ts"
+      ]
+    },
+    {
+      "id": "F4",
+      "name": "ef-cli-rename",
+      "files": [
+        "packages/cli/script/build.ts",
+        "packages/desktop/electron-builder.config.ts",
+        "packages/desktop/script/utils.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/desktop/src/main/service/desktop-cli.ts",
+        "packages/desktop/src/main/service/sidecar-probe.ts",
+        "packages/desktop/perf/startup.bench.ts"
+      ]
+    },
+    {
+      "id": "F5",
+      "name": "global-config-seed",
+      "files": [
+        "packages/core/src/config/ef-defaults.ts",
+        "packages/core/src/config/discovery.ts",
+        "packages/core/src/config/plugin/source.ts"
+      ]
+    },
+    {
+      "id": "F6",
+      "name": "ef-harness-deep-link",
+      "files": [
+        "packages/desktop/src/main/lifecycle/environment.ts",
+        "packages/desktop/electron-builder.config.ts",
+        "packages/desktop/src/shared/deep-links.ts",
+        "packages/app/src/shell/deep-links/machine.ts",
+        "packages/desktop/src/main/lifecycle/launch-links.ts",
+        "packages/app/src/shell/deep-links/machine.test.ts",
+        "packages/desktop/src/shared/deep-links.test.ts",
+        "packages/desktop/src/renderer/startup/deep-links.test.ts",
+        "packages/desktop/src/main/native/jump-list.test.ts"
+      ]
+    },
+    {
+      "id": "F7",
+      "name": "nsis-uninstall-preserve-repos",
+      "files": [
+        "packages/desktop/resources/windows/installer.nsh"
+      ]
+    },
+    {
+      "id": "F8",
+      "name": "mit-attribution",
+      "files": [
+        "packages/desktop/resources/THIRD_PARTY_LICENSES.md",
+        "packages/app/src/shell/commands/desktop-menu.ts",
+        "packages/desktop/src/shared/ipc-rpc/menu.ts",
+        "packages/desktop/src/main/native/menu-actions.ts",
+        "packages/app/src/runtime/i18n/desktop-native.ts",
+        "packages/app/src/shell/commands/desktop-menu.test.ts",
+        "packages/app/src/runtime/i18n/desktop-native.test.ts"
+      ]
+    },
+    {
+      "id": "F9",
+      "name": "sidecar-runtime-env",
+      "files": [
+        "packages/desktop/src/main/service/ef-runtime-env.ts",
+        "packages/desktop/src/main/service/background-service.ts",
+        "packages/desktop/script/dev.ts"
+      ]
+    },
+    {
+      "id": "F10",
+      "name": "session-revert-stage-hook",
+      "files": [
+        "packages/plugin/src/effect/session.ts",
+        "packages/core/src/session/error.ts",
+        "packages/core/src/session.ts",
+        "packages/core/src/session/revert.ts",
+        "packages/protocol/src/errors.ts",
+        "packages/protocol/src/groups/session.ts",
+        "packages/server/src/handlers/session-error.ts",
+        "packages/server/src/handlers/session.ts"
+      ]
+    },
+    {
+      "id": "F11",
+      "name": "system-tray-close-to-tray",
+      "files": [
+        "packages/desktop/src/main/harnessd-status.ts",
+        "packages/desktop/src/main/harnessd-status.test.ts",
+        "packages/desktop/src/main/system-tray.ts",
+        "packages/desktop/src/main/lifecycle/index.ts"
+      ]
+    },
+    {
+      "id": "F12",
+      "name": "visible-strings",
+      "files": [
+        "packages/app/index.html",
+        "packages/desktop/src/renderer/index.html",
+        "packages/app/src/app.tsx",
+        "packages/app/src/shell/shell.tsx",
+        "packages/app/src/session/route.tsx",
+        "packages/app/src/shell/titlebar/windows-menu.tsx",
+        "packages/app/src/runtime/i18n/desktop-native.ts",
+        "packages/app/src/runtime/i18n/desktop-native-branding.test.ts",
+        "packages/cli/src/commands/commands.ts"
+      ]
+    },
+    {
+      "id": "F13",
+      "name": "sidecar-probe-and-dev-launch",
+      "files": [
+        "packages/client/src/service-probe.ts",
+        "packages/client/src/service-probe.ts",
+        "packages/client/src/promise/service.ts",
+        "packages/client/src/effect/service.ts",
+        "packages/client/src/service-contender.ts",
+        "packages/cli/src/services/service-registration.ts",
+        "packages/cli/src/server-process.ts",
+        "packages/desktop/src/main/service/background-service.ts",
+        "packages/desktop/src/main/service/desktop-cli.ts",
+        "packages/desktop/src/main/service/cli-version.ts",
+        "packages/desktop/src/main/service/cli-version.test.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/client/src/pty-handoff.ts",
+        "packages/client/test/service-diagnostics.test.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/desktop/script/dev-profile.ts",
+        "packages/desktop/script/dev-profile.test.ts",
+        "packages/desktop/src/main/service/isolated-port.ts",
+        "packages/desktop/src/main/service/isolated-port.test.ts",
+        "packages/desktop/src/main/lifecycle/environment-env.ts",
+        "packages/desktop/src/main/lifecycle/environment-env.test.ts",
+        "packages/client/test/startup-timeout-parity.test.ts",
+        "packages/client/test/pty-handoff.test.ts",
+        "packages/desktop/script/dev.ts",
+        "packages/desktop/src/main/lifecycle/environment.ts",
+        "packages/desktop/src/main/service/background-service.ts"
+      ]
+    },
+    {
+      "id": "F14",
+      "name": "sidebar-project-slot",
+      "files": [
+        "packages/app/src/runtime/plugin/render.tsx",
+        "packages/plugin/src/gui/builtin.ts",
+        "packages/app/src/home/projects/view.tsx",
+        "packages/app/src/runtime/plugin/sidebar-project-slot.test.ts"
+      ]
+    },
+    {
+      "id": "F15",
+      "name": "installed-cli-name",
+      "files": [
+        "install",
+        "packages/desktop/src/main/service/desktop-cli.ts",
+        "packages/app/src/runtime/i18n/desktop-native.ts",
+        "packages/desktop/src/main/service/installed-cli-path.ts",
+        "packages/desktop/src/main/service/installed-cli-path.test.ts"
+      ]
+    },
+    {
+      "id": "F16",
+      "name": "stale-registration-eviction",
+      "files": [
+        "packages/client/src/service-probe.ts",
+        "packages/client/src/promise/service.ts",
+        "packages/client/src/effect/service.ts",
+        "packages/client/src/service-contender.ts",
+        "packages/client/test/service-eviction.test.ts"
+      ]
+    },
+    {
+      "id": "F17",
+      "name": "stale-test-repairs",
+      "files": [
+        "packages/desktop/electron-builder.config.test.ts",
+        "packages/client/test/service-contender-pool.test.ts",
+        "packages/client/test/promise-service.test.ts",
+        "packages/client/test/service.test.ts"
+      ]
+    },
+    {
+      "id": "F18",
+      "name": "solid-test-jsx-mount",
+      "files": [
+        "packages/ui/test/solid-jsx.ts",
+        "packages/app/src/runtime/plugin/sidebar-project-slot-mount.test.tsx"
+      ]
+    },
+    {
+      "id": "F19",
+      "name": "model-default-refusal",
+      "files": [
+        "packages/core/src/model.ts",
+        "packages/core/src/model-resolver.ts",
+        "packages/core/test/model-free.test.ts",
+        "packages/core/test/model-default-refusal.test.ts",
+        "packages/core/src/generate.ts",
+        "packages/core/src/session/runner/model.ts",
+        "packages/core/src/session/to-session-error.ts",
+        "packages/core/test/model-free.test.ts",
+        "packages/core/test/catalog.test.ts",
+        "packages/server/src/handlers/model.ts",
+        "packages/cli/src/acp/client.ts"
+      ]
+    },
+    {
+      "id": "F20",
+      "name": "park-first-updater",
+      "files": [
+        "packages/gui-plugins/src/updater/park-gate.ts",
+        "packages/gui-plugins/src/updater/park-gate.test.ts",
+        "packages/gui-plugins/src/updater/platform.ts"
+      ]
+    },
+    {
+      "id": "F21",
+      "name": "park-first-activity-wiring",
+      "files": [
+        "packages/gui-plugins/src/updater/build-activity.ts",
+        "packages/gui-plugins/src/updater/build-activity.test.ts",
+        "packages/gui-plugins/src/updater/platform.ts",
+        "packages/gui-plugins/src/updater/main.ts"
+      ]
+    },
+    {
+      "id": "F22",
+      "name": "windows-shell-gitbash-first",
+      "files": [
+        "packages/core/src/shell/select.ts"
+      ]
+    },
+    {
+      "id": "F23",
+      "name": "registration-shape-guard",
+      "files": [
+        "packages/client/src/service-probe.ts",
+        "packages/client/src/promise/service.ts",
+        "packages/client/test/service-registration-shape.test.ts"
+      ]
+    },
+    {
+      "id": "F24",
+      "name": "registration-rename-retry",
+      "files": [
+        "packages/cli/src/services/service-registration.ts",
+        "packages/cli/test/service-registration-place.test.ts"
+      ]
+    },
+    {
+      "id": "F25",
+      "name": "config-registration-separate-files",
+      "files": [
+        "packages/cli/src/services/service-config.ts",
+        "packages/cli/test/service-config-collision.test.ts"
+      ]
+    },
+    {
+      "id": "F26",
+      "name": "dev-prebuilt-cli",
+      "files": [
+        "packages/desktop/script/dev.ts"
+      ]
+    },
+    {
+      "id": "F27",
+      "name": "context-panel-top-slot",
+      "files": [
+        "packages/plugin/src/gui/registries.ts",
+        "packages/app/src/runtime/plugin/panels.tsx"
+      ]
+    },
+    {
+      "id": "F28",
+      "name": "dev-open-folder",
+      "files": [
+        "packages/desktop/script/dev-open-folder.ts",
+        "packages/desktop/script/dev-open-folder.test.ts",
+        "packages/desktop/script/dev.ts"
+      ]
+    },
+    {
+      "id": "F29",
+      "name": "open-project-focus-existing-tab",
+      "files": [
+        "packages/app/src/shell/deep-links/open-project-target.ts",
+        "packages/app/src/shell/deep-links/open-project-target.test.ts",
+        "packages/app/src/shell/deep-links/deep-links.tsx"
+      ]
+    },
+    {
+      "id": "F30",
+      "name": "form-created-without-location",
+      "files": [
+        "packages/client/src/solid/data.ts"
+      ]
+    }
+  ]
+}

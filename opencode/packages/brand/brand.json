@@ -1,0 +1,18 @@
+{
+  "name": "EF Harness",
+  "short": "EF",
+  "command": "ef",
+  "company": "EF Harness",
+  "maker": "Ayush",
+  "description": "Your AI company that plans, builds and checks your app",
+  "userAgent": "ef-harness",
+  "links": {
+    "home": "https://github.com/ayushgahtori/ef-harness",
+    "help": "https://github.com/ayushgahtori/ef-harness#readme",
+    "feedback": "https://github.com/ayushgahtori/ef-harness/issues/new?labels=feedback",
+    "bugs": "https://github.com/ayushgahtori/ef-harness/issues/new?labels=bug",
+    "releases": "https://github.com/ayushgahtori/ef-harness/releases",
+    "logo": "https://raw.githubusercontent.com/ayushgahtori/ef-harness/main/docs/brand/inko-512.png"
+  },
+  "theme": "ef"
+}

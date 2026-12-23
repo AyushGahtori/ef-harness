@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@opencode/brand",
+  "version": "2.4.5",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./brand.json": "./brand.json",
+    "./art/*": "./art/*",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "icons": "bun script/make-icons.ts",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

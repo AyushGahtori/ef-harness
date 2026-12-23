@@ -1,0 +1,23 @@
+/* The first launch waits for this to finish before the window shows its content. */
+[data-component="first-launch-splash"] {
+  animation: startup-inko-in 600ms ease-out both;
+}
+
+[data-component="first-launch-splash"][data-drawing="pending"] {
+  animation-play-state: paused;
+}
+
+@keyframes startup-inko-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-component="first-launch-splash"] {
+    animation: none;
+  }
+}
