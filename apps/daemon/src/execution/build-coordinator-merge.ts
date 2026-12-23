@@ -347,9 +347,30 @@ export async function buildMergeRequest(
   // The planned journey check gates landing; fall back to every feature check when the plan was
   // materialized before journey tagging existed.
   // A page is connected to the app only after every feature has landed, so a page check cannot hold here yet.
+  // Likewise, a feature-level HTTP journey check (POST /api/...) is exercised by the live server journey at
+  // landing / final audit rather than by importing a Next.js route file that does not exist in non-Next apps.
   const runnable = plan.checks.filter((check) => check.surface !== "browser");
-  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey");
-  const checksToRun = journeyChecks.length > 0 ? journeyChecks : runnable.length > 0 ? runnable : plan.checks;
+  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey" && check.surface !== "api");
+  const nonApiRunnable = runnable.filter((check) => check.surface !== "api");
+  const integrationTask = featureTasks.find((task) => task.taskId.endsWith("feature-integration")) ?? first;
+  const integrationContract = collectAcceptancePlan({
+    stateDb: runtime.stateDb,
+    taskId: integrationTask.taskId,
+    featureId,
+    requirementIds: integrationTask.implementsRequirementIds,
+    writeScope: integrationTask.writeScope,
+    taskType: "leaf",
+  }).checks.filter((check) => check.surface === "unit");
+  const checksToRun =
+    journeyChecks.length > 0
+      ? journeyChecks
+      : nonApiRunnable.length > 0
+        ? nonApiRunnable
+        : integrationContract.length > 0
+          ? integrationContract
+          : runnable.length > 0
+            ? runnable
+            : plan.checks;
   const featureScopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
   if (featureScopes.length === 0) {
     self.emit([

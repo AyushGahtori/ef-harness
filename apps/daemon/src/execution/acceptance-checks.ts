@@ -636,6 +636,7 @@ export function collectAcceptancePlan(input: {
           ...(primaryExport ? { exportName: primaryExport } : {}),
           expected: true,
           assertion: "module_contract",
+          ...(input.taskType === "completion" ? { preservation: true } : {}),
         },
       ];
     } else {

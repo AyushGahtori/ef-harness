@@ -55,4 +55,29 @@ describe("app-boot-port post-boot stability and port isolation", () => {
       await app.stop();
     }
   }, 60_000);
+
+  it("falls back to node src/server.ts when package.json omits start and dev scripts", async () => {
+    const { dir, state } = makeProject({
+      "package.json": JSON.stringify({ name: "no-start-script", private: true, type: "module", scripts: {} }),
+      "index.html": "<!doctype html><html><body>static fallback</body></html>",
+      "src/server.ts": [
+        'import http from "node:http";',
+        "const port = Number(process.env.PORT) || 3000;",
+        'const srv = http.createServer((req, res) => {',
+        '  if (req.url === "/api/ping") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true })); return; }',
+        '  res.writeHead(200, { "content-type": "text/html" }); res.end("<h1>live server</h1>");',
+        "});",
+        'srv.listen(port, "127.0.0.1", () => console.log(`listening on http://127.0.0.1:${port}`));',
+      ].join("\n"),
+    });
+
+    const app = await createProjectAppBootPort({ worktreePath: dir, stateDir: state }).boot();
+    try {
+      const api = await fetch(`${app.baseUrl!}/api/ping`);
+      expect(api.status).toBe(200);
+      expect(await api.json()).toEqual({ ok: true });
+    } finally {
+      await app.stop();
+    }
+  }, 60_000);
 });

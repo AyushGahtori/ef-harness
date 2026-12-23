@@ -35,10 +35,27 @@ export function runScriptsOf(worktreePath: string): ProjectRunScripts {
   }
   const manager = config?.packageManager ?? "pnpm";
   const script = (name: string): string | null => (scripts[name] ? `${manager} run ${name}` : null);
+  let start = config?.start ?? script("start");
+  const dev = config?.dev ?? script("dev");
+  if (start === null && dev === null) {
+    for (const rel of ["src/server.ts", "src/server.js", "src/server.mjs"]) {
+      const full = path.join(worktreePath, rel);
+      if (!fs.existsSync(full)) continue;
+      try {
+        const src = fs.readFileSync(full, "utf8");
+        if (/\b(?:listen|createServer|start\w*Server)\s*\(/.test(src)) {
+          start = `node ${rel}`;
+          break;
+        }
+      } catch {
+        // ignore unreadable server file
+      }
+    }
+  }
   return {
     build: config?.build ?? script("build"),
-    start: config?.start ?? script("start"),
-    dev: config?.dev ?? script("dev"),
+    start,
+    dev,
     port: config?.port ?? 3000,
   };
 }

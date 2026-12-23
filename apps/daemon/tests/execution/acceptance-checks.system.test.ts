@@ -558,4 +558,20 @@ describe("driver details", () => {
     expect(byId.get("chk-pseudo-call")?.assertion).toBe("module_contract");
     expect(byId.get("chk-real-json")?.assertion).not.toBe("module_contract");
   });
+
+  it("marks synthesized completion-task fallback module_contract checks as preservation so Phase 0 stubs do not trigger false_green_on_base", () => {
+    const opened = planDb();
+    const plan = collectAcceptancePlan({
+      stateDb: opened.project,
+      taskId: "FI-APP",
+      featureId: "phase0-foundation",
+      requirementIds: [],
+      writeScope: ["e2e/**", "src/server.ts"],
+      taskType: "completion",
+    });
+    expect(plan.checks).toHaveLength(1);
+    expect(plan.checks[0]?.entryPoint).toBe("src/server.ts");
+    expect(plan.checks[0]?.assertion).toBe("module_contract");
+    expect(plan.checks[0]?.preservation).toBe(true);
+  });
 });
