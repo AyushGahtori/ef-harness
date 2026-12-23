@@ -8,7 +8,7 @@ import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js"
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
 import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";
-import { bootGraceMs, daemonStarting, isAlive, liveDaemonPid, readFatalSince, startAndAwaitDaemon, tryAcquireSpawnLock } from "./spawn-guard.js";
+import { bootGraceMs, daemonStarting, isAlive, liveDaemonPid, readFatalSince, startAndAwaitDaemon, tryAcquireSpawnLock, waitWhileOpening } from "./spawn-guard.js";
 
 export interface DaemonProbe {
   readonly daemonVersion: string;
@@ -261,6 +261,14 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
   const answered = await probeDaemon(config).catch(() => null);
   if (answered?.servedProfile !== undefined) throw new ProfileMismatchError(answered.servedProfile);
   let outcome: LaunchOutcome = "reused";
+  const opened = (probe: DaemonProbe): Promise<DaemonProbe> =>
+    waitWhileOpening(probe, {
+      probe: () => probeDaemon(config).catch(() => null),
+      readFatal: (since) => readFatalSince(config.profileDir, since),
+      alive: processAlive,
+      sleep,
+      now: () => Date.now(),
+    });
   const current = await verifyPipeHolder(config, {
     probe: () => probeDaemon(config),
     accepts: () => pipeAccepts(config.pipePath),
@@ -275,7 +283,7 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
   const mismatch = current !== null && config.daemonVersion !== undefined && current.daemonVersion !== config.daemonVersion;
   if (current && !mismatch) {
     log("launch.reused", { pid: current.pid, version: current.daemonVersion });
-    return { probe: current, outcome };
+    return { probe: await opened(current), outcome };
   }
   if (!config.autoLaunch) {
     throw new Error(`harnessd is not running on ${config.pipePath} and autoLaunch is off`);
@@ -308,7 +316,7 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
     });
     if (peer) {
       log("launch.reused", { pid: peer.pid, version: peer.daemonVersion, waited: true });
-      return { probe: peer, outcome: "reused" };
+      return { probe: await opened(peer), outcome: "reused" };
     }
   }
   const next = await startAndAwaitDaemon({

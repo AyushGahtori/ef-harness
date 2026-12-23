@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { DiscoveryQuestionCard } from "@ef-harness/shared-contracts";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { noteAnswerConflictShown } from "./answer-model-check.js";
 import { type ArchitectureStageReopen } from "./architecture-stage.js";
 import { type ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 import type { PipelineOrchestrator, PipelineRunOutcome } from "./pipeline-orchestrator.js";
@@ -99,6 +100,7 @@ export function reopenDiscovery(
   });
 
   self.projectRuntime.saveActiveCard(questionCard);
+  if (stage === "spec_expansion") noteAnswerConflictShown(runtime.stateDb, criterionId);
   self.setPhaseSafe("discovering");
 
   self.savePlanSnapshot(runtime.stateDb, {

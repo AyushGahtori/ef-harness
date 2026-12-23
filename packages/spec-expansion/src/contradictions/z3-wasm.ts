@@ -35,8 +35,15 @@ export async function solveSchedule(
   if (options.disableWasm === true) return solveScheduleDeterministic(claims, timeoutMs);
   // Nothing to solve must not load the module: each load commits a 2 GiB WASM memory.
   if (claims.length === 0) return result("sat", [], "z3-wasm", timeoutMs);
-  const opened = await openSession();
-  return opened.solve(claims, timeoutMs);
+  const opening = openSession();
+  const opened = await opening;
+  try {
+    return await opened.solve(claims, timeoutMs);
+  } catch (error) {
+    // An aborted module answers nothing more, so the next check loads a new one.
+    if (session === opening) session = null;
+    throw error;
+  }
 }
 
 /**

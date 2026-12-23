@@ -2928,6 +2928,10 @@ export class HarnessDaemon {
     await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
     const current = this.requireProjectRuntime().activeProject();
+    // Planning asked something and stopped. Planning again without the answer would go past the question.
+    if (current && this.requireDiscoveryController().readActiveCard() !== null) {
+      throw new RpcError(RPC_INVALID_REQUEST, "Answer the open question first. Planning goes on after that.");
+    }
     if (current) this.backupBefore(current, "redesign");
     const res = await orchestrator.retry({
       ...(parsed.wait !== undefined ? { wait: parsed.wait } : {}),

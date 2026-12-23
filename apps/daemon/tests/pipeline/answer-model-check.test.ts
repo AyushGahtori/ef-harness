@@ -1,6 +1,6 @@
 // covers: AREA-PIPELINE — a model read of the settled answers finds clashes the keyword rules miss, and never blocks on failure
 import { describe, expect, it } from "vitest";
-import { modelAnswerConflicts } from "../../src/pipeline/answer-model-check.js";
+import { modelAnswerConflicts, noteAnswerConflictShown } from "../../src/pipeline/answer-model-check.js";
 import type { ParsedDecisionInfo } from "../../src/pipeline/spec-expansion-stage.js";
 import type { ModelGateway } from "../../src/models/model-gateway.js";
 
@@ -36,6 +36,9 @@ describe("model check of the settled answers", () => {
     const first = await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value });
     expect(first).toHaveLength(1);
     expect(first[0]!.resolutionOptions).toEqual(["One shared list", "Each family signs in"]);
+    // Not shown to the owner yet (a stop came in between): it is still open.
+    expect(await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value })).toEqual(first);
+    noteAnswerConflictShown(stateDb, first[0]!.criterionIds[0]!);
     expect(await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value })).toEqual([]);
     expect(model.calls.count).toBe(1);
     const changed = [decision("auth", "Each family signs in"), answers[1]!];
@@ -48,8 +51,11 @@ describe("model check of the settled answers", () => {
     const model = gateway(async () => ({ conflicts: [found.conflicts[0], { ...found.conflicts[0], a: 2, b: 3 }] }));
     const stateDb = store();
     const run = () => modelAnswerConflicts({ stateDb, decisions: three, modelGateway: model.value });
-    expect(await run()).toHaveLength(2);
-    expect(await run()).toHaveLength(1);
+    for (const left of [2, 1]) {
+      const open = await run();
+      expect(open).toHaveLength(left);
+      noteAnswerConflictShown(stateDb, open[0]!.criterionIds[0]!);
+    }
     expect(await run()).toEqual([]);
     expect(model.calls.count).toBe(1);
   });

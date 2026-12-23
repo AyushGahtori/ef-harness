@@ -287,6 +287,39 @@ export interface StartDeps {
   readonly logsDir: string;
 }
 
+/** The longest a daemon may take to open and migrate its databases (its own limit for that work). */
+export const OPENING_LIMIT_MS = 600_000;
+
+export interface OpeningDeps<T> {
+  readonly probe: () => Promise<T | null>;
+  readonly readFatal: (sinceMs: number) => FatalStart | null;
+  readonly alive: (pid: number) => boolean;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+/**
+ * Waits for a daemon that answers but is still opening its databases, so a start that fails there gives its reason. A
+ * daemon that is ready already returns at once.
+ */
+export async function waitWhileOpening<T extends { readonly pid: number; readonly starting?: boolean }>(first: T, deps: OpeningDeps<T>): Promise<T> {
+  if (first.starting !== true) return first;
+  let current = first;
+  const began = deps.now();
+  while (current.starting === true && deps.now() - began < OPENING_LIMIT_MS) {
+    await deps.sleep(250);
+    const next = await deps.probe();
+    if (next !== null) {
+      current = next;
+      continue;
+    }
+    if (current.pid > 0 && deps.alive(current.pid)) continue;
+    const fatal = deps.readFatal(began - 2_000);
+    throw new Error(fatal === null ? "harnessd stopped while it was opening its data" : `harnessd failed to start: ${fatal.message}`);
+  }
+  return current;
+}
+
 /** How long the pipe must read free, on two probes this far apart, before join mode respawns once. */
 const FREE_PROBE_GAP_MS = 1_000;
 
@@ -301,8 +334,11 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
   const poll = deps.pollMs ?? 100;
   const bootTimeoutMs = deps.bootTimeoutMs ?? deps.launchTimeoutMs;
   const graceMs = bootGraceMs(bootTimeoutMs);
+  /** When the daemon last said it is still opening its databases. A long migration may pass the boot limit. */
+  let openingAt = Number.NEGATIVE_INFINITY;
   const ready = async (): Promise<{ pid: number; daemonVersion: string } | null> => {
     const next = await deps.probe();
+    if (next?.starting === true) openingAt = deps.now();
     // One that is still opening its databases can still die with a reason worth showing, so it is not ready yet.
     return next !== null && next.starting !== true && deps.isWanted(next.daemonVersion) ? next : null;
   };
@@ -342,7 +378,7 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
     } else {
       await deps.spawn();
     }
-    while (deps.now() < deadline) {
+    while (deps.now() < deadline || (deps.now() - openingAt < 15_000 && deps.now() - spawnedAt < OPENING_LIMIT_MS)) {
       const next = await ready();
       if (next) {
         succeeded = true;
@@ -379,7 +415,7 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
       if (joining) {
         const delay = JOIN_BACKOFF_MS[Math.min(joinStep, JOIN_BACKOFF_MS.length - 1)] ?? 2_000;
         joinStep += 1;
-        await deps.sleep(Math.max(0, Math.min(delay, deadline - deps.now())));
+        await deps.sleep(deps.now() < deadline ? Math.min(delay, deadline - deps.now()) : delay);
       } else {
         await deps.sleep(poll);
       }

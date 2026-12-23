@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Lang, parse } from "@ast-grep/napi";
-import { Project, type SourceFile } from "ts-morph";
+import type { SourceFile } from "ts-morph";
 import type { CodemodBackendPort } from "./ports.js";
 import type { CodemodDiffPreview, CodemodRunResult } from "./types.js";
 
@@ -27,6 +27,8 @@ async function runTsMorphRename(input: {
   readonly dryRun: boolean;
 }): Promise<CodemodRunResult> {
   try {
+    // Loaded on first use: ts-morph and its own TypeScript cost over half a second at every backend start.
+    const { Project } = await import("ts-morph");
     const project = new Project({ skipAddingFilesFromTsConfig: true });
     const patterns =
       input.fileGlobs.length > 0

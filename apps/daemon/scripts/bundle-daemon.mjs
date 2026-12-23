@@ -1,8 +1,8 @@
-// Bundles the harness daemon into one ESM file (dist-bundle/harnessd.mjs) so a cold start imports one file instead of ~200 (BUG-003).
+// Bundles the harness daemon into one ESM file (dist-bundle/harnessd.mjs) so a cold start imports a handful of files instead of ~2,000 (BUG-003).
 // The unbundled dist/ stays the fallback: the launchers use the bundle only when it is newer than dist/bootstrap/harnessd-main.js.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -28,40 +28,30 @@ export function loadEsbuild() {
 }
 
 /**
- * Workspace packages that stay external. Each one reads files next to its own module or by a fixed relative depth
- * (schema/*.sql, *.wasm, *.ps1, *.cs, *.json policy, worker files), which a single bundle file would move. They load from
- * their own dist exactly as the unbundled daemon does.
+ * Third-party packages that stay external: native addons, WASM, and packages that read files next to their own module
+ * (typescript and ts-morph read their lib files, axe-core and playwright inject their own source into a page, pdfjs loads
+ * its worker by name). Everything else, the workspace packages included, goes into the bundle.
  */
-export const EXTERNAL_WORKSPACE_PACKAGES = [
-  "@ef-harness/brownfield",
-  "@ef-harness/db",
-  "@ef-harness/dictation",
-  "@ef-harness/discovery",
-  "@ef-harness/governor",
-  "@ef-harness/integrator",
-  "@ef-harness/intake",
-  "@ef-harness/investigations",
-  "@ef-harness/ipc",
-  "@ef-harness/planner",
-  "@ef-harness/portability",
-  "@ef-harness/providers",
-  "@ef-harness/research-engine",
-  "@ef-harness/runtime-adapters",
-  "@ef-harness/sandbox",
-  "@ef-harness/shared-contracts",
-  "@ef-harness/spec-expansion",
-  "@ef-harness/verifier",
-  "@ef-harness/worker-loop",
+export const EXTERNAL_PACKAGES = [
+  "@ast-grep/napi",
+  "@parcel/watcher",
+  "axe-core",
+  "better-sqlite3",
+  "electron",
+  "esbuild",
+  "jsdom",
+  "mammoth",
+  "pdfjs-dist",
+  "playwright",
+  "playwright-core",
+  "sharp",
+  "source-map",
+  "tesseract.js",
+  "ts-morph",
+  "typescript",
+  "web-tree-sitter",
+  "z3-solver",
 ];
-
-/** Native addons cannot be bundled; they load from node_modules at runtime. */
-export const EXTERNAL_NATIVE_PACKAGES = ["better-sqlite3"];
-
-/**
- * Declared daemon dependencies that stay external: they read their own file paths (typescript reads __filename at load, which
- * is undefined in an ES bundle) and load from node_modules at runtime, exactly as the unbundled dist does.
- */
-export const EXTERNAL_RUNTIME_PACKAGES = ["typescript"];
 
 /** Bundled CommonJS still calls require() for Node builtins and externals, so the ESM output gets a real require. */
 export const REQUIRE_SHIM_BANNER = [
@@ -73,14 +63,83 @@ export const REQUIRE_SHIM_BANNER = [
   "const __dirname = __efDirname(__filename);",
 ].join("\n");
 
-export function externalList() {
-  return [
-    "node:*",
-    ...EXTERNAL_NATIVE_PACKAGES,
-    ...EXTERNAL_RUNTIME_PACKAGES.flatMap((name) => [name, `${name}/*`]),
-    ...EXTERNAL_WORKSPACE_PACKAGES.flatMap((name) => [name, `${name}/*`]),
-  ];
+const NODE_MODULES_SEGMENT = /[\\/]node_modules[\\/]/;
+
+function packageName(specifier) {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
+
+/** `target` as a specifier relative to the bundle's folder, so no absolute path of this PC is written into the bundle. */
+function relativeSpecifier(outDir, target) {
+  const relative = path.relative(outDir, target).split(path.sep).join("/");
+  if (path.isAbsolute(relative)) throw new Error(`the bundle folder and ${target} are on different drives`);
+  return relative.startsWith(".") ? relative : `./${relative}`;
+}
+
+/** An import specifier is a URL (percent-decoded by Node); a require() argument is a plain path. */
+function urlEncode(specifier) {
+  return specifier.replaceAll("%", "%25").replaceAll("#", "%23").replaceAll("?", "%3F");
+}
+
+/**
+ * The two rules that let workspace packages live inside one file:
+ * - An external package is imported by its path from the bundle's folder, resolved from the file that asked for it (pnpm
+ *   installs a package's dependencies where only that package can see them).
+ * - Each module of this repository outside apps/daemon keeps the URL of its original file as import.meta.url, computed
+ *   when the bundle runs, so the data files and worker files it reads next to itself are still found. The daemon's own
+ *   modules keep the bundle's URL: its two workers and its entry check are beside the bundle.
+ */
+export function workspacePlugin({ outDir, repoRoot = REPO_ROOT, daemonDir = DAEMON_DIR }) {
+  const external = new Set(EXTERNAL_PACKAGES);
+  const realOutDir = path.resolve(outDir);
+  return {
+    name: "ef-workspace",
+    setup(build) {
+      build.onResolve({ filter: /^[^./]/ }, async (args) => {
+        if (args.pluginData === "ef-resolving" || path.isAbsolute(args.path) || isBuiltin(args.path)) return undefined;
+        if (!external.has(packageName(args.path))) return undefined;
+        const found = await build.resolve(args.path, {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+          pluginData: "ef-resolving",
+        });
+        // Not installed (an optional dependency): leave the name, so it fails where the unbundled daemon fails.
+        if (found.errors.length > 0 || found.external || !path.isAbsolute(found.path)) return { path: args.path, external: true };
+        const specifier = relativeSpecifier(realOutDir, found.path);
+        const isRequire = args.kind === "require-call" || args.kind === "require-resolve";
+        return { path: isRequire ? specifier : urlEncode(specifier), external: true };
+      });
+
+      build.onLoad({ filter: /\.[cm]?js$/ }, async (args) => {
+        const fromRepo = path.relative(repoRoot, args.path);
+        if (fromRepo.startsWith("..") || NODE_MODULES_SEGMENT.test(args.path)) return undefined;
+        if (!path.relative(daemonDir, args.path).startsWith("..")) return undefined;
+        const source = await fs.promises.readFile(args.path, "utf8");
+        if (!source.includes("import.meta.") && !source.includes("await import(")) return undefined;
+        const own = JSON.stringify(urlEncode(relativeSpecifier(realOutDir, args.path)));
+        const contents = source
+          .replace(/\bimport\.meta\.url\b/g, `__efAt(${own})`)
+          .replace(/\bimport\.meta\.filename\b/g, `__efFileURLToPath(__efAt(${own}))`)
+          .replace(/\bimport\.meta\.dirname\b/g, `__efDirname(__efFileURLToPath(__efAt(${own})))`)
+          // A name only known at run time must be looked up from the package's own folder, not the bundle's.
+          .replace(/\bawait import\(([A-Za-z_$][\w$]*)\)/g, `await import(__efFrom(__efAt(${own}), $1))`);
+        return { contents, loader: "js" };
+      });
+    },
+  };
+}
+
+/** The helpers the plugin's rewrites call, after the require shim. */
+export const WORKSPACE_BANNER = [
+  REQUIRE_SHIM_BANNER,
+  'import { pathToFileURL as __efPathToFileURL } from "node:url";',
+  "const __efAt = (relative) => new URL(relative, import.meta.url).href;",
+  "const __efFrom = (from, name) => {",
+  "  try { return __efPathToFileURL(__efCreateRequire(from).resolve(name)).href; } catch { return name; }",
+  "};",
+].join("\n");
 
 /** The first 20 lines naming a compile error (or, when none do, the first 20 non-empty lines) of a failed tsc run. */
 export function firstErrorLines(output) {
@@ -133,8 +192,10 @@ export async function bundleDaemon({ outDir = BUNDLE_DIR, daemonDir = DAEMON_DIR
     platform: "node",
     format: "esm",
     target: "node20",
-    external: externalList(),
-    banner: { js: REQUIRE_SHIM_BANNER },
+    // No "module" export condition: an external must resolve to the same file Node would pick.
+    conditions: [],
+    plugins: [workspacePlugin({ outDir, daemonDir })],
+    banner: { js: WORKSPACE_BANNER },
     logLevel: "warning",
     absWorkingDir: daemonDir,
   };

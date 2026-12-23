@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { RpcChannel, tempDir, uniquePipe } from "@ef-harness/test-kit";
 
-const MAIN = fileURLToPath(new URL("../../dist/bootstrap/harnessd-main.js", import.meta.url));
+// The bundle is what starts in seconds; without one, the unbundled build. A bundle older than the build is not trusted.
+const DIST = fileURLToPath(new URL("../../dist/bootstrap/harnessd-main.js", import.meta.url));
+const BUNDLE = fileURLToPath(new URL("../../dist-bundle/harnessd.mjs", import.meta.url));
+const MAIN = fs.existsSync(BUNDLE) && fs.existsSync(DIST) && fs.statSync(BUNDLE).mtimeMs >= fs.statSync(DIST).mtimeMs ? BUNDLE : DIST;
 const running: ChildProcess[] = [];
 
 afterEach(() => {

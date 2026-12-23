@@ -1,4 +1,4 @@
-// covers: AREA-PLUGIN — the plugin starts the daemon bundle only when EF_DAEMON_BUNDLED=1 and it is at least as new as dist (EF_DAEMON_UNBUNDLED=1 forces dist), and the bundle keeps dist's version stamp
+// covers: AREA-PLUGIN — the plugin starts the daemon bundle when it is at least as new as dist (EF_DAEMON_UNBUNDLED=1 forces dist), and the bundle keeps dist's version stamp
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,9 +34,9 @@ afterEach(() => {
 const OPT_IN = { EF_DAEMON_BUNDLED: "1" };
 
 describe("preferBundle", () => {
-  it("is off by default: dist is used even when the bundle is newer", () => {
-    const { dist } = daemon(1000, 2000);
-    expect(preferBundle(dist, {})).toBe(dist);
+  it("is on by default", () => {
+    const { dist, bundle } = daemon(1000, 2000);
+    expect(preferBundle(dist, {})).toBe(bundle);
   });
 
   it("EF_DAEMON_BUNDLED=1 uses the bundle when it is newer than the dist entry", () => {
@@ -74,9 +74,9 @@ describe("findDaemonEntry and the version stamp", () => {
     expect(stampForEntry(bundle)).toBe(stampForEntry(path.join(daemonDir, "dist", "bootstrap", "harnessd-main.js")));
   });
 
-  it("findDaemonEntry returns dist by default, and when EF_DAEMON_UNBUNDLED=1 overrides the opt-in", () => {
-    const { dist } = daemon(1000, 2000);
-    expect(findDaemonEntry([path.join(root, "repo")], {})).toBe(dist);
+  it("findDaemonEntry returns the bundle by default, and dist when EF_DAEMON_UNBUNDLED=1", () => {
+    const { dist, bundle } = daemon(1000, 2000);
+    expect(findDaemonEntry([path.join(root, "repo")], {})).toBe(bundle);
     expect(findDaemonEntry([path.join(root, "repo")], { ...OPT_IN, EF_DAEMON_UNBUNDLED: "1" })).toBe(dist);
   });
 });

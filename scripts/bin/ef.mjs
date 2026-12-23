@@ -585,15 +585,31 @@ export function daemonStamp(entry) {
 }
 
 /** Where the built daemon entry is: EF_HARNESS_DAEMON_ENTRY when set (and present), else the repo's build output. */
-/** The daemon bundle (BUG-003): opt-in with EF_DAEMON_BUNDLED=1, and then only when it is at least as new as the dist entry.
+/** The daemon bundle (BUG-003): used when it is at least as new as the dist entry, unless EF_DAEMON_UNBUNDLED=1.
  * Off by default: measured 2026-12-10, warm start bundled 10.4 s vs dist 5.6 s (cold is a tie). */
 export const DAEMON_BUNDLE_REL = ["apps", "daemon", "dist-bundle", "harnessd.mjs"];
 
+/**
+ * True when a package was built after the bundle. The package builds are inside the bundle, so such a bundle is stale even
+ * when the daemon's own dist was not rewritten. One file per package: tsc writes dist/.tsbuildinfo whenever it emits.
+ */
+export function packageBuildNewer(repoRoot, sinceMs) {
+  let names = [];
+  try {
+    names = fs.readdirSync(path.join(repoRoot, "packages"));
+  } catch {
+    // No packages folder: nothing of theirs can be newer.
+  }
+  return ["corpus", ...names.map((name) => path.join("packages", name))].some(
+    (dir) => (buildTimeMs([path.join(repoRoot, dir, "dist", ".tsbuildinfo")]) ?? 0) > sinceMs,
+  );
+}
+
 export function preferDaemonBundle({ distEntry, repoRoot, env = {}, stat = defaultStat }) {
-  if (env.EF_DAEMON_BUNDLED !== "1" || env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
+  if (env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
   const bundle = stat(path.join(repoRoot, ...DAEMON_BUNDLE_REL));
   const dist = stat(distEntry);
-  return bundle !== null && dist !== null && bundle.isFile() && bundle.mtimeMs >= dist.mtimeMs
+  return bundle !== null && dist !== null && bundle.isFile() && bundle.mtimeMs >= dist.mtimeMs && !packageBuildNewer(repoRoot, bundle.mtimeMs)
     ? path.join(repoRoot, ...DAEMON_BUNDLE_REL)
     : distEntry;
 }
@@ -1842,7 +1858,8 @@ export function ensureFreshDevBuilds({
   let bundleRebuilt = false;
   if (buildMarker !== null) {
     const newerSource = backendSourcesNewer(repoRoot, buildMarker, fsDeps);
-    const bundleOlder = bundleBuilt === null || (distBuilt !== null && bundleBuilt < distBuilt);
+    const bundleOlder =
+      bundleBuilt === null || (distBuilt !== null && bundleBuilt < distBuilt) || packageBuildNewer(repoRoot, bundleBuilt);
     if (newerSource !== null || bundleOlder) {
       const failed = profileDir ? readBackendFailStamp(profileDir) : null;
       const newestMs = failed ? newestBackendSourceMs(repoRoot, fsDeps) : null;

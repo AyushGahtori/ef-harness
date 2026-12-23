@@ -35,6 +35,26 @@ function readJson<T>(raw: string | null, fallback: T): T {
 /** The pair a finding is about, whichever way round the model named it. */
 const pairKey = (conflict: SpecExpansionConflict): string => [...conflict.criterionIds].sort().join("|");
 
+type Meta = Pick<ProjectStateDb, "getMeta" | "setMeta">;
+
+/** The findings whose question the owner has not seen yet. */
+function openConflicts(stateDb: Meta, conflicts: readonly SpecExpansionConflict[]): SpecExpansionConflict[] {
+  const asked = readJson<string[]>(stateDb.getMeta(META_ASKED), []);
+  return conflicts.filter((conflict) => !asked.includes(pairKey(conflict)));
+}
+
+/**
+ * Call once the question about `criterionId` is saved for the owner. Only then does its pair count as asked, so a stop
+ * between finding it and showing it does not lose it.
+ */
+export function noteAnswerConflictShown(stateDb: Meta, criterionId: string): void {
+  const kept = readJson<{ conflicts?: SpecExpansionConflict[] }>(stateDb.getMeta(META_CHECK), {});
+  const shown = openConflicts(stateDb, kept.conflicts ?? [])[0];
+  if (shown === undefined || shown.criterionIds[0] !== criterionId) return;
+  const asked = readJson<string[]>(stateDb.getMeta(META_ASKED), []);
+  stateDb.setMeta(META_ASKED, JSON.stringify([...asked, pairKey(shown)].slice(-50)));
+}
+
 export async function modelAnswerConflicts(input: {
   readonly stateDb: Pick<ProjectStateDb, "getMeta" | "setMeta">;
   readonly decisions: readonly ParsedDecisionInfo[];
@@ -50,13 +70,7 @@ export async function modelAnswerConflicts(input: {
     .update(JSON.stringify(settled.map((decision) => [decision.criterionId, answerText(decision)])))
     .digest("hex");
   const kept = readJson<{ hash?: string; conflicts?: SpecExpansionConflict[] }>(input.stateDb.getMeta(META_CHECK), {});
-  /** The findings not put to the owner yet. The first is asked now, and never again. */
-  const notAsked = (conflicts: readonly SpecExpansionConflict[]): SpecExpansionConflict[] => {
-    const asked = readJson<string[]>(input.stateDb.getMeta(META_ASKED), []);
-    const open = conflicts.filter((conflict) => !asked.includes(pairKey(conflict)));
-    if (open[0]) input.stateDb.setMeta(META_ASKED, JSON.stringify([...asked, pairKey(open[0])].slice(-50)));
-    return open;
-  };
+  const notAsked = (conflicts: readonly SpecExpansionConflict[]): SpecExpansionConflict[] => openConflicts(input.stateDb, conflicts);
   // Unchanged answers cost no second call. A pair already asked about is settled even when the owner's reply kept the same
   // words; returning it again would reopen the questions on every run.
   if (kept.hash === hash) return notAsked(kept.conflicts ?? []);
@@ -65,8 +79,6 @@ export async function modelAnswerConflicts(input: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const adapter = input.modelGateway.adapterForRole("discoveryPrimary");
-    // Recorded before the call, so a failing model is asked once for these answers and no more.
-    input.stateDb.setMeta(META_CHECK, JSON.stringify({ hash, conflicts: [] }));
     const call = adapter.completeJson({
       zone2: SYSTEM_PROMPT,
       messages: [
@@ -90,8 +102,9 @@ export async function modelAnswerConflicts(input: {
     input.stateDb.setMeta(META_CHECK, JSON.stringify({ hash, conflicts: all }));
     found = notAsked(all);
   } catch (error) {
-    // Stopped by the owner, not failed: the next run may check these answers after all.
-    if (error instanceof Error && /abort|cancel|stopped/i.test(`${error.name} ${error.message}`)) input.stateDb.setMeta(META_CHECK, "{}");
+    // A failing model is asked once for these answers and no more. A stop or a shutdown is no failure: the next run asks.
+    const cutOff = error instanceof Error && /abort|cancel|stopped|shutdown|closed/i.test(`${error.name} ${error.message}`);
+    if (!cutOff) input.stateDb.setMeta(META_CHECK, JSON.stringify({ hash, conflicts: [] }));
     input.onFailed?.(error);
   } finally {
     if (timer) clearTimeout(timer);

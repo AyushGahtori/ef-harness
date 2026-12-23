@@ -1,4 +1,4 @@
-// covers: AREA-TOOLING — ef starts the daemon bundle only when EF_DAEMON_BUNDLED=1 and it is at least as new as dist (dist is the default; EF_DAEMON_UNBUNDLED=1 forces dist), and rebuilds the bundle when dist is newer without ever blocking the launch
+// covers: AREA-TOOLING — ef starts the daemon bundle when it is at least as new as dist (EF_DAEMON_UNBUNDLED=1 forces dist), and rebuilds the bundle when dist is newer without ever blocking the launch
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,12 +38,12 @@ afterEach(() => {
 describe("preferDaemonBundle", () => {
   it("uses the bundle when it is newer than dist", () => {
     const { repoRoot, dist, bundle } = layout({ distMs: 1000, bundleMs: 2000 });
-    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: ON })).toBe(bundle);
+    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(bundle);
   });
 
   it("uses the bundle when it is exactly as new as dist", () => {
     const { repoRoot, dist, bundle } = layout({ distMs: 1500, bundleMs: 1500 });
-    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: ON })).toBe(bundle);
+    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(bundle);
   });
 
   it("uses dist when the bundle is older than dist", () => {
@@ -54,6 +54,14 @@ describe("preferDaemonBundle", () => {
   it("uses dist when there is no bundle", () => {
     const { repoRoot, dist } = layout({ distMs: 1000, bundleMs: null });
     expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(dist);
+  });
+
+  it("uses dist when a built package is newer than the bundle that holds it", () => {
+    const { repoRoot, dist, bundle } = layout({ distMs: 1000, bundleMs: 2000 });
+    touch(path.join(repoRoot, "packages", "db", "dist", ".tsbuildinfo"), 3000);
+    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: ON })).toBe(dist);
+    touch(path.join(repoRoot, "packages", "db", "dist", ".tsbuildinfo"), 1500);
+    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(bundle);
   });
 
   it("EF_DAEMON_UNBUNDLED=1 forces dist even when the bundle is newer", () => {
@@ -68,9 +76,9 @@ describe("resolveDaemonEntry", () => {
     expect(resolveDaemonEntry({ env: ON, repoRoot })).toBe(bundle);
   });
 
-  it("uses dist by default even when the bundle is newer", () => {
+  it("uses dist when EF_DAEMON_UNBUNDLED=1, even when the bundle is newer", () => {
     const { repoRoot, dist } = layout({ distMs: 1000, bundleMs: 2000 });
-    expect(resolveDaemonEntry({ env: {}, repoRoot })).toBe(dist);
+    expect(resolveDaemonEntry({ env: { EF_DAEMON_UNBUNDLED: "1" }, repoRoot })).toBe(dist);
   });
 
   it("an explicit EF_HARNESS_DAEMON_ENTRY is used as given", () => {

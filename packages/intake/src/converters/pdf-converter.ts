@@ -1,4 +1,3 @@
-import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { assembleDocument } from "./assemble.js";
 import { recognizeOffline } from "./image-ocr-converter.js";
@@ -37,9 +36,13 @@ interface PlacedText {
 }
 
 let workerReady: Promise<void> | null = null;
+// Loaded on the first PDF: the library costs about 300 ms, which every backend start would otherwise pay.
+let getDocument: (typeof import("pdfjs-dist/legacy/build/pdf.mjs"))["getDocument"];
+let OPS: (typeof import("pdfjs-dist/legacy/build/pdf.mjs"))["OPS"];
 
 function ensureInProcessPdfWorker(): Promise<void> {
   workerReady ??= (async () => {
+    ({ getDocument, OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs"));
     const specifier: string = "pdfjs-dist/legacy/build/pdf.worker.mjs";
     const loaded: unknown = await import(specifier);
     (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = loaded;

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BOOT_GRACE_MS, isAlive, liveDaemonPid, startAndAwaitDaemon, tryAcquireSpawnLock, type SpawnLock, type StartDeps } from "../src/server/harnessd/spawn-guard.js";
+import { BOOT_GRACE_MS, isAlive, liveDaemonPid, startAndAwaitDaemon, waitWhileOpening, tryAcquireSpawnLock, type SpawnLock, type StartDeps } from "../src/server/harnessd/spawn-guard.js";
 
 let dir = "";
 beforeEach(() => {
@@ -108,6 +108,24 @@ describe("startAndAwaitDaemon across a slow boot", () => {
     const began = clock.t;
     const fatal = { ts: began + 5_000, code: "NEWER_DATA", message: "This data was written by a newer EF." };
     await expect(startAndAwaitDaemon({ ...deps, readFatal: () => (clock.t >= began + 5_000 ? (fatal as never) : null) })).rejects.toThrow(/newer EF/);
+  });
+
+  it("waits past the boot limit while the daemon says it is still opening its databases", async () => {
+    const { clock, state, deps } = bootingDaemon(0, { owner: 7, bootTimeoutMs: 20_000 });
+    const began = clock.t;
+    const result = await startAndAwaitDaemon({ ...deps, probe: async () => ({ pid: 7, daemonVersion: "v", ...(clock.t < began + 60_000 ? { starting: true } : {}) }) });
+    expect(result.pid).toBe(7);
+    expect(state.spawns).toBe(1);
+  });
+
+  it("gives the reason when a daemon that someone else started dies while opening its databases", async () => {
+    let t = 0;
+    const opening = { pid: 7, starting: true };
+    const wait = (alive: boolean, fatal: unknown) =>
+      waitWhileOpening(opening, { probe: async () => null, readFatal: () => fatal as never, alive: () => alive, sleep: async (ms) => { t += ms; }, now: () => t });
+    await expect(wait(false, { message: "written by a newer EF" })).rejects.toThrow(/newer EF/);
+    await expect(wait(false, null)).rejects.toThrow(/stopped while/);
+    expect(await waitWhileOpening({ pid: 7 }, undefined as never)).toEqual({ pid: 7 });
   });
 
   it("at the deadline, a spawned daemon that is still alive keeps the lock: it goes to that pid, not released", async () => {

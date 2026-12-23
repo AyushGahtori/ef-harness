@@ -57,19 +57,38 @@ export function defaultPipePath(profileDir: string, env: Env = process.env): str
   });
 }
 
+/** True when a package was built after the bundle that holds it (the same rule as scripts/bin/ef.mjs). */
+function packageBuildNewer(repoRoot: string, sinceMs: number): boolean {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.join(repoRoot, "packages"));
+  } catch {
+    // No packages folder: nothing of theirs can be newer.
+  }
+  return ["corpus", ...names.map((name) => path.join("packages", name))].some((dir) => {
+    try {
+      return fs.statSync(path.join(repoRoot, dir, "dist", ".tsbuildinfo")).mtimeMs > sinceMs;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
- * The daemon bundle (apps/daemon/dist-bundle/harnessd.mjs, BUG-003) is opt-in: used only when EF_DAEMON_BUNDLED=1, it exists,
- * it is at least as new as the dist entry it was built from, and EF_DAEMON_UNBUNDLED is not 1. Off by default (measured
- * 2026-12-10: warm bundled start 10.4 s vs dist 5.6 s; cold is a tie). Anything else keeps dist exactly as before.
+ * The daemon bundle (apps/daemon/dist-bundle/harnessd.mjs, BUG-003) is used when it exists, is at least as new
+ * as the dist entry and the packages it was built from, and EF_DAEMON_UNBUNDLED is not 1. It loads about 40 files where
+ * dist loads about 2,900. Anything else keeps dist.
  */
 export function preferBundle(distEntry: string, env: Env = process.env): string {
-  if (env.EF_DAEMON_BUNDLED !== "1" || env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
+  if (env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
   const daemonDir = path.dirname(path.dirname(path.dirname(distEntry)));
   if (path.basename(distEntry) !== "harnessd-main.js" || path.basename(path.dirname(distEntry)) !== "bootstrap") return distEntry;
   if (path.basename(path.dirname(path.dirname(distEntry))) !== "dist") return distEntry;
   const bundle = path.join(daemonDir, "dist-bundle", "harnessd.mjs");
   try {
-    return fs.statSync(bundle).mtimeMs >= fs.statSync(distEntry).mtimeMs ? bundle : distEntry;
+    const built = fs.statSync(bundle).mtimeMs;
+    const repoRoot = path.dirname(path.dirname(daemonDir));
+    return built >= fs.statSync(distEntry).mtimeMs && !packageBuildNewer(repoRoot, built) ? bundle : distEntry;
   } catch {
     return distEntry;
   }
