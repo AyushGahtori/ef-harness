@@ -19,7 +19,7 @@ wrong. Columns: normal use | pressed twice or out of order | stopped or killed i
 | project.openFolder | works (missing folder says so) | not run | n/a | n/a | works |
 | project folder deleted while open | FIXED: folder came back empty, no message | n/a | n/a | works | fixed |
 | project.writeState / useHere | works | works | n/a | not run | works |
-| project.resetSession / continuationAudit / continue | works | not run | not run | not run | partly run |
+| project.resetSession ("Clear session") / continuationAudit / continue | works (cleared, then brought back from Earlier versions; files unchanged) | works (twice) | not run | works | FIXED: one press deleted the project's plan, history and every saved copy; continue on a finished project starts the architecture stage again (not judged) |
 | workspace.scan / inspect / setupGit | works (huge path refused) | works | not run | not run | FIXED: network folder accepted |
 | brownfield.rescan / cancel, X-Ray "Scan now" | works | works (double press, cancel unknown) | not run | not run | partly run |
 | chat.send (idea, empty, repeat, very long) | works | works (same op replays) | not run | works | FIXED: a long pasted word froze the backend for minutes; a "which part?" question showed internal task ids |
@@ -33,7 +33,7 @@ wrong. Columns: normal use | pressed twice or out of order | stopped or killed i
 | build pause / resume / stop | works | FIXED: Resume during a pause that was winding down did nothing; Resume did not answer until the build ended | works | works | fixed |
 | build pause / stop before any build or after it | FIXED: showed "Paused"; an idle pause was remembered | works | n/a | works | fixed |
 | build.waiting / retryTask / leaveOutTask / permissionAnswer | works (failed task listed; leave out with preview; bring back) | works (leave out twice; unknown task refused) | not run | FIXED: after a restart the buttons failed with an internal message | FIXED: "Bring back" asked for a stronger model name |
-| task.detail / task.log | unknown ids answered plainly | not run | n/a | not run | partly run |
+| task.detail / task.log / diff.get | works (detail; unknown ids answered plainly) | n/a | n/a | works | works; diff.get answers with built-in sample data (old viewer only) |
 | budget.status / setCap / setDailyCap / raiseAndResume, Models & Budget tab | works (build stops at the cap; raising it carries on; negative, zero, text, huge refused) | works (a second raise says it did not start while the build is already going) | n/a | works | FIXED: tab could stay "Not loaded" |
 | crew.get / set, planning.effort, models.roles | works (bad values dropped or refused) | not run | n/a | works | works |
 | Spec & Plan tab | works | works | n/a | works | FIXED: finished project said "Ready to build" |
@@ -49,7 +49,7 @@ wrong. Columns: normal use | pressed twice or out of order | stopped or killed i
 | quick.state / answer / undo, small fixes | works (change, keep, undo; files compared) | works (keep twice, undo twice, second message, undo while working) | works (/stop changes nothing; after a kill it is redone) | FIXED: a killed fix left a branch and a copy in the project | works |
 | inbox.list / resolve, questions from the build | works (the builder's question is listed and answered) | works (answer twice, bad id refused) | n/a | works | works; an empty answer from another caller closes the question (the screen and /answer do not send one) |
 | humanFix, "Check my edits", /fix-myself | FIXED: could never work (no task is registered, no checker is connected); now says it is not ready and touches nothing | works | n/a | n/a | NOT BUILT: says so |
-| diagnostics.selfCheck / logTail / bundle, Diagnostics tab | works | not run | not run | works | works |
+| diagnostics.selfCheck / logTail / bundle, Diagnostics tab | works (bad line count tolerated) | not run | not run | works | works |
 | connections list / catalog / status, Connections tab | renders | not run | not run | works | sign-in and CLI buttons not pressed (they open a real browser or terminal) |
 | sandbox.status / reprobe, every screen read | works | works | n/a | works | FIXED: each screen read froze the backend for half a second |
 | portability.export / import | works (export; import over the same project; refusals) | works | not run | not run | import into a new folder is refused ("No persisted project state found") and chat history is not imported; no screen or command uses import |

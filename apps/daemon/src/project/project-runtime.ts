@@ -1,4 +1,4 @@
-import { deleteOwnedFolder, protectFolder } from "@ef-harness/db";
+import { deleteOwnedFolder, protectFolder, runBackupBefore } from "@ef-harness/db";
 import crypto from "node:crypto";
 import { releasePauseHolds } from "../execution/build-outcome.js";
 import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
@@ -896,6 +896,15 @@ export class ProjectRuntimeManager {
     this.assertOpen();
     const handle = this.requireActiveHandle();
     const { projectId, workspaceDir, title, stateDbPath, ownsStateDb, ownsTelemetryDb } = handle;
+    // "Clear session" is one press: what it clears is saved first, and the saved copies stay, so it can be brought back.
+    if (ownsStateDb) {
+      runBackupBefore({
+        dbPath: stateDbPath,
+        backupsDir: path.join(path.dirname(stateDbPath), "backups"),
+        step: "clear",
+        planDir: path.join(workspaceDir, ".ef-harness", "plans"),
+      });
+    }
     this.openHandles.delete(projectId);
     const wasForeground = this.activeHandle === handle;
     if (wasForeground) {
@@ -919,7 +928,7 @@ export class ProjectRuntimeManager {
       ]) {
         fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
-      for (const dirName of ["drafts", "backups", "artifacts"]) {
+      for (const dirName of ["drafts", "artifacts"]) {
         deleteOwnedFolder(path.join(projectDir, dirName), projectDir);
       }
     }

@@ -28,6 +28,7 @@ const STEPS: Readonly<Record<string, string>> = {
   redesign: "Before planning again",
   "plan-change": "Before a plan change",
   restore: "Before an earlier version was restored",
+  clear: "Before the session was cleared",
 };
 
 export function listRestorePoints(backupsDir: string, matching: RegExp = NAME): RestorePoint[] {

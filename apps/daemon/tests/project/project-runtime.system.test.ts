@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { listRestorePoints } from "../../src/durable/restore-point.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { inspectWorkspaceFolder } from "@ef-harness/git-engine";
 import { ProjectRuntimeManager, type ActiveQuestionCard } from "../../src/project/project-runtime.js";
@@ -249,5 +250,8 @@ describe("ProjectRuntimeManager", () => {
     expect(reset.turns).toEqual([]);
     expect(reset.activeCard).toBeNull();
     expect(reset.stateDb.getMeta("custom_key")).toBeNull();
+    // What was cleared can be brought back from "Earlier versions".
+    const [saved] = listRestorePoints(path.join(path.dirname(reset.stateDbPath), "backups"));
+    expect(saved?.description).toContain("Before the session was cleared");
   });
 });
