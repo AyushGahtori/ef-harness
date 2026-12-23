@@ -37,10 +37,22 @@ yet turned an idea into a working app, and several things only you can supply ar
 
 ## The bug gate (needed before the plan's second phase)
 
-**Not met.** The whole path from idea to finished app has passed once; the plan asks for 20 passes in a row
-(about 3 hours of test time: `EF_GATE_RUNS=20`). A model that misbehaves (broken JSON, empty reply, refusal,
-timeout, wrong shape, rate limit, half a file) was tested at four stages; each case passed when run by itself,
-but the file has not been run from start to finish in one go.
+**Not met.** The plan asks for 20 passes in a row of the whole path, from idea to finished app. In total 25 runs
+passed, the test process crashed natively once (it did not happen again in 14 further runs), and one run stalled
+with no task finished after five minutes. The cause of the stall is unknown. The longest streak was 9.
+The series needs about 80 minutes of heavy work: `EF_GATE_RUNS=20` on `apps/daemon/tests/bug-gate/whole-path`.
+
+**Misbehaving-model tests, run as one file:** 19 passed, 3 failed, and then the test process crashed with the same
+native code as above (0xC0000409), so 8 cases did not run. All 3 failures pass when run alone: something carries over
+between cases in one process. The cause is not confirmed, and it could matter for a backend that stays open a long
+time. The crash has happened twice, only in long runs that start the backend many times, and Windows kept no record
+of it, so it is not known whether EF or the laptop is at fault.
+
+## Your laptop
+
+It blue-screened at 03:56 during the night, and 8 times in the past 30 days, with different stop codes, among them
+a hardware error (0x124) and a memory-management one (0x4E). That points to the machine (memory or a driver),
+though the logs alone cannot prove it. Run `mdsched.exe` and update drivers and BIOS.
 
 ## Done overnight (23 Dec)
 
@@ -73,7 +85,7 @@ but the file has not been run from start to finish in one go.
 |---|---|
 | Real AI run | Connect a paid account and build one small app |
 | Try a subscription and a local model | One build with each |
-| Windows vault tests | In an admin PowerShell: `Start-Service VaultSvc` |
+| Windows key storage | Save an API key in EF. The vault test fails in my terminal even with the service running |
 | Installer secret scan | Install `gitleaks` |
 | Tool checksums | Fill the three values in `scripts/packaging/release-tools.json` |
 | App source on the branch | Approve adding `opencode/` (run `scripts/packaging/sync-app.mjs`) |
@@ -106,4 +118,7 @@ but the file has not been run from start to finish in one go.
 
 ## Test results
 
-To be filled from the final run.
+Fast and system tiers, 23 Dec, one file at a time: **7,430 passed, 6 failed, 13 skipped.** After two small fixes,
+four of the six pass when run alone. The other two are setup limits: the Windows vault service is stopped, and the
+desktop app is not built next to this folder. The release tier was not run again in full tonight; its files were
+run earlier in the day, and several need things only you can provide (see above).
