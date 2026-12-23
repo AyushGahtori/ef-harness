@@ -1,6 +1,6 @@
 // covers: F24 — the registration rename retries while Windows holds the file, falls back to an in-place write, and leaves no temp file
 import { NodeServices } from "@effect/platform-node"
-import { expect, test } from "bun:test"
+import { expect } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import path from "node:path"
 import { ServiceRegistration } from "../src/services/service-registration"

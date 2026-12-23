@@ -126,7 +126,7 @@ export function describeDiscovery(discovery: DiscoveryLike | undefined): string 
 export function unsentText(reason: string): string {
   const short = reason.replace(/\s+/g, " ").trim().slice(0, 160);
   // Retrying cannot help here: there is no model to reply with until a key is added.
-  if (/add a provider key/i.test(short)) return "There is no model key yet. Add a provider key in Settings under EF Harness, then send your message again.";
+  if (/add a provider key|no enabled (provider|api) key/i.test(short)) return "There is no model key yet. Add a provider key in Settings under EF Harness, then send your message again.";
   return `EF Harness could not send that message to the backend, so it was not applied. Send it again in a moment to retry.${short.length > 0 ? ` (${short})` : ""}`;
 }
 

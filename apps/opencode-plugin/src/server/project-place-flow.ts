@@ -128,6 +128,17 @@ interface Talk {
   readonly text: string;
 }
 
+/**
+ * A `\\\\server\\share` address. Windows cannot run npm or pnpm in one (their scripts start in the Windows folder
+ * instead), so nothing could be built there. A mapped drive letter is not one.
+ */
+export function isNetworkAddress(directory: string): boolean {
+  return /^\\\\(?![?.]\\)/.test(directory) || /^\/\/[^/]/.test(directory);
+}
+
+const NETWORK_REPLY =
+  "EF cannot build in a network address (one that starts with \\\\). Copy the project into a folder on this PC, for example in Documents, or give the share a drive letter and open it from there.";
+
 /** Messages of talk kept per chat, so a follow-up question has its context. */
 const MAX_TALK = 8;
 
@@ -175,6 +186,7 @@ export class ProjectPlaceFlow {
     const sorted = await this.triage(sessionID, text, open?.texts ?? []);
     if (sorted.kind === "talk") return this.talk(sessionID, text, sorted.reply, open);
     if (existing.kind === "empty") {
+      if (isNetworkAddress(this.host.directory)) return this.talk(sessionID, text, NETWORK_REPLY, open);
       // M1a: an empty folder has no card to ask with, so a message nobody could sort is asked about once.
       if (sorted.unsure && this.askedAbout.get(sessionID) !== text.trim()) {
         this.askedAbout.set(sessionID, text.trim());
@@ -343,6 +355,8 @@ export class ProjectPlaceFlow {
       }
     }
     if (place.kind === "unclear") return again("That does not name a folder, so nothing was done.");
+    const chosen = place.kind === "folder" ? place.directory : this.host.directory;
+    if (isNetworkAddress(chosen)) return again(NETWORK_REPLY);
     if (place.kind === "new") {
       const created = await this.create({ workspaceDir: this.host.directory, title: this.title(sessionID), separate: true });
       return this.moveTo(sessionID, created, `Working in the new folder "${created.directory}".`);

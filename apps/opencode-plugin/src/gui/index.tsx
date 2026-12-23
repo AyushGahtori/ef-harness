@@ -421,7 +421,7 @@ function BannerStrip(props: { items: () => readonly BannerItem[]; retrying: () =
                   disabled={(item.action === "retry" || item.action === "retry_run" || item.action === "show_plan") && props.retrying()}
                   onClick={() => props.onAction(item)}
                 >
-                  {item.action === "show_plan" ? "Resume" : item.action === "retry" || item.action === "retry_run" ? (props.retrying() ? "Retrying…" : "Retry") : item.action === "connect" ? "Connect a model" : "Budget settings"}
+                  {item.action === "show_plan" ? "Resume" : item.action === "retry" || item.action === "retry_run" ? (props.retrying() ? "Retrying…" : "Retry") : item.action === "connect" ? "Connect a model" : "Open EF Center"}
                 </button>
               </Show>
             </div>
@@ -838,6 +838,11 @@ export function setup(ctx: Context): void {
           setRetrying(false);
           void statuses.refresh(folder);
         });
+      return;
+    }
+    // The model settings page holds no spending limit: EF Center does.
+    if (item.action === "budget") {
+      if (!openPanel("center")) ctx.toast.show({ title: "Open a session first", variant: "error" });
       return;
     }
     if (item.action !== "retry") {

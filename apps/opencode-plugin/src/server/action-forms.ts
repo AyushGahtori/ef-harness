@@ -1,4 +1,5 @@
 import type { PluginLog } from "./log.js";
+import { plainFailure } from "./reason-text.js";
 
 /**
  * Native forms the plugin opens for one decision each (the welcome-back, the project starter, the X-Ray retry, `/undo`).
@@ -106,7 +107,7 @@ export class ActionForms {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log("form.handler_failed", { formID, error: message });
-      await this.onFailure(entry.sessionID, `That did not go through: ${message}`).catch(() => undefined);
+      await this.onFailure(entry.sessionID, `That did not go through: ${plainFailure(error)}`).catch(() => undefined);
     }
     return true;
   }

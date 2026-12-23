@@ -3,6 +3,7 @@ import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { CHANGE_MODEL_LABEL, leaveOutLabel, namedFeatures, runPlanChoice } from "./plan-choices.js";
 import { describePlan, readPlanSummary, retryPlanning, startBuild, type StartResult } from "./plan-flow.js";
+import { plainFailure } from "./reason-text.js";
 
 export const START_BUILD = "Start build";
 export const RAISE_AND_START = "Raise cap and start";
@@ -431,7 +432,7 @@ export class PlanForms {
     this.log("form.plan_replied", { formID, decision, kind: pending.kind });
     if (pending.kind === "park") {
       await this.answerPark(pending.sessionID, decision, answer, pending.projectId ?? null).catch(async (error: unknown) => {
-        await this.say(pending.sessionID, `That did not go through: ${error instanceof Error ? error.message : String(error)}`);
+        await this.say(pending.sessionID, `That did not go through: ${plainFailure(error)}`);
       });
       return;
     }
@@ -440,7 +441,7 @@ export class PlanForms {
         await this.say(pending.sessionID, "Okay. Nothing was installed, so the app has not been tried. Run /build install when you want to.");
         return;
       }
-      const text = await this.installAndTry().catch((error: unknown) => `Could not try the app: ${error instanceof Error ? error.message : String(error)}`);
+      const text = await this.installAndTry().catch((error: unknown) => `Could not try the app: ${plainFailure(error)}`);
       await this.say(pending.sessionID, text);
     } else if (pending.kind === "retry") {
       const featureId = pending.leaveOut?.get(decision);
@@ -455,7 +456,7 @@ export class PlanForms {
     } else if (decision === START_BUILD || decision === RAISE_AND_START || decision === START_WITHOUT_INSTALL) {
       const result = await this.startFromCard(decision === RAISE_AND_START, decision !== START_WITHOUT_INSTALL).catch((error: unknown) => ({
         started: false,
-        message: `Could not start the build: ${error instanceof Error ? error.message : String(error)}`,
+        message: `Could not start the build: ${plainFailure(error)}`,
       }));
       await this.say(pending.sessionID, result.message);
     } else if (decision === REVIEW_PLAN) {

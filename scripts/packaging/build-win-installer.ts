@@ -32,6 +32,8 @@ import { hasAuthenticodeCredentials, signPeFiles } from "./lib/signing.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { buildFusionNsisInclude } from "./lib/nsis-fusion.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
+import { patchInstallerNsh } from "./lib/nsis-patch.mjs";
+// @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { generateUpdateFeed } from "./generate-update-feed.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { buildNotices } from "./third-party-notices.mjs";
@@ -175,11 +177,6 @@ function findPortableExecutables(root: string): string[] {
   return found;
 }
 
-function replaceOnce(source: string, anchor: string, replacement: string): string {
-  if (source.split(anchor).length !== 2) throw new Error(`NSIS anchor must occur exactly once: ${anchor.slice(0, 60)}`);
-  return source.replace(anchor, replacement);
-}
-
 async function main() {
   const signed = hasAuthenticodeCredentials();
   // lib/signing.mjs signs only through signtool with a certificate thumbprint. Failing here, before the
@@ -229,6 +226,8 @@ async function main() {
     STAGE,
     "--node-bin",
     nodeBin,
+    "--app",
+    APP,
     ...(TOOLS_DIR ? ["--tools-dir", path.resolve(TOOLS_DIR)] : []),
   ]);
 
@@ -257,45 +256,7 @@ async function main() {
     step("6/8", "Write the NSIS include: installer.nsh plus PATH registration for resources\\bin");
     const fusion: string = buildFusionNsisInclude();
     const helpers = fusion.slice(0, fusion.indexOf("!macro customInstall")).trimEnd();
-    // The clone checks files out with CRLF; the anchors below are written with LF.
-    let nsh = readFileSync(path.join(RESOURCES, "windows", "installer.nsh"), "utf8").replace(/\r\n/g, "\n");
-    nsh = replaceOnce(
-      nsh,
-      "  !insertmacro leaveSharedInstall\n!macroend",
-      '  !insertmacro efAddDirToUserPath "$INSTDIR\\resources\\bin"\n  !insertmacro efInstallUninstallHelper\n  !insertmacro leaveSharedInstall\n!macroend',
-    );
-    nsh = replaceOnce(
-      nsh,
-      "    ef_cache_done:\n  ${EndIf}\n!macroend",
-      '    ef_cache_done:\n    !insertmacro efRemoveDirFromUserPath "$INSTDIR\\resources\\bin"\n  ${EndIf}\n!macroend',
-    );
-    // The service is stopped before the first file goes: the uninstaller's own macro runs first in customUnInstall.
-    nsh = replaceOnce(
-      nsh,
-      "!macro customUnInstall\n  ${IfNot} ${isUpdated}",
-      "!macro customUnInstall\n  !insertmacro efUninstallService\n  ${IfNot} ${isUpdated}",
-    );
-    // The app-running check quit the silent uninstall (RETRY/CANCEL answers CANCEL in silent mode) when a process
-    // under the install directory outlived its termination pass by two seconds. The uninstaller now keeps waiting
-    // for up to 60 seconds, then carries on: the helper stops what is left and file removal retries.
-    nsh = replaceOnce(
-      nsh,
-      '      ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDCANCEL`\n        Quit\n      ${EndIf}\n      System::Call "kernel32::GetTickCount() i .R8"\n    ${EndIf}',
-      [
-        "      !ifdef BUILD_UNINSTALLER",
-        "        ${If} $1 >= 60000",
-        '          DetailPrint "EF Harness: still running after 60 seconds, continuing the uninstall"',
-        "          ${ExitDo}",
-        "        ${EndIf}",
-        "      !else",
-        '        ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDCANCEL`',
-        "          Quit",
-        "        ${EndIf}",
-        '        System::Call "kernel32::GetTickCount() i .R8"',
-        "      !endif",
-        "    ${EndIf}",
-      ].join("\n"),
-    );
+    const nsh: string = patchInstallerNsh(readFileSync(path.join(RESOURCES, "windows", "installer.nsh"), "utf8"));
     mkdirSync(path.dirname(NSIS_INCLUDE), { recursive: true });
     const helperScript = path.join(path.dirname(NSIS_INCLUDE), "efh-uninstall.ps1");
     writeFileSync(helperScript, UNINSTALL_HELPER, "utf8");

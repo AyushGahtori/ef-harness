@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { BackendState, LaunchFailureCode } from "../../rpc.js";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
+import { plainFailure } from "../reason-text.js";
 import { withinMs } from "./bounded.js";
 import { ProfileMismatchError } from "./profile-check.js";
 import { liveDaemonPid, terminateHungDaemon } from "./spawn-guard.js";
@@ -78,6 +79,16 @@ export function backendMessage(state: BackendState): string {
   return `harnessd is starting again (attempt ${String(state.attempt)})`;
 }
 
+/** Node is the app's own copy in an installed app, so a missing one is a broken install, never something to install. */
+function missingNode(nodePath: string): { code: LaunchFailureCode; reason: string } {
+  return /[\\/]harnessd[\\/]node(\.exe)?$/i.test(nodePath)
+    ? { code: "missing_entry", reason: `A file of EF Harness is missing (${nodePath}). Antivirus software often removes it: allow EF Harness in your antivirus before you reinstall.` }
+    : { code: "missing_node", reason: `Node.js was not found at "${nodePath}". Install Node.js 24 or set EF_HARNESS_NODE.` };
+}
+
+/** What Windows says when antivirus or a company rule stops a program from starting. */
+const BLOCKED = /contains a virus|potentially unwanted|blocked by (group policy|your (system )?administrator)|Access is denied/i;
+
 /** Maps a launch error to a code the banner can explain. Pure, and driven by the messages `launch.ts` raises. */
 export function classifyLaunchError(error: unknown, config: EfPluginConfig): { code: LaunchFailureCode; reason: string } {
   const message = error instanceof Error ? error.message : String(error);
@@ -86,11 +97,14 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   if (config.daemonEntry === undefined) {
     return {
       code: "missing_entry",
-      reason: "The EF backend (harnessd-main.js) is missing from this install. Reinstall EF Harness, or set EF_HARNESS_DAEMON_ENTRY.",
+      reason: "The EF backend (harnessd-main.js) is missing from this install. Antivirus software sometimes removes it: allow EF Harness in your antivirus, then reinstall.",
     };
   }
   if (/ENOENT/.test(message) && /node|spawn/i.test(message)) {
-    return { code: "missing_node", reason: `Node.js was not found at "${config.nodePath}". Install Node.js 24 or set EF_HARNESS_NODE.` };
+    return missingNode(config.nodePath);
+  }
+  if (BLOCKED.test(message)) {
+    return { code: "spawn_failed", reason: `Antivirus or a Windows rule is blocking EF's backend. Allow EF Harness in your antivirus. (${message.split("\n")[0]!.slice(0, 160)})` };
   }
   if (/unauthorized/i.test(message)) {
     return { code: "unknown", reason: `The backend refused this window (unauthorized). Close this window and run ef from a normal (non-admin) PowerShell: the daemon rejects a client started as administrator.` };
@@ -103,7 +117,7 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
     const detail = message.slice(0, 300);
     return /already in use/i.test(message)
       ? { code: "port_busy", reason: `${detail}. An older EF backend still holds ${config.pipePath}; wait a few seconds and press Retry. Log: ${config.profileDir}/logs/harnessd.jsonl` }
-      : { code: "spawn_failed", reason: `${detail}. Log: ${config.profileDir}/logs/harnessd.jsonl` };
+      : { code: "spawn_failed", reason: `${plainFailure(detail)}. Log: ${config.profileDir}/logs/harnessd.jsonl` };
   }
   if (/did not accept this plugin.s session token/i.test(message)) {
     return {
@@ -123,7 +137,7 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   if (/launcher timed out|launcher exited|spawn/i.test(message)) {
     return { code: "spawn_failed", reason: `The backend could not be started: ${message.slice(0, 200)}` };
   }
-  return { code: "unknown", reason: message.slice(0, 200) || "unknown error" };
+  return { code: "unknown", reason: plainFailure(message.slice(0, 200)) || "unknown error" };
 }
 
 const NON_RETRYABLE: ReadonlySet<LaunchFailureCode> = new Set(["missing_node", "missing_entry", "profile_mismatch", "newer_data"]);
@@ -395,7 +409,7 @@ export class DaemonSupervisor {
       return classifyLaunchError(new Error("harnessd-main.js was not found"), config);
     }
     if (config.nodePath !== "node" && !fs.existsSync(config.nodePath)) {
-      return { code: "missing_node", reason: `Node.js was not found at "${config.nodePath}". Install Node.js 24 or set EF_HARNESS_NODE.` };
+      return missingNode(config.nodePath);
     }
     return null;
   }

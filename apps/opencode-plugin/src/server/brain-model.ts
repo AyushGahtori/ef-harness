@@ -8,6 +8,7 @@ import { LiveProgress } from "./live-progress.js";
 import { failureKeyOf } from "./retry-dedupe.js";
 import { DraftTicker, isLiveProgressType, statusHeader, ThinkingStream, thoughtDelta } from "./thinking.js";
 import type { EfTurns, TurnOutcome } from "./turn.js";
+import { plainFailure } from "./reason-text.js";
 
 export const BRAIN_PACKAGE = "@ef-harness/brain";
 
@@ -248,7 +249,7 @@ export class HarnessdBrainModel {
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           log("brain.turn_failed", { sessionID, error: message });
-          outcome = { text: `EF Harness could not complete that step: ${message}` };
+          outcome = { text: `EF Harness could not complete that step: ${plainFailure(error)}` };
         } finally {
           client.off("event", onEvent);
         }

@@ -22,7 +22,7 @@ export function createEfExitGuard(input: {
       message: `${what} is building (${building.activeWorkers} worker${building.activeWorkers === 1 ? "" : "s"} active).`,
       detail:
         "Keep it running: only this app closes and the build continues in the background.\n" +
-        "Pause and close: the build is paused at a safe point and everything closes. It resumes next time.",
+        "Pause and close: the build is paused at a safe point and everything closes. You can resume it next time.",
       buttons: ["Keep running in the background", "Pause and close", "Cancel"],
       defaultId: 2,
       cancelId: 2,
