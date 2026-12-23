@@ -52,7 +52,7 @@ function startedByUs(root: string): Running[] {
   return all.filter((item) => item.pid !== process.pid && (ours.has(item.pid) || item.command.includes(path.basename(root))))
     // The test runner's own compiler, the listing just taken, and the two Windows helpers this process shares between
     // projects (secrets and the sandbox): they end when it does.
-    .filter((item) => !/esbuild(\.exe)?["\s]|Get-CimInstance Win32_Process|conhost\.exe|ef-harness-vault-bridge-|tier-c-broker\.ps1/i.test(item.command));
+    .filter((item) => !/esbuild(\.exe)?["\s]|Get-CimInstance Win32_Process|conhost\.exe|ef-harness-vault-bridge-|ef-harness-governor-telemetry|tier-c-broker\.ps1/i.test(item.command));
 }
 
 /** After closing, nothing the run started is left. */

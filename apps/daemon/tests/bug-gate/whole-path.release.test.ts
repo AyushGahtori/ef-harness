@@ -1,6 +1,7 @@
 // covers: bug gate (backend plan, section 14) — the whole path on the real backend with a scripted model: idea,
 // questions, planning, approval, building, checks, a finished result, then close and open again.
 // The gate asks for 20 passes in a row: EF_GATE_RUNS=20 (default 1).
+import { plannedSteps } from "./good-model.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   answerQuestions,
@@ -64,7 +65,7 @@ describe("the whole path", () => {
 
       const built = await buildEnd(run, from, 700_000);
       expect(built.failedTaskIds, built.message).toEqual([]);
-      expect(built.status, built.detail + run.events.slice(from).filter((event) => /merge|land|audit|wiring/.test(event.type)).map((event) => `\n${event.type} ${JSON.stringify(event.payload).slice(0, 500)}`).join("")).toBe("completed");
+      expect(built.status, built.detail + run.events.filter((event) => /merge|land|audit|wiring|task_accepted|task_held|task_failed|task_started|paused|resum|wave_scheduled|completed/.test(event.type)).map((event) => `\n${event.type} ${JSON.stringify(event.payload).slice(0, 500)}`).join("")).toBe("completed");
       // "Completed" must mean the finished app was checked, not that the check fell over.
       const ended = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as { finalAudit?: { ran?: boolean; reason?: string; notChecked?: string[] } };
       expect(ended.finalAudit?.ran, ended.finalAudit?.reason).toBe(true);
@@ -73,7 +74,7 @@ describe("the whole path", () => {
 
       // The finished result: every step's code and the wiring are committed, and the person's file is as it was.
       const files = git(projectDir(run), "ls-tree", "-r", "--name-only", "harness/integration");
-      for (const file of ["src/core/standup1.ts", "src/core/standup5.ts", "src/core/index.ts"]) expect(files).toContain(file);
+      for (const file of ["src/core/index.ts", ...[...plannedSteps].map((step) => `src/core/${step}.ts`)]) expect(files).toContain(file);
       expect(git(projectDir(run), "show", "harness/integration:src/core/standup1.ts")).toContain("function standup1");
       expectOwnFileKept(run);
 

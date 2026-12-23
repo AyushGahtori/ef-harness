@@ -66,7 +66,7 @@ export function jsonTurn(turns: readonly string[]): any {
 const source = (file: string, brief: string): string => {
   const name = /([^/]+)\.ts$/.exec(file)?.[1] ?? "value";
   if (name === "index") {
-    return ["standup1", "standup2", "standup3", "standup4", "standup5"].map((step) => `export * from "./${step}.ts";`).join("\n") + '\nexport * from "./contracts/auth-session.ts";\n';
+    return [...plannedSteps].sort().map((step) => `export * from "./${step}.ts";`).join("\n") + '\nexport * from "./contracts/auth-session.ts";\n';
   }
   const exported = name.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
   // A check the planner added itself: the brief's assertion is the only place the expected value is said.
@@ -89,7 +89,14 @@ function worker(text: string) {
   return { say: "ok", tool_calls: calls };
 }
 
-const stepName = (requirementId: string): string => `standup${String(Number(/\d+$/.exec(requirementId)?.[0] ?? "1"))}`;
+/** The steps the plan really has: how many depends on how many requirements the app got. */
+export const plannedSteps = new Set<string>();
+
+const stepName = (requirementId: string): string => {
+  const name = `standup${String(Number(/\d+$/.exec(requirementId)?.[0] ?? "1"))}`;
+  plannedSteps.add(name);
+  return name;
+};
 
 /** The hidden cases: the same function, called with three different inputs. */
 function oracle(requirements: { id: string; trivial?: boolean }[]) {
