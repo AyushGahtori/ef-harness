@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–70 completed; file 71 is running.
+Last update: files 1–80 completed; file 81 is running.
 
 ## Done
 
@@ -74,6 +74,16 @@ Last update: files 1–70 completed; file 71 is running.
 68. PASS — corpus/tests/catalog.release.test.ts (4.8s)
 69. PASS — corpus/tests/smoke.release.test.ts (3.8s)
 70. PASS — packages/db/tests/ledger/conservation.property.release.test.ts (21.9s)
+71. PASS — packages/db/tests/recovery/corruption-drill.release.test.ts (12.5s)
+72. PASS — packages/git-engine/tests/refs/ref-lease-manager.release.test.ts (36.8s)
+73. PASS — packages/git-engine/tests/runner/inspect-folder.release.test.ts (21.2s)
+74. PASS — packages/git-engine/tests/snapshots/snapshots.release.test.ts (88.6s)
+75. PASS — packages/git-engine/tests/worktrees/slot-pool.release.test.ts (42.3s)
+76. PASS — packages/governor/tests/human-steps/playwright-external-installer.release.test.ts (7.0s)
+77. PASS — packages/governor/tests/vault/dpapi-file-fallback.release.test.ts (7.2s)
+78. PASS — packages/integrator/tests/feature-branches/branch-lifecycle.release.test.ts (52.5s)
+79. PASS — packages/integrator/tests/feature-branches/dependency-freshness.release.test.ts (66.6s)
+80. PASS — packages/integrator/tests/feature-branches/parallel-wave.release.test.ts (50.0s)
 
 ## Failure groups so far
 
@@ -82,12 +92,12 @@ Last update: files 1–70 completed; file 71 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 10 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold; solo rerun will determine whether this is repeatable. Rerun each file alone after the sequential sweep before classification.
-- Counts through 70: 60 pass, 10 fail, 0 not run so far.
-- Not run: 82 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 80: 70 pass, 10 fail, 0 not run so far.
+- Not run: 72 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 71, `packages/db/tests/recovery/corruption-drill.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 81, `packages/integrator/tests/feature-integrator/engine.release.test.ts`, is running. The 484.8-second brownfield pass, 270.4-second build-flow pass, and 126.4-second preview pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
