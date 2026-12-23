@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — EARS requirement matrix covers every requirement
 import { describe, expect, it } from "vitest";
-import { buildConcreteEarsForCell } from "../../src/pipeline/spec-expansion-cells.js";
+import { buildConcreteEarsForCell, buildOpenCells } from "../../src/pipeline/spec-expansion-cells.js";
 import { deriveEntityTouches, planningContractFromNode } from "../../src/pipeline/pipeline-planning-inputs.js";
 
 describe("concrete spec cells", () => {
@@ -12,6 +12,27 @@ describe("concrete spec cells", () => {
       expect(text.length).toBeGreaterThan(20);
     }
     expect(buildConcreteEarsForCell({ id: "c", matrixId: "M02", subject: "order", title: "save", applicability: "not_applicable" } as never, "x")).toBe("");
+  });
+
+  it("avoids shopper hardcoding, double entity prefixes, and splitting words like cutoff_expired on 'to'", () => {
+    const m02 = buildConcreteEarsForCell(
+      { id: "c1", matrixId: "M02", subject: "entity.task.create", title: "M02 entity.task create" } as never,
+      "Task items",
+    );
+    expect(m02).not.toContain("shopper");
+
+    const m06 = buildConcreteEarsForCell(
+      { id: "c2", matrixId: "M06", subject: "state.task.cutoff_expired", title: "M06 state.task cutoff_expired" } as never,
+      "Tasks",
+    );
+    expect(m06).not.toContain("cu → ff_expired");
+
+    const open = buildOpenCells(
+      [{ id: "raw1", matrixId: "M02", axisA: "entity.task", axisB: "create", notApplicable: false } as never],
+      { nodes: [], touches: [] } as never,
+      [],
+    );
+    expect(open[0]?.subject).toBe("entity.task.create");
   });
 
   it("keeps real routes and column-derived touches", () => {

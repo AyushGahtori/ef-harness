@@ -65,19 +65,19 @@ function canonicalSubjectForCell(cell: RawMatrixCell): string {
     return `permission.${cell.axisA}.${cell.axisB.replaceAll("/", ".")}`;
   }
   if (cell.matrixId === "M02") {
-    return `entity.${cell.axisA}.${cell.axisB}`;
+    return `entity.${cell.axisA.replace(/^entity\./, "")}.${cell.axisB}`;
   }
   if (cell.matrixId === "M04") {
-    return `endpoint.${cell.axisA}.${cell.axisB.replaceAll("/", ".")}`;
+    return `endpoint.${cell.axisA.replace(/^endpoint\./, "")}.${cell.axisB.replaceAll("/", ".")}`;
   }
   if (cell.matrixId === "M05") {
-    return `field.${cell.axisA}.${cell.axisB}`;
+    return `field.${cell.axisA.replace(/^field\./, "")}.${cell.axisB}`;
   }
   if (cell.matrixId === "M06") {
-    return `state.${cell.axisA}.${cell.axisB}`;
+    return `state.${cell.axisA.replace(/^state\./, "")}.${cell.axisB}`;
   }
   if (cell.matrixId === "M07") {
-    return `integration.${cell.axisA}.${cell.axisB}`;
+    return `integration.${cell.axisA.replace(/^integration\./, "")}.${cell.axisB}`;
   }
   if (cell.matrixId === "M09") {
     return `concurrency.${cell.axisA}.${cell.axisB}`;
@@ -194,7 +194,7 @@ export function buildConcreteEarsForCell(cell: OpenCell, valueText: string): str
     return `If ${cell.title} fails under "${safeValue}", then the system shall show a visible error banner and provide a retry control without crashing.`;
   }
   if (cell.matrixId === "M02") {
-    return `When a shopper executes ${cell.title} on ${cell.subject}, the system shall persist the lifecycle change under '${safeValue}' and enforce ownership constraints.`;
+    return `When a user executes ${cell.title} on ${cell.subject}, the system shall persist the lifecycle change under '${safeValue}' and enforce ownership constraints.`;
   }
   if (cell.matrixId === "M04") {
     const status =
@@ -207,7 +207,7 @@ export function buildConcreteEarsForCell(cell: OpenCell, valueText: string): str
     return `When ${cell.title} is validated under '${safeValue}', the system shall reject invalid input before any write and return a field-level error.`;
   }
   if (cell.matrixId === "M06") {
-    const arrow = cell.title.match(/(\w+)\s*(?:→|->|to)\s*(\w+)/i);
+    const arrow = cell.title.match(/(\w+)\s*(?:→|->|\bto\b)\s*(\w+)/i);
     const fromState = arrow?.[1] ?? "current";
     const toState = arrow?.[2] ?? "next";
     return `When the record attempts transition ${fromState} → ${toState}, the system shall enforce the state machine rule or reject with HTTP 409 INVALID_TRANSITION.`;
