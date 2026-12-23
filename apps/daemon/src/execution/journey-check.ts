@@ -301,11 +301,11 @@ async function probeEmptyBrowserForm(baseUrl: string, browser: AuditBrowser): Pr
     if ((response?.status() ?? 0) >= 400) return "";
     await page.waitForLoadState?.("networkidle", { timeout: 2_000 }).catch(() => undefined);
 
-    // List items with nothing to read and nothing to see.
+    // List items with nothing to read and nothing to see. A tick box beside no words is still a blank item.
     const blankItems = `[...document.querySelectorAll("li")].filter((li) => {
       const clone = li.cloneNode(true);
       for (const b of clone.querySelectorAll("button")) b.remove();
-      return (clone.textContent || "").trim().length === 0 && !clone.querySelector("img, svg, input, select, a, video, canvas, [style], [class*=icon]");
+      return (clone.textContent || "").trim().length === 0 && !clone.querySelector("img, svg, input:not([type=checkbox]):not([type=radio]), select, a, video, canvas, [style], [class*=icon]");
     }).length`;
     const before = await page
       .evaluate<{ hasForm: boolean; blank: number }>(
