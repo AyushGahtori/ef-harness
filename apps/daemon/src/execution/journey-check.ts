@@ -35,6 +35,8 @@ export interface JourneyResult {
   readonly status: "passed" | "failed" | "not_tested";
   /** The failed step and what went wrong, or why it was not tested. */
   readonly detail: string;
+  /** A planned journey that something stopped from running. Another try may work, so nothing is remembered as passed. */
+  readonly couldNotRun?: boolean;
 }
 
 export interface BehaviourReport {
@@ -422,7 +424,7 @@ export async function runJourneys(input: {
   let boot = input.ports?.boot;
   if (boot === undefined) {
     if (packagesMissing(input.checkoutPath)) {
-      return planned.length === 0 ? results : all("not_tested", "the app's packages are not installed, so it could not be started");
+      return planned.length === 0 ? results : all("not_tested", "the app's packages are not installed, so it could not be started").map((row) => (planned.some((journey) => journey.featureId === row.featureId) ? { ...row, couldNotRun: true } : row));
     }
     const scripts = runScriptsOf(input.checkoutPath);
     if (scripts.dev === null && scripts.start === null && staticRootOf(input.checkoutPath) === null) {
@@ -475,7 +477,7 @@ export async function runJourneys(input: {
           try {
             browser = await (input.ports?.launch ?? launchAuditBrowser)();
           } catch (error) {
-            results.push(result(journey, "not_tested", firstLine(error)));
+            results.push({ ...result(journey, "not_tested", firstLine(error)), couldNotRun: true });
             continue;
           }
         }
@@ -483,7 +485,7 @@ export async function runJourneys(input: {
         if (problem === "" && journey.steps.some(needsBrowser)) anyBrowserJourneyPassed = true;
         results.push(result(journey, problem === "" ? "passed" : "failed", problem));
       } catch (error) {
-        results.push(result(journey, "not_tested", `the test itself failed: ${firstLine(error)}`));
+        results.push({ ...result(journey, "not_tested", `the test itself failed: ${firstLine(error)}`), couldNotRun: true });
       }
     }
 

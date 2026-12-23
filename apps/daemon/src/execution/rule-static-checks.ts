@@ -649,9 +649,10 @@ export async function staticRuleViolations(input: {
   const rules = rulesInScope(input.stateDb);
   if (rules.size === 0) return [];
   const base = await execGit(["-C", input.repo, "merge-base", "HEAD", input.head], { timeoutMs: 20_000 });
-  if (base.status !== 0) return [];
+  // A check that could not read the code has not passed it: the caller says it was not checked.
+  if (base.status !== 0) throw new Error("git could not find where the build started");
   const diff = await execGit(["-C", input.repo, "-c", "core.quotepath=off", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base.stdout.trim(), input.head], { timeoutMs: 60_000 });
-  if (diff.status !== 0) return [];
+  if (diff.status !== 0) throw new Error("git could not list the added lines");
   const addedMap = addedLines(diff.stdout);
   const found: RuleViolation[] = [];
   for (const [file, added] of addedMap) {

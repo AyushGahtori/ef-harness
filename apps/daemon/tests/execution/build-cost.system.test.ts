@@ -113,7 +113,7 @@ describe("the final check's model calls", () => {
     const made = await project();
     let calls = 0;
     made.gateway.adapterForRole = () =>
-      ({ completeTurn: async () => ((calls += 1), { parsed: { findings: [] }, text: "{}" }) }) as unknown as ReturnType<typeof made.gateway.adapterForRole>;
+      ({ completeTurn: async () => ((calls += 1), { parsed: { missing: [], stubbed: [], unhandled_edge_cases: [], weak_checks: [], verdict: "complete" }, text: "{}" }) }) as unknown as ReturnType<typeof made.gateway.adapterForRole>;
     const snapshot = await made.coordinator.readCheckoutSnapshot(made.root);
     const inputs = await shardsOf(made);
     const catalog = made.coordinator.readCanonicalCatalog(made.runtime.stateDb);

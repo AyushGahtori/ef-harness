@@ -333,6 +333,8 @@ export interface FinalAuditSummary {
     readonly ran: boolean;
     readonly reason?: string;
     readonly shardCount: number;
+    /** Parts the reviewer did not read to the end. */
+    readonly incompleteShards?: number;
     readonly confirmedFindings: number;
     readonly discardedFindings: number;
     readonly llmTokens: number;
