@@ -14,7 +14,8 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const ASSERTIONS = new Set<JourneyStep["do"]>(["expectText", "expectStatus", "expectBody"]);
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
-const pathOf = (value: unknown): string => (text(value).startsWith("/") ? text(value) : "");
+// "//host" and "/\host" start with a slash and still name another server.
+const pathOf = (value: unknown): string => (/^\/(?![\/\\])/.test(text(value)) ? text(value) : "");
 
 function stepOf(value: unknown): JourneyStep | null {
   if (value === null || typeof value !== "object") return null;

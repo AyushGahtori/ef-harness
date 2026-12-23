@@ -3,6 +3,7 @@
  * yes or no to a waiting change, a quick fix (B14), one feature planned against the current code, or a look at the code.
  */
 import { EXISTING_CODE_DECISION_ID } from "@ef-harness/discovery";
+import { createLocalSecretRedactor } from "@ef-harness/worker-loop";
 import { router as steeringRouter } from "@ef-harness/steering";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { codeFiles, rankFiles } from "../lanes/look.js";
@@ -11,12 +12,15 @@ import { META_USER_DOCUMENTS } from "../discovery/discovery-existing-code.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { relativeFile } from "../steering/plan-added-feature.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
-import { discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runQuickChange } from "./quick-change.js";
+import { CHANGE_OFFER, discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runQuickChange } from "./quick-change.js";
 
 export { META_PENDING_FEATURE };
 
 const YES = /^(?:yes|y|yes please|keep(?: it)?|yes,? keep it|build it|yes,? build it)\s*[.!]*$/i;
 const NO = /^(?:no|n|no thanks|discard|throw (?:it )?away|no,? throw it away|cancel)\s*[.!]*$/i;
+/** Words that can only mean the waiting work; a bare yes or no answers whatever was asked last. */
+const EXPLICIT = /keep|build it|throw|discard/i;
+const FEATURE_OFFER = "Shall I build it on a separate copy?";
 const PROGRAM = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|html|vue|svelte)$/i;
 
 export type Route =
@@ -40,6 +44,13 @@ export interface FrontDeskDeps {
   /** True while the interview has a question on screen: a message then belongs to it. */
   readonly openCard?: () => boolean;
   readonly onProgress?: (text: string) => void;
+}
+
+function lastSaid(runtime: ActiveProjectRuntime): string | null {
+  const row = runtime.stateDb.writer
+    .prepare("SELECT text FROM chat_turns WHERE role = 'assistant' AND status = 'complete' ORDER BY seq DESC LIMIT 1")
+    .get([]) as { text?: unknown } | undefined;
+  return row ? String(row.text ?? "") : null;
 }
 
 function pendingFeature(runtime: ActiveProjectRuntime): PendingFeature | null {
@@ -69,8 +80,18 @@ export async function frontDesk(runtime: ActiveProjectRuntime, text: string, dep
   const feature = pendingFeature(runtime);
   if (YES.test(words) || NO.test(words)) {
     const yes = YES.test(words);
-    if (feature?.files) return { kind: yes ? "build_feature" : "drop_feature" };
-    if (pendingChange(runtime)) return { kind: yes ? "keep" : "discard" };
+    const said = lastSaid(runtime);
+    const answers = (offer: string): boolean => EXPLICIT.test(words) || said === null || said.includes(offer) || /say yes again/i.test(said);
+    if (feature?.files) {
+      if (answers(FEATURE_OFFER)) return { kind: yes ? "build_feature" : "drop_feature" };
+    } else if (pendingChange(runtime)) {
+      // A yes to a question asked since must never put an unapproved change in.
+      const askedSince = Boolean(feature?.questions) || deps.openCard?.() === true;
+      if (EXPLICIT.test(words) || (!askedSince && answers(CHANGE_OFFER))) return { kind: yes ? "keep" : "discard" };
+      if (!askedSince && !said?.trimEnd().endsWith("?")) {
+        return { kind: "ask", question: "A small fix is still waiting: say keep it to put it in, or throw it away." };
+      }
+    }
   }
   if (quickChangeRunning(runtime.projectId) && steeringRouter.isGlobalControl(words)) return { kind: "stop" };
   if (feature?.questions && NO.test(words)) return { kind: "drop_feature" };
@@ -105,7 +126,8 @@ async function planFeature(runtime: ActiveProjectRuntime, words: string, deps: F
   deps.onProgress?.("Reading the code for this feature");
   const answered = words.includes("\nAsked: ");
   const files = codeFiles(runtime.workspaceDir);
-  const shown = rankFiles(runtime.workspaceDir, words, 5).map((entry) => `--- ${entry.file} ---\n${entry.text.slice(0, 1_800)}`);
+  const redactor = createLocalSecretRedactor();
+  const shown = rankFiles(runtime.workspaceDir, words, 5).map((entry) => `--- ${entry.file} ---\n${redactor.redact(entry.text.slice(0, 1_800))}`);
   const documents = runtime.stateDb.getMeta(META_USER_DOCUMENTS) ?? "";
   let plan: Record<string, unknown>;
   try {
@@ -156,14 +178,18 @@ export async function takeRoute(runtime: ActiveProjectRuntime, text: string, rou
       return "Dropped. Nothing was changed.";
     case "build_feature": {
       const feature = pendingFeature(runtime)!;
-      runtime.stateDb.setMeta(META_PENDING_FEATURE, "");
-      return runQuickChange({
+      const before = pendingChange(runtime)?.sha;
+      const reply = await runQuickChange({
         build: deps.build,
         runtime,
         words: feature.words,
         plan: { title: feature.title!, brief: feature.brief!, files: feature.files! },
         ...progress,
       });
+      // Kept until there is a change to answer for: a refused start must not cost a second plan.
+      const made = pendingChange(runtime)?.sha;
+      if (made !== undefined && made !== before) runtime.stateDb.setMeta(META_PENDING_FEATURE, "");
+      return reply;
     }
     case "feature":
       return planFeature(runtime, route.words, deps);

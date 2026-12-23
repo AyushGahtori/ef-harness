@@ -10,7 +10,7 @@ import { createLocalSecretRedactor } from "@ef-harness/worker-loop";
 const MAX_FILES = 4;
 const PER_FILE = 1_800;
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|html|css|md|json|sql|vue|svelte)$/i;
-const NEVER = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|pfx|p12)|[^/]*(secret|credential)[^/]*|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
+const NEVER = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|pfx|p12)|[^/]*(secret|credential)[^/]*|[^/]*service[-_]?account[^/]*\.json|appsettings[^/]*\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
 /** EF's own folders are not the person's code. */
 const OWN = /(^|\/)(\.ef|\.ef-harness)\//;
 const COMMON = new Set("the and for with how does what why where when which this that are you can work works file files code app here into from have has change fix update make add remove please does nothing broken new not".split(" "));

@@ -36,7 +36,13 @@ export interface PendingChange {
   readonly title: string;
   /** The build is not in the folder yet, so the change is added to the build. */
   readonly onBuild: boolean;
+  /** The branch checked out when the change was made; empty when none was. */
+  readonly onto?: string;
 }
+
+export const CHANGE_OFFER = "Say yes to keep it, or no to throw it away.";
+
+const checkedOut = (repo: string): string => git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
 
 function git(repo: string, args: readonly string[]): { readonly ok: boolean; readonly out: string } {
   const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
@@ -113,6 +119,7 @@ export function undoKept(runtime: ActiveProjectRuntime): { readonly undone: bool
     return { undone: true, reply };
   };
   if (!isAncestor(repo, kept.sha, "HEAD")) {
+    if (!kept.onBuild) return no("It is not on the branch you are on. Switch back to the branch you kept it on, then undo. Nothing was changed.");
     // It only reached the build. It comes off while it is still the newest thing there.
     if (git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, kept.base, kept.sha]).ok) return done("Taken out of your build again.");
     return no("It cannot be undone safely: the project has changed around it. Nothing was changed.");
@@ -147,6 +154,10 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
     rememberKept(runtime, pending);
     forget(runtime, pending);
     return "Added to your build. It reaches your folder when you put the build in it.";
+  }
+  // A fast-forward from another branch would bring every commit that branch lacks along with the fix.
+  if (pending.onto !== undefined && (checkedOut(repo) !== pending.onto || git(repo, ["rev-parse", "HEAD"]).out !== pending.base)) {
+    return `I made this on ${pending.onto || "a detached commit"}, and your folder has moved since. Nothing was changed. Switch back and say yes again, or ask for the change again.`;
   }
   if (!git(repo, ["merge", "--ff-only", "-q", pending.sha]).ok) {
     return "Git would not put it in: your folder has changed in the same place since I made this. Nothing was changed. Commit or move your edits, then say yes again.";
@@ -196,10 +207,15 @@ interface Check {
   readonly why?: string;
 }
 
+/** Files that decide what starting the app runs: the start check is outside the sandbox. */
+const DECIDES_START = /(^|\/)(package\.json|[^/]*\.config\.[cm]?[jt]s|\.npmrc|scripts\/.*)$/i;
+
 async function runChecks(
   tree: string,
   stateDir: string,
   run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
+  /** Why the app is not started, when it must not be. */
+  noStart: string | null = null,
 ): Promise<Check[]> {
   const checks: Check[] = [];
   let pkg: { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object; packageManager?: string } | null = null;
@@ -237,7 +253,8 @@ async function runChecks(
   });
 
   const scripts = runScriptsOf(tree);
-  await attempt("Start check", scripts.start !== null || scripts.dev !== null || staticRootOf(tree) !== null, "there is nothing to start", async () => {
+  const startable = scripts.start !== null || scripts.dev !== null || staticRootOf(tree) !== null;
+  await attempt("Start check", noStart === null && startable, noStart ?? "there is nothing to start", async () => {
     let app: Awaited<ReturnType<ReturnType<typeof createProjectAppBootPort>["boot"]>>;
     try {
       app = await createProjectAppBootPort({ worktreePath: tree, stateDir }).boot();
@@ -332,6 +349,7 @@ async function change(input: QuickChangeInput): Promise<string> {
   const integration = git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${INTEGRATION}`]);
   const onBuild = integration.ok && integration.out !== head && isAncestor(repo, head, integration.out);
   const base = onBuild ? integration.out : head;
+  const onto = checkedOut(repo);
 
   const id = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const taskId = `task-quick-${id}`;
@@ -399,16 +417,19 @@ async function change(input: QuickChangeInput): Promise<string> {
     if (fs.existsSync(installed)) linkPackages(installed, path.join(slot, "node_modules"));
     const runIn = commandIn(sandbox, slot, attemptId);
     const jobs = path.join(dataDir, "quick-jobs");
-    const after = await runChecks(slot, jobs, runIn);
+    const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
+    const noStart = changed.some((file) => DECIDES_START.test(file))
+      ? "the change touches how the app starts, which would run on your PC before your yes"
+      : null;
+    const after = await runChecks(slot, jobs, runIn, noStart);
     let before: Check[] | null = null;
     if (after.some((check) => check.failure)) {
       await runCommandAsync("git", ["-C", slot, "checkout", "-q", "-f", "--detach", base], { timeoutMs: 600_000 });
       before = await runChecks(slot, jobs, runIn);
     }
 
-    const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
     const diff = (await runCommandAsync("git", ["-C", repo, "diff", base, sha], { timeoutMs: 60_000 })).stdout.trim();
-    const pending: PendingChange = { sha, base, branch, title, onBuild };
+    const pending: PendingChange = { sha, base, branch, title, onBuild, onto };
     runtime.stateDb.setMeta(META_PENDING_CHANGE, JSON.stringify(pending));
     keep = true;
     return [
@@ -417,7 +438,7 @@ async function change(input: QuickChangeInput): Promise<string> {
       "```diff",
       diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (${String(diff.length - MAX_DIFF)} more characters)` : diff,
       "```",
-      "Your project is not changed yet. Say yes to keep it, or no to throw it away.",
+      `Your project is not changed yet. ${CHANGE_OFFER}`,
     ].join("\n");
   } finally {
     const token = build.attemptTokens.get(attemptId);

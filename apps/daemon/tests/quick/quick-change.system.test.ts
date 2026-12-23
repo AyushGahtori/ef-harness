@@ -212,6 +212,25 @@ describe("a small change to an existing project (B14)", () => {
     expect(app.run("status", "--porcelain", "--untracked-files=no")).toBe("");
   });
 
+  it("never carries the change, or other commits, onto another branch", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    app.run("branch", "stable");
+    fs.writeFileSync(path.join(app.folder, "unreleased.txt"), "not for stable\n");
+    app.run("add", "-A");
+    app.run("commit", "-m", "unreleased work");
+    await app.say("change the button text to Store");
+    app.run("checkout", "-q", "stable");
+
+    const refused = await app.say("yes");
+    expect(refused).toContain("Nothing was changed.");
+    expect(app.commits()).toBe(1);
+    expect(app.page()).toBe(PAGE);
+
+    app.run("checkout", "-q", "main");
+    expect(await app.say("yes")).toContain("It is in your project as one commit");
+    expect(app.page()).toContain('label: "Store"');
+  });
+
   it("changes nothing on no", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
     await app.say("change the button text to Store");
