@@ -43,6 +43,7 @@ export interface FixtureOptions {
   level?: "junior" | "senior";
   maxSteps?: number | null;
   maxReserves?: number;
+  flagBlockedWithoutTerminal?: boolean;
   contextWindow?: number;
   tools?: string[];
   must?: string[];
@@ -230,6 +231,9 @@ export function createFixture(options: FixtureOptions): LoopFixture {
       async flag(reason): Promise<ToolBody> {
         onTool("harness.flag_blocked");
         events.push("flag");
+        if (options.flagBlockedWithoutTerminal) {
+          return toolBody({ ok: true, summary: "flagged blocked", output: "Recorded for the owner." });
+        }
         return toolBody({
           ok: true,
           summary: `blocked: ${reason}`,

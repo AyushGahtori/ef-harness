@@ -94,7 +94,7 @@ describe("design document contract", () => {
     );
     const domainWord = goodDocument("feature").replace(
       "## How it works",
-      "## How it works\n\nThe TODO app stores each task with a due date and status.",
+      "## How it works\n\nThe TODO app stores each task with a due date and status via `todo-server` and [Task 13](../tasks/013-todo-page-template.md).",
     );
     expect(validateDesignDocument("feature", domainWord).problems).not.toContain(
       "the document leaves a TODO/TBD outside the open-questions section",

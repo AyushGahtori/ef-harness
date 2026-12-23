@@ -498,7 +498,7 @@ export class GitWorkspace implements WorkspacePort {
   private gitIn(cwd: string, args: string[]): GitResult {
     const result = spawnSync(
       "git",
-      ["-c", "safe.directory=*", "-c", "user.name=EF Harness", "-c", "user.email=foundation@ef-harness.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args],
+      ["-c", "safe.directory=*", "-c", "user.name=EF Harness", "-c", "user.email=foundation@ef-harness.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", ...args],
       {
         cwd,
         encoding: "utf8",

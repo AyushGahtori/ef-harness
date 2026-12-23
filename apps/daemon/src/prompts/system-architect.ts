@@ -15,7 +15,7 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Define realistic routes (both http_route and page_route), domain events, env_manifest entries, operational risks, enforceable cross-cutting rules, and grounded adrs citing real decision/research IDs.",
   "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
   "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
-  "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
+  "Required top-level keys: product, quality_targets, screens, operations, open_questions, components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites (plus optional flows).",
   "Include both context and data_flow Mermaid diagrams.",
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
 ].join(" ");

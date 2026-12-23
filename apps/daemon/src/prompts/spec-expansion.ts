@@ -16,7 +16,7 @@ Return ONLY a single strict JSON object with these exact top-level keys (no mark
   "extra_touches": ["valid_touches_tag"]
 }
 Rules:
-- Use 2-4 concrete domain roles, 2-5 domain entities, 2-5 domain screens, 3-4 domain states with valid transitions between them, 2-6 HTTP endpoints for web_saas/backend_api, and 1-3 integrations.
+- Scale the model to the actual product: 1-4 concrete domain roles (use 1 role for a single-user app with no login), 1-5 domain entities, 1-5 domain screens, 2-4 domain states with valid transitions between them, 1-6 HTTP endpoints for web_saas/backend_api, and 0-3 integrations (use [] when no external integrations are needed).
 - Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.
 - Strictly honor negative constraints: if free/local only or no payments is requested, NEVER include payments, subscriptions, billing, or payment touches.`;
 

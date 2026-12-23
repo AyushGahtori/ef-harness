@@ -35,7 +35,6 @@ function renderHistory(input: ContextBuildInput): string {
     lines.push(
       `step ${step.step} tool=${step.toolCall ?? "(none)"} result=${step.resultSummary ?? ""}`,
     );
-    if (step.items.length > 0) lines.push(`items ${canonicalJson(step.items)}`);
   }
   return lines.join("\n");
 }

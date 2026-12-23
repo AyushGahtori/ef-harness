@@ -32,3 +32,6 @@ P/harnessd-spawn.lock
 !opencode/**
 opencode/**/node_modules/
 opencode/packages/desktop/resources/ef-cli*
+tools/real-model/runs/
+requests/
+answers/

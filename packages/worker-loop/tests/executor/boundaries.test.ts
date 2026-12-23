@@ -57,6 +57,54 @@ describe("nudges, holds, steers, and blocked exits", () => {
     expect(fixture.coordinator.checkpoint(fixture.id)?.handoffArtifact).toContain('"llmTokens":0');
   });
 
+  it("stops immediately on flag_blocked even when the host adapter omits terminal metadata", async () => {
+    const fixture = createFixture({
+      maxSteps: 6,
+      flagBlockedWithoutTerminal: true,
+      script: (): ScriptedTurn => ({
+        tools: [{ name: "harness.flag_blocked", arguments: { reason: "No db module exists" } }],
+      }),
+    });
+    const result = await fixture.loop.runAttempt(fixture.id);
+    expect(result.outcome).toBe("blocked");
+    expect(result.reason).toBe("No db module exists");
+    expect(fixture.model.calls).toHaveLength(1);
+  });
+
+  it("reminds once on plain prose with no tool calls and stops on the second consecutive prose turn", async () => {
+    const fixture = createFixture({
+      maxSteps: 10,
+      script: (): ScriptedTurn => ({
+        text: "Waiting for the owner to clarify the requirements.",
+      }),
+    });
+    const result = await fixture.loop.runAttempt(fixture.id);
+    expect(result.outcome).toBe("stuck");
+    expect(result.reason).toBe("prose_only");
+    expect(fixture.model.calls).toHaveLength(2);
+  });
+
+  it("does not duplicate full tool-call payloads in history text while keeping replayItems", async () => {
+    const payload = "export const marker = 'unique_payload_text_987654';\n";
+    const fixture = createFixture({
+      maxSteps: 3,
+      script(call): ScriptedTurn {
+        if (call === 0) {
+          return {
+            tools: [{ name: "str_replace", arguments: { path: "src/app.ts", content: payload } }],
+          };
+        }
+        return { tools: [{ name: "harness.submit_candidate", arguments: {} }] };
+      },
+    });
+    const result = await fixture.loop.runAttempt(fixture.id);
+    expect(result.outcome).toBe("submitted");
+    const secondBody = fixture.model.calls[1]?.body ?? "";
+    const occurrences = secondBody.split("unique_payload_text_987654").length - 1;
+    expect(occurrences).toBe(1);
+    expect((fixture.model.calls[1]?.replayItems.length ?? 0)).toBeGreaterThan(0);
+  });
+
   it("yields on a hold and rebuilds from the new brief plus the WIP diff", async () => {
     let edits = 0;
     const fixture = createFixture({

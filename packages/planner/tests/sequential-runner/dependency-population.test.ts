@@ -7,6 +7,7 @@ import {
   attachStage,
   detectPackageManager,
   installInputs,
+  installStage,
   lockfileKey,
   mirrorInputs,
   moduleDirsIn,
@@ -191,5 +192,24 @@ describe("carrying workspace links into a worktree", () => {
     stageWithWorkspaceLink(stage, path.join(stage, "packages", "shared"));
     expect(() => attachStage(stage, ["node_modules"], worktree)).toThrow(/is missing under/);
     expect(fs.existsSync(path.join(worktree, "node_modules"))).toBe(false);
+  });
+
+  it("fast-fails without stalling when pnpm-lock.yaml is a Phase 0 stub lacking locked packages", async () => {
+    const stage = tempDir("efh-dep-stub-stage-");
+    const store = tempDir("efh-dep-stub-store-");
+    write(path.join(stage, "pnpm-lock.yaml"), 'lockfileVersion: "9.0"\n');
+    write(
+      path.join(stage, "package.json"),
+      JSON.stringify({ name: "phase0-app", devDependencies: { typescript: "^5.7.0" } }),
+    );
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 1500);
+    const started = Date.now();
+    try {
+      await expect(installStage("pnpm", stage, store, false, ac.signal)).rejects.toThrow(/stub lockfile|outdated/i);
+      expect(Date.now() - started).toBeLessThan(1000);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 });

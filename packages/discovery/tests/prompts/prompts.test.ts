@@ -4,7 +4,7 @@
 // covers: AREA-INTAKE — infer-or-ask rules
 // covers: AREA-INTAKE — discovery prompt runners
 import { describe, expect, it } from "vitest";
-import { ExactQuoteEvidenceVerifier, FakeModelAdapter, InvalidRubricMapError, OPENING_RUBRIC_MAP_V1, assertOpeningRubricMap, buildPromptEnvelope, escapeUntrusted, loadDiscoveryPromptText, loadInferOrAskSkillDigest, parseProjectLocalCriticOutput, realignEvidenceSpans, type BatchProposal } from "../../src/prompts/index.js";
+import { ExactQuoteEvidenceVerifier, FakeModelAdapter, InvalidRubricMapError, OPENING_RUBRIC_MAP_V1, PROJECT_LOCAL_CRITIC_INSTRUCTION, assertOpeningRubricMap, buildProjectLocalCriticPrompt, buildPromptEnvelope, escapeUntrusted, loadDiscoveryPromptText, loadInferOrAskSkillDigest, parseProjectLocalCriticOutput, realignEvidenceSpans, type BatchProposal } from "../../src/prompts/index.js";
 import { adapters, criterion, developerTurn, locate, proposal, scripted } from "./helpers.js";
 
 describe("injection-and-envelope", () => {
@@ -231,6 +231,20 @@ describe("project-local-critic", () => {
 
     expect(parsed.questions).toHaveLength(2);
     expect(new Set(parsed.questions.map((q) => q.criterion_id)).size).toBe(2);
+  });
+
+  it("does not duplicate the system instruction, language rule, or transcript in the critic prompt", () => {
+    const langMatches = PROJECT_LOCAL_CRITIC_INSTRUCTION.match(/in the language of the product brief/g) ?? [];
+    expect(langMatches).toHaveLength(1);
+    const transcript = "Build me a simple to-do list app.";
+    const prompt = buildProjectLocalCriticPrompt({
+      transcript,
+      settledDecisions: [],
+      activeCriteria: [],
+      negativeConstraints: [],
+    });
+    expect(prompt).not.toContain("<instruction>");
+    expect(prompt.split(transcript).length - 1).toBe(1);
   });
 });
 });
