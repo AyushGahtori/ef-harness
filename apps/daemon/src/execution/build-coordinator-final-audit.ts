@@ -5,6 +5,7 @@ import { leftOutScope, readLeftOut } from "./held-tasks.js";
 import { inScope } from "./audit-repair.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
+import { buildStamp } from "../bootstrap/paths.js";
 import fs from "node:fs";
 import path from "node:path";
 import { brownfieldGateInput } from "../brownfield/brownfield-gate-input.js";
@@ -115,6 +116,7 @@ export async function completionAudit(
     );
 
     // Every feature is used again on the finished app.
+    // A journey that something stopped from running is named, and nothing is remembered as passed.
     const journeys = readFeatureJourneys(runtime.stateDb);
     const journeyResults = browsed?.journeys ?? (await runJourneys({
       journeys,
@@ -131,10 +133,8 @@ export async function completionAudit(
       store.saveCheck(runId, { id: `B:journey:${journey.featureId}`, passed: found.length === 0, llmTokens: 0, findings: found });
       journeyFindings.push(...found);
     }
-    if (unchanged !== null && layerBResult.summary.ran && layerBResult.findings.length === 0 && journeyFindings.length === 0) {
-      const passed: PassedInBrowser = { key: unchanged, layerB: layerBResult.summary, journeys: journeyResults };
-      runtime.stateDb.setMeta(META_PASSED_BROWSER, JSON.stringify(passed));
-    }
+    const unrun = journeyResults.filter((journey) => journey.couldNotRun === true);
+    if (unrun.length > 0) self.auditNotChecked.push(`using ${unrun.map((journey) => `"${journey.title}"`).join(", ")}`);
     const behaviour = behaviourReport(
       journeys,
       new Map(journeyResults.map((journey) => [journey.featureId, journey])),
@@ -142,8 +142,13 @@ export async function completionAudit(
     );
 
     // The general rules that can be read off the code. A broken one blocks and goes to the repair rounds.
-    // A rule check that cannot run finds nothing: it must not take the rest of the final check down with it.
-    const violations = await staticRuleViolations({ stateDb: runtime.stateDb, repo: runtime.workspaceDir, checkout: slotPath, head: integrationSha }).catch(() => []);
+    // A rule check that cannot run must not take the rest of the final check down with it. It is named to the person.
+    let rulesRan = true;
+    const violations = await staticRuleViolations({ stateDb: runtime.stateDb, repo: runtime.workspaceDir, checkout: slotPath, head: integrationSha }).catch(() => {
+      rulesRan = false;
+      self.auditNotChecked.push("the general code rules");
+      return [];
+    });
     const ruleFindings = violations.map(
       (violation) =>
         makeFinding({
@@ -157,7 +162,14 @@ export async function completionAudit(
           fixCostUnits: 1n,
         }),
     );
-    store.saveCheck(runId, { id: "B:rules", passed: ruleFindings.length === 0, llmTokens: 0, findings: ruleFindings });
+    if (rulesRan) store.saveCheck(runId, { id: "B:rules", passed: ruleFindings.length === 0, llmTokens: 0, findings: ruleFindings });
+
+    // What was seen in the browser is kept only when the rest of the check ran to the end as well.
+    const complete = rulesRan && unrun.length === 0 && (layerCResult.summary.incompleteShards ?? 0) === 0;
+    if (unchanged !== null && complete && layerBResult.summary.ran && layerBResult.findings.length === 0 && journeyFindings.length === 0) {
+      const passed: PassedInBrowser = { key: unchanged, layerB: layerBResult.summary, journeys: journeyResults };
+      runtime.stateDb.setMeta(META_PASSED_BROWSER, JSON.stringify(passed));
+    }
 
     store.completeRun(runId, 0);
 
@@ -227,8 +239,15 @@ interface PassedInBrowser {
 async function auditKey(self: BuildCoordinator, runtime: ActiveProjectRuntime, sha: string, projectKind: string | null): Promise<string | null> {
   const tree = await self.gitRevParse(runtime.workspaceDir, `${sha}^{tree}`);
   if (tree === null) return null;
+  // Another reviewer model, or a newer EF with other checks, has not passed these files.
+  let reviewer: string;
+  try {
+    reviewer = self.opts.modelGateway.routingSummary().roles.discoveryStrongerReviewer;
+  } catch {
+    return null;
+  }
   const plan = sqlAll(runtime.stateDb, "SELECT id, kind, title, text, fields FROM nodes WHERE kind IN ('feature','requirement','spec_item','rule','check','contract','journey') AND status = 'active' ORDER BY id");
-  const inputs = [tree, projectKind, plan, [...readLeftOut(runtime.stateDb)].sort(), runtime.stateDb.getMeta(META_PACKAGE_INSTALL)];
+  const inputs = [buildStamp(), reviewer, tree, projectKind, plan, [...readLeftOut(runtime.stateDb)].sort(), runtime.stateDb.getMeta(META_PACKAGE_INSTALL)];
   return createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
 }
 
@@ -491,9 +510,18 @@ export async function runLayerAAudit(
       const script = scriptNameFor(kind);
       if (!script && kind === "typecheck") {
         const errors = await typeErrors(slotPath, null, commandIn(sandbox, slotPath, `final-audit-${kind}-${randomHex(2)}`));
+        // Nothing to report is not the same as checked: TypeScript files nobody compiled are named.
+        const compiles = fs.existsSync(path.join(slotPath, "tsconfig.json")) && fs.existsSync(path.join(slotPath, "node_modules", "typescript"));
+        if (errors === "" && !compiles && snapshot.files.some((file) => /\.tsx?$/i.test(file.path) && !file.path.endsWith(".d.ts"))) {
+          self.auditNotChecked.push("the types (TypeScript is not set up)");
+        }
         return { passed: errors === "", detail: errors === "" ? "no type errors" : errors };
       }
       if (!script) {
+        // An app that has to be built and says nowhere how was not built.
+        if (kind === "production_build" && /"(?:next|vite|react-scripts|@angular\/cli|nuxt|astro)"\s*:/.test(snapshot.files.find((file) => file.path === "package.json")?.content ?? "")) {
+          self.auditNotChecked.push("a production build (there is no build script)");
+        }
         return { passed: true, detail: `no ${kind} script configured in package.json` };
       }
       // By name: the engine starts it through the shell, or under the guard with the manager's own script.
@@ -809,6 +837,7 @@ export async function runLayerCAudit(
   const sharded = new ShardedFinalProjectAuditor();
   const plannedShards = sharded.plan(shardInputs);
   if (plannedShards.length === 0) {
+    self.auditNotChecked.push("the code review (the plan has nothing to review against)");
     return {
       summary: {
         ran: false,
@@ -833,10 +862,11 @@ export async function runLayerCAudit(
     .map((check) => `${check.id}=${check.passed ? "pass" : "fail"}`)
     .join("\n");
   const roleAdapter = self.opts.modelGateway.adapterForRole("discoveryStrongerReviewer");
+  const askedKey = (prompt: string): string => createHash("sha256").update(`${modelId}\n${prompt}`).digest("hex");
   const auditorModel: FinalProjectAuditorModel = {
     async audit(input) {
       // The same question about the same code: a check run again after a repair asks only about what changed.
-      const asked = createHash("sha256").update(`${modelId}\n${input.prompt}`).digest("hex");
+      const asked = askedKey(input.prompt);
       const answered = self.auditAnswers.get(asked);
       if (answered !== undefined) return answered;
       const keep = (answer: unknown): unknown => {
@@ -867,31 +897,41 @@ export async function runLayerCAudit(
 
   let shardRuns: ShardRun[];
   try {
-    shardRuns = await sharded.run(
-      {
-        projectId: runtime.projectId,
-        inputs: shardInputs,
-        catalog,
-        files: snapshot.files,
-        receiptSummary,
-        model: auditorModel,
-        ledger: budgetLedger,
-        auditScopeId: scopes.auditScopeId,
-        costPerShardUnits: RUNTIME_LIMITS.finalAuditCostPerShardUnits,
-        fixCostUnits: 1n,
-        onShard: (run) => {
-          store.saveShard(runId, run);
-        },
+    const request = {
+      projectId: runtime.projectId,
+      inputs: shardInputs,
+      catalog,
+      files: snapshot.files,
+      receiptSummary,
+      model: auditorModel,
+      ledger: budgetLedger,
+      auditScopeId: scopes.auditScopeId,
+      costPerShardUnits: RUNTIME_LIMITS.finalAuditCostPerShardUnits,
+      fixCostUnits: 1n,
+      onShard: (run: ShardRun) => {
+        store.saveShard(runId, run);
       },
-      plannedShards,
-    );
+    };
+    shardRuns = await sharded.run(request, plannedShards);
+    // A reply that was cut off or refused is not kept, and that part is asked once more.
+    const unread = (run: ShardRun): boolean => run.status === "invalid_output" || run.status === "blocked";
+    const forget = (): void => shardRuns.filter(unread).forEach((run) => self.auditAnswers.delete(askedKey(run.prompt)));
+    const retry = shardRuns.filter(unread).map((run) => run.shard.id);
+    if (retry.length > 0) {
+      forget();
+      const again = await sharded.run({ ...request, forceShardIds: retry }, plannedShards);
+      shardRuns = shardRuns.map((run) => again.find((other) => other.shard.id === run.shard.id) ?? run);
+      forget();
+    }
   } catch (error) {
     if (error instanceof ModelGatewayError && error.code === "no_provider_key") {
+      self.auditNotChecked.push("the code review (no model is connected)");
       return {
         summary: {
           ran: false,
           reason: "no model connection for Layer C sharded audit",
           shardCount: plannedShards.length,
+          incompleteShards: plannedShards.length,
           confirmedFindings: 0,
           discardedFindings: 0,
           llmTokens: 0,
@@ -905,10 +945,17 @@ export async function runLayerCAudit(
   const findings = shardRuns.flatMap((run) => run.findings);
   const discarded = shardRuns.reduce((sum, run) => sum + run.discarded, 0);
   const llmTokens = shardRuns.reduce((sum, run) => sum + run.llmTokens, 0);
+  const incomplete = shardRuns.filter((run) => run.status !== "complete");
+  if (incomplete.length > 0) {
+    const titles = new Map(sqlAll(runtime.stateDb, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active'").map((row) => [String(row.id), String(row.title || row.id)]));
+    const names = incomplete.map((run) => (run.shard.kind === "rule" ? "the general rules" : `"${titles.get(run.shard.subjectId) ?? run.shard.subjectId}"`));
+    self.auditNotChecked.push(`the code review of ${names.join(", ")}`);
+  }
   return {
     summary: {
       ran: true,
       shardCount: shardRuns.length,
+      ...(incomplete.length === 0 ? {} : { incompleteShards: incomplete.length }),
       confirmedFindings: findings.length,
       discardedFindings: discarded,
       llmTokens,

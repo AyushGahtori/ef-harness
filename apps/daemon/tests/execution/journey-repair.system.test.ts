@@ -320,3 +320,58 @@ describe("a broken rule at the final check", () => {
     }
   }, 600_000);
 });
+
+describe("a final check that could not run", () => {
+  it("pauses the build instead of calling it finished, and /build runs the check again", async () => {
+    const profileDir = tempProfile("ef-unrun-prof-");
+    const workspaceDir = tempProfile("ef-unrun-ws-");
+    cleanup.push(profileDir, workspaceDir);
+    const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "test");
+    const manager = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
+    try {
+      const runtime = await manager.createProject({ workspaceDir, title: "Books" });
+      new ApprovalGateStore(runtime.stateDb).approveStart({ explicitStartBuildClick: true });
+      seedMultiFeatureProject(runtime.stateDb, [
+        { featureId: "feat-books", taskId: "task-books", title: "Books", writeScope: ["package.json", "src/index.ts"], check: { checkId: "check-books", entryPoint: "src/index.ts", exportName: "books", input: "x", expected: "books:x" } },
+      ]);
+      const row = runtime.stateDb.writer.prepare("SELECT fields FROM nodes WHERE id = 'task-books'").get([]) as { fields: string };
+      runtime.stateDb.writer.prepare("UPDATE nodes SET fields = ?, version = version + 1 WHERE id = 'task-books'").run([JSON.stringify({ ...JSON.parse(row.fields), touches: ["personal_data", "logging"] })]);
+      runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+
+      const taskExecutor: BuildTaskExecutor = async ({ worktreePath }) => {
+        fs.mkdirSync(path.join(worktreePath, "src"), { recursive: true });
+        fs.writeFileSync(path.join(worktreePath, "src", "index.ts"), BOOKS);
+        fs.writeFileSync(path.join(worktreePath, "package.json"), '{"name":"books","private":true}\n');
+      };
+      const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      const gateway = createModelGateway({ projectId: runtime.projectId });
+      const coordinator = new BuildCoordinator({
+        projectRuntime: manager,
+        modelGateway: gateway,
+        pipelineOrchestrator: new PipelineOrchestrator({ projectRuntime: manager, modelGateway: gateway }),
+        profileDir,
+        getBroker: () => opened.broker,
+        openCodeBinaryPath: "no-such-opencode-binary",
+        onEvents: (batch) => events.push(...batch),
+      });
+      const options = { skipPhase0: true, maxRetriesPerTask: 0, taskExecutor };
+      const real = coordinator.completionAudit.bind(coordinator);
+      coordinator.completionAudit = async () => ({ ran: false, runId: null, reason: "completion wave failed: the disk is full" });
+
+      const first = await coordinator.startBuild(runtime, options);
+      expect(first.status, first.message).toBe("paused");
+      expect(first.message).toContain("Say /build to run the check again. Reason: the disk is full");
+      expect(events.findLast((event) => event.type === "build.completed")?.payload).toMatchObject({ finalCheckUnrun: true, readyToLand: false });
+
+      coordinator.completionAudit = real;
+      const second = await coordinator.startBuild(runtime, options);
+      expect(second.status, `${second.message} ${JSON.stringify(second.finalAudit)}`).toBe("completed");
+      expect(second.message).toContain("Not tried: ");
+    } finally {
+      manager.close();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+    }
+  }, 600_000);
+});

@@ -58,6 +58,28 @@ describe("plain words", () => {
     expect(text).toContain("Export (no journey was planned for it)");
   });
 
+  it("names what was not tried, and never says passed over it", () => {
+    const behaviour = { tested: [{ title: "Add a book" }], failed: [], notTested: ["Export", "Search", "Sort", "Share", "Print"].map((title) => ({ title, reason: "no journey was planned for it" })) };
+    const text = readyText(readBuildSummary({ status: "completed", behaviour, finalAudit: { ran: true } }), "shop");
+    expect(text).not.toContain("Final check: passed.");
+    expect(text).toContain("not tried: Export, Search, Sort, Share, Print");
+    expect(text).toContain("also Share, Print");
+    const event = { seq: 2, type: "build.completed", payload: { status: "completed", acceptedTaskIds: ["T-1"], failedTaskIds: [], behaviour } } as unknown as HarnessdEvent;
+    expect(milestoneFor(event, new Map())?.text).toContain("Not tried: Export, Search, Sort, Share, Print.");
+  });
+
+  it("does not call an app ready when not one feature was used", () => {
+    const behaviour = { tested: [], failed: [], notTested: [{ title: "Total an invoice", reason: "the project has nothing that can be started" }] };
+    const summary = readBuildSummary({ status: "completed", behaviour, finalAudit: { ran: true } });
+    expect(summary.notTried).toBe(true);
+    expect(readyText(summary, "shop")).toContain("No feature of the app was used");
+  });
+
+  it("says why a build waits when its final check could not run", () => {
+    const event = { seq: 3, type: "build.completed", payload: { status: "paused", finalCheckUnrun: true, message: "Build paused: the finished app could not be checked. Say /build to run the check again." } } as unknown as HarnessdEvent;
+    expect(milestoneFor(event, new Map())?.text).toContain("Say /build to run the check again.");
+  });
+
   it("shows the build cost as a range", () => {
     expect(estimateLine({ estimatedBuildCostUsd: 2, estimatedBuildCostLowUsd: 1.2, estimatedBuildCostHighUsd: 3, spentSoFarUsd: 0.5, projectCapUsd: 10 })).toBe(
       "Estimated build: $1.20 to $3.00 (spent $0.50 of $10.00 cap)",

@@ -15,6 +15,7 @@ import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
 import { readProjectConfig } from "./project-setup.js";
 
 const BUILD_TIMEOUT_MS = 5 * 60_000;
+const DEFAULT_STABILITY_MS = 600;
 
 export interface ProjectRunScripts {
   readonly build: string | null;
@@ -104,6 +105,8 @@ export function createProjectAppBootPort(input: {
   /** Where the job registry is kept. */
   readonly stateDir: string;
   readonly timeoutMs?: number;
+  /** How long the server must stay alive and keep answering after first response (catches crash-on-boot timers). */
+  readonly stabilityMs?: number;
 }): AppBootPort {
   return {
     async boot() {
@@ -117,6 +120,7 @@ export function createProjectAppBootPort(input: {
       }
       fs.mkdirSync(input.stateDir, { recursive: true });
       const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
+      let spawnedJob: Awaited<ReturnType<PreviewJobSupervisor["spawn"]>> | null = null;
       try {
         if (production) {
           const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
@@ -126,9 +130,33 @@ export function createProjectAppBootPort(input: {
           if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
           if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
         }
+        // The project's own port when it is free: many apps listen there whatever PORT says.
         const port = await freeLoopbackPort(scripts.port);
         const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
+        spawnedJob = job;
         const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
+        // Verify the server stays alive briefly after its first answer (catches servers that start then die).
+        const stabilityMs = Math.max(0, input.stabilityMs ?? DEFAULT_STABILITY_MS);
+        const stableUntil = Date.now() + stabilityMs;
+        while (Date.now() < stableUntil) {
+          const exited = job.poll();
+          if (exited !== null) {
+            throw new Error(`\`${command}\` exited shortly after starting (code ${String(exited.code ?? "unknown")}):\n${outputTail(job)}`);
+          }
+          await wait(Math.min(100, Math.max(1, stableUntil - Date.now())));
+        }
+        const exitedAfterWait = job.poll();
+        if (exitedAfterWait !== null) {
+          throw new Error(`\`${command}\` exited shortly after starting (code ${String(exitedAfterWait.code ?? "unknown")}):\n${outputTail(job)}`);
+        }
+        // Any answer will do: a page that says 500 is read by the browser check, not taken for a dead server.
+        const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(10_000), redirect: "manual" }).then(
+          () => true,
+          () => false,
+        );
+        if (!stillUp || job.poll() !== null) {
+          throw new Error(`\`${command}\` stopped answering right after boot:\n${outputTail(job)}`);
+        }
         return {
           baseUrl,
           pid: job.pid,
@@ -141,6 +169,10 @@ export function createProjectAppBootPort(input: {
           },
         };
       } catch (error) {
+        if (spawnedJob !== null) {
+          await killTree(spawnedJob.pid);
+          await Promise.race([spawnedJob.exited, wait(5_000)]);
+        }
         await jobs.close();
         throw error;
       }

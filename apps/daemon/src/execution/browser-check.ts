@@ -97,8 +97,33 @@ export interface CheckPage {
   getByText(text: string): CheckLocator;
   locator(selector: string): CheckLocator;
   goto(url: string, options: { waitUntil: "domcontentloaded"; timeout: number }): Promise<{ status(): number } | null>;
+  waitForLoadState?(state: "load" | "networkidle", options?: { timeout: number }): Promise<void>;
+  evaluate?<T>(script: string): Promise<T>;
   on(event: "pageerror", handler: (error: Error) => void): void;
+  on(event: "console", handler: (message: { type(): string; text(): string }) => void): void;
+  on(event: "response", handler: (response: { status(): number; url(): string }) => void): void;
 }
+
+/** Evaluates in the browser whether the rendered page is completely blank (no visible text or controls). */
+export const BLANK_PAGE_CHECK_SCRIPT = `(() => {
+  const body = document.body;
+  if (!body) return true;
+  if ((body.innerText || "").trim().length > 0) return false;
+  const seen = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  return ![...body.querySelectorAll("*")].some((el) => {
+    // A web component's content is not in innerText.
+    if (el.shadowRoot) return true;
+    if (!seen(el)) return false;
+    if (el.matches("input, textarea, select, button, img, svg, canvas, video, iframe, [onclick], [role]")) return true;
+    // A board or a swatch is drawn with coloured boxes and no words.
+    if (el.children.length > 0) return false;
+    const style = getComputedStyle(el);
+    return style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(style.borderTopWidth) > 0;
+  });
+})()`;
 
 export function findOnPage(page: CheckPage, locator: UiLocator): CheckLocator {
   if (locator.by === "role") return page.getByRole(locator.value, locator.name === undefined ? undefined : { name: new RegExp(escapeForName(locator.name), "i") });
@@ -114,15 +139,41 @@ function escapeForName(name: string): string {
 }
 
 /** Opens `route` and returns what is wrong with it; an empty list means the check holds. */
-export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, route: string, locators: readonly UiLocator[]): Promise<string[]> {
+export async function problemsOnPage(
+  browser: AuditBrowser,
+  baseUrl: string,
+  route: string,
+  locators: readonly UiLocator[],
+  /** Off for one task's check: the parts its page calls may belong to a task that is not built yet. */
+  { requests = true }: { readonly requests?: boolean } = {},
+): Promise<string[]> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
     const page = (await context.newPage()) as unknown as CheckPage;
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(`Uncaught ${error.name}: ${error.message}`));
+    page.on("console", (message) => {
+      const text = message.text();
+      if (requests && message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) {
+        problems.push(`Console error: ${text}`);
+      }
+    });
+    page.on("response", (response) => {
+      const status = response.status();
+      const url = response.url();
+      // Expected unauthenticated session probes (401/403) and missing favicons are not page breakage.
+      if (requests && status >= 400 && status !== 401 && status !== 403 && !url.endsWith("/favicon.ico")) {
+        problems.push(`HTTP ${String(status)} on ${url}`);
+      }
+    });
     const response = await page.goto(new URL(route, baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 60_000 });
     const status = response?.status() ?? 0;
     if (status >= 400) return [`${route} answered HTTP ${String(status)}`];
+    await page.waitForLoadState?.("networkidle", { timeout: 2_000 }).catch(() => undefined);
+    if (typeof page.evaluate === "function") {
+      const isBlank = await page.evaluate<boolean>(BLANK_PAGE_CHECK_SCRIPT).catch(() => false);
+      if (isBlank) problems.push(`${route} rendered a blank page (no visible text or controls)`);
+    }
     for (const locator of locators) {
       const target = findOnPage(page, locator).first();
       await target.waitFor({ state: locator.absent ? "hidden" : "visible", timeout: 5_000 }).catch(() => {
@@ -175,7 +226,7 @@ export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promi
       return { pass: false, blocked: false, detail: `The app did not start: ${error instanceof Error ? error.message : String(error)}` };
     }
     try {
-      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec));
+      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec), { requests: false });
       return { pass: problems.length === 0, blocked: false, detail: problems.join("; ") };
     } finally {
       await app.stop();

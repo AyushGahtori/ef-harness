@@ -40,7 +40,7 @@ import fs from "node:fs";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
-import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journey-check.js";
+import { behaviourReport, contractOnlyTasks, readFeatureJourneys, type BehaviourReport } from "./journey-check.js";
 import { mergeRefusedMessage } from "./build-outcome.js";
 import { markSetupTasksDone } from "./build-coordinator-records.js";
 
@@ -606,6 +606,9 @@ async function runClaimedBuild(
   if (finalPhaseStatus === "completed" && finalAudit.ran && blockingAuditFindings > 0) {
     finalPhaseStatus = "failed";
   }
+  // A finished app that could not be checked is not finished: the build waits, and /build runs the check again.
+  const finalCheckUnrun = finalPhaseStatus === "completed" && !finalAudit.ran;
+  if (finalCheckUnrun) finalPhaseStatus = "paused";
 
   if (finalPhaseStatus === "completed") {
     new ApprovalGateStore(runtime.stateDb, self.now).markFirstBuildCompleted();
@@ -636,7 +639,9 @@ async function runClaimedBuild(
         : finalPhaseStatus === "paused" && self.modelNote !== null
         ? `Build paused: ${self.modelNote}`
         : finalPhaseStatus === "completed"
-        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).${finalAudit.ran ? (finalAudit.notChecked ? ` Not checked: ${finalAudit.notChecked.join(", ")}.` : "") : ` The final check could not run, so the finished app is unchecked. ${finalAudit.reason ?? ""}`}`
+        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).${finalAudit.notChecked ? ` Not checked: ${finalAudit.notChecked.join(", ")}.` : ""}${untriedNote(behaviour)}`
+        : finalCheckUnrun
+        ? `Build paused: the finished app could not be checked, so it is not marked finished. Say /build to run the check again. Reason: ${(finalAudit.reason ?? "unknown").replace(/^completion wave (?:failed|did not run): /, "").slice(0, 400)}`
         : finalPhaseStatus === "paused"
           ? installFailure !== null
             ? `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`
@@ -677,6 +682,7 @@ async function runClaimedBuild(
       payload: {
         ...summary,
         waitingTasks: heldBack ? waitingTasks : 0,
+        finalCheckUnrun,
         readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
         unlandedFeatures,
         // Packages were never allowed, so the app was not tried: the plugin offers to do that now.
@@ -687,6 +693,13 @@ async function runClaimedBuild(
     },
   ]);
   return summary;
+}
+
+/** The features nobody used on the finished app, by name. */
+function untriedNote(behaviour: BehaviourReport): string {
+  const titles = behaviour.notTested.map((feature) => feature.title);
+  if (titles.length === 0) return "";
+  return ` Not tried: ${titles.slice(0, 12).join(", ")}${titles.length > 12 ? `, and ${String(titles.length - 12)} more` : ""}.`;
 }
 
 function leftOutNote(db: ActiveProjectRuntime["stateDb"]): string {

@@ -55,6 +55,8 @@ export interface BuildSummary {
   readonly behaviour?: string;
   /** The app's packages were never installed, or it was never started: the card must not sound finished. */
   readonly notTried: boolean;
+  /** It started, or could have, and yet not one feature was used. */
+  readonly noFeatureTried?: boolean;
 }
 
 export function readBuildSummary(
@@ -66,10 +68,23 @@ export function readBuildSummary(
   const audit = rec(body.finalAudit);
   const blocking = typeof audit.blockingFindingCount === "number" ? audit.blockingFindingCount : 0;
   const layer = rec(audit.layerB);
-  const notTried = body.needsInstall === true || (layer.skipped === true && layer.reason !== "non-UI project");
+  const uninstalled = body.needsInstall === true || (layer.skipped === true && layer.reason !== "non-UI project");
+  const report = rec(body.behaviour);
+  const listed = (value: unknown) => (Array.isArray(value) ? value.map(rec) : []);
+  const untried = listed(report.notTested).map((row) => String(row.title));
+  const noFeatureTried = !uninstalled && untried.length > 0 && listed(report.tested).length + listed(report.failed).length === 0;
+  const notTried = uninstalled || noFeatureTried;
+  const contractOnly = Number(report.contractOnlyTasks) || 0;
+  // "Passed" is said only when there is nothing to add to it.
+  const open = [
+    ...(strings(audit.notChecked).length > 0 ? [`not checked: ${strings(audit.notChecked).join(", ")}`] : []),
+    ...(untried.length > 0 ? [`not tried: ${untried.slice(0, 12).join(", ")}${untried.length > 12 ? `, and ${String(untried.length - 12)} more` : ""}`] : []),
+    ...(contractOnly > 0 ? [`${count(contractOnly, "task")} only checked for being there`] : []),
+  ];
   const titled = (id: string): string => titles.get(id) ?? id;
   return {
     notTried,
+    noFeatureTried,
     status: typeof body.status === "string" ? body.status : "completed",
     accepted: strings(body.acceptedTaskIds).length,
     failed: strings(body.failedTaskIds).map((id) => {
@@ -84,8 +99,8 @@ export function readBuildSummary(
           ? `Final check: ${count(blocking, "serious problem")} found.`
           : notTried
             ? "Final check of the code: no serious problems found."
-            : strings(audit.notChecked).length > 0
-              ? `Final check: nothing wrong found, but not checked: ${strings(audit.notChecked).join(", ")}.`
+            : open.length > 0
+              ? `Final check: nothing wrong found, but ${open.join("; ")}.`
               : "Final check: passed.",
     spentUsd: typeof body.totalSpentUsd === "number" ? body.totalSpentUsd : null,
     canRun: body.hasRunCommand === true,
@@ -97,7 +112,7 @@ export function readBuildSummary(
 
 function screensLine(audit: Record<string, unknown>): string {
   const layer = rec(audit.layerB);
-  if (layer.skipped === true) return layer.reason === "non-UI project" ? "" : `Screens were not checked: ${String(layer.reason ?? "unknown reason")}.`;
+  if (layer.skipped === true) return layer.reason === "non-UI project" ? "No screens were opened: this kind of project has none." : `Screens were not checked: ${String(layer.reason ?? "unknown reason")}.`;
   const shots = Array.isArray(audit.screenshots) ? audit.screenshots.map(rec) : [];
   if (shots.length === 0) return "";
   const bad = shots.filter((shot) => shot.ok !== true).length;
@@ -116,7 +131,8 @@ function behaviourLine(report: Record<string, unknown>): string {
   return [
     `Features used like a person would: ${String(tested.length)} tested and working, ${String(failed.length)} failed, ${String(skipped.length)} not tested.`,
     ...(failed.length > 0 ? [`Failed: ${named(failed, "detail")}.`] : []),
-    ...(skipped.length > 0 ? [`Not tested: ${named(skipped, "reason")}.`] : []),
+    // Every one is named; the reason is given for the first few.
+    ...(skipped.length > 0 ? [`Not tested: ${named(skipped, "reason")}${skipped.length > 3 ? `; also ${skipped.slice(3, 15).map((row) => String(row.title)).join(", ")}` : ""}.`] : []),
     ...(Number(report.contractOnlyTasks) > 0 ? [`${count(Number(report.contractOnlyTasks), "task")} got only a check that the code is declared, not that it works.`] : []),
   ].join(" ");
 }
@@ -130,7 +146,7 @@ const hasIssues = (summary: BuildSummary): boolean => summary.status !== "comple
 
 export function readyText(summary: BuildSummary, folder: string): string {
   const lines = [
-    ...(summary.notTried ? ["The app was not installed or tried, so nobody knows yet that it works."] : []),
+    ...(summary.notTried ? [summary.noFeatureTried ? "No feature of the app was used, so nobody knows yet that it works." : "The app was not installed or tried, so nobody knows yet that it works."] : []),
     `${count(summary.accepted, "task")} accepted, ${String(summary.failed.length)} failed.`,
     ...(summary.failed.length > 0 ? [`Failed: ${summary.failed.slice(0, 5).join("; ")}.`] : []),
     ...(summary.notIncluded.length > 0 ? [`Left out of the build: ${summary.notIncluded.slice(0, 5).join(", ")}.`] : []),
