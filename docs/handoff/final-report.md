@@ -1,4 +1,4 @@
-# EF Harness: where things stand (22 Dec 2026)
+# EF Harness: where things stand (23 Dec 2026)
 
 All work is on `feat/backend-plan` in `C:\Users\Ayush\Desktop\ef-wt\backend-plan`. Nothing is pushed or released.
 Your usual `ef-harness` folder does not have these changes until the branch is merged into it.
@@ -35,16 +35,25 @@ yet turned an idea into a working app, and several things only you can supply ar
 | Brand | 30 of 34 done. Left: R23 sign-in IDs, R27 your model list, R31 push to GitHub, R33 certificate |
 | Backend | Most listed bugs done; see below. No situation in the plan's list is certified, because that needs real AI runs and your check |
 
+## The bug gate (needed before the plan's second phase)
+
+**Not met.** The whole path from idea to finished app has passed once; the plan asks for 20 passes in a row
+(about 3 hours of test time: `EF_GATE_RUNS=20`). A model that misbehaves (broken JSON, empty reply, refusal,
+timeout, wrong shape, rate limit, half a file) was tested at four stages; each case passed when run by itself,
+but the file has not been run from start to finish in one go.
+
 ## Still unfinished (not waiting on you)
 
-- Start-up and freezing (S2 steps 4 and 5, S7): database and Git work can still stall the backend.
-- Full sweep of the error list (E18).
+- Stalls: Git calls inside the build engine, database opening and large reads still block the backend (S2, S7).
 - Changed answers: only look-and-feel changes reuse earlier work; others redo the design and plan.
 - Contradiction checks cover only a few known pairs.
 - Quick fix: no reproduce-first step, typed yes/no instead of buttons, no undo button.
 - Paused build: no "raise the cap" button and no countdown.
 - Support file: does not include the self-check and has no preview.
 - Cross-cutting rules are advice only, and only where a check exists.
+- On Windows, a build script with pre/post steps, quotes, variables or pipes still cannot run in the sandbox.
+- Error list (E18): mostly handled. Partly: model switching, some Retry buttons, read-only database, no offline
+  sandbox. Not handled: one database format error whose cause was never found.
 
 ## What only you can do
 
@@ -58,6 +67,7 @@ yet turned an idea into a working app, and several things only you can supply ar
 | App source on the branch | Approve adding `opencode/` (run `scripts/packaging/sync-app.mjs`) |
 | Licences | Choose EF's licence; add texts for 35 packages that ship without one |
 | Privacy note and terms | Add your name, contact and date to `docs/privacy.md`; write terms |
+| Sandbox access to npm/pnpm | Widening the sandbox's search path is a security decision |
 | OpenCode free models | Decide whether to turn them off (without a key, prompts can go to opencode.ai) |
 | "Antigravity" wording | Remove the name from the Connections screen, or relax the release check |
 | Own sign-in IDs and model list | R23, R27 |

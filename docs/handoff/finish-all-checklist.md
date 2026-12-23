@@ -108,3 +108,14 @@ Start no new agents before the reset. Still running: a2a7dbc8d42742066 bug-gate,
 Stop them (TaskStop) at 95% and resume with SendMessage after the reset.
 After them: commit, pnpm build, typecheck, one fast+system run, remaining release files, then the final tables.
 Left after that if usage allows: backend plan S2 4-5, S7 1-3, E18.
+
+## Overnight run, started ~01:40 local on 2026-12-23 (user: "work the whole night just finish everything, however many subagents")
+Full fast+system run: background bytocprvp -> scratchpad/o-full.log. Rerun any failure alone before believing it
+(agents edit sources while it runs).
+Agents wave 1 (disjoint files): H = execution/* (non-blocking git, too-big task, pause countdown backend);
+I = discovery/pipeline/steering/planner (changed answers keep work, more contradiction checks, model switching, retries);
+J = renderer + opencode-plugin (pause cap button, quick-fix yes/no + undo, support file preview, small screen faults,
+licence/privacy links). Wave 2 after the full run: K = bootstrap/db (database off the main thread, read-only database, safe downgrade).
+LAST, alone: bug gate EF_GATE_RUNS=20 on apps/daemon/tests/bug-gate/whole-path.release.test.ts (~3 h), then the whole
+bad-model file in one go, then final-report.md numbers, SendUserFile, and delete the resume cron.
+Commit after each agent. Never push. Usage: stop agents at 95% of the 5-hour window, resume after reset.
