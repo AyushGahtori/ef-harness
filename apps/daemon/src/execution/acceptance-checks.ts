@@ -142,6 +142,35 @@ export function coerceExpected(raw: string): unknown {
   }
 }
 
+const PSEUDOCODE_CALL_RE = /^(?:[A-Za-z_$][\w$]*\s*\()|(?:[),]\s*[A-Za-z_$][\w$]*\s*\()|(?:\bthen\s+[A-Za-z_$][\w$]*\s*\()/;
+
+/**
+ * True when a unit check carries a planner prose/pseudocode example (unparseable JS object
+ * shape, `throws ...`, or a function-call snippet) that the generic `fn.apply(null, args)`
+ * driver can never execute honestly.
+ */
+export function isUnexecutablePlannerExample(spec: AcceptanceCheckSpec): boolean {
+  if (spec.command !== undefined || spec.assertion === "module_contract" || spec.surface !== "unit") {
+    return false;
+  }
+  if (typeof spec.expected === "string") {
+    const exp = spec.expected.trim();
+    if (/^(?:throws|rejects)\b/i.test(exp)) return true;
+    if (exp.startsWith("{") || exp.startsWith("[")) return true;
+  }
+  if (typeof spec.input === "string") {
+    const inp = spec.input.trim();
+    if (inp.length > 0 && PSEUDOCODE_CALL_RE.test(inp)) {
+      try {
+        JSON.parse(inp);
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function surfaceForKind(kind: string): CheckSurface {
   if (kind === "ui") return "browser";
   if (kind === "api") return "api";
@@ -555,7 +584,15 @@ export function collectAcceptancePlan(input: {
         continue;
       }
     }
-    allChecks.push(spec);
+    allChecks.push(
+      isUnexecutablePlannerExample(spec)
+        ? {
+            ...spec,
+            expected: true,
+            assertion: "module_contract",
+          }
+        : spec,
+    );
   }
   // When a leaf task declares its writeScope, prefer checks that target its own files so
   // sibling tasks in the same feature do not all inherit identical feature-wide checks (B4).
@@ -599,6 +636,7 @@ export function collectAcceptancePlan(input: {
           ...(primaryExport ? { exportName: primaryExport } : {}),
           expected: true,
           assertion: "module_contract",
+          ...(input.taskType === "completion" ? { preservation: true } : {}),
         },
       ];
     } else {

@@ -105,6 +105,18 @@ describe("human override, integrator scope, and marker false positives", () => {
     expect(clean.passed).toBe(true);
     expect(clean.findings).toEqual([]);
 
+    const htmlTemplate = auditLeaf({
+      files: [
+        added(
+          "src/todoui/todo-page.ts",
+          `export function renderPage() {\n  return \`<input id="t" placeholder="What needs doing?" />\`;\n}\n`,
+        ),
+      ],
+      entryPoints: ["src/todoui/todo-page.ts"],
+    });
+    expect(htmlTemplate.passed).toBe(true);
+    expect(htmlTemplate.findings).toEqual([]);
+
     const copy = auditLeaf({
       files: [
         added(

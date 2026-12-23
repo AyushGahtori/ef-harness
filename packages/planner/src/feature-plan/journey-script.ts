@@ -209,8 +209,8 @@ async function loadPlaywright() {
 }
 
 async function runPage(entry) {
-  const { chromium } = await loadPlaywright();
   const target = appUrl(entry.path ?? "/");
+  const { chromium } = await loadPlaywright();
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();

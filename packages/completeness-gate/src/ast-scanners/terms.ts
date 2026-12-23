@@ -29,7 +29,13 @@ export function markerExpression(): RegExp {
  * own wording: a to-do app has a "todo" key, class and status, and none of them is unfinished work.
  */
 export function isMarkerUse(spanText: string, start: number, word: string): boolean {
-  if (!/^[a-z]+$/i.test(word) || word.toLowerCase() === "placeholder" || word === word.toUpperCase()) return true;
+  if (word.toLowerCase() === "placeholder") {
+    const after = spanText.slice(start + word.length);
+    const before = spanText.slice(Math.max(0, start - 2), start);
+    if (/^\s*=\s*["'{`]/.test(after) || before.endsWith("::")) return false;
+    return true;
+  }
+  if (!/^[a-z]+$/i.test(word) || word === word.toUpperCase()) return true;
   return /(?:(?<!:)\/\/|\/\*|<!--|#\s|^\s*\*)\s*$/m.test(spanText.slice(Math.max(0, start - 40), start));
 }
 

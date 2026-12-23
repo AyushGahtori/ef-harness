@@ -124,6 +124,11 @@ export async function integrateLeafCommit(
   });
 }
 
+/** Returns true for checks that run directly through the oracle driver during feature landing/regression. */
+export function isDirectLandingCheck(spec: { readonly surface: string }): boolean {
+  return spec.surface !== "browser" && spec.surface !== "api";
+}
+
 /** Re-runs the checks of already landed features on this feature merged with integration. */
 async function earlierFeaturesStillPass(
   self: BuildCoordinator,
@@ -150,8 +155,9 @@ async function earlierFeaturesStillPass(
         requirementIds: [...new Set(earlierTasks.flatMap((task) => task.implementsRequirementIds))],
       });
       for (const spec of plan.checks) {
-        // Pages are connected once every feature has landed: the final check opens them then.
-        if (spec.surface === "browser") continue;
+        // Pages and HTTP route checks run against the booted app once every feature has landed;
+        // skipping `api` matches `buildMergeRequest` so non-Next apps do not fail looking for Next route files.
+        if (!isDirectLandingCheck(spec)) continue;
         const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
         if (run.status === "pass") continue;
         self.emit([
@@ -344,20 +350,52 @@ export async function buildMergeRequest(
   const requirementIds = [
     ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds)),
   ];
-  const plan = collectAcceptancePlan({
+  const rawPlan = collectAcceptancePlan({
     stateDb: runtime.stateDb,
     taskId: first.taskId,
     featureId,
     requirementIds,
   });
+  const plan =
+    rawPlan.checks.length > 0
+      ? rawPlan
+      : collectAcceptancePlan({
+          stateDb: runtime.stateDb,
+          taskId: first.taskId,
+          featureId,
+          requirementIds,
+          writeScope: [...new Set(featureTasks.flatMap((task) => task.writeScope))],
+          taskType: featureTasks.some((task) => task.taskId === "FI-APP") ? "completion" : "feature_integration",
+        });
   if (plan.checks.length === 0) return null;
 
   // The planned journey check gates landing; fall back to every feature check when the plan was
   // materialized before journey tagging existed.
   // A page is connected to the app only after every feature has landed, so a page check cannot hold here yet.
+  // Likewise, a feature-level HTTP journey check (POST /api/...) is exercised by the live server journey at
+  // landing / final audit rather than by importing a Next.js route file that does not exist in non-Next apps.
   const runnable = plan.checks.filter((check) => check.surface !== "browser");
-  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey");
-  const checksToRun = journeyChecks.length > 0 ? journeyChecks : runnable.length > 0 ? runnable : plan.checks;
+  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey" && isDirectLandingCheck(check));
+  const nonApiRunnable = runnable.filter((check) => isDirectLandingCheck(check));
+  const integrationTask = featureTasks.find((task) => task.taskId.endsWith("feature-integration")) ?? first;
+  const integrationContract = collectAcceptancePlan({
+    stateDb: runtime.stateDb,
+    taskId: integrationTask.taskId,
+    featureId,
+    requirementIds: integrationTask.implementsRequirementIds,
+    writeScope: integrationTask.writeScope,
+    taskType: "leaf",
+  }).checks.filter((check) => check.surface === "unit");
+  const checksToRun =
+    journeyChecks.length > 0
+      ? journeyChecks
+      : nonApiRunnable.length > 0
+        ? nonApiRunnable
+        : integrationContract.length > 0
+          ? integrationContract
+          : runnable.length > 0
+            ? runnable
+            : plan.checks;
   const featureScopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
   if (featureScopes.length === 0) {
     self.emit([
@@ -381,7 +419,15 @@ export async function buildMergeRequest(
         checkoutPath: slot,
         spec,
       });
-      if (run.status !== "pass") checksPass = false;
+      if (run.status !== "pass") {
+        checksPass = false;
+        self.emit([
+          {
+            type: "build.feature_refused",
+            payload: { featureId, reason: "landing_check", checkId: spec.checkId, failure: run.failure, detail: run.detail },
+          },
+        ]);
+      }
     }
     if (!(await earlierFeaturesStillPass(self, runtime, git, sandbox, featureId, earlierDone))) checksPass = false;
     // Used like a person would, and held against the cross-cutting rules. Both only report here: a shared menu or

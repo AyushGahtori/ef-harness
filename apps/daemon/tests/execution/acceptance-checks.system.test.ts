@@ -489,4 +489,102 @@ describe("driver details", () => {
     const command = buildCheckCommand({ ...HELLO_CHECK, command: ["node", "-e", "process.exit(0)"] });
     expect(command).toEqual(["node", "-e", "process.exit(0)"]);
   });
+
+  it("downgrades unexecutable planner pseudocode unit checks to module_contract instead of calling exports with prose", () => {
+    const opened = planDb();
+    seedNode(opened.project, "feat-pseudo", "feature", { feature: "feat-pseudo" });
+    seedNode(opened.project, "req-pseudo", "spec_item", { feature: "feat-pseudo" });
+    for (const [id, input, expected, exportName] of [
+      [
+        "chk-pseudo-crud",
+        'create({ title: "  Buy bread  " }), update(id, { status: "completed" })',
+        '{ title: "Buy bread", status: "completed" }',
+        "createTaskStore",
+      ],
+      [
+        "chk-pseudo-throws",
+        'softDelete(id) then update(id, { status: "active" })',
+        "throws INVALID_TRANSITION",
+        "createTaskStore",
+      ],
+      [
+        "chk-pseudo-call",
+        'validateTaskTitle("   ")',
+        '{ ok: false, field: "title", code: "INVALID_INPUT" }',
+        "validateTaskTitle",
+      ],
+    ] as const) {
+      seedNode(opened.project, id, "check", {
+        feature: "feat-pseudo",
+        kind: "unit",
+        visibility: "visible",
+        entry_point: "src/taskstorage/task-store.ts",
+        export: exportName,
+        input,
+        expected,
+        assertion: "expect(res).toBe(1)",
+        verifies: ["req-pseudo"],
+      });
+      opened.project.writer
+        .prepare("INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev) VALUES (?, 'verifies', 'req-pseudo', 'cs-test', 1)")
+        .run([id]);
+    }
+    seedNode(opened.project, "chk-real-json", "check", {
+      feature: "feat-pseudo",
+      kind: "unit",
+      visibility: "visible",
+      entry_point: "src/taskstorage/task-store.ts",
+      export: "validateTaskTitle",
+      input: '["   "]',
+      expected: '{"ok":false,"field":"title"}',
+      assertion: "expect(res.ok).toBe(false)",
+      verifies: ["req-pseudo"],
+    });
+    opened.project.writer
+      .prepare("INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev) VALUES ('chk-real-json', 'verifies', 'req-pseudo', 'cs-test', 1)")
+      .run([]);
+
+    const plan = collectAcceptancePlan({
+      stateDb: opened.project,
+      taskId: "task-sqlite-store",
+      featureId: "feat-pseudo",
+      requirementIds: ["req-pseudo"],
+      writeScope: ["src/taskstorage/task-store.ts"],
+    });
+
+    const byId = new Map(plan.checks.map((c) => [c.checkId, c]));
+    expect(byId.get("chk-pseudo-crud")?.assertion).toBe("module_contract");
+    expect(byId.get("chk-pseudo-throws")?.assertion).toBe("module_contract");
+    expect(byId.get("chk-pseudo-call")?.assertion).toBe("module_contract");
+    expect(byId.get("chk-real-json")?.assertion).not.toBe("module_contract");
+
+    // Feature-landing callers omit writeScope; unexecutable planner examples must still downgrade.
+    const landingPlan = collectAcceptancePlan({
+      stateDb: opened.project,
+      taskId: "task-sqlite-store",
+      featureId: "feat-pseudo",
+      requirementIds: ["req-pseudo"],
+    });
+    const landingById = new Map(landingPlan.checks.map((c) => [c.checkId, c]));
+    expect(landingById.get("chk-pseudo-crud")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-pseudo-throws")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-pseudo-call")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-real-json")?.assertion).not.toBe("module_contract");
+  });
+
+  it("marks synthesized completion-task fallback module_contract checks as preservation so Phase 0 stubs do not trigger false_green_on_base", () => {
+    const opened = planDb();
+    const plan = collectAcceptancePlan({
+      stateDb: opened.project,
+      taskId: "FI-APP",
+      featureId: "phase0-foundation",
+      requirementIds: [],
+      writeScope: ["e2e/**", "src/server.ts"],
+      taskType: "completion",
+    });
+    expect(plan.checks).toHaveLength(1);
+    expect(plan.checks[0]?.entryPoint).toBe("src/server.ts");
+    expect(plan.checks[0]?.assertion).toBe("module_contract");
+    expect(plan.checks[0]?.preservation).toBe(true);
+  });
 });
