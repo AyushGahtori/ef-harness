@@ -45,10 +45,12 @@ interface ActionRecord {
 }
 
 class LocalBrokerKeyVault {
-  constructor(
-    private readonly vault: any,
-    private readonly projectId: string,
-  ) {}
+  private readonly vault: any;
+  private readonly projectId: string;
+  constructor(vault: any, projectId: string) {
+    this.vault = vault;
+    this.projectId = projectId;
+  }
 
   async storeSecret(input: {
     readonly secretId: string;
@@ -105,7 +107,7 @@ class LocalBrokerKeyVault {
   }
 }
 
-async function seedCustomRelayConnection(profileDir: string, relayUrl: string): Promise<void> {
+async function configureProfileForRelay(profileDir: string, relayUrl: string, mode: "host" | "custom"): Promise<void> {
   const { WindowsDpapiSecretsVault } = await import("../../packages/governor/dist/index.js");
   const {
     ApiConnectionManager,
@@ -137,20 +139,22 @@ async function seedCustomRelayConnection(profileDir: string, relayUrl: string): 
       }),
     });
 
-    // Clear any prior custom connections so the latest relay URL is unambiguous.
+    // Clear any prior connections so host mode never accidentally picks a key (or custom gets the new relay URL).
     for (const existing of manager.list()) {
       await manager.delete(existing.connectionId);
     }
 
-    const saved = await manager.savePastedKey({
-      rawKey: "sk-real-model-relay-0001",
-      label: "Real Model Relay",
-      providerOverride: "custom",
-      customBaseUrl: relayUrl,
-      offline: true,
-    });
-    if (saved.outcome !== "saved") {
-      throw new Error(`Failed to save custom relay connection: ${JSON.stringify(saved)}`);
+    if (mode === "custom") {
+      const saved = await manager.savePastedKey({
+        rawKey: "sk-real-model-relay-0001",
+        label: "Real Model Relay",
+        providerOverride: "custom",
+        customBaseUrl: relayUrl,
+        offline: true,
+      });
+      if (saved.outcome !== "saved") {
+        throw new Error(`Failed to save custom relay connection: ${JSON.stringify(saved)}`);
+      }
     }
 
     // Keep coding concurrency at 1 agent for 16 GB laptop stability and clear sequential answers.
@@ -230,11 +234,13 @@ async function runHost(flags: Record<string, string | string[] | boolean>): Prom
   const { RpcChannel } = await import("../../packages/test-kit/src/daemon.js");
   const { createHarnessDaemon } = await import("../../apps/daemon/dist/bootstrap/daemon-server.js");
   const { readSessionToken } = await import("../../apps/daemon/dist/bootstrap/session-token.js");
+  const { GATEWAY_ROLES } = await import("../../apps/daemon/dist/models/model-gateway.js");
   const { startRealModelRelay } = await import("./relay.js");
   const runDir = path.resolve(strFlag(flags, "dir", "tools/real-model/runs/default"));
   const title = strFlag(flags, "title", "Real Model App");
   const relayPort = Number(strFlag(flags, "port", "0"));
   const openExisting = flags["open-existing"] === true;
+  const mode = strFlag(flags, "mode", "host") === "custom" ? "custom" : "host";
 
   const profileDir = path.join(runDir, "profile");
   const workspaceDir = path.join(runDir, "workspace");
@@ -266,8 +272,8 @@ async function runHost(flags: Record<string, string | string[] | boolean>): Prom
 
   // Ensure the daemon never falls back to a public endpoint.
   process.env.EF_HARNESS_CHAT_BASE_URL = relay.baseUrl;
-  console.log("[run] seeding custom relay connection...");
-  await seedCustomRelayConnection(profileDir, relay.baseUrl);
+  console.log(`[run] configuring profile (mode=${mode})...`);
+  await configureProfileForRelay(profileDir, relay.baseUrl, mode);
   console.log("[run] starting daemon...");
 
   const daemon = createHarnessDaemon({
@@ -301,6 +307,31 @@ async function runHost(flags: Record<string, string | string[] | boolean>): Prom
 
   const recentEvents: Array<{ readonly ts: string; readonly type: string; readonly payload: unknown }> = [];
   channel.onNotification((method, params) => {
+    if (method === "host.request") {
+      const { requestId, params: payload } = params as { requestId: string; params: Record<string, unknown> };
+      void (async () => {
+        try {
+          const res = await fetch(`${relay.baseUrl}/host/generate`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "text/event-stream" },
+            body: JSON.stringify(payload),
+          });
+          const text = await res.text();
+          const dataLine = text
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim())
+            .at(-1);
+          if (!dataLine) throw new Error("relay closed without sending a host response");
+          const parsed = JSON.parse(dataLine) as { ok?: boolean; result?: unknown; error?: unknown };
+          await call("host.respond", { requestId, ...parsed });
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await call("host.respond", { requestId, ok: false, error: { message: msg } }).catch(() => undefined);
+        }
+      })();
+      return;
+    }
     if (method !== "events.batch") return;
     const batch = (params as { events?: Array<{ type: string; payload: unknown }> }).events ?? [];
     for (const ev of batch) {
@@ -320,6 +351,12 @@ async function runHost(flags: Record<string, string | string[] | boolean>): Prom
     }
   });
   await call("events.subscribe", { since_seq: 0 });
+  if (mode === "host") {
+    await call("host.register", { capabilities: ["models"], kind: "opencode" });
+    await call("models.roles.set", {
+      roles: Object.fromEntries(GATEWAY_ROLES.map((role: string) => [role, "opencode:real/model"])),
+    });
+  }
 
   const existingGit = openExisting ? findGitProjectDir(workspaceDir) : null;
   if (existingGit) {

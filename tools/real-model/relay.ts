@@ -364,6 +364,200 @@ export async function startRealModelRelay(options: StartRelayOptions): Promise<R
     socket.on("close", () => sockets.delete(socket));
   });
 
+  async function handleHostGenerate(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const rawBuf = await readBody(req);
+    const payload = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const mySeq = ++seq;
+    const id = padId(mySeq);
+    const ts = new Date().toISOString();
+    const startedAt = Date.now();
+
+    const roleHint = typeof payload.role === "string" ? payload.role : "unknown";
+    const model =
+      typeof payload.providerID === "string" && typeof payload.modelID === "string"
+        ? `opencode:${payload.providerID}/${payload.modelID}`
+        : "opencode:real/model";
+    const layout = (payload.layout && typeof payload.layout === "object" ? payload.layout : {}) as Record<string, unknown>;
+    const roleText = typeof layout.role === "string" ? layout.role : "";
+    const stageGuide = typeof layout.stageGuide === "string" ? layout.stageGuide : "";
+    const snapshot = layout.snapshot ? JSON.stringify(layout.snapshot) : "";
+    const history = Array.isArray(layout.history) ? (layout.history as Record<string, unknown>[]) : [];
+    const volatile = Array.isArray(layout.volatile) ? (layout.volatile as Record<string, unknown>[]) : [];
+    const messages: Record<string, unknown>[] = [
+      ...history.map((m) => ({ role: m.role ?? "user", content: m.text ?? m.content ?? "" })),
+      ...volatile.map((m) => ({ role: m.role ?? "user", content: m.text ?? m.content ?? "" })),
+    ];
+    const systemParts = [roleText, stageGuide, snapshot ? `<project_snapshot>\n${snapshot}\n</project_snapshot>` : ""].filter(
+      (s) => s.trim().length > 0,
+    );
+    const systemText = systemParts.join("\n\n");
+    const nonSystemText = messages.map((m) => `${String(m.role)}: ${flattenContent(m.content)}`).join("\n");
+    const allText = `${systemText}\n${nonSystemText}`;
+    const hasHostTools = stageGuide.includes("## Tools") && stageGuide.includes('"tool_calls"');
+    const stageInfo = detectStageAndRole(req.headers, {}, allText);
+    const stage =
+      roleHint === "worker" || hasHostTools
+        ? /step\s+(\d+)/i.exec(allText)?.[1]
+          ? `worker:step-${/step\s+(\d+)/i.exec(allText)?.[1]}`
+          : "worker"
+        : stageInfo.stage !== "general"
+          ? stageInfo.stage
+          : roleHint;
+
+    const tokenBreakdown = {
+      system: systemText.length > 0 ? estimateTokens(systemText) : 0,
+      messages: nonSystemText.length > 0 ? estimateTokens(nonSystemText) : 0,
+      tools: 0,
+      total: estimateTokens(allText),
+    };
+
+    const reqJsonPath = path.join(requestsDir, `${id}.json`);
+    const reqMdPath = path.join(requestsDir, `${id}.md`);
+    const ansJsonPath = path.join(answersDir, `${id}.json`);
+
+    fs.writeFileSync(
+      reqJsonPath,
+      JSON.stringify({ id, seq: mySeq, ts, transport: "host.generate", stage, roleHint, model, tokenBreakdown, payload }, null, 2),
+      "utf8",
+    );
+    fs.writeFileSync(
+      reqMdPath,
+      formatRequestMarkdown({
+        id,
+        ts,
+        stage,
+        roleHint,
+        model,
+        stream: false,
+        responseFormat: hasHostTools
+          ? 'JSON {"say":"...","tool_calls":[{"name":"...","arguments":{}}]} (or set tool_calls in answers/NNN.json)'
+          : payload.expectJson
+            ? { type: "json_object" }
+            : undefined,
+        maxTokens: typeof payload.maxOutputTokens === "number" ? payload.maxOutputTokens : undefined,
+        temperature: typeof payload.temperature === "number" ? payload.temperature : undefined,
+        reasoningEffort: payload.reasoningEffort,
+        systemParts,
+        messages,
+        tools: [],
+        tokenBreakdown,
+        answerPath: ansJsonPath,
+      }),
+      "utf8",
+    );
+
+    pendingMap.set(id, {
+      id,
+      seq: mySeq,
+      stage,
+      model,
+      estInputTokens: tokenBreakdown.total,
+      toolCount: hasHostTools ? 1 : 0,
+      startedAt,
+      requestMdPath: reqMdPath,
+      answerJsonPath: ansJsonPath,
+    });
+    log(`[relay] #${id} WAITING [host] stage=${stage} role=${roleHint} est_in=${String(tokenBreakdown.total)} -> requests/${id}.md`);
+
+    let aborted = false;
+    req.on("close", () => {
+      if (!res.writableEnded) aborted = true;
+    });
+
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+    });
+    res.write(`: waiting for host answer ${id}\n\n`);
+    const keepAliveTimer = setInterval(() => {
+      if (aborted || res.writableEnded || res.destroyed) return;
+      res.write(`: keepalive ${id} ${String(Math.round((Date.now() - startedAt) / 1000))}s\n\n`);
+    }, keepAliveMs);
+    activeTimers.add(keepAliveTimer);
+
+    const answer = await new Promise<RelayAnswerFile | null>((resolve) => {
+      const check = (): void => {
+        if (aborted || res.destroyed) {
+          clearInterval(poller);
+          activeTimers.delete(poller);
+          resolve(null);
+          return;
+        }
+        const found = readAnswerIfReady(ansJsonPath);
+        if (found) {
+          clearInterval(poller);
+          activeTimers.delete(poller);
+          resolve(found);
+        }
+      };
+      const poller = setInterval(check, pollMs);
+      activeTimers.add(poller);
+      check();
+    });
+
+    clearInterval(keepAliveTimer);
+    activeTimers.delete(keepAliveTimer);
+    pendingMap.delete(id);
+
+    const elapsedMs = Date.now() - startedAt;
+    if (!answer) {
+      log(`[relay] #${id} ABORTED [host] after ${String(Math.round(elapsedMs / 1000))}s`);
+      fs.appendFileSync(
+        ledgerPath,
+        `${JSON.stringify({ id, seq: mySeq, ts: new Date().toISOString(), elapsedMs, stage, roleHint, model, stream: false, inputTokens: tokenBreakdown.total, outputTokens: 0, toolCallCount: 0, finishReason: "aborted", aborted: true })}\n`,
+        "utf8",
+      );
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    if (answer.error) {
+      res.write(sseData({ ok: false, error: { message: answer.error.message } }));
+      res.end();
+      return;
+    }
+
+    const rawContent = typeof answer.content === "string" ? answer.content : typeof answer.text === "string" ? answer.text : "";
+    const toolCalls = Array.isArray(answer.tool_calls) ? answer.tool_calls : [];
+    const finalText =
+      toolCalls.length > 0 && hasHostTools
+        ? JSON.stringify({
+            say: rawContent || "ok",
+            tool_calls: toolCalls.map((tc) => ({
+              name: tc.name,
+              arguments: typeof tc.arguments === "string" ? JSON.parse(tc.arguments) : tc.arguments,
+            })),
+          })
+        : rawContent;
+
+    const promptTokens = answer.usage?.prompt_tokens ?? tokenBreakdown.total;
+    const outputTokens = answer.usage?.completion_tokens ?? Math.max(1, Math.ceil(finalText.length / 4));
+    const finishReason = answer.finish_reason ?? "stop";
+
+    res.write(
+      sseData({
+        ok: true,
+        result: {
+          text: finalText,
+          finishReason,
+          tokens: { input: promptTokens, output: outputTokens },
+        },
+      }),
+    );
+    res.end();
+
+    completedCount += 1;
+    totalInTokens += promptTokens;
+    totalOutTokens += outputTokens;
+    fs.appendFileSync(
+      ledgerPath,
+      `${JSON.stringify({ id, seq: mySeq, ts: new Date().toISOString(), elapsedMs, stage, roleHint, model, stream: false, inputTokens: promptTokens, outputTokens, toolCallCount: toolCalls.length, finishReason, aborted: false })}\n`,
+      "utf8",
+    );
+    log(`[relay] #${id} DONE [host] stage=${stage} elapsed=${(elapsedMs / 1000).toFixed(1)}s in=${String(promptTokens)} out=${String(outputTokens)} tools=${String(toolCalls.length)}`);
+  }
+
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
@@ -401,6 +595,11 @@ export async function startRealModelRelay(options: StartRelayOptions): Promise<R
       setTimeout(() => {
         void closeServer();
       }, 50);
+      return;
+    }
+
+    if (method === "POST" && (pathname === "/v1/host/generate" || pathname === "/host/generate")) {
+      await handleHostGenerate(req, res);
       return;
     }
 
