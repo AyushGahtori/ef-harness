@@ -92,6 +92,15 @@ export function guessReply(guess: Guess): string {
 
 const YES = /^(?:yes|yeah|yep|y|ok|okay|sure|right|correct|exactly|that'?s? (?:right|it)|sounds good)\s*[.!]*$/i;
 
+const NOT_THAT = /^(?:no|nope|nah|none(?: of (?:these|those|them|the above))?|neither|not (?:really|quite|that|sure)|(?:i )?(?:don'?t|do not) know|idk|wrong|something else|other)\s*[.!]*$/i;
+
+/** The guess was wrong or could not be judged, and nothing was said instead: that settles nothing. */
+export function rejectsGuess(reply: string): boolean {
+  return NOT_THAT.test(reply.trim());
+}
+
+export const ASK_OWN_WORDS = "No problem. In one or two sentences: who will use it, and what should they be able to do?";
+
 /** What a typed reply to the guess means: one of the choices, or the person's own words. */
 export function chosenWords(guess: Guess, reply: string): string {
   const said = reply.trim();

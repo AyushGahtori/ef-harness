@@ -69,6 +69,21 @@ export function missingPnpmNote(output: string): string | null {
     : null;
 }
 
+const BUILD_TOOLS = /^(?:vitest|vite|jest|mocha|playwright|tsc|vue-tsc|eslint|biome|prettier|next|nuxt|astro|svelte-kit|webpack|rollup|esbuild|turbo|tsx?-node)$/;
+
+/** A named test, build or check tool, or a package script; not a loose file of the project (`node x.js`). */
+export function isBuildTool(command: string | readonly string[]): boolean {
+  const text = (typeof command === "string" ? command : command.join(" ")).trim();
+  // A chain could carry anything behind the tool's name.
+  if (/[&|;<>`\r\n]/.test(text)) return false;
+  const [program = "", first = "", second = ""] = text.split(/\s+/);
+  const name = program.replace(/^.*[\\/]/, "").replace(/\.(?:cmd|exe)$/i, "").toLowerCase();
+  if (/^(?:npm|pnpm|yarn)$/.test(name)) return /^(?:run|run-script|test|t)$/.test(first) || (/^(?:exec|x)$/.test(first) && BUILD_TOOLS.test(second));
+  if (name === "npx") return BUILD_TOOLS.test(/^-/.test(first) ? second : first);
+  if (name === "node") return /(?:^|[\\/])node_modules[\\/]/.test(first);
+  return BUILD_TOOLS.test(name);
+}
+
 /** Programs of the person's own that the guard's PATH leaves out. A name that is not here is read as the project's fault. */
 const HOST_PROGRAMS = "git|node|npm|npx|pnpm|yarn|corepack|bun|deno|python|python3|py|pip|go|cargo|rustc|java|mvn|gradle|dotnet|make|docker|bash|sh|pwsh|powershell";
 

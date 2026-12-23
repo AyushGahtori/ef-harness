@@ -291,6 +291,8 @@ function sentence(type: string, p: Payload): Line | null {
       return line("merging", "merge", "info", "Putting the work into your branch was undone.");
     case "build.runtime_degraded":
       return line("coding", "problem", "info", "The coding tool is not fully available.", str(p.notice) || reason || undefined);
+    case "build.other_branch":
+      return line("setup", "step", "info", `Your folder is on the branch ${str(p.branch)}. This build goes on from ${str(p.base)}, so commits made only on ${str(p.branch)} are not in it.`);
     case "build.baseline_excluded":
       return line("setup", "step", "info", `Left ${count(files.length, "file")} of yours out of the starting point.`);
     case "build.rate_limit_wait":

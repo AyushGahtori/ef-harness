@@ -82,6 +82,13 @@ describe("CLI turns against a stand-in CLI", () => {
     expect(plan.billedCostUsd).toBeUndefined();
   });
 
+  it("adds up what each OpenCode step cost, also when the turn fails", async () => {
+    const step = (cost: number) => ({ type: "step_finish", part: { type: "step-finish", cost, tokens: { input: 1, output: 1 } } });
+    const good = await turn("opencode", [step(0.25), { type: "text", part: { type: "text", text: "Done." } }, step(0.5)]);
+    expect(good.billedCostUsd).toBeCloseTo(0.75);
+    await expect(turn("opencode", [step(0.25), { type: "error", error: { name: "APIError", data: { message: "Credit balance is too low" } } }], 1)).rejects.toMatchObject({ billedCostUsd: 0.25 });
+  });
+
   it("reports a failed Codex turn by the CLI's own words, not by the transcript", async () => {
     await expect(
       turn(

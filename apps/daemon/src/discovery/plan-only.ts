@@ -21,6 +21,12 @@ export function asksPlanOnly(text: string): boolean {
   return ASKS.some((pattern) => pattern.test(text));
 }
 
+/** Whether the message says nothing else, so it can be answered at once. "Just make the plan page simpler" is a change. */
+export function saysOnlyPlanOnly(text: string): boolean {
+  const rest = ASKS.reduce((left, pattern) => left.replace(pattern, " "), text.toLowerCase());
+  return asksPlanOnly(text) && rest.replace(/\b(?:i|i'?d|we|please|just|only|want|would|like|need|for now|now|yet|thanks|thank you|ok|okay|and|but|so|the|a|me|it|code|plan|first|no|not|any)\b/g, "").replace(/[^\p{L}\p{N}]/gu, "") === "";
+}
+
 export function isPlanOnly(stateDb: ProjectStateDb): boolean {
   if (stateDb.getMeta(META_PLAN_ONLY) !== "1") return false;
   try {

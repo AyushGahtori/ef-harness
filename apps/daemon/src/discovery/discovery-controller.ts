@@ -70,7 +70,7 @@ import { emptySnapshotSection, toDiscoveryReadiness } from "./discovery-readines
 import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
 import { discoverySignals, englishOf } from "./owner-language.js";
 import { ownerSources } from "./owner-text.js";
-import { chosenWords, GUESS_QUESTION_ID, guessReply, isVagueIdea, makeGuess, META_GUESS, readGuess, type Guess } from "./vague-idea.js";
+import { ASK_OWN_WORDS, rejectsGuess, chosenWords, GUESS_QUESTION_ID, guessReply, isVagueIdea, makeGuess, META_GUESS, readGuess, type Guess } from "./vague-idea.js";
 import { isPlanOnly } from "./plan-only.js";
 import { planChangeStates } from "../chat/plan-revision.js";
 import {
@@ -279,6 +279,22 @@ export class DiscoveryController {
       opId,
       threadId,
     });
+    if (guessed && rejectsGuess(text)) {
+      const card = this.readActiveCard();
+      this.projectRuntime.completeAssistantTurn(opId, { text: ASK_OWN_WORDS, ...(card ? { card } : {}), meta: { kind: "discovery_turn" } });
+      const snapshot = this.snapshotSectionSync();
+      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
+      return {
+        accepted: true,
+        messages: this.listChatMessages(),
+        reply: ASK_OWN_WORDS,
+        discovery: snapshot,
+        openingReview: snapshot.openingReview,
+        questionCard: card,
+        readiness: snapshot.readiness,
+        turnId: begun.assistant.id,
+      };
+    }
     if (guessed) this.takeGuess(runtime, guessed, words, sendResult.turnId);
     // Another language is put into English once, for EF's own word rules.
     const english = await englishOf(runtime.stateDb, this.modelGateway, words);

@@ -149,6 +149,8 @@ async function earlierFeaturesStillPass(
         requirementIds: [...new Set(earlierTasks.flatMap((task) => task.implementsRequirementIds))],
       });
       for (const spec of plan.checks) {
+        // Pages are connected once every feature has landed: the final check opens them then.
+        if (spec.surface === "browser") continue;
         const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
         if (run.status === "pass") continue;
         self.emit([
@@ -333,8 +335,10 @@ export async function buildMergeRequest(
 
   // The planned journey check gates landing; fall back to every feature check when the plan was
   // materialized before journey tagging existed.
-  const journeyChecks = plan.checks.filter((check) => check.gate === "feature_journey");
-  const checksToRun = journeyChecks.length > 0 ? journeyChecks : plan.checks;
+  // A page is connected to the app only after every feature has landed, so a page check cannot hold here yet.
+  const runnable = plan.checks.filter((check) => check.surface !== "browser");
+  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey");
+  const checksToRun = journeyChecks.length > 0 ? journeyChecks : runnable.length > 0 ? runnable : plan.checks;
   const featureScopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
   if (featureScopes.length === 0) {
     self.emit([
@@ -526,8 +530,12 @@ async function catchUpWithBaseBranch(self: BuildCoordinator, repo: string): Prom
   const branch = await checkedOutBranch(repo);
   if (branch === null) return;
   const recorded = (await harnessGit(repo, ["config", "--get", BASE_BRANCH_KEY])).out;
-  // Another branch of the user's is left alone. A recorded branch that is gone was renamed: this one takes its place.
-  if (recorded !== "" && recorded !== branch && (await harnessGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${recorded}`])).status === 0) return;
+  // Another branch of the user's is left alone. A recorded branch that is gone was renamed: this one takes its place. A
+  // branch EF put an earlier build on (`ef/...`) goes on from the recorded one, so it takes its place too.
+  if (recorded !== "" && recorded !== branch && !branch.startsWith("ef/") && (await harnessGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${recorded}`])).status === 0) {
+    self.emit([{ type: "build.other_branch", payload: { branch, base: recorded } }]);
+    return;
+  }
   if (recorded !== branch) await harnessGit(repo, ["config", BASE_BRANCH_KEY, branch]);
 
   const head = (await harnessGit(repo, ["rev-parse", "HEAD"])).out;
@@ -543,7 +551,9 @@ async function catchUpWithBaseBranch(self: BuildCoordinator, repo: string): Prom
         "fix_git",
         tree.status === 1
           ? `Your new commits on ${branch} and the work from the last build change the same lines in: ${named}. To fix it, run "git merge harness/integration" in your folder, fix those files, commit, then start the build again`
-          : `Your branch ${branch} no longer shares history with the last build, so EF cannot combine them. If you do not need the last build, run "git branch -D harness/integration", then start the build again`,
+          : (await harnessGit(repo, ["merge-base", built, head])).status === 0
+          ? `Git could not compare your new commits on ${branch} with the last build. Run "git fsck" in your folder and make sure Git is up to date (2.38 or newer), then start the build again`
+          : `Your branch ${branch} no longer shares history with the last build, so EF cannot combine them. Its work is on the branch harness/integration. To keep it under another name, run "git branch -m harness/integration my-last-build", then start the build again`,
       );
     }
     const commit = await harnessGit(repo, ["commit-tree", treeSha, "-p", built, "-p", head, "-m", `Bring in new commits from ${branch}`]);

@@ -22,7 +22,7 @@ import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
-import { guardBlockReason, missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
+import { isBuildTool, guardBlockReason, missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -274,7 +274,9 @@ export class HarnessRunEngine {
         };
         let unguarded: string | undefined;
         const stoppedKey = JSON.stringify([request.attemptId, request.worktreePath, request.command]);
-        const knownStop = this.unguardedFallback && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
+        // A worker names its own commands. Only a build tool may leave the guard for it, never a file it just wrote.
+        const mayLeaveGuard = this.unguardedFallback && (request.priority !== "worker" || isBuildTool(request.command));
+        const knownStop = mayLeaveGuard && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
         // The command as the policy checked it, on the host: a scrubbed environment and its own temp folder.
         const runWithoutGuard = async (reason: string): Promise<typeof providerResult> => {
           unguarded = reason;
@@ -327,7 +329,7 @@ export class HarnessRunEngine {
           } finally {
             await provider.disposeInstance(instance);
           }
-          if (this.unguardedFallback && resolved.guard === "C" && providerResult.exitCode !== 0 && providerResult.timedOut !== true) {
+          if (mayLeaveGuard && resolved.guard === "C" && providerResult.exitCode !== 0 && providerResult.timedOut !== true) {
             const reason = guardBlockReason(`${providerResult.stdout}\n${providerResult.stderr}`);
             if (reason !== null) {
               this.stopped.set(stoppedKey, reason);

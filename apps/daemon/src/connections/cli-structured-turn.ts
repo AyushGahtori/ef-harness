@@ -91,6 +91,9 @@ export class CliTurnError extends Error {
   readonly runId: string;
   readonly exitCode: number | null;
   readonly retryAfterMs: number | null;
+  /** What the failed turn cost at list price, and what of it was billed. */
+  listCostUsd = 0;
+  billedCostUsd = 0;
 
   constructor(input: {
     readonly message: string;
@@ -280,6 +283,8 @@ function parseStreamJsonLine(line: string): {
   readonly finalResult?: string;
   /** What the CLI says the turn cost at list price (Claude Code). */
   readonly costUsd?: number;
+  /** What one step of the turn cost (OpenCode reports each step). */
+  readonly stepCostUsd?: number;
   /** The CLI said the turn failed. */
   readonly failure?: string;
   /** An error event a CLI may recover from; it only counts when no answer follows. */
@@ -346,6 +351,7 @@ function parseStreamJsonLine(line: string): {
     if (tokens) {
       const cache = tokens.cache as Record<string, unknown> | undefined;
       return {
+        ...(typeof part.cost === "number" && part.cost > 0 ? { stepCostUsd: part.cost } : {}),
         usage: {
           inputTokens: Number(tokens.input ?? 0) || 0,
           outputTokens: Number(tokens.output ?? 0) || 0,
@@ -593,6 +599,7 @@ async function executeSingleAttempt(
       const failWith = (error: CliTurnError): void => {
         if (settled) return;
         settled = true;
+        error.listCostUsd = listCostUsd;
         cleanupTimers();
         killProcessTree(child.pid);
         log.finishRun(runId, {
@@ -715,6 +722,7 @@ async function executeSingleAttempt(
           };
         }
         if (parsed.costUsd !== undefined) listCostUsd = parsed.costUsd;
+        if (parsed.stepCostUsd !== undefined) listCostUsd += parsed.stepCostUsd;
         if (parsed.failure !== undefined) failureText = parsed.failure;
         if (parsed.warning) warningText = parsed.warning;
         if (parsed.finalResult !== undefined) {
@@ -947,15 +955,21 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
   try {
     let compatFallback = false;
     let rateRetries = 0;
+    /** Billed by attempts that failed: a retry does not give that money back. */
+    let lostUsd = 0;
+    // A plan sign-in also gets a list-price figure, which is not a bill: ask how the CLI is signed in. OpenCode reports a
+    // cost only for what its provider bills.
+    const isBilled = async (): Promise<boolean> => request.cliId === "opencode" || (await billsPerToken(resolvedBinary, effectivePath, request.envOverrides));
 
     for (;;) {
       try {
         const result = await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback);
-        // A plan sign-in also gets a list-price figure, which is not a bill: ask how the CLI is signed in.
-        const billed = result.listCostUsd !== undefined && (await billsPerToken(resolvedBinary, effectivePath, request.envOverrides));
-        return billed ? { ...result, billedCostUsd: result.listCostUsd! } : result;
+        const billed = (result.listCostUsd !== undefined && (await isBilled()) ? result.listCostUsd : 0) + lostUsd;
+        return billed > 0 ? { ...result, billedCostUsd: billed } : result;
       } catch (error) {
         if (!(error instanceof CliTurnError)) throw error;
+        if (error.listCostUsd > 0 && (await isBilled())) lostUsd += error.listCostUsd;
+        error.billedCostUsd = lostUsd;
 
         // Automatic fallback if a vendor CLI renamed/removed a flag (D6)
         if (error.failureClass === "flag_incompatible" && !compatFallback) {

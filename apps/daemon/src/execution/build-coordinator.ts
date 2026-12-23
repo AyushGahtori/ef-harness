@@ -139,6 +139,7 @@ export interface BuildCoordinatorEvent {
     | "build.task_debug"
     | "build.rate_limit_wait"
     | "build.baseline_excluded"
+    | "build.other_branch"
     | "build.permission_requested"
     | "build.permission_decided"
     | "build.relay_call"

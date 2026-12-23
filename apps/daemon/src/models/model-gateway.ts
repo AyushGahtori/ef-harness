@@ -2472,6 +2472,25 @@ export class ModelGateway {
       };
     } catch (error) {
       const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      // A turn that failed after it was billed still spent the person's money.
+      if (error instanceof CliTurnError && error.billedCostUsd > 0) {
+        this.recordReceipt({
+          role,
+          provider: toGatewayProvider(spec.provider),
+          model: `${cliId}/${model}`,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          costMicroUsd: Math.round(error.billedCostUsd * 1_000_000),
+          pricingSource: "provider_reported",
+          ...(input.feature ? { feature: input.feature } : {}),
+          ...(input.taskId ? { taskId: input.taskId } : {}),
+          ...(input.stage !== undefined ? { stage: input.stage } : {}),
+          elapsedMs,
+          promptVersion: input.feature ?? "cli-turn",
+        });
+      }
       const message = error instanceof CliTurnError ? `${error.message} (${error.hint})` : error instanceof Error ? error.message : String(error);
       try {
         this.onActivity?.({
