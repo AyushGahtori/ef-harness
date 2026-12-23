@@ -1,5 +1,6 @@
 /** BuildCoordinator: the completion audit (final audit layers A, B and C). */
 
+import { leftOutScope } from "./held-tasks.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import fs from "node:fs";
@@ -293,9 +294,11 @@ export async function buildShardInputs(
     (await firstRootCommit(slotPath, integrationSha));
 
   const tasks = self.loadWaveTasks(db);
+  // What the person left out is not missing from the app.
+  const leftOut = leftOutScope(db);
   const reqsByFeature = new Map<string, RequirementRef[]>();
   for (const row of reqRows) {
-    if (typeof row.id !== "string") continue;
+    if (typeof row.id !== "string" || leftOut.requirementIds.has(row.id)) continue;
     const fields = self.parseJsonValue<Record<string, unknown>>(row.fields, {});
     const featureId = typeof fields.feature === "string" ? fields.feature : "";
     const text =
@@ -309,7 +312,7 @@ export async function buildShardInputs(
 
   const features: ShardSlice[] = [];
   for (const row of featureRows) {
-    if (typeof row.id !== "string") continue;
+    if (typeof row.id !== "string" || leftOut.featureIds.has(row.id)) continue;
     const featureId = row.id;
     const featureTasks = tasks.filter((task) => task.featureId === featureId);
     const scopes = new Set(featureTasks.flatMap((task) => task.writeScope));

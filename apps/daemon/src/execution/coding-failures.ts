@@ -10,6 +10,8 @@ export interface CodingStop {
   readonly scope: "build" | "task";
   readonly reason: string;
   readonly message: string;
+  /** A rate limit: how long the provider asked to be left alone. */
+  readonly retryAfterMs?: number;
 }
 
 const TASK_REASONS = new Set(["refusal", "context_overflow", "task_too_large_for_model"]);
@@ -56,10 +58,10 @@ export function codingStop(
   const task = (message: string): CodingStop => ({ scope: "task", reason, message });
   const build = (message: string): CodingStop => ({ scope: "build", reason, message });
   if (reason === "refusal") {
-    return task(`The model refused the coding step of "${taskTitle}". Choose another model for Workers, then resume the build.`);
+    return task(`The model refused the coding step of "${taskTitle}". Try it again with another model, or leave it out.`);
   }
   if (reason === "context_overflow" || reason === "task_too_large_for_model") {
-    return task(`"${taskTitle}" is too big for ${model}. Choose a model with a larger context window, or ask in the chat to split the task, then resume the build.`);
+    return task(`"${taskTitle}" is too big for ${model}. Try it again with a model that has a larger context window, or leave it out.`);
   }
   if (isModelNotFound(error)) {
     return build(`The model ${model} is not available on ${connection}. Choose another model for Workers, then resume the build.`);
@@ -71,17 +73,19 @@ export function codingStop(
   if (reason === "rate_limit") {
     const wait = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
     const asked = typeof wait === "number" && wait > 0 ? ` It asks for about ${String(Math.ceil(wait / 60_000))} minute(s).` : "";
-    return build(`${Name} is limiting requests.${asked} Wait, then resume the build.`);
+    const stop = build(`${Name} is limiting requests.${asked} Wait, then resume the build.`);
+    return typeof wait === "number" && wait > 0 ? { ...stop, retryAfterMs: wait } : stop;
   }
   const detail = said ? ` (${said.slice(0, 200)})` : "";
   return build(`${Name} kept failing${detail}. Check the connection and your internet, then resume the build.`);
 }
 
 /** Pauses the whole build, once, with the reason. The task that hit it is kept, not failed. */
-export function pauseForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, message: string): void {
+export function pauseForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, message: string, retryAfterMs?: number): void {
   self.modelNote = message;
+  if (retryAfterMs !== undefined) self.retryAt = self.now() + retryAfterMs;
   if (self.paused) return;
   self.paused = true;
   self.persistControlMeta(runtime.stateDb, { paused: true, stopped: self.stopped });
-  self.emit([{ type: "build.paused", payload: { reason: "model_error", message, timestamp: self.now() } }]);
+  self.emit([{ type: "build.paused", payload: { reason: "model_error", message, retryAt: self.retryAt, timestamp: self.now() } }]);
 }

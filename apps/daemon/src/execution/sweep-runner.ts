@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { sweeps } from "@ef-harness/investigations";
@@ -64,10 +64,7 @@ export async function runInvestigationSweep(input: {
       worktrees: {
         ensureSweepBranch: async ({ slug }) => {
           const name = `harness/s/${slug}`;
-          const existing = spawnSync("git", ["rev-parse", "--verify", `refs/heads/${name}`], {
-            cwd: input.workspaceDir,
-            encoding: "utf8",
-          });
+          const existing = await execGit(["rev-parse", "--verify", `refs/heads/${name}`], { cwd: input.workspaceDir });
           if (existing.status !== 0) git.branch(name, integrationHead);
           // A fresh folder per sweep run: two runs with the same slug never share or delete one folder.
           slot = await git.checkout(name, `sweep-${slug}-${randomHex(3)}`);
@@ -123,7 +120,7 @@ export async function runInvestigationSweep(input: {
     if (slot.length === 0) {
       return { ok: false, detail: "sweep worktree was not created", integrationSha: null, branch: null };
     }
-    const dirty = changedPaths(slot);
+    const dirty = await changedPaths(slot);
     const outside = dirty.filter((file) => !sweeps.pathOverlapsLease(file, leasePrefixes));
     if (outside.length > 0) {
       input.onEvent({
@@ -136,10 +133,7 @@ export async function runInvestigationSweep(input: {
     if (committed === null) {
       return { ok: false, detail: "sweep produced no commit", integrationSha: null, branch };
     }
-    const moved = spawnSync("git", ["update-ref", `refs/heads/${branch}`, committed], {
-      cwd: input.workspaceDir,
-      encoding: "utf8",
-    });
+    const moved = await execGit(["update-ref", `refs/heads/${branch}`, committed], { cwd: input.workspaceDir });
     if (moved.status !== 0) {
       return { ok: false, detail: (moved.stderr || "update-ref failed").trim(), integrationSha: null, branch };
     }
@@ -170,10 +164,7 @@ export async function runInvestigationSweep(input: {
       },
     });
     const featureBranch = `harness/f/${request.sweepId}`;
-    const published = spawnSync("git", ["update-ref", `refs/heads/${featureBranch}`, committed], {
-      cwd: input.workspaceDir,
-      encoding: "utf8",
-    });
+    const published = await execGit(["update-ref", `refs/heads/${featureBranch}`, committed], { cwd: input.workspaceDir });
     if (published.status !== 0) {
       return { ok: false, detail: (published.stderr || "feature ref update failed").trim(), integrationSha: null, branch };
     }
@@ -220,8 +211,8 @@ export async function runInvestigationSweep(input: {
   }
 }
 
-function changedPaths(slot: string): string[] {
-  const status = spawnSync("git", ["status", "--porcelain"], { cwd: slot, encoding: "utf8" });
+async function changedPaths(slot: string): Promise<string[]> {
+  const status = await execGit(["status", "--porcelain"], { cwd: slot });
   if (status.status !== 0) return [];
   return status.stdout
     .split(/\r?\n/)

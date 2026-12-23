@@ -4,7 +4,7 @@ import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
 import { composeAttemptBase, landingOrder } from "./attempt-base.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -132,7 +132,7 @@ async function earlierFeaturesStillPass(
   earlierDone: readonly string[],
 ): Promise<boolean> {
   if (earlierDone.length === 0) return true;
-  const merged = composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
+  const merged = await composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
   if (!merged.ok) return false;
   const tasks = self.loadWaveTasks(runtime.stateDb);
   const slot = await checkoutForChecks(self, runtime, git, merged.sha, `regress-${featureId}-${randomHex(2)}`);
@@ -453,7 +453,7 @@ export async function buildMergeRequest(
     staticAuditPaths:
       auditedPaths.length > 0
         ? auditedPaths
-        : self.diffPaths(runtime.workspaceDir, integrationBase, merged),
+        : await self.diffPaths(runtime.workspaceDir, integrationBase, merged),
     seriousFindingIds: [],
   };
 }
@@ -489,18 +489,14 @@ export function existingScopedPaths(
 }
 
 /** Paths changed between two commits in the project repository. */
-export function diffPaths(
+export async function diffPaths(
   self: BuildCoordinator,
   repo: string,
   base: string,
   head: string,
-): string[] {
-  const out = spawnSync("git", ["-C", repo, "diff", "--name-only", base, head], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 20_000,
-  });
-  if (out.status !== 0 || typeof out.stdout !== "string") return [];
+): Promise<string[]> {
+  const out = await execGit(["-C", repo, "diff", "--name-only", base, head], { timeoutMs: 20_000 });
+  if (out.status !== 0) return [];
   return out.stdout
     .split(/\r?\n/)
     .map((line) => normalizePosixRel(line.trim()))
@@ -513,26 +509,16 @@ export async function ensureIntegrationBranch(
   repoPath: string,
 ): Promise<void> {
   await self.ensureGitIntegrationRepo(repoPath);
-  const has = spawnSync(
-    "git",
-    ["-C", repoPath, "rev-parse", "--verify", "refs/heads/harness/integration"],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
+  const has = await execGit(["-C", repoPath, "rev-parse", "--verify", "refs/heads/harness/integration"]);
   if (has.status !== 0) {
-    const created = spawnSync("git", ["-C", repoPath, "branch", "harness/integration", "HEAD"], {
-      encoding: "utf8",
-      windowsHide: true,
-    });
+    const created = await execGit(["-C", repoPath, "branch", "harness/integration", "HEAD"]);
     self.emit([
       {
         type: "build.task_debug",
         payload: {
           integrationBranch: {
             created: created.status === 0,
-            stderr: String(created.stderr ?? "").slice(0, 200),
+            stderr: created.stderr.slice(0, 200),
           },
         },
       },
@@ -541,10 +527,10 @@ export async function ensureIntegrationBranch(
 }
 
 /** Later harness commits need an author on a computer that has none set. */
-function configureAuthorIfMissing(repoPath: string): void {
-  if (spawnSync("git", ["-C", repoPath, "config", "user.email"], { windowsHide: true }).status === 0) return;
-  spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], { windowsHide: true });
-  spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
+async function configureAuthorIfMissing(repoPath: string): Promise<void> {
+  if ((await execGit(["-C", repoPath, "config", "user.email"])).status === 0) return;
+  await execGit(["-C", repoPath, "config", "user.email", "harness@local.invalid"]);
+  await execGit(["-C", repoPath, "config", "user.name", "Harness"]);
 }
 
 export async function ensureGitIntegrationRepo(
@@ -561,16 +547,12 @@ export async function ensureGitIntegrationRepo(
   } else if (!fs.existsSync(path.join(repoPath, ".git"))) {
     // Files but no git (N10): make it, with a first commit that leaves keys and `.env` files out.
     const { leftOut } = await setUpGit(repoPath);
-    configureAuthorIfMissing(repoPath);
+    await configureAuthorIfMissing(repoPath);
     if (leftOut.length > 0) {
       self.emit([{ type: "build.baseline_excluded", payload: { files: [...leftOut] } }]);
     }
   }
-  const checkHead = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
-    cwd: repoPath,
-    encoding: "utf8",
-    windowsHide: true,
-  });
+  const checkHead = await execGit(["rev-parse", "--verify", "HEAD"], { cwd: repoPath });
   if (checkHead.status !== 0) {
     const readme = path.join(repoPath, "README.md");
     if (!fs.existsSync(readme) && fs.readdirSync(repoPath).every((name) => name === ".git")) {
@@ -578,42 +560,27 @@ export async function ensureGitIntegrationRepo(
     }
     // The first commit goes through the secret scan: keys and `.env` files stay on disk, out of git.
     const { leftOut } = await setUpGit(repoPath);
-    configureAuthorIfMissing(repoPath);
+    await configureAuthorIfMissing(repoPath);
     if (leftOut.length > 0) {
       self.emit([{ type: "build.baseline_excluded", payload: { files: [...leftOut] } }]);
     }
   }
-  const hasIntegration = spawnSync(
-    "git",
-    ["rev-parse", "--verify", "refs/heads/harness/integration"],
-    {
-      cwd: repoPath,
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
+  const hasIntegration = await execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], { cwd: repoPath });
   if (hasIntegration.status !== 0) {
-    spawnSync("git", ["branch", "harness/integration", "HEAD"], {
-      cwd: repoPath,
-      windowsHide: true,
-    });
+    await execGit(["branch", "harness/integration", "HEAD"], { cwd: repoPath });
   }
   // The workspace itself is never switched to `harness/integration`: that would mutate the
   // developer's checkout. Phase 0 runs in an attached integration worktree instead (see
   // `runPhase0IfNeeded`).
 }
 
-export function ensureFeatureBranch(
+export async function ensureFeatureBranch(
   self: BuildCoordinator,
   git: GitWorkspace,
   featureId: string,
   baseSha: string,
-): void {
-  const check = spawnSync("git", ["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], {
-    cwd: git.repo,
-    encoding: "utf8",
-    windowsHide: true,
-  });
+): Promise<void> {
+  const check = await execGit(["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], { cwd: git.repo });
   if (check.status !== 0) {
     git.branch(`harness/f/${featureId}`, baseSha);
   }

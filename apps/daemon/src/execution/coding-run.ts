@@ -215,8 +215,14 @@ export async function runCodingWorker(
       onModelError: (error) => {
         failed = error;
       },
-      onRateLimitWait: (waitMs) =>
-        self.emit([{ type: "build.task_debug", payload: { taskId: input.taskId, reason: "model_rate_limit_wait", waitMs, retryAt: self.now() + waitMs } }]),
+      onRateLimitWait: (waitMs) => {
+        const retryAt = self.now() + waitMs;
+        self.retryAt = retryAt;
+        self.emit([
+          { type: "build.task_debug", payload: { taskId: input.taskId, reason: "model_rate_limit_wait", waitMs, retryAt } },
+          { type: "build.rate_limit_wait", payload: { taskId: input.taskId, waitMs, retryAt } },
+        ]);
+      },
       shouldStop: () => self.paused || self.stopped,
       abortSignal: self.stopSignal(),
       ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),

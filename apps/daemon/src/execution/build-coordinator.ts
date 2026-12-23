@@ -136,6 +136,7 @@ export interface BuildCoordinatorEvent {
     | "build.runtime_relay"
     | "build.runtime_degraded"
     | "build.task_debug"
+    | "build.rate_limit_wait"
     | "build.baseline_excluded"
     | "build.permission_requested"
     | "build.permission_decided"
@@ -336,6 +337,8 @@ export interface FinalAuditSummary {
 }
 
 export interface BuildRunResult {
+  /** Tasks the person chose to leave out of this app. */
+  readonly leftOutTaskIds?: readonly string[];
   readonly status: "completed" | "paused" | "stopped" | "failed";
   readonly runtimeMode: RuntimeSelectionMode;
   readonly fallbackActive: boolean;
@@ -384,6 +387,14 @@ export class BuildCoordinator {
   readonly modelSubstitutes = new Map<string, string>();
   /** What a model did that paused the build or set a task aside; quoted in the build's last message. */
   modelNote: string | null = null;
+  /** When the model's rate limit ends (epoch ms): the screen counts down to it. */
+  retryAt: number | null = null;
+  /** Why each task is being kept for later, for the buttons beside it. */
+  readonly heldNotes = new Map<string, { readonly reason: string; readonly message: string }>();
+  /** Tasks the person put back or left out: a running build drops what it remembered about them. */
+  readonly requeued = new Set<string>();
+  /** The tasks agents are building right now. */
+  runningTasks: ReadonlyMap<string, unknown> = new Map();
   /** Each feature's journey as run when it landed in this build. */
   readonly journeyResults = new Map<string, import("./journey-check.js").JourneyResult>();
   /** The last refusal status a coding agent's relay saw (401, 402, 403, 429). */
@@ -957,7 +968,7 @@ export class BuildCoordinator {
     return existingScopedPaths(this, checkoutPath, scopes);
   }
 
-  diffPaths(repo: string, base: string, head: string): string[] {
+  diffPaths(repo: string, base: string, head: string): Promise<string[]> {
     return diffPaths(this, repo, base, head);
   }
 
@@ -996,12 +1007,12 @@ export class BuildCoordinator {
     return ensureGitIntegrationRepo(this, repoPath);
   }
 
-  ensureFeatureBranch(git: GitWorkspace, featureId: string, baseSha: string): void {
+  ensureFeatureBranch(git: GitWorkspace, featureId: string, baseSha: string): Promise<void> {
     return ensureFeatureBranch(this, git, featureId, baseSha);
   }
 
-  loadWaveTasks(db: ProjectStateDb): PlannedTaskRow[] {
-    return loadWaveTasks(this, db);
+  loadWaveTasks(db: ProjectStateDb, options: { readonly includeLeftOut?: boolean } = {}): PlannedTaskRow[] {
+    return loadWaveTasks(this, db, options);
   }
 
   fallbackReadyTasks(

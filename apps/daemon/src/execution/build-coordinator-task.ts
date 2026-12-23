@@ -26,9 +26,10 @@ import {
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
 import { codingEndpoint, runCodingWorker } from "./coding-run.js";
+import { taskModelOverride } from "./held-tasks.js";
 import { connectionName, resolveCodingConnection } from "./coding-connection.js";
 import { codingStop, pauseForModel, type CodingStop } from "./coding-failures.js";
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import { briefSourceIds, holdReasonFor } from "./build-swarm-signals.js";
 import { workerRoleModel } from "./build-coordinator-runtime.js";
 import {
@@ -77,8 +78,15 @@ export async function attemptConnection(
 ) {
   // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
   const chosen = self.crew.levels?.[normalizeCrewLevel(task.level)];
-  const picked = chosen?.model ?? workerRoleModel(self);
-  const target = await resolveCodingConnection(self, runtime, picked);
+  // The model picked for this one task ("Try a stronger model") is over both.
+  const override = taskModelOverride(runtime.stateDb, task.taskId);
+  const picked = override ?? chosen?.model ?? workerRoleModel(self);
+  const resolved = await resolveCodingConnection(self, runtime, picked);
+  // A local server or a subscription takes its model from the connection, so this task's own choice goes there.
+  const target =
+    override !== undefined && !override.startsWith("opencode:") && (resolved.kind === "local" || resolved.kind === "subscription")
+      ? { ...resolved, model: override }
+      : resolved;
   const keyInfo = target.kind === "key" ? { provider: target.provider, apiKey: target.apiKey } : null;
   // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
   const attemptToken = crypto.randomBytes(16).toString("hex");
@@ -151,7 +159,7 @@ export async function runSingleTask(
   const saved = runtime.stateDb.writer.prepare("SELECT COALESCE(MAX(n), 0) AS n FROM attempts WHERE task = ?").get([task.taskId]) as { n?: unknown } | undefined;
   const attemptNumber = Math.max(tried, Number(saved?.n ?? 0) + 1);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
-  self.ensureFeatureBranch(git, task.featureId, git.head("harness/integration"));
+  await self.ensureFeatureBranch(git, task.featureId, git.head("harness/integration"));
   const base = await composeWithMergeAgent(self, runtime, git, {
     featureId: task.featureId,
     dependencyFeatureIds: self
@@ -231,13 +239,13 @@ export async function runSingleTask(
     self.retryCandidates.delete(task.taskId);
     self.carriedFiles.delete(task.taskId);
     if (rejected !== undefined) {
-      const carried = putBack(worktreePath, rejected);
+      const carried = await putBack(worktreePath, rejected);
       if (carried.length > 0) self.carriedFiles.set(task.taskId, carried);
     }
 
     // Capture the main repository state before the turn so a write that escapes the attempt
     // worktree can be detected as a containment breach rather than silently ignored.
-    const mainRepoBaseline = readPorcelain(runtime.workspaceDir) ?? [];
+    const mainRepoBaseline = (await readPorcelain(runtime.workspaceDir)) ?? [];
     self.recordAttemptClaim(
       runtime.stateDb,
       task,
@@ -479,7 +487,7 @@ export async function runSingleTask(
       // Containment is asserted after every write path, including the injected test executor:
       // a write that escapes the attempt worktree into the main repository must fail the attempt
       // no matter which seam produced it.
-      const containment = assertAttemptContainment({
+      const containment = await assertAttemptContainment({
         worktreePath,
         mainRepoPath: runtime.workspaceDir,
         mainRepoBaseline,
@@ -1004,18 +1012,19 @@ function retryFeedbackSection(feedback: string | undefined, carried: readonly st
 }
 
 /** Puts a rejected attempt's changes back, uncommitted. Empty when they no longer apply. */
-function putBack(worktreePath: string, commit: string): string[] {
-  const git = (...args: string[]) => spawnSync("git", ["-C", worktreePath, ...args], { encoding: "utf8", windowsHide: true });
-  if (git("cherry-pick", "--no-commit", commit).status !== 0) {
-    git("reset", "--hard", "HEAD");
+async function putBack(worktreePath: string, commit: string): Promise<string[]> {
+  const git = (...args: string[]) => execGit(["-C", worktreePath, ...args]);
+  if ((await git("cherry-pick", "--no-commit", commit)).status !== 0) {
+    await git("reset", "--hard", "HEAD");
     return [];
   }
-  return git("diff", "--cached", "--name-only").stdout.split(/\r?\n/).filter(Boolean);
+  return (await git("diff", "--cached", "--name-only")).stdout.split(/\r?\n/).filter(Boolean);
 }
 
 /** A task the model could not do is kept for later, never failed. */
 function holdForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, taskId: string, stop: CodingStop) {
-  if (stop.scope === "build") pauseForModel(self, runtime, stop.message);
+  self.heldNotes.set(taskId, { reason: stop.reason, message: stop.message });
+  if (stop.scope === "build") pauseForModel(self, runtime, stop.message, stop.retryAfterMs);
   else self.modelNote = stop.message;
   self.emit([{ type: "build.task_held", payload: { taskId, reason: stop.reason, message: stop.message } }]);
   return { taskId, outcome: "held" as const };

@@ -4,7 +4,7 @@
  * is served from this process. `stop()` kills the whole process tree, so no server is left holding a port or the audit
  * checkout.
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -134,7 +134,7 @@ export function createProjectAppBootPort(input: {
           pid: job.pid,
           alive: () => job.poll() === null,
           stop: async () => {
-            killTree(job.pid);
+            await killTree(job.pid);
             // `alive` is asked right after: give the exit a moment to be seen.
             await Promise.race([job.exited, wait(5_000)]);
             await jobs.close();
@@ -149,9 +149,13 @@ export function createProjectAppBootPort(input: {
 }
 
 /** A child started before the job held it escapes the job, so the tree is killed by id as well. */
-function killTree(pid: number): void {
+async function killTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    await new Promise<void>((resolve) => {
+      const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killer.on("error", () => resolve());
+      killer.on("close", () => resolve());
+    });
     return;
   }
   try {

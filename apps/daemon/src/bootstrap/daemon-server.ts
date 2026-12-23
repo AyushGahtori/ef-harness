@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../execution/held-tasks.js";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
 import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
@@ -179,6 +180,7 @@ import {
 import { HostBridge, type HostConnection } from "../host/host-bridge.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { pipeRoundTrip } from "./pipe-probe.js";
+import { quickChangeRunning, quickState, undoKept } from "../chat/quick-change.js";
 import { logTail, saveBundle, selfCheck, type DiagnosticsContext } from "../diagnostics/diagnostics-rpc.js";
 import { readCheckLog, readTaskDetail } from "../rpc/task-detail.js";
 import { handleCombinationMethod, type CombinationDispatch, type CombinationRpcContext } from "../rpc/combination-handlers.js";
@@ -440,6 +442,8 @@ export function capCatchupReplay<T extends BatchEvent>(
 
 /** When no client has said hello by then, the startup probes run anyway so the cached results still get filled. */
 const STARTUP_PROBE_FALLBACK_MS = 15_000;
+/** With no client, the registry check and the reopening of the last project start after this long. */
+const RECOVERY_FALLBACK_MS = 3_000;
 const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
 /** A shutdown that has not finished by then exits anyway (plan 24 add-on: exit within 15 s). */
 export const SHUTDOWN_EXIT_DEADLINE_MS = 15_000;
@@ -455,10 +459,10 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
 const DEFERRED = Symbol("deferred");
 
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
 const PROJECT_SCOPED_METHODS = new Set([
   "snapshot.get",
   "pipeline.stop",
@@ -566,6 +570,7 @@ export class HarnessDaemon {
   private recovery: StartupRecovery | null = null;
   /** Resolves once startup recovery has registered the runs it restarted (not when they finish). */
   private recoveryGate: Promise<void> = Promise.resolve();
+  private releaseRecovery: () => void = () => {};
   /** Ops this process is running right now (live requests and recovery runs). */
   private readonly liveOps = new Set<string>();
   /** Writes the running-build count the desktop updater reads to park an install (F21). */
@@ -765,17 +770,6 @@ export class HarnessDaemon {
       onLog: (level, msg, fields) => this.log(level, msg, fields),
     });
     if (opened.broker.startupNotice) this.log("warn", opened.broker.startupNotice, {});
-    try {
-      this.startupPhase = "reconcile";
-      const registry = opened.broker.reconcileProjects();
-      const changed =
-        registry.registered.length + registry.orphans.length + registry.needsRepair.length + registry.offline.length;
-      if (changed > 0) this.log("info", "project registry reconciled", { ...registry });
-    } catch (error) {
-      this.log("warn", "project registry reconcile failed", {
-        cause: error instanceof Error ? error.message : "unknown",
-      });
-    }
     const storedBudgetCap = readBudgetCap(opened.broker);
     this.modelGateway =
       this.opts.modelGateway ??
@@ -882,8 +876,12 @@ export class HarnessDaemon {
     this.restoreTask();
     this.token = generateSessionToken();
     writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
-    // Recovery of an interrupted project starts before the first client can connect, and dispatch waits for it.
-    this.recoveryGate = this.recoverActiveProjectOnStart();
+    // S2: reading every project and reopening the last one is slow, synchronous work. It runs only after the first
+    // session.hello is answered (or after a short wait with no client); dispatch waits for it (recoveryGate).
+    this.recoveryGate = new Promise<void>((resolve) => {
+      this.releaseRecovery = resolve;
+    }).then(() => this.reconcileAndRecover());
+    setTimeout(() => this.releaseRecovery(), RECOVERY_FALLBACK_MS).unref();
     this.server = net.createServer((socket) => this.onSocket(socket));
     this.startupPhase = "listen";
     await this.listenWithRetry();
@@ -1043,6 +1041,7 @@ export class HarnessDaemon {
         onDeliver: (notice) => this.swarm.observeKnowledgeDeliver(notice),
       },
     });
+    modelGateway.dailyLimitReached = () => !build.checkGlobalDailySpendCap().allowed;
     const steering = new SteeringHandler({
       projectRuntime,
       modelGateway,
@@ -1415,6 +1414,7 @@ export class HarnessDaemon {
     });
     this.touchIdle();
     this.scheduleStartupProbes();
+    setImmediate(this.releaseRecovery);
   }
 
   /**
@@ -1645,10 +1645,13 @@ export class HarnessDaemon {
       if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
     }
     if (method === "build.resume") return this.buildResumeRpc(record);
+    if (method === "build.waiting" || method === "build.retryTask" || method === "build.leaveOutTask") return this.heldTaskRpc(method, record);
+    if (method === "budget.raiseAndResume") return this.raiseCapAndResumeRpc(record);
     if (method === "build.permissionAnswer") return this.buildPermissionAnswerRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
     if (method === "chat.send") return this.sendChat(record);
+    if (method.startsWith("quick.")) return this.quickRpc(method, record);
     // Not under "chat.": this answers before the chat has any project.
     if (method === "intake.triage") {
       const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
@@ -3015,6 +3018,76 @@ export class HarnessDaemon {
     return this.requireSteeringHandler().resumeBuild(runtime, parsed);
   }
 
+  /**
+   * `build.waiting`, `build.retryTask {taskId, model?, resume?}` and `build.leaveOutTask {taskId, preview?, resume?}`:
+   * the ways out of a task the build cannot finish.
+   */
+  private async heldTaskRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const coordinator = this.requireBuildCoordinator();
+    if (method === "build.waiting") return waitingState(coordinator, runtime);
+    const taskId = typeof params.taskId === "string" ? params.taskId.trim() : "";
+    const model = typeof params.model === "string" && params.model.trim() !== "" ? params.model.trim() : undefined;
+    const resume = params.resume !== false;
+    const asked = <T>(run: () => T): T => {
+      try {
+        return run();
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
+      }
+    };
+    if (method === "build.leaveOutTask") {
+      if (params.preview === true) return { applied: false, resumed: false, leftOut: asked(() => leaveOutList(coordinator, runtime, taskId)) };
+      const leftOut = asked(() => leaveOutTask(coordinator, runtime, taskId));
+      return { applied: true, leftOut, resumed: resume && (await this.continueBuild(runtime)) };
+    }
+    const chosen = asked(() => retryTask(coordinator, runtime, taskId, model));
+    if (chosen === null) {
+      return { applied: false, resumed: false, needsModel: true, message: "No stronger model is set up for this task. Choose one." };
+    }
+    return { applied: true, model: chosen, resumed: resume && (await this.continueBuild(runtime)) };
+  }
+
+  /** `budget.raiseAndResume {capMicroUsd}`: the new project cap, then the paused build carries on. */
+  private async raiseCapAndResumeRpc(params: Record<string, unknown>): Promise<unknown> {
+    const budget = await this.budgetSetCapRpc(params);
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const cap = this.requireBuildCoordinator().checkProjectSpendCap(runtime);
+    if (!cap.allowed) {
+      const dollars = (cap.spentMicroUsd / 1_000_000).toFixed(2);
+      return { ...(budget as Record<string, unknown>), resumed: false, message: `$${dollars} is already used. Set a higher cap.` };
+    }
+    return { ...(budget as Record<string, unknown>), resumed: await this.continueBuild(runtime) };
+  }
+
+  /** Carries a paused or finished build on in the background. False when one is already running. */
+  private async continueBuild(runtime: ActiveProjectRuntime): Promise<boolean> {
+    const coordinator = this.requireBuildCoordinator();
+    if (coordinator.isRunning) return false;
+    this.requireSteeringHandler().assertCanStartBuild(runtime);
+    const decision = new ApprovalGateStore(runtime.stateDb).canStartBuild();
+    if (!decision.allowed) throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
+    try {
+      await preflightBuild(runtime.workspaceDir, preflightPorts(coordinator, runtime, this.opts.buildRunOptions));
+    } catch (error) {
+      if (!(error instanceof BuildBlockedError)) throw error;
+      throw new RpcError(RPC_INVALID_REQUEST, error.message);
+    }
+    const claims = new RunClaimStore(runtime.stateDb);
+    const claim = claims.open({ projectId: runtime.projectId, kind: "build_run", opId: null });
+    const finish = (outcome: "complete" | "failed"): void => {
+      if (!this.stopped) this.releaseClaim(claims, claim, outcome);
+    };
+    void coordinator
+      .resumeBuild(runtime, this.opts.buildRunOptions)
+      .then(() => finish("complete"))
+      .catch((err) => {
+        finish("failed");
+        this.log("error", "build coordinator run failed", { cause: err instanceof Error ? err.message : "unknown" });
+      });
+    return true;
+  }
+
   private async sweepsRunRpc(params: Record<string, unknown>): Promise<unknown> {
     const kind = params.kind === "bug-fix" ? "bug-fix" : params.kind === "rename" ? "rename" : null;
     const slug = typeof params.slug === "string" ? params.slug.trim() : "";
@@ -3334,6 +3407,27 @@ export class HarnessDaemon {
     return revisable ? "revision" : "steering";
   }
 
+  /** The small-fix card in EF Center: what waits for a yes or no, the answer to it, and undo of the last kept fix. */
+  private async quickRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    if (method === "quick.state") return quickState(runtime);
+    if (method === "quick.undo") {
+      if (this.buildCoordinator?.isRunning || quickChangeRunning(runtime.projectId)) return { ok: false, reply: "EF is changing code. Try again when it has finished." };
+      const result = undoKept(runtime);
+      return { ok: result.undone, reply: result.reply };
+    }
+    if (method === "quick.answer") {
+      const before = quickState(runtime).waiting;
+      if (!before) return { ok: false, reply: "Nothing is waiting for an answer." };
+      // Sent as a chat message, so the answer and its result are in chat too.
+      const sent = (await this.sendChat({ projectId: runtime.projectId, text: params.answer !== "yes" ? "throw it away" : before.kind === "change" ? "keep it" : "build it" })) as { reply?: unknown };
+      // A change that is still waiting was refused (git would not take it, or a build is running).
+      const refused = before.kind === "change" && quickState(runtime).waiting?.kind === "change";
+      return { ok: !refused, reply: typeof sent.reply === "string" ? sent.reply : "Done." };
+    }
+    throw new RpcError(RPC_INVALID_REQUEST, `Unknown method ${method}`);
+  }
+
   private frontDeskDeps(projectId?: string): FrontDeskDeps {
     return {
       classify: (runtime, text) => this.requireSteeringHandler().classify(runtime, text),
@@ -3571,6 +3665,22 @@ export class HarnessDaemon {
    * On start, reopens the project that was active when the daemon last stopped and recovers whatever its claims say
    * was interrupted. Does nothing on a fresh profile. Resolves once recovery work is registered, not when it finishes.
    */
+  private reconcileAndRecover(): Promise<void> {
+    const broker = this.bundle?.broker;
+    if (this.stopped || !broker) return Promise.resolve();
+    try {
+      const registry = broker.reconcileProjects();
+      const changed =
+        registry.registered.length + registry.orphans.length + registry.needsRepair.length + registry.offline.length;
+      if (changed > 0) this.log("info", "project registry reconciled", { ...registry });
+    } catch (error) {
+      this.log("warn", "project registry reconcile failed", {
+        cause: error instanceof Error ? error.message : "unknown",
+      });
+    }
+    return this.recoverActiveProjectOnStart();
+  }
+
   private async recoverActiveProjectOnStart(): Promise<void> {
     try {
       const broker = this.bundle?.broker;

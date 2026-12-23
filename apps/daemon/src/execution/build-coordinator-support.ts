@@ -1,7 +1,7 @@
 /** Module-level helpers shared by BuildCoordinator and its method groups. */
 
 import { deleteOwnedFolder, RefusedDeleteError } from "@ef-harness/db";
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -268,13 +268,9 @@ export function normalizePosixRel(filePath: string): string {
 }
 
 /** `git status --porcelain -uall` for a repository, or null when git cannot answer. */
-export function readPorcelain(repoPath: string): readonly string[] | null {
-  const result = spawnSync("git", ["-C", repoPath, "status", "--porcelain", "-uall"], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 20_000,
-  });
-  if (result.status !== 0 || typeof result.stdout !== "string") return null;
+export async function readPorcelain(repoPath: string): Promise<readonly string[] | null> {
+  const result = await execGit(["-C", repoPath, "status", "--porcelain", "-uall"], { timeoutMs: 20_000 });
+  if (result.status !== 0) return null;
   return result.stdout
     .split(/\r?\n/)
     .map((line) => line.slice(3).trim())
@@ -304,18 +300,18 @@ function matchWriteScope(file: string, writeScope: readonly string[]): boolean {
  * nothing, and a write that escaped into the main repository is a containment breach. Both fail the
  * attempt here instead of flowing into the audit as a pass.
  */
-export function assertAttemptContainment(input: {
+export async function assertAttemptContainment(input: {
   readonly worktreePath: string;
   readonly mainRepoPath: string;
   readonly mainRepoBaseline: readonly string[];
   readonly writeScope: readonly string[];
-}): { readonly reason: string; readonly detail: Record<string, unknown> } | null {
-  const worktreePaths = readPorcelain(input.worktreePath);
+}): Promise<{ readonly reason: string; readonly detail: Record<string, unknown> } | null> {
+  const worktreePaths = await readPorcelain(input.worktreePath);
   if (worktreePaths === null) return null;
   if (worktreePaths.length === 0) {
     return { reason: "empty_candidate_diff", detail: { worktreePaths: [] } };
   }
-  const mainRepoPaths = (readPorcelain(input.mainRepoPath) ?? []).filter(
+  const mainRepoPaths = ((await readPorcelain(input.mainRepoPath)) ?? []).filter(
     (entry) => !input.mainRepoBaseline.includes(entry),
   );
   if (mainRepoPaths.length > 0) {

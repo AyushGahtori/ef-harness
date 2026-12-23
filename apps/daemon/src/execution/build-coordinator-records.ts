@@ -9,8 +9,13 @@ import {
   sqlAll,
   sqlRun,
 } from "./build-coordinator-support.js";
+import { readLeftOut } from "./held-tasks.js";
 
-export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): PlannedTaskRow[] {
+export function loadWaveTasks(
+  self: BuildCoordinator,
+  db: ProjectStateDb,
+  options: { readonly includeLeftOut?: boolean } = {},
+): PlannedTaskRow[] {
   // B7: ensure active task nodes without a task_runtime row (such as final wiring task FI-APP) get a READY record.
   if (db.mode !== "readonly") {
     const orphanTasks = sqlAll(
@@ -100,9 +105,11 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
     }
   }
 
+  // A task the person left out is not built, counted or waited for.
+  const leftOut = options.includeLeftOut ? new Set<string>() : readLeftOut(db);
   const tasks: PlannedTaskRow[] = [];
   for (const row of rows) {
-    if (typeof row.task_id !== "string") continue;
+    if (typeof row.task_id !== "string" || leftOut.has(row.task_id)) continue;
     let writeScope: string[] = [];
     let isPhase0 = false;
     let surface: string | null = null;
@@ -130,7 +137,7 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
       level: typeof row.level === "string" ? row.level : "L1",
       state: typeof row.state === "string" ? row.state : "READY",
       writeScope,
-      dependsOn: depsMap.get(row.task_id) ?? [],
+      dependsOn: (depsMap.get(row.task_id) ?? []).filter((dep) => !leftOut.has(dep)),
       implementsRequirementIds: reqMap.get(row.task_id) ?? [],
       surface,
       changes,

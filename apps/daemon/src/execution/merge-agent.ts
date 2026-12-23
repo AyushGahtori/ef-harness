@@ -62,12 +62,12 @@ export async function wireSharedFiles(
   if (wanted.length === 0) return null;
   const ref = "refs/heads/harness/integration";
   const base = git.head(ref);
-  const files = lines(runGit(git.repo, ["ls-tree", "-r", "--name-only", base]).out).filter(isSharedRegistryFile);
+  const files = lines((await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out).filter(isSharedRegistryFile);
   if (files.length === 0) {
     self.emit([{ type: "build.wiring_skipped", payload: { reason: "the app has no shared layout, menu or route file" } }]);
     return null;
   }
-  const before = new Map(files.map((file) => [file, runGit(git.repo, ["show", `${base}:${file}`]).out] as const));
+  const before = new Map(await Promise.all(files.map(async (file) => [file, (await runGit(git.repo, ["show", `${base}:${file}`])).out] as const)));
   if (missingWiring([...before.values()].join("\n"), wanted).length === 0) return null;
 
   const related = self.loadWaveTasks(runtime.stateDb).filter((task) => DONE.has(task.state) && landedFeatureIds.includes(task.featureId));
@@ -79,24 +79,24 @@ export async function wireSharedFiles(
     const attemptId = `att-wire-${randomHex(4)}`;
     const slot = await git.checkout(base, `wire-${attemptId}`);
     try {
-      const handedOver = snapshot(slot);
+      const handedOver = await snapshot(slot);
       self.emit([{ type: "build.wiring_started", payload: { files, attempt, needs: wanted.length } }]);
       const brief = [wiringBrief(files, wanted, problem), decisionSection(runtime.stateDb, owner.featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
       await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files });
 
-      const resolved = snapshot(slot);
-      problem = judgeWiring(slot, handedOver, resolved, before, wanted);
+      const resolved = await snapshot(slot);
+      problem = await judgeWiring(slot, handedOver, resolved, before, wanted);
       let wired = "";
       if (problem === "") {
-        const commit = runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "wiring: connect the new features"]);
+        const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "wiring: connect the new features"]);
         if (commit.status !== 0) problem = "the wiring could not be committed";
         else wired = commit.out;
       }
       if (problem === "") problem = await failingCheck(self, runtime, git, related, "wiring", wired);
       finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
       if (problem === "") {
-        runGit(git.repo, ["update-ref", ref, wired, base]);
+        await runGit(git.repo, ["update-ref", ref, wired, base]);
         self.emit([{ type: "build.wiring_done", payload: { files, sha: wired } }]);
         return wired;
       }
@@ -140,14 +140,14 @@ function wiringBrief(files: readonly string[], needs: readonly WiringEntry[], pr
 }
 
 /** Why the wiring is not acceptable, or "". */
-function judgeWiring(
+async function judgeWiring(
   slot: string,
   handedOver: string,
   resolved: string,
   before: ReadonlyMap<string, string>,
   needs: readonly WiringEntry[],
-): string {
-  const touched = lines(runGit(slot, ["diff", "--name-only", handedOver, resolved]).out).filter((file) => !before.has(file));
+): Promise<string> {
+  const touched = lines((await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out).filter((file) => !before.has(file));
   if (touched.length > 0) return `changed files outside the shared ones: ${touched.join(", ")}`;
   const after: string[] = [];
   for (const [file, old] of before) {
@@ -201,10 +201,10 @@ export async function composeWithMergeAgent(
   // One merge at a time: two tasks of a feature meet the same conflict.
   const run = self.mergeChain.then(async () => {
     const rounds = input.dependencyFeatureIds.length + 2;
-    let base = composeAttemptBase({ repo: git.repo, ...input });
+    let base = await composeAttemptBase({ repo: git.repo, ...input });
     for (let round = 0; !base.ok && round < rounds; round += 1) {
       if (!(await resolveConflict(self, runtime, git, input.featureId, base.partialSha, base.conflictWith))) break;
-      base = composeAttemptBase({ repo: git.repo, ...input });
+      base = await composeAttemptBase({ repo: git.repo, ...input });
     }
     return base;
   });
@@ -232,30 +232,30 @@ async function resolveConflict(
     const attemptId = `att-merge-${randomHex(4)}`;
     const slot = await git.checkout(ours, `merge-${attemptId}`);
     try {
-      runGit(slot, ["merge", "--no-commit", "--no-ff", theirs]);
-      const files = lines(runGit(slot, ["diff", "--name-only", "--diff-filter=U"]).out);
+      await runGit(slot, ["merge", "--no-commit", "--no-ff", theirs]);
+      const files = lines((await runGit(slot, ["diff", "--name-only", "--diff-filter=U"])).out);
       if (files.length === 0) {
         problem = "git refused the merge without naming a conflicted file";
         break;
       }
-      const stage = (n: 1 | 2 | 3, file: string): string | null => {
-        const shown = runGit(slot, ["show", `:${n}:${file}`]);
+      const stage = async (n: 1 | 2 | 3, file: string): Promise<string | null> => {
+        const shown = await runGit(slot, ["show", `:${n}:${file}`]);
         return shown.status === 0 ? shown.out : null;
       };
       const required = new Map<string, string[]>();
       for (const file of files) {
-        const left = stage(2, file);
-        const right = stage(3, file);
+        const left = await stage(2, file);
+        const right = await stage(3, file);
         if (left === null || right === null) {
           problem = `${file} was deleted on one side and changed on the other`;
           break;
         }
-        required.set(file, requiredExports(stage(1, file), left, right));
+        required.set(file, requiredExports(await stage(1, file), left, right));
       }
       if (required.size !== files.length) break;
       // The merged tree as git left it: whatever differs afterwards is what the worker changed. Trees, not the index,
       // because the worker loop stages files itself as it goes.
-      const handedOver = snapshot(slot);
+      const handedOver = await snapshot(slot);
 
       const related = tasks.filter(
         (task) => DONE.has(task.state) && (task.featureId === featureId || task.writeScope.some((scope) => files.some((file) => covers(scope, file)))),
@@ -272,12 +272,12 @@ async function resolveConflict(
         return false;
       }
 
-      const resolved = snapshot(slot);
-      problem = judge(slot, handedOver, resolved, files, required);
+      const resolved = await snapshot(slot);
+      problem = await judge(slot, handedOver, resolved, files, required);
       let merged = "";
       if (problem === "") {
         const message = `merge: ${theirsRef.replace("refs/heads/", "")} into ${featureId}`;
-        const commit = runGit(slot, ["commit-tree", resolved, "-p", ours, "-p", theirs, "-m", message]);
+        const commit = await runGit(slot, ["commit-tree", resolved, "-p", ours, "-p", theirs, "-m", message]);
         if (commit.status !== 0) problem = "the merge could not be committed";
         else merged = commit.out;
       }
@@ -285,7 +285,7 @@ async function resolveConflict(
       finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
       if (problem === "") {
         // Fails when a task landed on the feature meanwhile: the caller composes again from the new tip.
-        runGit(git.repo, ["update-ref", featureRef, merged, featureTip]);
+        await runGit(git.repo, ["update-ref", featureRef, merged, featureTip]);
         self.emit([{ type: "build.merge_resolved", payload: { featureId, with: theirsRef, files, sha: merged } }]);
         return true;
       }
@@ -303,20 +303,20 @@ async function resolveConflict(
   return false;
 }
 
-export function snapshot(slot: string): string {
-  runGit(slot, ["add", "-A"]);
-  return runGit(slot, ["write-tree"]).out;
+export async function snapshot(slot: string): Promise<string> {
+  await runGit(slot, ["add", "-A"]);
+  return (await runGit(slot, ["write-tree"])).out;
 }
 
 /** Why the worker's result is not acceptable, or "". */
-function judge(
+async function judge(
   slot: string,
   handedOver: string,
   resolved: string,
   files: readonly string[],
   required: ReadonlyMap<string, readonly string[]>,
-): string {
-  const touched = lines(runGit(slot, ["diff", "--name-only", handedOver, resolved]).out).filter((file) => !files.includes(file));
+): Promise<string> {
+  const touched = lines((await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out).filter((file) => !files.includes(file));
   if (touched.length > 0) return `changed files outside the conflict: ${touched.join(", ")}`;
   for (const file of files) {
     const absolute = path.join(slot, ...file.split("/"));

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -640,7 +640,7 @@ function createProtocolModelStream(input: {
   };
 }
 
-function runGit(worktreePath: string, args: readonly string[]): string {
+async function runGit(worktreePath: string, args: readonly string[]): Promise<string> {
   // EF's own checkpoint commits: a folder whose owner has set no Git name must not stop the worker.
   const env = {
     GIT_AUTHOR_NAME: "EF Harness",
@@ -649,7 +649,9 @@ function runGit(worktreePath: string, args: readonly string[]): string {
     GIT_COMMITTER_EMAIL: "foundation@ef-harness.local",
     ...process.env,
   };
-  return execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env }).trim();
+  const run = await execGit(args, { cwd: worktreePath, env });
+  if (run.status !== 0) throw new Error(`Command failed: git ${args.join(" ")}\n${run.stderr}`);
+  return run.stdout.trim();
 }
 
 /**
@@ -832,8 +834,8 @@ export async function runNativeWorkerLoopAttempt(
     },
     snapshots: {
       async createCheckpointWipCommit({ attemptId, step, taskId }) {
-        const status = runGit(input.worktreePath, ["status", "--porcelain"]);
-        const treeSha = runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
+        const status = await runGit(input.worktreePath, ["status", "--porcelain"]);
+        const treeSha = await runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
         if (status.length === 0) {
           return {
             ref: null,
@@ -845,10 +847,10 @@ export async function runNativeWorkerLoopAttempt(
             changedFiles: [],
           };
         }
-        runGit(input.worktreePath, ["add", "-A"]);
-        const nextTreeSha = runGit(input.worktreePath, ["write-tree"]);
-        const parentSha = runGit(input.worktreePath, ["rev-parse", "HEAD"]);
-        const commitSha = runGit(input.worktreePath, [
+        await runGit(input.worktreePath, ["add", "-A"]);
+        const nextTreeSha = await runGit(input.worktreePath, ["write-tree"]);
+        const parentSha = await runGit(input.worktreePath, ["rev-parse", "HEAD"]);
+        const commitSha = await runGit(input.worktreePath, [
           "commit-tree",
           nextTreeSha,
           "-p",
@@ -857,7 +859,7 @@ export async function runNativeWorkerLoopAttempt(
           `wip(${taskId}): step ${String(step)} (${attemptId})`,
         ]);
         const wipRef = `refs/harness/checkpoints/${attemptId}/${String(step)}`;
-        runGit(input.worktreePath, ["update-ref", wipRef, commitSha]);
+        await runGit(input.worktreePath, ["update-ref", wipRef, commitSha]);
         const changedFiles = await this.changedPathsSinceBase();
         return {
           ref: wipRef,
@@ -871,20 +873,20 @@ export async function runNativeWorkerLoopAttempt(
       },
       async resetWorktreeToRef(ref) {
         if (ref) {
-          runGit(input.worktreePath, ["reset", "--hard", ref]);
+          await runGit(input.worktreePath, ["reset", "--hard", ref]);
         }
-        return { treeSha: runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]) };
+        return { treeSha: await runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]) };
       },
       async treeSha() {
-        return runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
+        return await runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
       },
       async diffFromRef(ref) {
         const target = ref ?? input.baseCommitSha;
-        return runGit(input.worktreePath, ["diff", target]);
+        return await runGit(input.worktreePath, ["diff", target]);
       },
       async changedPathsSinceBase() {
-        const out = runGit(input.worktreePath, ["diff", "--name-only", input.baseCommitSha]);
-        const untracked = runGit(input.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
+        const out = await runGit(input.worktreePath, ["diff", "--name-only", input.baseCommitSha]);
+        const untracked = await runGit(input.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
         return [...new Set([...out.split(/\r?\n/), ...untracked.split(/\r?\n/)].filter(Boolean))];
       },
     },
@@ -1061,11 +1063,11 @@ export async function runNativeWorkerLoopAttempt(
         );
         // The gate reads what is committed, and nothing commits during an attempt: commit for the check only, then
         // take the commit back so the work stays in the worktree for the coordinator to commit.
-        const head = runGit(input.worktreePath, ["rev-parse", "HEAD"]);
-        runGit(input.worktreePath, ["add", "-A"]);
-        const tree = runGit(input.worktreePath, ["write-tree"]);
-        const candidate = runGit(input.worktreePath, ["commit-tree", tree, "-p", head, "-m", "candidate under check"]);
-        runGit(input.worktreePath, ["reset", "--soft", candidate]);
+        const head = await runGit(input.worktreePath, ["rev-parse", "HEAD"]);
+        await runGit(input.worktreePath, ["add", "-A"]);
+        const tree = await runGit(input.worktreePath, ["write-tree"]);
+        const candidate = await runGit(input.worktreePath, ["commit-tree", tree, "-p", head, "-m", "candidate under check"]);
+        await runGit(input.worktreePath, ["reset", "--soft", candidate]);
         let gate: Awaited<ReturnType<typeof runShiftLeftGate>>;
         try {
           gate = await runShiftLeftGate({
@@ -1075,7 +1077,7 @@ export async function runNativeWorkerLoopAttempt(
             requireCleanWorktree: true,
           });
         } finally {
-          runGit(input.worktreePath, ["reset", "--soft", head]);
+          await runGit(input.worktreePath, ["reset", "--soft", head]);
         }
         if (!gate.ok) {
           const message = renderShiftLeftFeedback(gate);

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Harness",
@@ -12,14 +12,12 @@ export type AttemptBase =
   /** `partialSha` is the base composed so far; `conflictWith` is the ref that does not merge into it. */
   | { readonly ok: false; readonly conflictWith: string; readonly partialSha: string };
 
-export function git(repo: string, args: readonly string[]): { readonly status: number; readonly out: string } {
-  const result = spawnSync("git", [...args], {
+export async function git(repo: string, args: readonly string[]): Promise<{ readonly status: number; readonly out: string }> {
+  const result = await execGit(args, {
     cwd: repo,
-    encoding: "utf8",
-    windowsHide: true,
     env: { ...process.env, ...IDENTITY },
   });
-  return { status: result.status ?? 1, out: (result.stdout ?? "").trim() };
+  return { status: result.status ?? 1, out: result.stdout.trim() };
 }
 
 /**
@@ -27,13 +25,13 @@ export function git(repo: string, args: readonly string[]): { readonly status: n
  * `harness/integration`, and the feature branches of dependencies that have not landed yet. No branch is moved; when the
  * histories have diverged a merge commit is written directly to the object store.
  */
-export function composeAttemptBase(input: {
+export async function composeAttemptBase(input: {
   readonly repo: string;
   readonly featureId: string;
   readonly dependencyFeatureIds: readonly string[];
-}): AttemptBase {
+}): Promise<AttemptBase> {
   const featureRef = `refs/heads/harness/f/${input.featureId}`;
-  let current = git(input.repo, ["rev-parse", "--verify", `${featureRef}^{commit}`]).out;
+  let current = (await git(input.repo, ["rev-parse", "--verify", `${featureRef}^{commit}`])).out;
   const others = [
     "refs/heads/harness/integration",
     ...[...new Set(input.dependencyFeatureIds)]
@@ -42,17 +40,17 @@ export function composeAttemptBase(input: {
       .map((id) => `refs/heads/harness/f/${id}`),
   ];
   for (const ref of others) {
-    const other = git(input.repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    const other = await git(input.repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (other.status !== 0) continue;
-    if (git(input.repo, ["merge-base", "--is-ancestor", other.out, current]).status === 0) continue;
-    if (git(input.repo, ["merge-base", "--is-ancestor", current, other.out]).status === 0) {
+    if ((await git(input.repo, ["merge-base", "--is-ancestor", other.out, current])).status === 0) continue;
+    if ((await git(input.repo, ["merge-base", "--is-ancestor", current, other.out])).status === 0) {
       current = other.out;
       continue;
     }
-    const tree = git(input.repo, ["merge-tree", "--write-tree", current, other.out]);
+    const tree = await git(input.repo, ["merge-tree", "--write-tree", current, other.out]);
     if (tree.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
     const treeSha = tree.out.split(/\r?\n/)[0] ?? "";
-    const commit = git(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
+    const commit = await git(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
     if (commit.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
     current = commit.out;
   }

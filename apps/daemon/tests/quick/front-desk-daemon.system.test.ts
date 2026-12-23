@@ -73,6 +73,13 @@ describe("a message in your own folder of code", () => {
     expect(result.questionCard ?? null).toBeNull();
   });
 
+  it("answers the screen's card calls, and does nothing when nothing waits", async () => {
+    const client = await openOwnFolder();
+    expect(await client.request("quick.state", {})).toEqual({ waiting: null, kept: null });
+    expect(await client.request("quick.answer", { answer: "yes" })).toEqual({ ok: false, reply: "Nothing is waiting for an answer." });
+    expect(await client.request("quick.undo", {})).toMatchObject({ ok: false });
+  });
+
   it("asks about your documents before a feature is planned, then goes on with your message", async () => {
     vi.spyOn(SteeringHandler.prototype, "classify").mockResolvedValue({ kind: "add", targets: [] });
     const client = await openOwnFolder();

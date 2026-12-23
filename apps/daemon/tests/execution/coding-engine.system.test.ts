@@ -11,6 +11,7 @@ import { insertUsageReceipts } from "../../src/connections/usage-and-keys.js";
 import { BuildCoordinator, type BuildCoordinatorOptions } from "../../src/execution/build-coordinator.js";
 import { resolveCodingConnection } from "../../src/execution/coding-connection.js";
 import { codingStop } from "../../src/execution/coding-failures.js";
+import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../../src/execution/held-tasks.js";
 import { noModelReason } from "../../src/execution/model-ready.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
@@ -264,6 +265,7 @@ describe("model errors while coding (B10, S12)", () => {
     const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0 });
     expect(result, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
     expect(events.some((event) => event.payload.reason === "model_rate_limit_wait")).toBe(true);
+    expect(events.find((event) => event.type === "build.rate_limit_wait")?.payload.retryAt).toEqual(expect.any(Number));
   });
 
   it("asks a refusing model once and says which task it refused", async () => {
@@ -338,6 +340,52 @@ describe("retrying a rejected task (S5)", () => {
     expect(second).toContain("check-alpha");
     expect(result, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
     expect(landed()).toContain("function alpha");
+  });
+});
+
+describe("the ways out of a task the build cannot finish (B10, S5)", () => {
+  const refuseUnless = (model: string) => (call: Call) =>
+    call.body.includes(`"model":"${model}"`) ? goodCoder(call) : chat({ content: "" }, "content_filter");
+
+  it("tries the task again with another model and finishes", async () => {
+    const { coordinator, runtime, broker, events, landed } = await localBuild(refuseUnless("big-coder"));
+    const paused = await coordinator.startBuild(runtime, { skipPhase0: true });
+    expect(paused, JSON.stringify(events.slice(-10))).toMatchObject({ status: "paused" });
+    expect(waitingState(coordinator, runtime).held).toMatchObject([{ taskId: "task-alpha", reason: "refusal" }]);
+    // Nothing stronger is set up: the screen has to ask which model.
+    expect(retryTask(coordinator, runtime, "task-alpha")).toBeNull();
+
+    broker.setSetting("build_crew", JSON.stringify({ levels: { L3: { model: "big-coder" } } }));
+    expect(retryTask(coordinator, runtime, "task-alpha")).toBe("big-coder");
+    const done = await coordinator.resumeBuild(runtime, { skipPhase0: true });
+    expect(done, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
+    expect(landed()).toContain("export function alpha");
+  });
+
+  it("leaves a task out, says so, and can bring it back", async () => {
+    const { coordinator, runtime, events } = await localBuild(refuseUnless("nobody"));
+    await coordinator.startBuild(runtime, { skipPhase0: true });
+    expect(leaveOutList(coordinator, runtime, "task-alpha")).toEqual([{ taskId: "task-alpha", title: "Export alpha" }]);
+    expect(coordinator.loadWaveTasks(runtime.stateDb)).toHaveLength(1);
+    leaveOutTask(coordinator, runtime, "task-alpha");
+    expect(coordinator.loadWaveTasks(runtime.stateDb)).toHaveLength(0);
+    expect(waitingState(coordinator, runtime)).toMatchObject({ held: [], leftOut: [{ taskId: "task-alpha" }] });
+    const done = await coordinator.resumeBuild(runtime, { skipPhase0: true });
+    expect(done, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed", leftOutTaskIds: ["task-alpha"] });
+    expect(done.message).toContain("1 left out");
+
+    retryTask(coordinator, runtime, "task-alpha", "other-model");
+    expect(coordinator.loadWaveTasks(runtime.stateDb)).toHaveLength(1);
+  });
+
+  it("says when a rate limit ends", async () => {
+    const limited = error(429, "rate_limit_exceeded", "slow down", { "retry-after": "3600" });
+    const { coordinator, runtime, events } = await localBuild(() => limited);
+    const before = Date.now();
+    await coordinator.startBuild(runtime, { skipPhase0: true });
+    const at = waitingState(coordinator, runtime).retryAt;
+    expect(at).toBeGreaterThan(before + 3_000_000);
+    expect(events.find((event) => event.type === "build.paused")?.payload.retryAt).toBe(at);
   });
 });
 

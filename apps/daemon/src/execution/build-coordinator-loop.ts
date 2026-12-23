@@ -2,7 +2,7 @@
 
 import { readBuildCrew } from "./build-crew.js";
 import { stackOverviewOf } from "./stack-overview.js";
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
@@ -33,6 +33,7 @@ import {
   toTaskHoldReason,
 } from "./build-coordinator-support.js";
 import { wireSharedFiles } from "./merge-agent.js";
+import { readLeftOut } from "./held-tasks.js";
 import { preflightPorts } from "./build-coordinator.js";
 import { claimBuildFolder, preflightBuild, recordStarterCommit, starterFilesPresent } from "./build-preflight.js";
 import fs from "node:fs";
@@ -43,18 +44,14 @@ import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journ
 import { mergeRefusedMessage } from "./build-outcome.js";
 
 /** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
-function attemptRefsToKeep(
+async function attemptRefsToKeep(
   repo: string,
   tasks: readonly PlannedTaskRow[],
   landedFeatureIds: ReadonlySet<string>,
-): Set<string> {
+): Promise<Set<string>> {
   const keep = new Set<string>();
-  const listed = spawnSync(
-    "git",
-    ["for-each-ref", "--format=%(refname:short)", "refs/heads/harness/t"],
-    { cwd: repo, encoding: "utf8", windowsHide: true },
-  );
-  if (listed.status !== 0 || typeof listed.stdout !== "string") return keep;
+  const listed = await execGit(["for-each-ref", "--format=%(refname:short)", "refs/heads/harness/t"], { cwd: repo });
+  if (listed.status !== 0) return keep;
   const taskById = new Map(tasks.map((task) => [task.taskId, task]));
   for (const name of listed.stdout.split(/\r?\n/)) {
     if (name.length === 0) continue;
@@ -101,6 +98,9 @@ async function runClaimedBuild(
   self.runOptions = options;
   self.failedMerges.clear();
   self.modelNote = null;
+  self.retryAt = null;
+  self.heldNotes.clear();
+  self.requeued.clear();
   self.modelSubstitutes.clear();
   self.retryCandidates.clear();
   self.journeyResults.clear();
@@ -183,6 +183,7 @@ async function runClaimedBuild(
   /** Tasks this run gave back as held: not offered again until the next run. */
   const parked = new Set<string>();
   const queued = new Set<string>();
+  self.runningTasks = running;
 
   /** Why the allowed package install failed: the build pauses there instead of building on an app it cannot check. */
   let installFailure: string | null = null;
@@ -191,6 +192,16 @@ async function runClaimedBuild(
     while (!self.paused && !self.stopped) {
       installFailure = await prepareProject(self, runtime, git);
       if (installFailure !== null) break;
+      // "Try again" or "Leave it out" pressed while building: what this run remembered about the task is dropped.
+      for (const id of self.requeued) {
+        parked.delete(id);
+        inFlightFailures.delete(id);
+        heldTaskIds.delete(id);
+        retryCounts.delete(id);
+        const failed = failedTaskIds.indexOf(id);
+        if (failed >= 0) failedTaskIds.splice(failed, 1);
+      }
+      self.requeued.clear();
       const allTasks = self.loadWaveTasks(runtime.stateDb);
       const activeHolds = self.loadActiveHolds(runtime.stateDb);
       for (const heldId of activeHolds) heldTaskIds.add(heldId);
@@ -514,7 +525,7 @@ async function runClaimedBuild(
     }
     // A feature that landed no longer needs its attempt refs. A refused feature keeps its accepted branch.
     git.sweepAttemptBranches(
-      attemptRefsToKeep(git.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))),
+      await attemptRefsToKeep(git.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))),
     );
   }
 
@@ -594,6 +605,7 @@ async function runClaimedBuild(
     integrationCommits,
     gate0Result,
     finalAudit,
+    leftOutTaskIds: [...readLeftOut(runtime.stateDb)],
     behaviour,
     message:
       capReached
@@ -601,7 +613,7 @@ async function runClaimedBuild(
         : finalPhaseStatus === "paused" && self.modelNote !== null
         ? `Build paused: ${self.modelNote}`
         : finalPhaseStatus === "completed"
-        ? `Build completed (${acceptedTaskIds.length} accepted).`
+        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).`
         : finalPhaseStatus === "paused"
           ? installFailure !== null
             ? `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`
@@ -614,7 +626,7 @@ async function runClaimedBuild(
               ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
               : failedTaskIds.length === 0 && Object.keys(unlandedFeatures).length > 0
               ? mergeRefusedMessage(unlandedFeatures)
-              : `Build finished with ${failedTaskIds.length} failed task(s). Build again with a stronger model for them (/build L1=<model> L2=<model> L3=<model>), or ask in the chat to leave them out.`,
+              : `Build finished with ${failedTaskIds.length} failed task(s). Try each one again with a stronger model, or leave it out.`,
   };
   self.lastRunResult = summary;
   if (self.codingStartedAt !== null) {
@@ -654,6 +666,11 @@ async function runClaimedBuild(
   return summary;
 }
 
+function leftOutNote(db: ActiveProjectRuntime["stateDb"]): string {
+  const count = readLeftOut(db).size;
+  return count === 0 ? "" : `, ${String(count)} left out`;
+}
+
 /** The project's spend so far, or null when the gateway cannot say. */
 function totalSpentUsd(self: BuildCoordinator): number | null {
   try {
@@ -683,7 +700,7 @@ export async function runPhase0IfNeeded(
   const dataDir = projectDataDirOf(runtime);
   if (runtime.stateDb.getMeta("phase0_gate0_status") === "gate0_pass") {
     const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb));
-    if (starterFilesPresent(runtime.stateDb, runtime.workspaceDir, existing)) return null;
+    if (await starterFilesPresent(runtime.stateDb, runtime.workspaceDir, existing)) return null;
     // The note says the setup passed, but its files are gone (N10): run it again from the start.
     fs.rmSync(path.join(dataDir, "phase0-state.json"), { force: true });
   }
@@ -692,19 +709,7 @@ export async function runPhase0IfNeeded(
   // checkout outside the workspace, removed again when the gate finishes.
   const integrationWorktree = path.join(dataDir, "phase0-integration");
   removeDirectoryWithRetry(integrationWorktree);
-  const added = spawnSync(
-    "git",
-    [
-      "-C",
-      runtime.workspaceDir,
-      "worktree",
-      "add",
-      "--force",
-      integrationWorktree,
-      "harness/integration",
-    ],
-    { encoding: "utf8", windowsHide: true },
-  );
+  const added = await execGit(["-C", runtime.workspaceDir, "worktree", "add", "--force", integrationWorktree, "harness/integration"]);
   if (added.status !== 0) {
     const detail = (added.stderr || added.stdout || `exit code ${String(added.status)}`).trim();
     throw new Error(
@@ -712,22 +717,8 @@ export async function runPhase0IfNeeded(
     );
   }
   const phase0Root = integrationWorktree;
-  self.emit([
-    {
-      type: "build.task_debug",
-      payload: {
-        phase0Worktree: {
-          path: phase0Root,
-          attached: String(
-            spawnSync("git", ["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"], {
-              encoding: "utf8",
-              windowsHide: true,
-            }).stdout ?? "",
-          ).trim(),
-        },
-      },
-    },
-  ]);
+  const attached = (await execGit(["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  self.emit([{ type: "build.task_debug", payload: { phase0Worktree: { path: phase0Root, attached } } }]);
   const choice = self.sandboxChoice ?? (await openEnforcingSelector());
   self.sandboxChoice = choice;
   // An existing repo runs the additive brownfield Phase 0 and its own scripts, never the scaffold.
@@ -755,7 +746,7 @@ export async function runPhase0IfNeeded(
       projectKind: existingRepo ? "brownfield" : toProjectKind(planSnapshot.projectKind),
     });
     runtime.stateDb.setMeta("phase0_gate0_status", result.status);
-    if (result.status === "gate0_pass") recordStarterCommit(runtime.stateDb, runtime.workspaceDir);
+    if (result.status === "gate0_pass") await recordStarterCommit(runtime.stateDb, runtime.workspaceDir);
     self.emit([
       {
         type: "build.phase0",
@@ -767,18 +758,8 @@ export async function runPhase0IfNeeded(
     commandRunner?.close();
     await stack.dispose();
     if (added.status === 0) {
-      spawnSync(
-        "git",
-        ["-C", runtime.workspaceDir, "worktree", "remove", "--force", integrationWorktree],
-        {
-          cwd: runtime.workspaceDir,
-          windowsHide: true,
-        },
-      );
-      spawnSync("git", ["-C", runtime.workspaceDir, "worktree", "prune"], {
-        cwd: runtime.workspaceDir,
-        windowsHide: true,
-      });
+      await execGit(["-C", runtime.workspaceDir, "worktree", "remove", "--force", integrationWorktree], { cwd: runtime.workspaceDir });
+      await execGit(["-C", runtime.workspaceDir, "worktree", "prune"], { cwd: runtime.workspaceDir });
     }
   }
 }

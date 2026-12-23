@@ -2,7 +2,7 @@
  * Everything checked before a build starts or resumes (N10). A failed check is an answer for the owner, with the
  * next step, and never a raw exception. Nothing here changes the project: git setup and the first setup run later.
  */
-import { spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -146,22 +146,22 @@ export function claimBuildFolder(workspaceDir: string, lockDir?: string): () => 
 
 const PHASE0_COMMIT_META = "phase0_commit";
 
-function gitOk(workspaceDir: string, args: readonly string[]): { readonly ok: boolean; readonly out: string } {
-  const run = spawnSync("git", ["-C", workspaceDir, ...args], { encoding: "utf8", windowsHide: true });
-  return { ok: run.status === 0, out: String(run.stdout ?? "").trim() };
+async function gitOk(workspaceDir: string, args: readonly string[]): Promise<{ readonly ok: boolean; readonly out: string }> {
+  const run = await execGit(["-C", workspaceDir, ...args]);
+  return { ok: run.status === 0, out: run.stdout.trim() };
 }
 
 /** Records the branch tip the first setup left, so a later start can tell the starter files are still there. */
-export function recordStarterCommit(stateDb: ProjectStateDb, workspaceDir: string): void {
-  const head = gitOk(workspaceDir, ["rev-parse", "harness/integration"]);
+export async function recordStarterCommit(stateDb: ProjectStateDb, workspaceDir: string): Promise<void> {
+  const head = await gitOk(workspaceDir, ["rev-parse", "harness/integration"]);
   if (head.ok) stateDb.setMeta(PHASE0_COMMIT_META, head.out);
 }
 
 /** Whether git still holds what the first setup made. A saved "it passed" note alone does not say so. */
-export function starterFilesPresent(stateDb: ProjectStateDb, workspaceDir: string, existingRepo: boolean): boolean {
-  if (!gitOk(workspaceDir, ["rev-parse", "--verify", "refs/heads/harness/integration"]).ok) return false;
+export async function starterFilesPresent(stateDb: ProjectStateDb, workspaceDir: string, existingRepo: boolean): Promise<boolean> {
+  if (!(await gitOk(workspaceDir, ["rev-parse", "--verify", "refs/heads/harness/integration"])).ok) return false;
   const recorded = stateDb.getMeta(PHASE0_COMMIT_META);
-  if (recorded) return gitOk(workspaceDir, ["merge-base", "--is-ancestor", recorded, "harness/integration"]).ok;
+  if (recorded) return (await gitOk(workspaceDir, ["merge-base", "--is-ancestor", recorded, "harness/integration"])).ok;
   // Set up by an earlier version: an existing repo keeps its own files, a new one has the setup commits.
-  return existingRepo || gitOk(workspaceDir, ["log", "harness/integration", "--grep=^phase0:", "-1", "--format=%H"]).out.length > 0;
+  return existingRepo || (await gitOk(workspaceDir, ["log", "harness/integration", "--grep=^phase0:", "-1", "--format=%H"])).out.length > 0;
 }

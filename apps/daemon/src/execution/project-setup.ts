@@ -7,6 +7,7 @@
  * `/build install`), and again when a package.json changes. With TypeScript installed, a task's own type errors then fail its verification.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { execGit } from "./git-exec.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -104,11 +105,8 @@ export function installWaiting(runtime: ActiveProjectRuntime): boolean {
 /** Returns why the allowed install failed, or null. The build must not carry on when it did. */
 export async function prepareProject(self: BuildCoordinator, runtime: ActiveProjectRuntime, git: GitWorkspace): Promise<string | null> {
   const repo = git.repo;
-  const show = (file: string): string | null => {
-    const out = spawnSync("git", ["-C", repo, "show", `${BRANCH}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-    return out.status === 0 ? out.stdout : null;
-  };
-  const rootPackage = show("package.json");
+  const show = (file: string) => showAt(repo, BRANCH, file);
+  const rootPackage = await show("package.json");
   if (rootPackage === null) return null;
   let pkg: PackageJson;
   try {
@@ -116,19 +114,19 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   } catch {
     return null;
   }
-  if (show("yarn.lock") !== null) return null;
+  if ((await show("yarn.lock")) !== null) return null;
   let failure: string | null = null;
-  const manager = show("package-lock.json") !== null || pkg.packageManager?.startsWith("npm") ? "npm" : "pnpm";
+  const manager = (await show("package-lock.json")) !== null || pkg.packageManager?.startsWith("npm") ? "npm" : "pnpm";
   const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
   const changes = new Map<string, string>();
-  if (show(PROJECT_FILE) === null) changes.set(PROJECT_FILE, describeProject(pkg, manager));
+  if ((await show(PROJECT_FILE)) === null) changes.set(PROJECT_FILE, describeProject(pkg, manager));
   // The attached packages must never be committed by a task's `git add -A`.
-  const ignore = show(".gitignore") ?? "";
+  const ignore = (await show(".gitignore")) ?? "";
   if (!/^\/?node_modules\/?\s*$/m.test(ignore)) changes.set(".gitignore", `${ignore}${ignore && !ignore.endsWith("\n") ? "\n" : ""}node_modules/\n`);
 
-  const { manifests, inputs } = installInputs(repo, BRANCH);
-  const wanted = asksForPackages(manifests, show);
-  const locked = show(lockName);
+  const { manifests, inputs } = await installInputs(repo, BRANCH);
+  const wanted = await asksForPackages(manifests, show);
+  const locked = await show(lockName);
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
   // A lockfile the developer brought is theirs; it is only refreshed once a package.json changes.
   if (locked !== null && !known) runtime.stateDb.setMeta(META_LOCK_INPUTS, inputs);
@@ -146,20 +144,29 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
     }
   }
   if (changes.size > 0) {
-    commitToIntegration(repo, changes);
+    await commitToIntegration(repo, changes);
     self.emit([{ type: "build.project_prepared", payload: { files: [...changes.keys()], packageManager: manager } }]);
   }
   return failure;
 }
 
 /** Whether any package.json among `manifests` asks for a package. */
-function asksForPackages(manifests: readonly string[], show: (file: string) => string | null): boolean {
-  return manifests.some((file) => file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test(show(file) ?? ""));
+async function asksForPackages(manifests: readonly string[], show: (file: string) => Promise<string | null>): Promise<boolean> {
+  for (const file of manifests) {
+    if (file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test((await show(file)) ?? "")) return true;
+  }
+  return false;
+}
+
+/** A file's text at `ref`, or null when it is not there. */
+async function showAt(repo: string, ref: string, file: string): Promise<string | null> {
+  const out = await execGit(["-C", repo, "show", `${ref}:${file}`]);
+  return out.status === 0 ? out.stdout : null;
 }
 
 /** The package.json and packed local packages at `ref`, and one id for all of them together. */
-function installInputs(repo: string, ref: string): { readonly manifests: readonly string[]; readonly inputs: string } {
-  const listed = spawnSync("git", ["-C", repo, "ls-tree", "-r", ref], { encoding: "utf8", windowsHide: true })
+async function installInputs(repo: string, ref: string): Promise<{ readonly manifests: readonly string[]; readonly inputs: string }> {
+  const listed = (await execGit(["-C", repo, "ls-tree", "-r", ref]))
     .stdout.split(/\r?\n/)
     .map((line) => line.split("\t"))
     .filter(([, file]) => file !== undefined && !file.includes("node_modules/") && (path.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
@@ -180,11 +187,11 @@ async function lockfileAt(
   try {
     for (const file of [...manifests, ".npmrc", "pnpm-workspace.yaml", lockName]) {
       // Bytes, not text: a packed package is binary.
-      const out = spawnSync("git", ["-C", repo, "cat-file", "blob", `${ref}:${file}`], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+      const out = await execGit(["-C", repo, "cat-file", "blob", `${ref}:${file}`]);
       if (out.status !== 0) continue;
       const target = path.join(stage, ...file.split("/"));
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, out.stdout);
+      fs.writeFileSync(target, out.bytes);
     }
     const run = self.opts.lockfileRunner ?? writeLockfile;
     await run(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime)));
@@ -209,27 +216,24 @@ export async function withTaskPackages(
   changedFiles: readonly string[],
 ): Promise<string> {
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
-  const { manifests, inputs } = installInputs(repo, sha);
+  const { manifests, inputs } = await installInputs(repo, sha);
   const changed = changedFiles.some((file) => path.posix.basename(file.replaceAll("\\", "/")) === "package.json");
-  const show = (file: string): string | null => {
-    const out = spawnSync("git", ["-C", repo, "show", `${sha}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-    return out.status === 0 ? out.stdout : null;
-  };
+  const show = (file: string) => showAt(repo, sha, file);
   // A new project's first packages: nothing has written a lockfile yet, and a merge changes no file of its own.
   const unlocked =
-    !known && show("pnpm-lock.yaml") === null && show("package-lock.json") === null && asksForPackages(manifests, show);
+    !known && (await show("pnpm-lock.yaml")) === null && (await show("package-lock.json")) === null && (await asksForPackages(manifests, show));
   if (!changed && !unlocked && (!known || known === inputs)) return sha;
   if (manifests.length === 0) return sha;
   if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {
     askToInstall(self, runtime);
     return sha;
   }
-  if (show("yarn.lock") !== null) return sha;
-  const manager = show("package-lock.json") !== null ? "npm" : "pnpm";
+  if ((await show("yarn.lock")) !== null) return sha;
+  const manager = (await show("package-lock.json")) !== null ? "npm" : "pnpm";
   const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
   try {
     const lock = await lockfileAt(self, runtime, repo, sha, manager, manifests);
-    return lock === show(lockName) ? sha : commitFiles(repo, sha, new Map([[lockName, lock]]), "chore: lockfile for this check");
+    return lock === (await show(lockName)) ? sha : await commitFiles(repo, sha, new Map([[lockName, lock]]), "chore: lockfile for this check");
   } catch (error) {
     // The check still runs: the type error it then reports names the package that is missing.
     self.emit([{ type: "build.install_failed", payload: { detail: error instanceof Error ? error.message : String(error) } }]);
@@ -247,13 +251,13 @@ export async function mergeWorktreePackages(
   git: GitWorkspace,
   worktree: string,
 ): Promise<() => void> {
-  const at = (args: readonly string[]) => spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-  const head = at(["rev-parse", "HEAD"]).stdout.trim();
+  const at = (args: readonly string[]) => execGit(["-C", worktree, ...args]);
+  const head = (await at(["rev-parse", "HEAD"])).stdout.trim();
   const source = head === "" ? "" : await withTaskPackages(self, runtime, git.repo, head, []);
   const before = new Map<string, Buffer | null>();
   if (source !== head) {
     for (const name of ["pnpm-lock.yaml", "package-lock.json"]) {
-      const shown = at(["show", `${source}:${name}`]);
+      const shown = await at(["show", `${source}:${name}`]);
       if (shown.status !== 0) continue;
       const file = path.join(worktree, name);
       before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
@@ -323,7 +327,7 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
 };
 
 /** `parent` plus `files`, as a new commit, without checking anything out: a temporary index, then `commit-tree`. */
-function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, string>, message: string): string {
+async function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, string>, message: string): Promise<string> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ef-index-"));
   const env = {
     ...process.env,
@@ -333,29 +337,28 @@ function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, st
     GIT_COMMITTER_NAME: "Harness",
     GIT_COMMITTER_EMAIL: "harness@local.invalid",
   };
-  const git = (args: string[], input?: string): string => {
-    const out = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true, env, ...(input === undefined ? {} : { input }) });
+  const git = async (args: string[], input?: string): Promise<string> => {
+    const out = await execGit(["-C", repo, ...args], { env, ...(input === undefined ? {} : { input }) });
     if (out.status !== 0) throw new Error(`git ${args[0]} failed: ${out.stderr}`);
     return out.stdout.trim();
   };
   try {
-    git(["read-tree", parent]);
+    await git(["read-tree", parent]);
     for (const [file, text] of files) {
-      const blob = git(["hash-object", "-w", "--stdin"], text);
-      git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
+      const blob = await git(["hash-object", "-w", "--stdin"], text);
+      await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     }
-    return git(["commit-tree", git(["write-tree"]), "-p", parent, "-m", message]);
+    return await git(["commit-tree", await git(["write-tree"]), "-p", parent, "-m", message]);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 /** Adds files to `harness/integration` without checking it out. */
-function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): void {
-  const rev = (args: readonly string[]): string => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true }).stdout.trim();
-  const tip = rev(["rev-parse", BRANCH]);
-  const commit = commitFiles(repo, tip, files, "chore: project setup");
-  const moved = spawnSync("git", ["-C", repo, "update-ref", `refs/heads/${BRANCH}`, commit, tip], { encoding: "utf8", windowsHide: true });
+async function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): Promise<void> {
+  const tip = (await execGit(["-C", repo, "rev-parse", BRANCH])).stdout.trim();
+  const commit = await commitFiles(repo, tip, files, "chore: project setup");
+  const moved = await execGit(["-C", repo, "update-ref", `refs/heads/${BRANCH}`, commit, tip]);
   if (moved.status !== 0) throw new Error(`git update-ref failed: ${moved.stderr}`);
 }
 

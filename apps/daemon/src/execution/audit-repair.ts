@@ -71,7 +71,7 @@ async function repairOne(
   const owner = related[0];
   if (owner === undefined) return null;
   const base = git.head(REF);
-  const shared = runGit(git.repo, ["ls-tree", "-r", "--name-only", base]).out.split(/\r?\n/).filter(isSharedRegistryFile);
+  const shared = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/).filter(isSharedRegistryFile);
   const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...related.flatMap((task) => task.writeScope), ...shared])];
   const attemptId = `att-repair-${randomHex(4)}`;
   const slot = await git.checkout(base, `repair-${attemptId}`);
@@ -81,7 +81,7 @@ async function repairOne(
     return null;
   };
   try {
-    const handedOver = snapshot(slot);
+    const handedOver = await snapshot(slot);
     self.emit([{ type: "build.repair_started", payload: { finding: finding.detail, round, featureId: owner.featureId } }]);
     const brief = [
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
@@ -92,16 +92,16 @@ async function repairOne(
     recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
     await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
     if (self.paused || self.stopped) return reject("paused");
-    const resolved = snapshot(slot);
-    const touched = runGit(slot, ["diff", "--name-only", handedOver, resolved]).out.split(/\r?\n/).filter((file) => file !== "");
+    const resolved = await snapshot(slot);
+    const touched = (await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out.split(/\r?\n/).filter((file) => file !== "");
     if (touched.length === 0) return reject("nothing was changed");
     const outside = touched.filter((file) => !inScope(file, scope));
     if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
-    const commit = runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);
+    const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);
     if (commit.status !== 0) return reject("the repair could not be committed");
     const failing = await failingCheck(self, runtime, git, related, "repair", commit.out);
     if (failing !== "") return reject(failing);
-    runGit(git.repo, ["update-ref", REF, commit.out, base]);
+    await runGit(git.repo, ["update-ref", REF, commit.out, base]);
     finishMergeAttempt(self, runtime.stateDb, attemptId, "");
     self.emit([{ type: "build.repair_done", payload: { finding: finding.detail, round, sha: commit.out, files: touched } }]);
     return commit.out;

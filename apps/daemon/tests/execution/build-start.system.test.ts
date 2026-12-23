@@ -177,13 +177,13 @@ describe("a build that pauses or fails", () => {
     const commit = (message: string) => git(workspaceDir, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "--allow-empty", "-m", message);
     commit("baseline");
     git(workspaceDir, "branch", "harness/integration");
-    expect(starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(false);
+    expect(await starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(false);
     commit("phase0: initialize harness/integration");
     git(workspaceDir, "branch", "-f", "harness/integration", "HEAD");
-    recordStarterCommit(runtime.stateDb, workspaceDir);
-    expect(starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(true);
+    await recordStarterCommit(runtime.stateDb, workspaceDir);
+    expect(await starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(true);
     git(workspaceDir, "branch", "-f", "harness/integration", "HEAD~1");
-    expect(starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(false);
+    expect(await starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(false);
   });
 });
 
