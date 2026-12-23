@@ -86,6 +86,8 @@ export interface ProjectMergeQueueOptions {
   /** Where each gate keeps copies of its journeys' proof logs. */
   readonly evidenceRoot?: string;
   readonly isolation?: IsolationResolver;
+  /** Passed to the gate; see HarnessRunEngineDeps. */
+  readonly unguardedFallback?: boolean;
   /** Gives the merge worktree what the gate needs to type-check it (its packages). The returned call undoes what must not be committed. */
   readonly prepareWorktree?: (worktree: string) => Promise<() => void>;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
@@ -197,6 +199,7 @@ export class ProjectMergeQueue {
       ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
       ...(options.evidenceRoot ? { evidenceRoot: options.evidenceRoot } : {}),
       ...(options.isolation ? { isolation: options.isolation } : {}),
+      unguardedFallback: options.unguardedFallback === true,
     });
   }
 
@@ -212,22 +215,31 @@ export class ProjectMergeQueue {
   enqueue(request: MergeFeatureRequest): string {
     assertFeatureRequest(request);
     const prior = this.db.get(
-      "SELECT status, eviction_count FROM merge_queue_items WHERE feature_id = ? ORDER BY sequence DESC LIMIT 1",
+      "SELECT id, status, eviction_count FROM merge_queue_items WHERE feature_id = ? ORDER BY sequence DESC LIMIT 1",
       [request.featureId],
     );
-    if (prior) {
-      const status = sqlText(prior, "status");
-      if (ACTIVE.has(status)) {
-        throw new MergeQueueError("duplicate_feature", `${request.featureId} is already ${status}`);
-      }
-      if (status === "LANDED") {
-        throw new MergeQueueError("already_landed", `${request.featureId} already landed`);
-      }
-      if (status === "ESCALATED") {
-        throw new MergeQueueError("escalated", `${request.featureId} is waiting on a decision`);
-      }
+    const status = prior ? sqlText(prior, "status") : "";
+    if (prior && status === "QUEUED") {
+      // Left over from a run that ended before draining it (a restart, a crash). The newer request replaces it.
+      const id = sqlText(prior, "id");
+      this.db.transaction(() => {
+        this.db.run(
+          "UPDATE merge_queue_items SET feature_ref = ?, priority = ?, request_json = ?, updated_at = ? WHERE id = ?",
+          [request.featureRef, request.priority ?? 0, JSON.stringify(request), this.now(), id],
+        );
+        this.setRuntime(request.featureId, "QUEUED_FOR_MERGE", request.featureRef, "");
+      });
+      return id;
     }
-    const carried = prior && sqlText(prior, "status") === "EVICTED" ? sqlNumber(prior, "eviction_count") : 0;
+    if (ACTIVE.has(status)) {
+      throw new MergeQueueError("duplicate_feature", `${request.featureId} is already ${status}`);
+    }
+    // A landed feature comes back when a later build added commits to its branch; they must not be left behind.
+    if (status === "LANDED" && runGit(this.repo, ["merge-base", "--is-ancestor", request.featureRef, INTEGRATION_REF]).status === 0) {
+      throw new MergeQueueError("already_landed", `${request.featureId} already landed`);
+    }
+    // An escalated feature may be tried again by a later build; it keeps its count, so another eviction escalates it.
+    const carried = prior && (status === "EVICTED" || status === "ESCALATED") ? sqlNumber(prior, "eviction_count") : 0;
     const now = this.now();
     const sequenceRow = this.db.get("SELECT COALESCE(MAX(sequence), 0) AS sequence FROM merge_queue_items", []);
     const sequence = sqlNumber(sequenceRow, "sequence") + 1;

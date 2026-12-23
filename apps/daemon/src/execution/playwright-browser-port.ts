@@ -33,7 +33,7 @@ export interface AuditBrowser {
 
 export class BrowserUnavailableError extends Error {
   constructor(detail: string) {
-    super(`No browser to check the app with. Run: pnpm exec playwright install chromium. (${detail})`);
+    super(`No browser to check the app with. Install Microsoft Edge or Google Chrome, then build again. (${detail})`);
     this.name = "BrowserUnavailableError";
   }
 }

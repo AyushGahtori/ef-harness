@@ -46,6 +46,8 @@ const TOOL_ALIASES: Record<string, string> = {
   search_replace: "search_replace",
   write_new_file: "write_new_file",
   replace_lines: "replace_lines",
+  delete_file: "delete_file",
+  rename_file: "rename_file",
   "kb.search": "kb.search",
   "kb.get": "kb.get",
   "kb.neighbors": "kb.neighbors",
@@ -57,6 +59,7 @@ const TOOL_ALIASES: Record<string, string> = {
 const EDIT_TOOL_SET = new Set<string>(EDIT_TOOL_NAMES);
 const CATALOG_SET = new Set<string>(NATIVE_TOOL_CATALOG);
 const SUBAGENT_SET = new Set<string>(SUBAGENT_TOOL_NAMES);
+const EDIT_FORMATS = new Set<string>(["apply_patch", "str_replace", "search_replace"] satisfies readonly EditFormat[]);
 
 const DONE_PATTERN =
   /\b(i'm done|i am done|im done|i’m done|task is complete|all done)\b/i;
@@ -103,6 +106,8 @@ export function allowedTools(packetTools: readonly string[], editFormat: EditFor
     if (isSubagentTool(tool)) continue;
     const canonical = canonicalToolName(tool, editFormat);
     if (isSubagentTool(canonical) || !isCatalogTool(canonical)) continue;
+    // Only this model's own edit format works: offering the other two made every use of them a wasted step.
+    if (EDIT_FORMATS.has(canonical) && canonical !== editFormat) continue;
     allowed.add(canonical);
   }
   return [...allowed].sort();
@@ -127,6 +132,20 @@ export function containsCodeFence(text: string): boolean {
 
 export function isPrematureDoneClaim(text: string): boolean {
   return DONE_PATTERN.test(text);
+}
+
+/** What a worker may use instead of a refused command, so it does not spend steps trying spellings of it. */
+export function commandAlternative(refusal: string, canRemoveFiles = true): string {
+  const rule = /^command denied \((\w+)\)/.exec(refusal)?.[1];
+  if (rule === undefined) return "";
+  if (rule === "network_installer") {
+    return "Tasks cannot install packages. Add the package to package.json if that file is in your write scope (EF installs it for the checks when the person has allowed installs), otherwise call harness.flag_blocked.";
+  }
+  if (rule.startsWith("git_")) {
+    return "Only git status and git diff work here. EF commits, merges and publishes your work itself.";
+  }
+  if (rule === "network_fetch" || rule === "piped_shell_download") return "Tasks have no internet access. Work from the files in the project and the kb tools.";
+  return `Allowed: one plain command such as npm|pnpm|yarn run/test/build/lint/typecheck, pnpm exec <tool> (not npx), node <file in the project>, node --test, tsc, eslint, prettier, vitest, jest, playwright, pytest, cargo|go test/build, git status, git diff. To look at files use read_file, list and grep; to create them use write_new_file${canRemoveFiles ? ", and to remove or move them delete_file and rename_file" : ""}.`;
 }
 
 export function repairMessage(error: string, allowed: readonly string[]): string {

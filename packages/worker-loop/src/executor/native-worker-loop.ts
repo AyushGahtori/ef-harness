@@ -5,6 +5,7 @@ import { countPrefixed, maxStepsFor, nextProgress, repeatWouldStick } from "./gu
 import {
   acknowledgesSteer,
   allowedTools,
+  commandAlternative,
   canonicalToolName,
   containsCodeFence,
   isAbortError,
@@ -408,7 +409,7 @@ export class NativeWorkerLoop {
           body = toolBody({
             ok: false,
             summary: `error: ${error.name}`,
-            output: error.message,
+            output: error.name === "CommandDeniedError" ? `${error.message}\n${commandAlternative(error.message, this.deps.edits.deleteFile !== undefined)}` : error.message,
           });
         } else {
           throw error;

@@ -3,7 +3,9 @@ export type EditFormat = "apply_patch" | "str_replace" | "search_replace";
 export type EditToolName =
   | EditFormat
   | "write_new_file"
-  | "replace_lines";
+  | "replace_lines"
+  | "delete_file"
+  | "rename_file";
 
 export class EditApplyError extends Error {
   readonly code: string;

@@ -83,7 +83,9 @@ export function readBuildSummary(
           ? `Final check: ${count(blocking, "serious problem")} found.`
           : notTried
             ? "Final check of the code: no serious problems found."
-            : "Final check: passed.",
+            : strings(audit.notChecked).length > 0
+              ? `Final check: nothing wrong found, but not checked: ${strings(audit.notChecked).join(", ")}.`
+              : "Final check: passed.",
     spentUsd: typeof body.totalSpentUsd === "number" ? body.totalSpentUsd : null,
     canRun: body.hasRunCommand === true,
     screens: screensLine(audit),

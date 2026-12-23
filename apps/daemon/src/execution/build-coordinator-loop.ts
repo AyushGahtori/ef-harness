@@ -277,7 +277,10 @@ async function runClaimedBuild(
       }
 
       // Two agents never work on the same files at once — compare against running tasks AND tasks already picked in this round (B8).
-      const candidates = waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
+      // The scheduler's picks come first; it offers one task per feature, so every other ready task follows. The free
+      // agent slots and the file overlap below decide how many of them start.
+      const ready = self.fallbackReadyTasks(runnable, new Set(completedIds));
+      const candidates = [...waveTasks, ...ready.filter((task) => !waveTasks.some((picked) => picked.taskId === task.taskId))];
       const selected: PlannedTaskRow[] = [];
       for (const task of candidates) {
         const clashesRunning = [...running.values()].some((other) => scopesOverlap(task.writeScope, other.task.writeScope));
@@ -629,7 +632,7 @@ async function runClaimedBuild(
         : finalPhaseStatus === "paused" && self.modelNote !== null
         ? `Build paused: ${self.modelNote}`
         : finalPhaseStatus === "completed"
-        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).`
+        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).${finalAudit.ran ? (finalAudit.notChecked ? ` Not checked: ${finalAudit.notChecked.join(", ")}.` : "") : ` The final check could not run, so the finished app is unchecked. ${finalAudit.reason ?? ""}`}`
         : finalPhaseStatus === "paused"
           ? installFailure !== null
             ? `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`

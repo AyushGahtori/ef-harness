@@ -1,7 +1,7 @@
 // covers: AREA-VERIFY — emits one wiring task for five disjoint leaves and owns the shared registration files
 import { describe, expect, it } from "vitest";
 import { listingWiring } from "./listing-wiring.js";
-import { UI_SHARED_FILES } from "../../src/feature-integrator/index.js";
+import { AggregatedWiringTaskBuilder, UI_SHARED_FILES } from "../../src/feature-integrator/index.js";
 import type { LeafCommitInput } from "../../src/feature-integrator/index.js";
 import { wiringNeed } from "./git-fixture.js";
 
@@ -18,6 +18,13 @@ function leaf(taskId: string, scope: string, needs: LeafCommitInput["wiringNeeds
 }
 
 describe("AggregatedWiringTaskBuilder", () => {
+  it("lets a task land a shared file when no wiring step writes it, and refuses when one does", () => {
+    const own = [leaf("T-Health", "src/health.ts", []), leaf("T-App", "src/**", [])];
+    expect(new AggregatedWiringTaskBuilder().build("F-Health", [own[0]!]).files).toEqual([]);
+    expect(new AggregatedWiringTaskBuilder().build("F-App", [own[1]!]).files).toEqual([]);
+    expect(() => listingWiring().build("F-Health", [own[0]!])).toThrow(/health/);
+  });
+
   it("emits one wiring task for five disjoint leaves and owns the shared registration files", () => {
     const builder = listingWiring();
     const task = builder.build("F-Shop", [

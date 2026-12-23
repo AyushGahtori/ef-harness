@@ -106,6 +106,9 @@ export class ZeroStashLandingExecutor {
       return this.landOntoNewBranch(input, report, `ef/${input.featureSlug ?? "landing"}`, receiptFile);
     }
 
+    const busy = folderBusyReason(input);
+    if (busy !== null) return { ok: false, reason: busy };
+
     const safety = await this.safety.writePreLandSafetyPoint({
       repoPath: input.repoPath,
       targetBranch: input.targetBranch,
@@ -166,10 +169,6 @@ export class ZeroStashLandingExecutor {
     if (style === "squash_single_commit") {
       runGitOrThrow({
         cwd: input.repoPath,
-        args: ["checkout", input.targetBranch],
-      });
-      runGitOrThrow({
-        cwd: input.repoPath,
         args: ["merge", "--squash", harnessRef],
       });
       runGitOrThrow({
@@ -177,10 +176,6 @@ export class ZeroStashLandingExecutor {
         args: [...identity, "commit", "-m", "EF landing squash"],
       });
     } else {
-      runGitOrThrow({
-        cwd: input.repoPath,
-        args: ["checkout", input.targetBranch],
-      });
       const ff = runGit({
         cwd: input.repoPath,
         args: ["merge", "--ff-only", harnessRef],
@@ -259,6 +254,25 @@ export class ZeroStashLandingExecutor {
       state.close();
     }
   }
+}
+
+/**
+ * Why the developer's folder cannot be landed into right now, or null. Landing into an unfinished merge would end it
+ * (the next commit would lose its second parent), and a squash commit takes everything that is staged.
+ */
+function folderBusyReason(input: LandingExecutionInput): string | null {
+  const git = (...args: string[]) => runGit({ cwd: input.repoPath, args, developerCheckout: false });
+  const unfinished = (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"] as const).find((name) =>
+    fs.existsSync(path.resolve(input.repoPath, git("rev-parse", "--git-path", name).stdout.trim())),
+  );
+  if (unfinished !== undefined) {
+    const what = unfinished.startsWith("rebase") ? "rebase" : unfinished.replace("_HEAD", "").replace("_", "-").toLowerCase();
+    return `Your folder is in the middle of a ${what}. Finish or cancel it, then put the build in. Nothing was changed.`;
+  }
+  if (input.commitStyle === "squash_single_commit" && git("diff", "--cached", "--quiet").exitCode !== 0) {
+    return "You have staged changes, which a single squash commit would include. Commit or unstage them, then try again. Nothing was changed.";
+  }
+  return null;
 }
 
 export function landingReceiptFile(repoPath: string, dataDir?: string): string {
