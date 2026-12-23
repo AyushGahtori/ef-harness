@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { execGit } from "@ef-harness/git-engine";
 import { listDirtyEntries } from "./hygiene.js";
@@ -104,8 +104,14 @@ export async function runShiftLeftGate(input: ShiftLeftGateInput): Promise<Shift
     }
   }
 
+  const rules =
+    input.rules ??
+    (hasDatabaseCodeModule(input.worktree)
+      ? BUILTIN_RADAR_RULE_PACK
+      : BUILTIN_RADAR_RULE_PACK.filter((rule) => rule.id !== "R3_ROGUE_SQLITE_DRIVER_OUTSIDE_DB"));
+
   for (const hit of scanRedFlagRadar(files, {
-    rules: input.rules ?? BUILTIN_RADAR_RULE_PACK,
+    rules,
     ...(input.baselineFingerprints ? { baselineFingerprints: input.baselineFingerprints } : {}),
   })) {
     findings.push({
@@ -177,4 +183,26 @@ function readScannable(root: string, files: readonly string[]): RadarFile[] {
     out.push({ path: rel, text: buffer.toString("utf8") });
   }
   return out;
+}
+
+const DB_CODE_MODULE_RE = /(?:^|\/)(?:packages\/db|db|database)\/.*\.(?:ts|tsx|js|mjs|cjs|py)$/i;
+
+/** True only when the repository already has a dedicated database code module that persistence can route through. */
+function hasDatabaseCodeModule(worktree: string): boolean {
+  const stack = [""];
+  while (stack.length > 0) {
+    const rel = stack.pop() ?? "";
+    const dir = rel.length > 0 ? path.join(worktree, rel) : worktree;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "dist") continue;
+      const childRel = rel.length > 0 ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        stack.push(childRel);
+      } else if (entry.isFile() && DB_CODE_MODULE_RE.test(childRel)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

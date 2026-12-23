@@ -244,4 +244,38 @@ describe("stage 0 hygiene and shift-left gate", () => {
     expect(result.sidecars.map((sidecar) => sidecar.taskId)).toEqual(["task-8"]);
     expect(renderShiftLeftFeedback(result)).toBe("stage0 gate: clean");
   });
+
+  it("allows SQLite driver outside db/ when the repo has no database code module, and still blocks it when one exists", async () => {
+    const noDbModuleRepo = repoWithBase();
+    write(noDbModuleRepo, "db/schema.sql", "CREATE TABLE phase0_skeleton (id TEXT PRIMARY KEY);\n");
+    git(noDbModuleRepo, "add", "-A");
+    git(noDbModuleRepo, "commit", "-q", "-m", "phase0 sql only");
+    git(noDbModuleRepo, "checkout", "-q", "-b", "task/sqlite-store");
+    write(
+      noDbModuleRepo,
+      "src/taskstorage/task-store.ts",
+      'import { DatabaseSync } from "node:sqlite";\nexport function open(p: string) { const db = new DatabaseSync(p); db.exec("CREATE TABLE IF NOT EXISTS tasks (id TEXT)"); return db; }\n',
+    );
+    git(noDbModuleRepo, "add", "-A");
+    git(noDbModuleRepo, "commit", "-q", "-m", "add task store");
+    const allowed = await runShiftLeftGate({ worktree: noDbModuleRepo, baseRef: "main" });
+    expect(allowed.ok).toBe(true);
+    expect(allowed.findings).toEqual([]);
+
+    const withDbModuleRepo = repoWithBase();
+    write(withDbModuleRepo, "src/db/connection.ts", "export const openDb = () => null;\n");
+    git(withDbModuleRepo, "add", "-A");
+    git(withDbModuleRepo, "commit", "-q", "-m", "add shared db module");
+    git(withDbModuleRepo, "checkout", "-q", "-b", "task/rogue-store");
+    write(
+      withDbModuleRepo,
+      "src/taskstorage/task-store.ts",
+      'import { DatabaseSync } from "node:sqlite";\nexport function open(p: string) { return new DatabaseSync(p); }\n',
+    );
+    git(withDbModuleRepo, "add", "-A");
+    git(withDbModuleRepo, "commit", "-q", "-m", "rogue driver");
+    const blocked = await runShiftLeftGate({ worktree: withDbModuleRepo, baseRef: "main" });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.findings.some((finding) => finding.ruleId === "R3_ROGUE_SQLITE_DRIVER_OUTSIDE_DB")).toBe(true);
+  });
 });

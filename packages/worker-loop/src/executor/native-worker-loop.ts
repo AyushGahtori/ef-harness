@@ -363,7 +363,20 @@ export class NativeWorkerLoop {
             changedPaths: changed,
           });
         } else if (name === "harness.flag_blocked") {
-          body = await this.deps.flagBlocked.flag(stringField(call.arguments, "reason") ?? "");
+          const reason = stringField(call.arguments, "reason") ?? "";
+          body = await this.deps.flagBlocked.flag(reason);
+          if (body.ok && !body.terminal) {
+            body = {
+              ...body,
+              terminal: {
+                type: "blocked",
+                candidateId: null,
+                reason: reason.trim() || "blocked",
+                question: null,
+                checkId: null,
+              },
+            };
+          }
         } else if (name === "harness.ask_owner") {
           body = await this.deps.askOwner.ask(
             stringField(call.arguments, "question") ?? "",
@@ -471,8 +484,17 @@ export class NativeWorkerLoop {
       );
       return { type: "continue" };
     }
-    const summary = response.text.trim().slice(0, 180) || "assistant message";
-    await this.commitAssistant(attempt, response, summary);
+    const lastTurn = turns[turns.length - 1];
+    if (lastTurn && (lastTurn.resultSummary ?? "").startsWith("prose_action_reminder:")) {
+      await this.commitAssistant(attempt, response, "prose_repeated");
+      return { type: "terminal", result: await this.finish(attempt.id, "stuck", "prose_only", true) };
+    }
+    const summary = response.text.trim().slice(0, 120);
+    await this.commitAssistant(
+      attempt,
+      response,
+      `prose_action_reminder: Reply with a tool call (or harness.submit_candidate / harness.flag_blocked).${summary ? ` (${summary})` : ""}`,
+    );
     return { type: "continue" };
   }
 
