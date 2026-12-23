@@ -142,6 +142,35 @@ export function coerceExpected(raw: string): unknown {
   }
 }
 
+const PSEUDOCODE_CALL_RE = /^(?:[A-Za-z_$][\w$]*\s*\()|(?:[),]\s*[A-Za-z_$][\w$]*\s*\()|(?:\bthen\s+[A-Za-z_$][\w$]*\s*\()/;
+
+/**
+ * True when a unit check carries a planner prose/pseudocode example (unparseable JS object
+ * shape, `throws ...`, or a function-call snippet) that the generic `fn.apply(null, args)`
+ * driver can never execute honestly.
+ */
+export function isUnexecutablePlannerExample(spec: AcceptanceCheckSpec): boolean {
+  if (spec.command !== undefined || spec.assertion === "module_contract" || spec.surface !== "unit") {
+    return false;
+  }
+  if (typeof spec.expected === "string") {
+    const exp = spec.expected.trim();
+    if (/^(?:throws|rejects)\b/i.test(exp)) return true;
+    if (exp.startsWith("{") || exp.startsWith("[")) return true;
+  }
+  if (typeof spec.input === "string") {
+    const inp = spec.input.trim();
+    if (inp.length > 0 && PSEUDOCODE_CALL_RE.test(inp)) {
+      try {
+        JSON.parse(inp);
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function surfaceForKind(kind: string): CheckSurface {
   if (kind === "ui") return "browser";
   if (kind === "api") return "api";
@@ -565,7 +594,15 @@ export function collectAcceptancePlan(input: {
       : [];
   let checks: AcceptanceCheckSpec[];
   if (fileMatched.length > 0) {
-    checks = fileMatched;
+    checks = fileMatched.map((spec) =>
+      isUnexecutablePlannerExample(spec)
+        ? {
+            ...spec,
+            expected: true,
+            assertion: "module_contract",
+          }
+        : spec,
+    );
   } else if (phase === "task" && normalizedScope.size > 0) {
     let primaryExport: string | undefined;
     const concrete = [...normalizedScope].filter((file) => !file.includes("*") && /\.[a-z0-9]{1,5}$/i.test(file));

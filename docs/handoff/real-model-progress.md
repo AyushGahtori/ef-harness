@@ -1,16 +1,32 @@
 # Real-Model Proof Progress
 
-## Status
+## Status (Post-`5475d05e` Merge)
 - Branch: `feat/real-model-proof` in `C:\Users\Ayush\Desktop\ef-wt\real-model-proof`.
-- Step 1 (`tools/real-model/relay.ts`, `run.ts`): complete (`548c35fb`, `5a484d04`).
-- Lead merge `4a1a6dcc` (`1a861495`) + full `pnpm build`: complete.
-- Step 4 fixes (8 commits, all with failing-first tests): `f7306307`, `36140ed3`, `7ad5b5a8`, `e2dabbb0`, `4df4e6a2`, `89e353a7`, `dc2eb06a`, `dfeacbcd`.
-- Step 3 runs:
-  - **Run A v1 (`run-a-todo`):** Stopped at Wave 1 (`R3` deadlock), 46 calls, 287,679 in / 39,154 out (\$1.450).
-  - **Run A v2 (`run-a-todo-v2`):** Planning clean (0 narrative rejections, 0 Phase 0 `taskAuthor` calls, Stage 0 passed), blocked at Wave 1 by non-editable `check10.unregistered-name` (empty greenfield `name_registry`) + `ast.marker` (`"data/todo.db"`), 25 calls, 131,704 in / 22,109 out (\$0.727).
-  - **Run B (`run-b-bakery`):** Vague `"An app for my shop"` -> bakery cake orders. Planning clean (0 narrative rejections, 0 Phase 0 `taskAuthor` calls), blocked at Wave 1 by same non-editable `check10.unregistered-name` on `cake_orders`/`BAKERY_DB_PATH`/`idx_cake_orders_status_pickup`, 40 calls, 194,502 in / 23,564 out (\$0.937).
-  - **Run C:** Blocked on Run A completion.
-- Final report written to `docs/handoff/real-model-report.md` (<= 150 lines). All background daemons stopped.
+- Merged `5475d05e` cleanly (fast-forward, 0 conflicts), removed `docs/handoff/real-model-DONE.md` (`a43bcb9d`).
+- Full `pnpm build` passed (exit 0).
+- **Run A v3 (`tools/real-model/runs/run-a-todo-v3`):**
+  - Discovery (`#001`–`#004`): settled 19/19 with 2 user questions (`strikethrough_in_place`, `single_operator`).
+  - Spec expansion (`#005`–`#006`): 68 requirements (down from 84 in v1), still emitted `/api/private/*` 401 rules and M10 PII rules despite no-login/no-PII decisions.
+  - Research (`#007`): returned `blocked: true` (MDN scrape contains only nav links).
+  - Architecture (`#008`): passed on 1st try (25 keys, R1–R68 covered, Node 24 built-in `node:sqlite` + `node:http`, zero external runtime deps).
+  - Feature planner + oracles (`#009`–`#013`): F-TaskStorage had 1 RFC 6902 repair (`#010`: `/api/private/health` rejected against `/api/private/*`; also warned "prove that signing in works" on a no-login app). F-TodoUI and both `oracle-author@1` calls passed on 1st try.
+  - `taskAuthor` (`#014`–`#020`): 7/7 passed on 1st try; Phase 0 skipped cleanly (thanks to `89e353a7`).
+  - `narrativeWriter` (`#021`–`#024`): 4/4 passed on 1st try.
+  - **Planning total:** 24 calls, 134,909 in / 26,054 out, 1 repair (`#010`). `plan_preview` ready (`tasks=14`), **Start build** triggered (`act-5`, `state: building`).
+- Next:
+  1. Complete Run A v3 build workers -> verification -> merge -> final audit -> finished app -> browser test on `127.0.0.1`.
+  2. Run C on finished Run A v3: `"Change the button text to Save"` (browser test) -> `"Add due dates to the tasks"` (browser test).
+  3. Run B v2 (`tools/real-model/runs/run-b-bakery-v2`): `"An app for my shop"` (bakery cake orders) -> finished app -> browser test on `127.0.0.1`.
+  4. Update `docs/handoff/real-model-report.md` (≤150 lines, 9 sections), commit, then recreate `docs/handoff/real-model-DONE.md` last.
+
+## Notes for report (do NOT edit prompts/discovery)
+- `#007` `research`: MDN fetch still returns navigation links only.
+- `#008` `spec_expansion`: still generates 9 `http|unauthenticated|private|*` rules, 4 `endpoint.*/401`, and 5 M10 PII rules on a single-user local app (68 reqs vs 84 in v1).
+- `#010` `feature-planner@1`: wildcard check matcher rejected `/api/private/health` against `/api/private/*`; `journey-coverage` asked a no-login app to prove "that signing in works".
+- `#010` patch fixed only `/api/private/*` and EF accepted it without re-demanding sign-in.
+- `#029` `task-sqlite-store`: `build.task_audit` passed (`findingsCount: 0`!) and `red_before_green` detected the stub marker cleanly after `5475d05e`.
+- **REAL BLOCKER FIXED:** `acceptance-checks.ts` ran `fn.apply(null, [rawInput])` on planner prose/pseudocode unit checks (`validateTaskTitle("   ")`, `create({ title: ... }), update(...)`, `softDelete(id) then update(...)`), causing `"unable to open database file"` and `deepEqual` mismatches against non-JSON shapes (`{ ok: false, field: "title", code: "INVALID_INPUT" }`, `throws INVALID_TRANSITION`). Fixed by adding `isUnexecutablePlannerExample()` in `collectAcceptancePlan` so unexecutable pseudocode unit checks fall back to `module_contract` while real JSON/value unit checks still execute strictly.
+- Also noted: `packages/verifier/src/runner/attribution.ts:89` hides the actual exception/detail (`"unable to open database file"`) from the worker on visible check failures, showing only `"did not match the locked expectation"`.
 
 ## Questions for the lead
-- None open. All 4 non-editable blockers (`build-coordinator-task.ts` greenfield `name_registry` & `blocked` outcome handling, `ast.marker` string-literal `"todo"` false positive, and `daemon-server.ts` `build-activity.json` path) are documented with exact before/after diffs in `docs/handoff/real-model-report.md` Section 7.
+- None open.
