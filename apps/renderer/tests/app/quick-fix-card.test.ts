@@ -66,7 +66,7 @@ describe("paused build card", () => {
       failed: [{ taskId: "t1", title: "Login page" }],
       leftOut: [{ taskId: "t2", title: "Email" }],
     });
-    for (const words of ["1 min 30 s", "Raise the cap and resume", "Try a stronger model", "Leave it out", "Left out: Email."]) expect(html).toContain(words);
+    for (const words of ["1 min 30 s", "Raise the cap and resume", "Try a stronger model", "Leave it out", "Bring back", "Left out: Email."]) expect(html).toContain(words);
     expect(html.match(/Try a stronger model/g)).toHaveLength(1);
   });
 

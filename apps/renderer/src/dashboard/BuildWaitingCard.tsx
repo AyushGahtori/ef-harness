@@ -149,6 +149,17 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
         </div>
       ))}
       {leftOut.length > 0 ? <p className="ef-muted-line">Left out: {leftOut.map((task) => task.title).join(", ")}.</p> : null}
+      {leftOut.map((task) => (
+        <div key={task.taskId} className="ef-row">
+          <ActionButton
+            view={view}
+            command={control("build.retryTask", { taskId: task.taskId, ...(needsModel && model.trim() ? { model: model.trim() } : {}) })}
+            onCommand={onCommand}
+          >
+            {`Bring back "${task.title}"`}
+          </ActionButton>
+        </div>
+      ))}
     </section>
   );
 }
