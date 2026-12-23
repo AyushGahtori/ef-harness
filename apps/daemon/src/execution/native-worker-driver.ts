@@ -1075,7 +1075,10 @@ export async function runNativeWorkerLoopAttempt(
     flagBlocked: {
       async flag(reason) {
         fileWorkerNote(input.stateDb, { taskId: input.taskId, subject: `Blocked: ${reason}`, detail: reason, now: Date.now() });
-        return makeToolBody({ ok: true, summary: "flagged blocked", output: "Recorded for the owner." });
+        return {
+          ...makeToolBody({ ok: true, summary: "flagged blocked", output: "Recorded for the owner." }),
+          terminal: { type: "blocked", candidateId: null, reason: reason.trim() || "blocked", question: null, checkId: null },
+        };
       },
     },
     disputeTest: {
