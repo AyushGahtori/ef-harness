@@ -744,7 +744,7 @@ export class SingleAppShell {
         // After the tracker has settled this press, so a read that shares its name is not mistaken for it.
         // Both replace what is on screen with other records.
         if (outcome.ok && (call.method === "backups.restore" || call.method === "project.useHere")) this.stream.requestSnapshot();
-        if (outcome.ok) for (const next of spec.then ?? []) queueMicrotask(() => this.activate(next === "budget:refresh" || next === "projects:refresh" ? next : control(next, { projectId })));
+        if (outcome.ok || spec.always) for (const next of spec.then ?? []) queueMicrotask(() => this.activate(next === "budget:refresh" || next === "projects:refresh" ? next : control(next, { projectId })));
         return outcome;
       });
       return;
@@ -1093,7 +1093,7 @@ export class SingleAppShell {
     if (this.connection !== "live") return;
     this.planMessage = "Enabling unsandboxed local execution for this project…";
     this.refresh();
-    const id = this.requestPlanRpc("project.setSandboxOptIn", { enabled: true });
+    const id = this.requestPlanRpc("project.setSandboxOptIn", { allowNetwork: true });
     this.actions.begin("sandbox-opt-in", id, "Saving your choice…", (body) =>
       replyRecord(body).unsandboxedOptIn === true
         ? { ok: true, message: "Saved. You can now start the build." }

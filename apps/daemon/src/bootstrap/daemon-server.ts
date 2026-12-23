@@ -459,7 +459,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
@@ -3039,13 +3039,13 @@ export class HarnessDaemon {
     if (method === "build.leaveOutTask") {
       if (params.preview === true) return { applied: false, resumed: false, leftOut: asked(() => leaveOutList(coordinator, runtime, taskId)) };
       const leftOut = asked(() => leaveOutTask(coordinator, runtime, taskId));
-      return { applied: true, leftOut, resumed: resume && (await this.continueBuild(runtime)) };
+      return { applied: true, leftOut, ...(resume ? await this.tryContinueBuild(runtime) : { resumed: false }) };
     }
     const chosen = asked(() => retryTask(coordinator, runtime, taskId, model));
     if (chosen === null) {
       return { applied: false, resumed: false, needsModel: true, message: "No stronger model is set up for this task. Choose one." };
     }
-    return { applied: true, model: chosen, resumed: resume && (await this.continueBuild(runtime)) };
+    return { applied: true, model: chosen, ...(resume ? await this.tryContinueBuild(runtime) : { resumed: false }) };
   }
 
   /** `budget.raiseAndResume {capMicroUsd}`: the new project cap, then the paused build carries on. */
@@ -3057,7 +3057,20 @@ export class HarnessDaemon {
       const dollars = (cap.spentMicroUsd / 1_000_000).toFixed(2);
       return { ...(budget as Record<string, unknown>), resumed: false, message: `$${dollars} is already used. Set a higher cap.` };
     }
-    return { ...(budget as Record<string, unknown>), resumed: await this.continueBuild(runtime) };
+    return { ...(budget as Record<string, unknown>), ...(await this.tryContinueBuild(runtime)) };
+  }
+
+  /**
+   * {@link continueBuild} after a change that is already saved: a build that may not start is a reason in the reply,
+   * not a failed call, so the screen still shows what was saved.
+   */
+  private async tryContinueBuild(runtime: ActiveProjectRuntime): Promise<{ readonly resumed: boolean; readonly message?: string }> {
+    try {
+      return { resumed: await this.continueBuild(runtime) };
+    } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      return { resumed: false, message: error.message };
+    }
   }
 
   /** Carries a paused or finished build on in the background. False when one is already running. */

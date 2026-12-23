@@ -255,7 +255,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
               {needsSandboxOptIn ? (
                 <div className="ef-card glow-amber" style={{ padding: "10px 12px", marginBottom: 12 }}>
                   <div style={{ fontSize: 12, color: "var(--efd-amber)", marginBottom: 8 }}>
-                    This computer has no isolated container for builds. To start, allow the build to run on this computer without isolation:
+                    This computer has no isolated container for builds. To start, allow the build to run on this computer without isolation. Commands run during the build can then use your internet connection:
                   </div>
                   <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} className="ef-btn amber">
                     Run on this computer without isolation

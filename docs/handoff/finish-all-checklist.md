@@ -119,3 +119,9 @@ licence/privacy links). Wave 2 after the full run: K = bootstrap/db (database of
 LAST, alone: bug gate EF_GATE_RUNS=20 on apps/daemon/tests/bug-gate/whole-path.release.test.ts (~3 h), then the whole
 bad-model file in one go, then final-report.md numbers, SendUserFile, and delete the resume cron.
 Commit after each agent. Never push. Usage: stop agents at 95% of the 5-hour window, resume after reset.
+
+## ~02:25 local
+All agents H, I, J, K + reviewer done and committed (f9140df6); review findings fixed (4092c0da).
+Full fast+system run: 7375 passed, 6 failures explained. Build OK. One whole-path run passed (282 s).
+Running: bug gate 20x = background bqmbp0er7 -> scratchpad/gate20.log; agent a137efea99df5a84f (screens vs backend).
+Then: commit agent, bad-model file in one go, pnpm build, final fast+system run, fill final-report.md, SendUserFile, CronDelete e23b0364.

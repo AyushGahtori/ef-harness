@@ -15,12 +15,17 @@ interface Control {
   readonly keep?: string;
   /** Reads to run again once a change went through. */
   readonly then?: readonly (ControlMethod | "budget:refresh" | "projects:refresh")[];
+  /** Run `then` after a refusal too. */
+  readonly always?: boolean;
 }
 
 const said = (ok: unknown, yes: string, reply: ControlReply, no: string): Outcome =>
   ok
     ? { ok: true, message: yes }
     : { ok: false, message: typeof reply.reason === "string" ? reply.reason : typeof reply.message === "string" ? reply.message : no };
+
+/** Why the build did not start, when the backend gave a reason. */
+const why = (reply: ControlReply): string => (typeof reply.message === "string" ? ` ${reply.message}` : "");
 
 const replanned = (r: ControlReply): Outcome =>
   said(r.triggered, typeof r.model === "string" ? `Planning started again with ${r.model}.` : "Planning started again.", r, "Planning did not restart.");
@@ -83,17 +88,19 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
     working: "Starting…",
     keep: "build.retryTask",
     then: ["build.waiting"],
-    result: (r) => said(r.applied, r.resumed ? `Trying again with ${String(r.model)}.` : `It will use ${String(r.model)} when the build is resumed.`, r, "Nothing was changed."),
+    result: (r) => said(r.applied, r.resumed ? `Trying again with ${String(r.model)}.` : `It will use ${String(r.model)} when the build is resumed.${why(r)}`, r, "Nothing was changed."),
   },
   "build.leaveOutTask": {
     working: "Checking…",
     keep: "build.leaveOutTask",
     then: ["build.waiting"],
-    result: (r) => ({ ok: true, message: r.applied ? "Left out." : "" }),
+    result: (r) => ({ ok: true, message: r.applied ? `Left out.${why(r)}` : "" }),
   },
   "budget.raiseAndResume": {
     working: "Saving…",
     then: ["build.waiting", "budget:refresh"],
+    // The cap is saved even when the build does not start.
+    always: true,
     result: (r) => said(r.resumed, "Cap raised. The build is going again.", r, "The cap is saved, but the build did not start."),
   },
   "quick.state": read("quick.state"),

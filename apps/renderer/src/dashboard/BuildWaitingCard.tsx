@@ -79,7 +79,7 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
       <h3>The build is waiting</h3>
       {state.message ? <p>{state.message}</p> : null}
       {retryAt !== null ? (
-        <p role="timer">{retryAt > tick ? `The model accepts requests again in ${clockLeft(retryAt - tick)}.` : "The wait is over. Resume the build."}</p>
+        <p role="timer">{retryAt > tick ? `The model accepts requests again in ${clockLeft(retryAt - tick)}.` : state.running === true ? "The wait is over. The build is carrying on." : "The wait is over. Resume the build."}</p>
       ) : null}
       {cap ? (
         <div className="ef-need">
