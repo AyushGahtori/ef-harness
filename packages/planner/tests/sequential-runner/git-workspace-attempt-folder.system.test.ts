@@ -55,6 +55,8 @@ describe("GitWorkspace.checkout (ACP and task worktrees are sealed attempt folde
       const checkedOut = path.join(worktree, ...relPath.split("/"));
       expect(checkedOut.length).toBeGreaterThan(260);
       expect(fs.existsSync(checkedOut)).toBe(true);
+      // Subsequent plain git commands in the worktree (like native-worker-driver's `git add -A`) must also succeed.
+      expect(() => runGit(worktree, ["add", "-A"])).not.toThrow();
     } finally {
       deepGit.dispose();
     }
