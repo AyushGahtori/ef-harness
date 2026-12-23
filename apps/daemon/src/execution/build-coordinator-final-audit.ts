@@ -510,9 +510,18 @@ export async function runLayerAAudit(
       const script = scriptNameFor(kind);
       if (!script && kind === "typecheck") {
         const errors = await typeErrors(slotPath, null, commandIn(sandbox, slotPath, `final-audit-${kind}-${randomHex(2)}`));
+        // Nothing to report is not the same as checked: TypeScript files nobody compiled are named.
+        const compiles = fs.existsSync(path.join(slotPath, "tsconfig.json")) && fs.existsSync(path.join(slotPath, "node_modules", "typescript"));
+        if (errors === "" && !compiles && snapshot.files.some((file) => /\.tsx?$/i.test(file.path) && !file.path.endsWith(".d.ts"))) {
+          self.auditNotChecked.push("the types (TypeScript is not set up)");
+        }
         return { passed: errors === "", detail: errors === "" ? "no type errors" : errors };
       }
       if (!script) {
+        // An app that has to be built and says nowhere how was not built.
+        if (kind === "production_build" && /"(?:next|vite|react-scripts|@angular\/cli|nuxt|astro)"\s*:/.test(snapshot.files.find((file) => file.path === "package.json")?.content ?? "")) {
+          self.auditNotChecked.push("a production build (there is no build script)");
+        }
         return { passed: true, detail: `no ${kind} script configured in package.json` };
       }
       // By name: the engine starts it through the shell, or under the guard with the manager's own script.

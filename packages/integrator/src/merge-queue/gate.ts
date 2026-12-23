@@ -349,7 +349,7 @@ export class CombinedRegressionGate {
       step: {
         step: "journey+regression",
         ok: failing.length === 0,
-        trace: failing.map((check) => `${check.id}: ${check.trace}`).join("\n"),
+        trace: scripts.length === 0 ? "not checked: the project has no test files" : failing.map((check) => `${check.id}: ${check.trace}`).join("\n"),
         durationMs: Date.now() - started,
       },
       failing,
@@ -396,7 +396,8 @@ export class CombinedRegressionGate {
         trace: report.blockedSecrets.map((finding) => `${finding.file}: blocked secret`).join("\n"),
       };
     } catch (error) {
-      return { ok: true, trace: error instanceof Error ? error.message : String(error) };
+      // The merged lines were still scanned for secrets above; the record says what was not.
+      return { ok: true, trace: `not checked: the scan of the whole folder for secrets crashed (${error instanceof Error ? error.message : String(error)})` };
     }
   }
 

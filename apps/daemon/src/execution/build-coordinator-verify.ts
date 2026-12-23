@@ -331,6 +331,8 @@ export async function verifyInCleanCheckout(
       files: changedFiles,
       workspaceFiles,
       vaultSecrets,
+      // Code that answers only for the input a visible check uses is found by looking for that input.
+      visibleExampleLiterals: exampleInputs(verificationChecks),
       ...brownfieldLeafAuditFields(brownfieldGateInput(runtime)),
     }),
   );
@@ -449,4 +451,24 @@ export async function verifyInCleanCheckout(
     inScopeRuleIds,
     dispatch,
   });
+}
+
+/** The words and numbers the visible checks put in. */
+function exampleInputs(checks: readonly { readonly visibility: string; readonly input?: string; readonly args?: readonly unknown[] }[]): string[] {
+  const found = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value === "string" || typeof value === "number") found.add(String(value));
+    else if (value !== null && typeof value === "object") Object.values(value).forEach(add);
+  };
+  for (const check of checks) {
+    if (check.visibility !== "visible") continue;
+    add(check.args);
+    if (check.input === undefined) continue;
+    try {
+      add(JSON.parse(check.input));
+    } catch {
+      add(check.input);
+    }
+  }
+  return [...found];
 }

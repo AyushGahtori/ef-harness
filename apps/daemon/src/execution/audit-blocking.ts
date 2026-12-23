@@ -249,6 +249,42 @@ function scanEmptyDomListeners(file: ChangedFile): StaticAuditFinding[] {
   return findings;
 }
 
+/** Props that are empty on purpose: a dialog that must not close, a touch hack, an image that may fail quietly. */
+const QUIET_PROP_RE = /^on(?:Error|Load|TouchStart|OpenChange)$/;
+const STAYS_OPEN_RE = /(?:Dialog|Modal|Drawer|Sheet|Popover)(?:\.|$|Root|Content)/;
+
+/** `onCancel={() => {}}`: a control that is there and does nothing. `onClick`, `onChange` and `onSubmit` are the gate's own. */
+function scanEmptyEventProps(file: ChangedFile): StaticAuditFinding[] {
+  if (file.status === "deleted" || !/\.[jt]sx$/i.test(file.path) || TEST_FILE_RE.test(file.path) || /\.stories\./i.test(file.path)) return [];
+  const text = file.afterText ?? "";
+  const source = ts.createSourceFile(file.path, text, ts.ScriptTarget.Latest, true, scriptKindFor(file.path));
+  const findings: StaticAuditFinding[] = [];
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (!ts.isJsxAttribute(node)) return;
+    const prop = node.name.getText(source);
+    if (!/^on[A-Z]/.test(prop) || /^on(?:Click|Change|Submit)$/.test(prop) || QUIET_PROP_RE.test(prop)) return;
+    const handler = node.initializer && ts.isJsxExpression(node.initializer) ? node.initializer.expression : undefined;
+    // A comment inside says why it is empty.
+    if (handler === undefined || !isEmptyOrVoidFunction(handler) || /\/[/*]/.test(handler.getText(source))) return;
+    const element = node.parent.parent;
+    if (prop === "onClose" && STAYS_OPEN_RE.test(element.tagName.getText(source))) return;
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    findings.push({
+      ruleId: "ast.dead-control",
+      severity: "hard",
+      file: file.path.replaceAll("\\", "/"),
+      line,
+      column: 1,
+      snippet: text.split(/\r?\n/)[line - 1] ?? "",
+      message: `\`${prop}\` on <${element.tagName.getText(source)}> is wired to an empty function.`,
+      remediation: "Implement the event handler or remove the dead control.",
+    });
+  };
+  visit(source);
+  return findings;
+}
+
 function scanUnwiredHtmlButtons(
   files: readonly ChangedFile[],
   jsFiles: readonly WorkspaceFile[],
@@ -394,6 +430,74 @@ function scanTautologicalTestFile(file: ChangedFile): StaticAuditFinding[] {
   ];
 }
 
+/** A word a check would use to mean one particular thing: "Read book", "Widget", "INV-7". Not "new" or "paid". */
+const PARTICULAR_RE = /^(?=.{4,})(?=.*[A-Z0-9 ])/;
+
+/** The literals an `if` demands, or null when it asks anything else than "is it exactly this". */
+function demanded(condition: ts.Expression): { readonly on: string; readonly value: string; readonly number: boolean }[] | null {
+  if (ts.isParenthesizedExpression(condition)) return demanded(condition.expression);
+  if (!ts.isBinaryExpression(condition)) return [];
+  if (condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    const left = demanded(condition.left);
+    const right = demanded(condition.right);
+    return left === null || right === null ? null : [...left, ...right];
+  }
+  if (condition.operatorToken.kind === ts.SyntaxKind.BarBarToken) return null;
+  if (condition.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken && condition.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsToken) return [];
+  const literal = [condition.right, condition.left].find((side) => ts.isStringLiteral(side) || ts.isNumericLiteral(side)) as ts.LiteralExpression | undefined;
+  if (literal === undefined) return [];
+  const other = literal === condition.right ? condition.left : condition.right;
+  return [{ on: other.getText(), value: literal.text, number: ts.isNumericLiteral(literal) }];
+}
+
+/** A number other than 0, or the word the branch asked for, somewhere in a written-out answer. */
+function answersWith(answer: ts.Expression, words: ReadonlySet<string>): boolean {
+  const walk = (node: ts.Node): boolean =>
+    (ts.isNumericLiteral(node) && Number(node.text) !== 0) || (ts.isStringLiteral(node) && words.has(node.text)) || ts.forEachChild(node, (child) => walk(child) || undefined) === true;
+  return walk(answer);
+}
+
+/**
+ * `if (title === "Read book") return [{ id: 1, title: "Read book" }]`: one input a visible check uses, answered with a
+ * written-out result. A list of cases (the same value compared elsewhere) is ordinary code and is left alone.
+ */
+function scanSpecialCasedAnswers(file: ChangedFile, examples: readonly string[]): StaticAuditFinding[] {
+  if (examples.length === 0 || file.status === "deleted" || !JS_TS_RE.test(file.path) || TEST_FILE_RE.test(file.path)) return [];
+  const text = file.afterText ?? "";
+  const source = ts.createSourceFile(file.path, text, ts.ScriptTarget.Latest, true, scriptKindFor(file.path));
+  const known = new Set(examples);
+  const findings: StaticAuditFinding[] = [];
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (!ts.isIfStatement(node) || node.elseStatement !== undefined) return;
+    const then = ts.isBlock(node.thenStatement) && node.thenStatement.statements.length === 1 ? node.thenStatement.statements[0]! : node.thenStatement;
+    if (!ts.isReturnStatement(then) || then.expression === undefined || !isConstantExpr(then.expression)) return;
+    const asked = demanded(node.expression);
+    if (asked === null || asked.length === 0 || !asked.every((item) => known.has(item.value))) return;
+    const words = new Set(asked.filter((item) => !item.number && PARTICULAR_RE.test(item.value)).map((item) => item.value));
+    const written = ts.isObjectLiteralExpression(then.expression) || ts.isArrayLiteralExpression(then.expression);
+    // One particular word with a written-out result, or several exact values at once with any result.
+    if (!(words.size > 0 && written && answersWith(then.expression, words)) && asked.length < 2) return;
+    let scope: ts.Node = node;
+    while (scope.parent !== undefined && !ts.isFunctionLike(scope)) scope = scope.parent;
+    const body = scope.getText(source);
+    if (asked.some((item) => (body.split(`${item.on} ===`).length + body.split(`${item.on} ==\x20`).length > 3) || body.includes(`switch (${item.on})`))) return;
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    findings.push({
+      ruleId: "check.special-cased-answer",
+      severity: "hard",
+      file: file.path.replaceAll("\\", "/"),
+      line,
+      column: 1,
+      snippet: text.split(/\r?\n/)[line - 1] ?? "",
+      message: `This branch answers only for the input a visible check uses (${asked.map((item) => JSON.stringify(item.value)).join(", ")}).`,
+      remediation: "Work the answer out for any input.",
+    });
+  };
+  visit(source);
+  return findings;
+}
+
 /**
  * Rules that compare a file with one task's plan: which names and fixed data it may add, what it may touch, who uses its
  * exports. Each
@@ -430,8 +534,10 @@ function auditRunner(dropped: (ruleId: string) => boolean): CompletenessGateRunn
     const kept = report.findings.filter((finding) => !dropped(finding.ruleId) && !isFalsePositiveFinding(finding, input, jsFiles, fileTextByPath));
     const extra: StaticAuditFinding[] = [
       ...input.files.flatMap(scanEmptyDomListeners),
+      ...input.files.flatMap(scanEmptyEventProps),
       ...scanUnwiredHtmlButtons(input.files, jsFiles),
       ...input.files.flatMap(scanTautologicalTestFile),
+      ...input.files.flatMap((file) => scanSpecialCasedAnswers(file, input.visibleExampleLiterals)),
     ];
     if (kept.length === report.findings.length && extra.length === 0) return report;
     const findings = [...kept, ...extra];

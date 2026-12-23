@@ -35,11 +35,12 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   'Example: task catalog-leaf has requirements ["REQ-catalog"] and exports ["listCatalog"]. Its check has requirement_ids ["REQ-catalog"], entry_point "listCatalog", export_name "listCatalog", and example.assertion expect(result.value).toBe("ok").',
   "journey: for every feature a person can use (a screen or an HTTP API), an array of steps the finished app is tested with in a real browser. Leave it out only when nothing of the feature can be reached from a screen or an API. Steps are objects: {\"do\":\"goto\",\"path\":\"/books\"}, {\"do\":\"fill\",\"target\":\"label=Title\",\"value\":\"Dune\"}, {\"do\":\"click\",\"target\":\"role=button[name=Add book]\"}, {\"do\":\"expectText\",\"text\":\"Dune\"}, {\"do\":\"reload\"}, {\"do\":\"request\",\"method\":\"POST\",\"path\":\"/api/books\",\"body\":\"{\\\"title\\\":\\\"Dune\\\"}\"}, {\"do\":\"expectStatus\",\"status\":201}, {\"do\":\"expectBody\",\"contains\":\"Dune\"}.",
   "A target is role=button[name=Add book], label=Title, placeholder=Title, testid=add, text=Add or a CSS selector. A journey does what a person does and then expects what they would see; where the data should be saved, reload and expect it again. It needs at least one expect step, and the expected text must not be on the page before the action.",
+  "Nothing the person can press or set goes untried. The journey uses every button, filter and form the requirements name at least once and then expects what it changed: one journey of at most 30 steps, not one per control, and a small feature stays small. Every option, flag or query value they name gets one check that sets it to something other than its default and expects the different result; two that act on the same result get one check with both.",
   "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.5.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.6.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

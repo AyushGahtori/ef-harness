@@ -3,6 +3,7 @@
  * the repair rounds, so each check names only a shape that is wrong on its face: where the code could be right (a role
  * check in a middleware, a signature verified in another file) there is no check here and the rule stays advice. No model.
  */
+import { readLeftOut } from "./held-tasks.js";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -587,12 +588,10 @@ function routeAnswers(route: string, call: { readonly path: string; readonly ope
 }
 
 /**
- * Cross-checks literal client `fetch("/api/...")` calls against the routes the same repo registers. It reports only
- * when every route can be read: a proxy, a computed prefix or hand-written routing means it says nothing.
+ * The routes a repo registers and the calls its client makes. `readable` is false when not every route can be read: a
+ * proxy, a computed prefix or hand-written routing, or no API route at all. The route checks then say nothing.
  */
-export function checkProjectRouteContract(
-  files: readonly { readonly path: string; readonly content: string }[],
-): RuleViolation[] {
+function readRoutes(files: readonly { readonly path: string; readonly content: string }[]) {
   const routes: { readonly method: string; readonly path: string }[] = [];
   const prefixes = new Set<string>();
   const calls: { readonly file: string; readonly line: number; readonly method: string | null; readonly path: string; readonly open: boolean }[] = [];
@@ -660,16 +659,56 @@ export function checkProjectRouteContract(
   const all = new Set([""]);
   for (let depth = 0; depth < 3; depth += 1) for (const outer of [...all]) for (const inner of prefixes) if (all.size < 200) all.add(`${outer}${inner}`);
   const registered = routes.flatMap((route) => [...all].map((prefix) => ({ method: route.method, path: `${prefix}${route.path}`.replace(/(.)\/+$/, "$1") })));
-  if (unreadable || !registered.some((route) => route.path === "/api" || route.path.startsWith("/api/"))) return [];
+  return { calls, registered, readable: !unreadable && registered.some((route) => route.path === "/api" || route.path.startsWith("/api/")) };
+}
 
+type Registered = ReturnType<typeof readRoutes>["registered"];
+
+const answered = (registered: Registered, method: string | null, call: { readonly path: string; readonly open: boolean }): boolean =>
+  registered.some((route) => (method === null || route.method === "ALL" || route.method === method || (method === "HEAD" && route.method === "GET")) && routeAnswers(route.path, call));
+
+/** Cross-checks literal client `fetch("/api/...")` calls against the routes the same repo registers. */
+export function checkProjectRouteContract(files: readonly { readonly path: string; readonly content: string }[]): RuleViolation[] {
+  const { calls, registered, readable } = readRoutes(files);
+  if (!readable) return [];
   return calls
-    .filter((call) => !registered.some((route) => (call.method === null || route.method === "ALL" || route.method === call.method || (call.method === "HEAD" && route.method === "GET")) && routeAnswers(route.path, call)))
+    .filter((call) => !answered(registered, call.method, call))
     .map((call) => ({
       ruleId: "X-11",
       file: call.file,
       line: call.line,
       problem: `frontend calls \`${call.method ?? "?"} ${call.path}\`, but no matching backend route is registered.`,
     }));
+}
+
+const PLANNED_ROUTE_RE = /\b(GET|POST|PUT|PATCH|DELETE)\s+(\/api\/[\w\-./:{}[\]]*[\w}\]])/g;
+
+/** The API routes the plan itself writes down, from its requirements, checks and contracts. */
+export function plannedRoutes(texts: readonly string[]): { readonly method: string; readonly path: string }[] {
+  const found = new Map<string, { readonly method: string; readonly path: string }>();
+  for (const text of texts) {
+    for (const sentence of text.split(/(?<=[.!?;])\s+|\n/)) {
+      // "There is no DELETE /api/x" and "GET /api/nope gives 404" ask for the opposite; another service's address is not ours.
+      if (/\b(?:no|not|never|without|remove[sd]?|drop|unknown|invalid|unsupported|404|405|external|third[- ]party|upstream)\b|https?:\/\//i.test(sentence)) continue;
+      for (const match of sentence.matchAll(PLANNED_ROUTE_RE)) {
+        const path = match[2]!.replace(/\{[^}]*\}|\[[^\]]*\]/g, ":param").replace(/:[A-Za-z_]\w*/g, ":param");
+        found.set(`${match[1]!} ${path}`, { method: match[1]!, path });
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/** A route the plan names that the finished app does not register. */
+export function missingPlannedRoutes(texts: readonly string[], files: readonly { readonly path: string; readonly content: string }[]): RuleViolation[] {
+  const planned = plannedRoutes(texts);
+  if (planned.length === 0) return [];
+  const { registered, readable } = readRoutes(files);
+  if (!readable) return [];
+  const server = files.find((file) => !SKIPPED.test(file.path) && /\.(?:get|post|put|patch|delete)\(\s*["'`]\//i.test(file.content))?.path ?? files[0]!.path;
+  return planned
+    .filter((route) => !answered(registered, route.method, { path: route.path, open: false }))
+    .map((route) => ({ ruleId: "planned-route", file: server, line: 1, problem: `the plan names \`${route.method} ${route.path}\`, but the app has no such route.` }));
 }
 
 /** The new side of `git diff --unified=0`: each changed file and the line numbers added to it. */
@@ -757,14 +796,19 @@ export async function staticRuleViolations(input: {
   readonly head: string;
 }): Promise<RuleViolation[]> {
   const rules = rulesInScope(input.stateDb);
-  if (rules.size === 0) return [];
+  // Checks are left out: they also try addresses that must not exist. With features left out by the person, a route
+  // that is missing may be one of theirs, so nothing is claimed.
+  const plan = readLeftOut(input.stateDb).size > 0 ? [] : sqlAll(input.stateDb, "SELECT title, text, fields FROM nodes WHERE kind IN ('requirement','spec_item','contract') AND status = 'active'")
+    .flatMap((row) => [row.title, row.text, row.fields].filter((value): value is string => typeof value === "string"));
+  const unbuilt = plannedRoutes(plan).length === 0 ? [] : missingPlannedRoutes(plan, walkCodeFiles(input.checkout));
+  if (rules.size === 0) return unbuilt;
   const base = await execGit(["-C", input.repo, "merge-base", "HEAD", input.head], { timeoutMs: 20_000 });
   // A check that could not read the code has not passed it: the caller says it was not checked.
   if (base.status !== 0) throw new Error("git could not find where the build started");
   const diff = await execGit(["-C", input.repo, "-c", "core.quotepath=off", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base.stdout.trim(), input.head], { timeoutMs: 60_000 });
   if (diff.status !== 0) throw new Error("git could not list the added lines");
   const addedMap = addedLines(diff.stdout);
-  const found: RuleViolation[] = [];
+  const found: RuleViolation[] = [...unbuilt];
   for (const [file, added] of addedMap) {
     if (SKIPPED.test(file) || added.size === 0) continue;
     const absolute = path.join(input.checkout, ...file.split("/"));

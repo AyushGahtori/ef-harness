@@ -100,7 +100,7 @@ export interface VariantPatch {
 export interface BenchmarkVariant {
   readonly id: string;
   readonly appId: string;
-  readonly split: "dev" | "held_back" | "harmless";
+  readonly split: "dev" | "held_back" | "harmless" | "new_broken" | "new_harmless";
   readonly category: FaultCategory | "harmless";
   readonly title: string;
   readonly userImpact: string;
@@ -127,7 +127,7 @@ export interface StageVerdict {
 export interface VariantRunRecord {
   readonly id: string;
   readonly appId: string;
-  readonly split: "base" | "dev" | "held_back" | "harmless";
+  readonly split: "base" | "dev" | "held_back" | "harmless" | "new_broken" | "new_harmless";
   readonly category: FaultCategory | "base" | "harmless";
   readonly title: string;
   readonly caught: boolean;

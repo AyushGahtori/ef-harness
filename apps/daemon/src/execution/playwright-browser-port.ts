@@ -109,7 +109,12 @@ export function createPlaywrightBrowserPort(input: {
           if (message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) consoleErrors.push(text);
         });
         page.on("response", (response) => {
-          if (response.status() >= 400 && !response.url().endsWith("/favicon.ico")) httpErrors.push({ url: response.url(), status: response.status() });
+          const status = response.status();
+          const address = response.url();
+          // The visitor here is signed out: a page asking "who am I" and being told "nobody" is working. A refused page
+          // itself, or a refused script or style, is not.
+          if ((status === 401 || status === 403) && address !== url && !/\.(?:m?js|css|html?|png|jpe?g|svg|webp|woff2?)(?:\?|$)/i.test(address)) return;
+          if (status >= 400 && !address.endsWith("/favicon.ico")) httpErrors.push({ url: address, status });
         });
         let status = 0;
         try {

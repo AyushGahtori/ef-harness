@@ -82,7 +82,7 @@ export function milestoneFor(event: HarnessdEvent, titles: ReadonlyMap<string, s
       return { key: `build.failed:${String(event.seq)}`, type, text: String(payload.message ?? "The build stopped.") };
     case "build.completed": {
       // Stopped and paused builds have their own lines. A build that paused itself on held work says so here.
-      if (payload.status === "paused" && Number(payload.waitingTasks) > 0) {
+      if (payload.status === "paused" && (Number(payload.waitingTasks) > 0 || payload.finalCheckUnrun === true)) {
         return { key: `build.completed:${String(event.seq)}`, type, text: String(payload.message) };
       }
       if (payload.status === "stopped" || payload.status === "paused") return null;
@@ -95,7 +95,9 @@ export function milestoneFor(event: HarnessdEvent, titles: ReadonlyMap<string, s
           : accepted === null ? "Build complete" : `Build complete: ${tasks(accepted)} accepted, ${String(failed)} failed.`;
       const next = payload.readyToLand === true ? " Use the card below, or /land, to put it in your folder." : "";
       // One line per finished build: a later build of the same window says so too.
-      const untried = payload.needsInstall === true ? " The app was not installed or tried." : "";
+      const skipped = (payload.behaviour as { notTested?: readonly { title?: unknown }[] } | undefined)?.notTested ?? [];
+      const named = `${skipped.slice(0, 12).map((feature) => String(feature.title)).join(", ")}${skipped.length > 12 ? `, and ${String(skipped.length - 12)} more` : ""}`;
+      const untried = payload.needsInstall === true ? " The app was not installed or tried." : skipped.length > 0 ? ` Not tried: ${named}.` : "";
       return { key: `build.completed:${String(event.seq)}`, type, text: `${head}${untried}${next}` };
     }
     default:

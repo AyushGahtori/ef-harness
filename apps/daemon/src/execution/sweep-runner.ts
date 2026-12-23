@@ -196,7 +196,8 @@ export async function runInvestigationSweep(input: {
         branch,
       },
     });
-    return { ok: true, detail: "landed", integrationSha: landed.integrationSha, branch };
+    // A sweep is merged on the project's own tests; the app is not started.
+    return { ok: true, detail: "landed. The app itself was not tried.", integrationSha: landed.integrationSha, branch };
   } catch (error) {
     if (error instanceof SandboxTierHoldError) throw error;
     const detail = error instanceof Error ? error.message : String(error);

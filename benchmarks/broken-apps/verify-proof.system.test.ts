@@ -12,6 +12,7 @@ import type { VariantRunRecord } from "./types.js";
 import { DEV_BROKEN_VARIANTS } from "./variants-dev.js";
 import { HARMLESS_VARIANTS } from "./variants-harmless.js";
 import { HELD_BACK_VARIANTS } from "./variants-held-back.js";
+import { NEW_BROKEN_VARIANTS, NEW_CORRECT_VARIANTS } from "./variants-new.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FILTER = (process.env.EF_BENCH_FILTER ?? "all").toLowerCase();
@@ -104,6 +105,8 @@ describe("EF Harness broken-apps verification benchmark", () => {
     const harmless = records.filter((r) => r.split === "harmless");
     const dev = records.filter((r) => r.split === "dev");
     const heldBack = records.filter((r) => r.split === "held_back");
+    const newBroken = records.filter((r) => r.split === "new_broken");
+    const newCorrect = records.filter((r) => r.split === "new_harmless");
 
     const baseFalseAlarms = base.filter((r) => r.caught);
     const harmlessFalseAlarms = harmless.filter((r) => r.caught);
@@ -128,6 +131,8 @@ describe("EF Harness broken-apps verification benchmark", () => {
       if (fsCaught) slot.faultCaught += 1;
       else slot.missedIds.push(r.id);
     }
+
+    const newFaultCaught = newBroken.filter((r) => faultSpecificMessages(r, baselines.get(r.appId)).messages.length > 0);
 
     const summary = {
       generatedAt: new Date().toISOString(),
@@ -160,6 +165,8 @@ describe("EF Harness broken-apps verification benchmark", () => {
           helpful: heldBackCaught.filter((r) => r.helpfulForRepair).length,
           rate: pct(heldBackCaught.length, heldBack.length),
         },
+        newBroken: { total: newBroken.length, caught: newBroken.filter((r) => r.caught).length, faultSpecificCaught: newFaultCaught.length, faultSpecificRate: pct(newFaultCaught.length, newBroken.length) },
+        newCorrect: { total: newCorrect.length, falseAlarms: newCorrect.filter((r) => r.caught).length, rate: pct(newCorrect.filter((r) => r.caught).length, newCorrect.length) },
         allBroken: {
           total: allBroken.length,
           caught: allBrokenCaught.length,
@@ -182,6 +189,11 @@ describe("EF Harness broken-apps verification benchmark", () => {
     console.log(`Dev broken:     raw=${String(devCaught.length)}/${String(dev.length)} (${pct(devCaught.length, dev.length)}), fault-specific=${String(devFaultCaught.length)}/${String(dev.length)} (${pct(devFaultCaught.length, dev.length)})`);
     console.log(`Held-back:      raw=${String(heldBackCaught.length)}/${String(heldBack.length)} (${pct(heldBackCaught.length, heldBack.length)}), fault-specific=${String(heldBackFaultCaught.length)}/${String(heldBack.length)} (${pct(heldBackFaultCaught.length, heldBack.length)})`);
     console.log(`All broken:     raw=${String(allBrokenCaught.length)}/${String(allBroken.length)} (${pct(allBrokenCaught.length, allBroken.length)}), fault-specific=${String(allBrokenFaultCaught.length)}/${String(allBroken.length)} (${pct(allBrokenFaultCaught.length, allBroken.length)})`);
+    console.log(`New broken:     raw=${String(newBroken.filter((r) => r.caught).length)}/${String(newBroken.length)}, fault-specific=${String(newFaultCaught.length)}/${String(newBroken.length)} (${pct(newFaultCaught.length, newBroken.length)})`);
+    console.log(`New correct:    ${String(newCorrect.filter((r) => r.caught).length)}/${String(newCorrect.length)} false alarms`);
+    if (newCorrect.some((r) => r.caught)) {
+      console.log("New false alarms:", newCorrect.filter((r) => r.caught).map((r) => `${r.id} [${r.caughtBy.join(",")}] ${r.message.slice(0, 300)}`));
+    }
     if (baseFalseAlarms.length > 0) {
       console.log("Base false alarms:", baseFalseAlarms.map((r) => `${r.id} [${r.caughtBy.join(",")}] ${r.message.slice(0, 180)}`));
     }
@@ -230,6 +242,18 @@ describe("EF Harness broken-apps verification benchmark", () => {
     for (const variant of HELD_BACK_VARIANTS) {
       if (!wantsId(variant.id)) continue;
       it(`held_back: ${variant.id}`, async () => {
+        const app = BENCHMARK_APP_BY_ID.get(variant.appId)!;
+        const record = await runBenchmarkCase({ app, variant, browserSession });
+        records.push(record);
+        expect(record.stages.length).toBe(8);
+      }, 120_000);
+    }
+  }
+
+  if (FILTER === "all" || FILTER === "new") {
+    for (const variant of [...NEW_BROKEN_VARIANTS, ...NEW_CORRECT_VARIANTS]) {
+      if (!wantsId(variant.id)) continue;
+      it(`${variant.split}: ${variant.id}`, async () => {
         const app = BENCHMARK_APP_BY_ID.get(variant.appId)!;
         const record = await runBenchmarkCase({ app, variant, browserSession });
         records.push(record);

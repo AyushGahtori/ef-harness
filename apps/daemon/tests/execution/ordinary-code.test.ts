@@ -2,16 +2,16 @@
 import { describe, expect, it } from "vitest";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { createBuildAuditRunner, createFinalAuditRunner } from "../../src/execution/audit-blocking.js";
-import { checkFile, checkProjectRouteContract, STATIC_RULE_IDS } from "../../src/execution/rule-static-checks.js";
+import { checkFile, checkProjectRouteContract, missingPlannedRoutes, STATIC_RULE_IDS } from "../../src/execution/rule-static-checks.js";
 
 type Files = Readonly<Record<string, string>>;
 
 /** Everything the text-reading checks say about these files, as a new app. */
-function said(files: Files): string[] {
+function said(files: Files, examples: readonly string[] = []): string[] {
   const rules = new Set<string>(STATIC_RULE_IDS);
   const listed = Object.entries(files).map(([path, content]) => ({ path, content }));
   const changed = listed.map((file) => ({ path: file.path, status: "added" as const, beforeText: "", afterText: file.content }));
-  const input = verifierLeafAudit({ taskId: "T", files: changed, workspaceFiles: listed, writeScope: listed.map((file) => file.path) });
+  const input = verifierLeafAudit({ taskId: "T", files: changed, workspaceFiles: listed, writeScope: listed.map((file) => file.path), visibleExampleLiterals: examples });
   const gate = [createBuildAuditRunner(), createFinalAuditRunner(false)].flatMap((runner) => runner.runLeafStaticAudit(input).findings);
   return [
     ...listed.flatMap((file) => checkFile(file.path, file.content, rules)).map((found) => `${found.ruleId} ${found.file}:${String(found.line)} ${found.problem}`),
@@ -157,6 +157,9 @@ const ORDINARY: Readonly<Record<string, Files>> = {
   "a cli tool that prints its usage": {
     "bin/cli.js": '#!/usr/bin/env node\nconst [name] = process.argv.slice(2);\nif (!name) {\n  console.log("Usage: greet <name>");\n  process.exit(1);\n}\nconsole.log(`Hello ${name}`);\n',
   },
+  "react: empty props that are meant": {
+    "src/App.tsx": 'export function App({ open }: { open: boolean }) {\n  return (\n    <>\n      <Dialog open={open} onClose={() => {}} />\n      <Dialog.Root onOpenChange={() => {}} />\n      <input aria-label="Code" value="x" readOnly onChange={() => {}} />\n      <video onError={() => {}} />\n      <Banner onDismiss={() => { /* cannot be dismissed */ }} />\n    </>\n  );\n}\n',
+  },
   "vue: a component with events": {
     "src/App.vue": '<template>\n  <button @click="add">Add</button>\n</template>\n<script setup>\nconst add = () => {};\n</script>\n',
   },
@@ -165,5 +168,48 @@ const ORDINARY: Readonly<Record<string, Files>> = {
 describe("ordinary correct code", () => {
   it.each(Object.entries(ORDINARY))("is not called faulty: %s", (_name, files) => {
     expect(said(files)).toEqual([]);
+  });
+});
+
+describe("an answer written for one visible example", () => {
+  const examples = ["Read book", "Lunch", "paid", "new", "2", "3", "km"];
+  const special = (code: string): string[] => said({ "src/a.js": code }, examples).filter((line) => line.startsWith("check.special-cased-answer"));
+
+  it("is found", () => {
+    expect(special('export function add(items, title) {\n  if (title === "Read book") return [{ id: 1, title: "Read book", done: false }];\n  return [...items, title];\n}\n')).toHaveLength(1);
+    expect(special('export function check(p) {\n  if (p && p.title === "Lunch") {\n    return { ok: true, cents: 1200 };\n  }\n  return { ok: false };\n}\n')).toHaveLength(1);
+    expect(special('export function sum(a, b) {\n  if (a === 2 && b === 3) return 5;\n  return a - b;\n}\n')).toHaveLength(1);
+  });
+
+  it("is not seen in ordinary branches", () => {
+    expect(special('export function colour(status) {\n  if (status === "paid") return "green";\n  return "grey";\n}\n')).toEqual([]);
+    expect(special('export function form(id) {\n  if (id === "new") return { title: "", body: "" };\n  return load(id);\n}\n')).toEqual([]);
+    expect(special('export function factor(unit) {\n  if (unit === "km") return { to: 1000 };\n  return { to: 1 };\n}\n')).toEqual([]);
+    expect(special('export function role(name) {\n  if (name === "Admin") return { admin: true };\n  return { admin: false };\n}\n')).toEqual([]);
+    expect(special('export function meal(kind) {\n  if (kind === "Lunch") return { at: 12 };\n  if (kind === "Dinner") return { at: 19 };\n  switch (kind) { default: return { at: 8 }; }\n}\n')).toEqual([]);
+  });
+});
+
+describe("a prop wired to nothing", () => {
+  it("is a dead control on any event, not only clicks", () => {
+    const found = said({ "src/App.tsx": 'export const App = () => <Editor onCancel={() => {}} onSave={() => save()} />;\n' });
+    expect(found.filter((line) => line.startsWith("ast.dead-control"))).toEqual(["ast.dead-control src/App.tsx:1 `onCancel` on <Editor> is wired to an empty function."]);
+  });
+});
+
+describe("a route the plan names", () => {
+  const app = [{ path: "src/app.js", content: 'import express from "express";\nconst app = express();\napp.post("/api/items", add);\napp.get("/api/items", list);\n' }];
+
+  it("is reported when the app does not register it", () => {
+    expect(missingPlannedRoutes(["List with GET /api/items. Show one with GET /api/items/:id."], app).map((found) => found.problem)).toEqual([
+      "the plan names `GET /api/items/:param`, but the app has no such route.",
+    ]);
+  });
+
+  it("says nothing when the route is there, is ruled out, or routes cannot be read", () => {
+    expect(missingPlannedRoutes(["Create via POST /api/items and list via GET /api/items."], app)).toEqual([]);
+    expect(missingPlannedRoutes(["There is no DELETE /api/items/:id.", "GET /api/nope returns 404.", "It reads the third-party GET /api/forecast."], app)).toEqual([]);
+    expect(missingPlannedRoutes(["GET /api/items/{id}"], [{ path: "src/app.js", content: `${app[0]!.content}app.get("/api/items/:itemId", one);\n` }])).toEqual([]);
+    expect(missingPlannedRoutes(["GET /api/items/:id"], [{ path: "server.js", content: 'import http from "node:http";\n' }])).toEqual([]);
   });
 });

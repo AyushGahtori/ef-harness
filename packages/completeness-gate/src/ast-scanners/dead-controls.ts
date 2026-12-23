@@ -80,6 +80,8 @@ function inspectOpening(
   const findings: StaticAuditFinding[] = [];
   const name = elementName(element.tagName);
   for (const eventName of ["onClick", "onChange", "onSubmit"] as const) {
+    // A field nobody can change needs a handler that does nothing, so React does not warn.
+    if (eventName === "onChange" && (attributeByName(element, "readOnly") || attributeByName(element, "disabled"))) continue;
     const attribute = attributeByName(element, eventName);
     if (attribute?.initializer && isEmptyHandlerAttribute(attribute)) {
       findings.push(
