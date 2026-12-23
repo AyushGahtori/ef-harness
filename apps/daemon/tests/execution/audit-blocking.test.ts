@@ -62,10 +62,14 @@ describe("createBuildAuditRunner false-alarm filtering and real-fault checks", (
     expect(report.findings.some((f) => f.ruleId === "check10.unregistered-name")).toBe(true);
   });
 
-  it("catches empty DOM addEventListener click handlers", () => {
+  it("catches empty DOM addEventListener click handlers while allowing void async calls", () => {
     const appJs = [
       'const btn = document.createElement("button");',
       'btn.addEventListener("click", () => {});',
+    ].join("\n");
+    const validJs = [
+      'const btn = document.createElement("button");',
+      'btn.addEventListener("click", () => { void submitForm(); });',
     ].join("\n");
     const report = runner.runLeafStaticAudit(
       verifierLeafAudit({
@@ -75,9 +79,18 @@ describe("createBuildAuditRunner false-alarm filtering and real-fault checks", (
         workspaceFiles: [{ path: "app.js", content: appJs }],
       }),
     );
+    const validReport = runner.runLeafStaticAudit(
+      verifierLeafAudit({
+        taskId: "T-valid-void-call",
+        writeScope: ["app.js"],
+        files: [{ path: "app.js", status: "added", beforeText: "", afterText: validJs }],
+        workspaceFiles: [{ path: "app.js", content: validJs }],
+      }),
+    );
 
     expect(report.passed).toBe(false);
     expect(report.findings.some((f) => f.ruleId === "ast.dead-control")).toBe(true);
+    expect(validReport.passed).toBe(true);
   });
 
   it("catches an HTML button with an id that has no event listener wired in JS", () => {

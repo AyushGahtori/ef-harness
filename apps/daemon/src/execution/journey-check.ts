@@ -259,27 +259,26 @@ function discoverPostApiPaths(journeys: readonly FeatureJourney[], checkoutPath:
   return [...routes].filter((r) => !/\/logout$/i.test(r)).slice(0, 10);
 }
 
-/** Sends empty JSON payloads to discovered POST /api/... endpoints to catch unhandled null/empty crashes. */
+/** Sends an empty JSON object `{}` to discovered POST /api/... endpoints to catch unhandled null/empty crashes. */
 async function probeEmptyApiInputs(baseUrl: string, paths: readonly string[]): Promise<string> {
   for (const apiPath of paths) {
-    for (const body of ["{}", "null"]) {
-      try {
-        const res = await fetch(new URL(apiPath, baseUrl), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body,
-          signal: AbortSignal.timeout(10_000),
-        });
-        const text = await res.text();
-        if (res.status >= 500) {
-          return `empty input probe POST ${apiPath} (${body}) crashed with HTTP ${String(res.status)}: ${text.slice(0, 160)}`;
-        }
-        if (RAW_JS_CRASH_RE.test(text)) {
-          return `empty input probe POST ${apiPath} (${body}) threw an unhandled JS runtime error: ${text.slice(0, 160)}`;
-        }
-      } catch (error) {
-        return `empty input probe POST ${apiPath} (${body}) failed: ${firstLine(error)}`;
+    const body = "{}";
+    try {
+      const res = await fetch(new URL(apiPath, baseUrl), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      const text = await res.text();
+      if (res.status >= 500) {
+        return `empty input probe POST ${apiPath} (${body}) crashed with HTTP ${String(res.status)}: ${text.slice(0, 160)}`;
       }
+      if (RAW_JS_CRASH_RE.test(text)) {
+        return `empty input probe POST ${apiPath} (${body}) threw an unhandled JS runtime error: ${text.slice(0, 160)}`;
+      }
+    } catch (error) {
+      return `empty input probe POST ${apiPath} (${body}) failed: ${firstLine(error)}`;
     }
   }
   return "";

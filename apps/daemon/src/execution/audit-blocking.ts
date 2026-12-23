@@ -92,15 +92,19 @@ function htmlButtonIsWired(lineText: string, jsFiles: readonly WorkspaceFile[]):
     if (/\bonclick\s*=/i.test(tag)) return true;
     const idMatch = /\bid\s*=\s*["']([^"']+)["']/i.exec(tag);
     if (idMatch?.[1] && jsWiresButtonId(jsFiles, idMatch[1])) return true;
-    // Collection selector such as data-filter="..." wired with querySelectorAll + addEventListener("click", ...)
+    // Collection selector such as data-filter="..." wired via `data-filter` or `dataset.filter` + addEventListener("click", ...)
     const dataAttr = /\b(data-[a-z0-9-]+)\s*=/i.exec(tag)?.[1];
-    if (
-      dataAttr &&
-      jsFiles.some(
-        (f) => f.content.includes(dataAttr) && /addEventListener\(\s*["']click["']/.test(f.content),
-      )
-    ) {
-      return true;
+    if (dataAttr) {
+      const camel = dataAttr.slice(5).replace(/-([a-z0-9])/gi, (_m, c: string) => c.toUpperCase());
+      if (
+        jsFiles.some(
+          (f) =>
+            (f.content.includes(dataAttr) || f.content.includes(`dataset.${camel}`)) &&
+            /addEventListener\(\s*["']click["']/.test(f.content),
+        )
+      ) {
+        return true;
+      }
     }
     const clsMatch = /\bclass\s*=\s*["']([^"']+)["']/i.exec(tag);
     if (clsMatch?.[1]) {
@@ -168,14 +172,19 @@ function isFalsePositiveFinding(
   return false;
 }
 
+function isNoopVoidExpr(expr: ts.Expression): boolean {
+  if (!ts.isVoidExpression(expr)) return false;
+  return ts.isIdentifier(expr.expression) || ts.isNumericLiteral(expr.expression) || expr.expression.kind === ts.SyntaxKind.NullKeyword;
+}
+
 function isEmptyOrVoidFunction(node: ts.Expression): boolean {
   if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
   if (!ts.isBlock(node.body)) {
-    return ts.isVoidExpression(node.body) || (ts.isIdentifier(node.body) && node.body.text === "undefined");
+    return isNoopVoidExpr(node.body) || (ts.isIdentifier(node.body) && node.body.text === "undefined");
   }
   const stmts = node.body.statements.filter((stmt) => !ts.isEmptyStatement(stmt));
   if (stmts.length === 0) return true;
-  return stmts.every((stmt) => ts.isExpressionStatement(stmt) && ts.isVoidExpression(stmt.expression));
+  return stmts.every((stmt) => ts.isExpressionStatement(stmt) && isNoopVoidExpr(stmt.expression));
 }
 
 function scanEmptyDomListeners(file: ChangedFile): StaticAuditFinding[] {
