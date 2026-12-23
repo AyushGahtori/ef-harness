@@ -194,6 +194,8 @@ export interface LeafAuditInput {
   readonly deletionDeclared: boolean;
   readonly justifiedTaskNotes: readonly string[];
   readonly registry: RegistrySnapshot;
+  /** Nobody keeps a list of this project's names (a new project), so a name that is not listed is not a fault. */
+  readonly namesUnlisted?: boolean;
   readonly vaultSecrets: readonly string[];
   readonly humanOverride?: HumanOverrideRequest;
   /** Brownfield: debt the repo already had. Absent for greenfield, so nothing is legacy there. */

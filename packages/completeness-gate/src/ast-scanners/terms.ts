@@ -24,6 +24,15 @@ export function markerExpression(): RegExp {
   );
 }
 
+/**
+ * A tag word is a marker when it is written in capitals, or opens a comment. In lower case anywhere else it is the app's
+ * own wording: a to-do app has a "todo" key, class and status, and none of them is unfinished work.
+ */
+export function isMarkerUse(spanText: string, start: number, word: string): boolean {
+  if (!/^[a-z]+$/i.test(word) || word.toLowerCase() === "placeholder" || word === word.toUpperCase()) return true;
+  return /(?:(?<!:)\/\/|\/\*|<!--|#\s|^\s*\*)\s*$/m.test(spanText.slice(Math.max(0, start - 40), start));
+}
+
 export function deferralExpression(): RegExp {
   const todo = unfinishedTodoWord();
   return new RegExp(`\\b${todo}\\((DEF-[A-Za-z0-9-]+)\\)`, "gi");

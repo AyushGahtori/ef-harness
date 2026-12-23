@@ -1,5 +1,6 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
+import { markFeatureLanded } from "./build-coordinator-records.js";
 import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
 import { composeAttemptBase, git as harnessGit, landingOrder } from "./attempt-base.js";
 import { BuildBlockedError } from "./build-preflight.js";
@@ -229,7 +230,15 @@ export async function landAcceptedFeatures(
         earlierDone,
       );
       if (request === null) {
-        refused[featureId] = "feature branch has no landed leaf or no executable check";
+        // Merged by an earlier run (finished, or cut off right after the merge): the branch is gone and nothing is new.
+        const merged = await mergeAlreadyIn(git, featureId);
+        if (merged === "") {
+          refused[featureId] = "feature branch has no landed leaf or no executable check";
+          continue;
+        }
+        landed[featureId] = merged;
+        markFeatureLanded(runtime.stateDb, featureId, merged);
+        earlierDone.push(featureId);
         continue;
       }
       try {
@@ -239,6 +248,7 @@ export async function landAcceptedFeatures(
         if (/already landed/i.test(message)) {
           // Merged before a restart: it still counts for wiring and for "your app is ready".
           landed[featureId] = queue.integrationSha();
+          markFeatureLanded(runtime.stateDb, featureId, "");
           earlierDone.push(featureId);
           continue;
         }
@@ -248,6 +258,7 @@ export async function landAcceptedFeatures(
       const hit = report.landed.find((item) => item.featureId === featureId);
       if (hit !== undefined && hit.mergeSha.length > 0) {
         landed[featureId] = hit.mergeSha;
+        markFeatureLanded(runtime.stateDb, featureId, hit.mergeSha);
         // The feature is in harness/integration now, so its accepted attempt branches are no longer needed.
         for (const branch of self.attemptBranches.releaseFeature(featureId)) git.dropBranch(branch);
         earlierDone.push(featureId);
@@ -637,6 +648,15 @@ export async function ensureGitIntegrationRepo(
   // The workspace itself is never switched to `harness/integration`: that would mutate the
   // developer's checkout. Phase 0 runs in an attached integration worktree instead (see
   // `runPhase0IfNeeded`).
+}
+
+/** The merge that put this feature in integration, when its branch is gone; "" otherwise. */
+async function mergeAlreadyIn(git: GitWorkspace, featureId: string): Promise<string> {
+  const branch = await execGit(["rev-parse", "--verify", "-q", `refs/heads/harness/f/${featureId}`], { cwd: git.repo });
+  if (branch.status === 0) return "";
+  const log = await execGit(["log", "--merges", "--format=%H%x1f%(trailers:key=EF-Feature,valueonly,separator=%x2C)", "refs/heads/harness/integration"], { cwd: git.repo });
+  const hit = log.stdout.split(/\r?\n/).find((line) => line.split("\u001f")[1]?.trim() === featureId);
+  return hit?.split("\u001f")[0] ?? "";
 }
 
 export async function ensureFeatureBranch(

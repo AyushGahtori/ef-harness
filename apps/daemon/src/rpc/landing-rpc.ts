@@ -47,7 +47,7 @@ async function branchOf(repo: string): Promise<string> {
 async function preflight(repo: string): Promise<Record<string, unknown>> {
   const targetBranch = await branchOf(repo);
   const unlandedCommits = await unlandedCommitCount(repo);
-  if (unlandedCommits === 0) return { unlandedCommits, targetBranch };
+  if (unlandedCommits === 0) return { unlandedCommits, targetBranch, built: (await git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${INTEGRATION}`])).ok };
   const report = await new SafeLandingPreFlightAnalyzer().analyze({ repoPath: repo, targetBranch, harnessIntegrationRef: INTEGRATION });
   return {
     unlandedCommits,

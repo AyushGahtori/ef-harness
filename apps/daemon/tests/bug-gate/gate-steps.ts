@@ -95,10 +95,10 @@ export function planEnd(run: GateRun, ms = 120_000): Promise<PlanEnd> {
 }
 
 /** The explicit Start build click, as the plugin does it. */
-export async function approveAndStart(run: GateRun): Promise<void> {
+export async function approveAndStart(run: GateRun, crew = "allow-internet"): Promise<void> {
   const approval = (await run.call("plan.approveStart", { explicitStartBuildClick: true })) as any;
   expect(approval.approved).toBe(true);
-  const started = (await run.call("build.start", { wait: false, crew: "allow-internet" }, `build-${String(Date.now())}`)) as any;
+  const started = (await run.call("build.start", { wait: false, crew }, `build-${String(Date.now())}`)) as any;
   expect(started.started).toBe(true);
 }
 

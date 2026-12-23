@@ -96,7 +96,9 @@ export class CompletenessGateRunner {
       input.excludedGeneratedPaths,
       input.seedFixturePaths,
     );
-    const registry = this.deps.nameRegistry ?? createLocalNameRegistry(input.registry);
+    const registry =
+      this.deps.nameRegistry ??
+      (input.namesUnlisted === true ? { auditCodeNamesAgainstRegistry: () => [] } : createLocalNameRegistry(input.registry));
     const secretReport = this.deps.safetyScanner.scanCommitDiffForSecrets(
       diffFiles.map((file) => unifiedAdditions(file.path, file.added)).join("\n"),
       input.vaultSecrets,

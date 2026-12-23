@@ -29,8 +29,12 @@ async function main() {
   // EF: the built EF plugin in the sibling EF Harness repo, and a dev-only harnessd pipe and profile.
   process.env.EF_HARNESS_PLUGIN_DIR ??= join(import.meta.dirname, "../../../../ef-harness/apps/opencode-plugin")
   process.env.EF_HARNESS_PROFILE ??= join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "EFHarness-dev")
+  // EF: the backend's pipe rule: a name with letters outside ASCII also carries a hash of the real name.
+  const efUser = userInfo().username
+  const efHash = [...efUser].reduce((hash, letter) => Math.imul(hash ^ letter.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5)
+  const efSuffix = /[^\x00-\x7f]/.test(efUser) ? "-" + efHash.toString(16).padStart(8, "0") : ""
   process.env.EF_HARNESS_PIPE ??= process.platform === "win32"
-    ? "\\\\.\\pipe\\efharness-dev-" + userInfo().username.replace(/[^A-Za-z0-9._-]/g, "_")
+    ? "\\\\.\\pipe\\efharness-dev-" + (efUser.replace(/[^A-Za-z0-9._-]/g, "_") || "user") + efSuffix
     : join(process.env.EF_HARNESS_PROFILE, "harnessd.sock")
   process.env.OPENCODE_VERSION ??= `2.0.0-local-${Date.now()}`
   process.env.OPENCODE_DISABLE_CHANNEL_DB = "0"

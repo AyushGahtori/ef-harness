@@ -340,25 +340,11 @@ export async function restoreVacuumBackup(livePath: string, backupPath: string):
     throw new BackupVerificationError(backupPath, "backup file is missing");
   }
   const tempPath = `${livePath}.restore.tmp`;
-  const displaced = `${livePath}.displaced`;
   fs.rmSync(tempPath, { force: true });
   fs.copyFileSync(backupPath, tempPath);
   await removeSidecars(livePath);
-  if (fs.existsSync(displaced)) fs.rmSync(displaced, { force: true });
-  await renameWithRetry(livePath, displaced);
-  try {
-    await renameWithRetry(tempPath, livePath);
-  } catch (error) {
-    try {
-      await renameWithRetry(displaced, livePath);
-    } catch (restoreError) {
-      throw new BackupVerificationError(livePath, `restore swap failed: ${errorText(error)}; rollback also failed: ${errorText(restoreError)}`, {
-        cause: error,
-      });
-    }
-    throw error;
-  }
-  fs.rmSync(displaced, { force: true });
+  // One rename over the live file: a kill at any moment leaves the old database or the saved one, never none.
+  await renameWithRetry(tempPath, livePath);
   await removeSidecars(livePath);
   const live = fs.readFileSync(livePath);
   const backup = fs.readFileSync(backupPath);
@@ -413,27 +399,11 @@ export function restoreVacuumBackupSync(livePath: string, backupPath: string): v
     throw new BackupVerificationError(backupPath, "backup file is missing");
   }
   const tempPath = `${livePath}.restore.tmp`;
-  const displaced = `${livePath}.displaced`;
   fs.rmSync(tempPath, { force: true });
   fs.copyFileSync(backupPath, tempPath);
   removeSidecarsSync(livePath);
-  if (fs.existsSync(displaced)) fs.rmSync(displaced, { force: true });
-  renameSyncWithRetry(livePath, displaced);
-  try {
-    renameSyncWithRetry(tempPath, livePath);
-  } catch (error) {
-    try {
-      renameSyncWithRetry(displaced, livePath);
-    } catch (restoreError) {
-      throw new BackupVerificationError(
-        livePath,
-        `restore swap failed: ${errorText(error)}; rollback also failed: ${errorText(restoreError)}`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-  fs.rmSync(displaced, { force: true });
+  // One rename over the live file: a kill at any moment leaves the old database or the saved one, never none.
+  renameSyncWithRetry(tempPath, livePath);
   removeSidecarsSync(livePath);
   const live = fs.readFileSync(livePath);
   const backup = fs.readFileSync(backupPath);

@@ -295,6 +295,8 @@ export class SteeringHandler {
   async resumeBuild(
     runtime: ActiveProjectRuntime,
     params: BuildResumeParams,
+    /** Starts the build in the background; without it, this waits for the whole build to end. */
+    start?: () => Promise<unknown>,
   ): Promise<{
     readonly welcomeBack: WelcomeBackSnapshotSection;
     readonly gatePhase: WelcomeBackSnapshotSection["gatePhase"];
@@ -306,6 +308,7 @@ export class SteeringHandler {
       gate.markReconciliationFinished();
       gate.grantResumeClearance();
     }
+    const wasPaused = runtime.phase === "paused";
     const nextPhase = gate.click(params.action);
     const blocked = nextPhase !== "OPEN" && nextPhase !== "RESUMED";
 
@@ -334,9 +337,15 @@ export class SteeringHandler {
 
     let resumedBuildStatus: string | null = null;
     if (!blocked && params.action === "Resume") {
-      const countRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_runtime WHERE state <> 'ACCEPTED'");
-      const hasPending = Number(countRow?.n ?? 0) > 0;
-      if (hasPending && !this.opts.buildCoordinator.isRunning) {
+      const countRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_runtime WHERE state NOT IN ('ACCEPTED', 'MERGED_TO_FEATURE')");
+      // A paused build whose tasks are all merged still has its last checks to run.
+      const hasPending = Number(countRow?.n ?? 0) > 0 || wasPaused;
+      if (this.opts.buildCoordinator.isRunning) {
+        resumedBuildStatus = "running";
+      } else if (hasPending && start) {
+        await start();
+        resumedBuildStatus = "running";
+      } else if (hasPending) {
         const res = await this.opts.buildCoordinator.resumeBuild(runtime);
         resumedBuildStatus = res.status;
       }

@@ -5,6 +5,18 @@ import { describe, expect, it } from "vitest";
 import { tempDir, fakeProbe, inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit";
 import { initRepo, commit } from "./landing-repo.js";
 
+type Reach = { projectRuntime: { activeProject(): { stateDb: { writer: { run(sql: string): void } } } } };
+
+/** Approving needs a plan: one task is enough here. Written through the daemon's own connection. */
+function onePlannedTask(daemon: TestDaemon): void {
+  const { writer } = (daemon.raw as unknown as Reach).projectRuntime.activeProject().stateDb;
+  writer.run("INSERT INTO change_sets(id, rev, origin, author, created_at) VALUES ('CS-net', 9000, 'kernel', 'test', 0)");
+  writer.run(
+    `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, change_set, created_rev, updated_rev)
+     VALUES ('net-task', 'task', 1, 'h-net', 'One task', '', '{"feature":"F1"}', 'CS-net', 9000, 9000)`,
+  );
+}
+
 async function approvedProject(daemon: TestDaemon, name: string): Promise<void> {
   await daemon.hello();
   const repo = path.join(tempDir("ef-net"), name);
@@ -12,6 +24,7 @@ async function approvedProject(daemon: TestDaemon, name: string): Promise<void> 
   initRepo(repo);
   commit(repo, { "README.md": "app\n" }, "start");
   await daemon.call("project.create", { workspaceDir: repo, title: name, inPlace: true });
+  onePlannedTask(daemon);
   await daemon.call("plan.approveStart", { explicitStartBuildClick: true });
 }
 

@@ -155,6 +155,22 @@ export function loadWaveTasks(
   return tasks;
 }
 
+/** The setup step does the phase zero tasks itself, so their rows must not stay waiting once it has passed. */
+export function markSetupTasksDone(db: ProjectStateDb): void {
+  if (db.mode === "readonly") return;
+  sqlRun(
+    db,
+    `UPDATE task_runtime SET state = 'MERGED_TO_FEATURE'
+      WHERE state = 'READY' AND task IN (SELECT id FROM nodes WHERE kind = 'task' AND json_extract(fields, '$.band') = 'phase0')`,
+  );
+}
+
+/** Undo offers a feature only once its record says which merge put it in. */
+export function markFeatureLanded(db: ProjectStateDb, featureId: string, mergeSha: string): void {
+  if (db.mode === "readonly") return;
+  sqlRun(db, "UPDATE nodes SET version = version + 1, fields = json_set(COALESCE(NULLIF(fields, ''), '{}'), '$.landed', json('true'), '$.mergeSha', ?) WHERE id = ? AND kind = 'feature'", [mergeSha, featureId]);
+}
+
 export function fallbackReadyTasks(
   self: BuildCoordinator,
   tasks: readonly PlannedTaskRow[],

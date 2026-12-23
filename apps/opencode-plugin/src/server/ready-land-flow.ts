@@ -16,6 +16,7 @@ export const RUN_ONLY = "run_only";
 export const KEEP_BRANCH = "keep_branch";
 
 export const NOTHING_TO_LAND = "Your folder already has the latest build.";
+export const NOTHING_BUILT = "Nothing has been built yet, so there is nothing to put in your folder.";
 export const KEPT = "Nothing in your folder changed. The build is on the harness/integration branch: say /land to bring it in, or /run to try it first.";
 export const STARTING = "Starting your app. The first run installs its packages (from the internet, with install scripts off), which can take a few minutes.";
 
@@ -257,6 +258,7 @@ export class ReadyLandFlow {
   /** Puts the build in the folder, or opens the overlap card. Returns what to say now. */
   private async land(sessionID: string, thenRun: boolean): Promise<string> {
     const report = rec(await this.host.client.call("landing.preflight", {}, { timeoutMs: 120_000 }));
+    if (report.unlandedCommits === 0 && report.built === false) return NOTHING_BUILT;
     if (report.unlandedCommits === 0) {
       if (thenRun) this.runInBackground(sessionID);
       return thenRun ? `${NOTHING_TO_LAND} ${STARTING}` : NOTHING_TO_LAND;

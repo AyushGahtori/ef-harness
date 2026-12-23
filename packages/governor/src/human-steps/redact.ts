@@ -4,7 +4,7 @@
  */
 
 const BEARER = /Bearer\s+[A-Za-z0-9._~+/-]+=*/g;
-const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/[^:\s/@]*:)[^@\s/]+@/gi;
+const URL_USERINFO = /([a-z][a-z0-9+.-]{0,40}:\/\/[^:\s/@]*:)[^@\s/]+@/gi;
 
 export function maskDatabaseUrl(raw: string): string {
   let parsed: URL;

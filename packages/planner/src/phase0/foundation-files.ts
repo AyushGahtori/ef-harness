@@ -39,6 +39,12 @@ function isViteReactStack(stackOverview?: string): boolean {
   return /\bvite\b/.test(stack) || (/\breact\b/.test(stack) && !/\bnext(?:\.js|js| \d+)\b/.test(stack));
 }
 
+/** A page of plain HTML and JavaScript: EF serves the folder as it is, so there is nothing to build or start. */
+function isPlainPageStack(stackOverview?: string): boolean {
+  const stack = (stackOverview ?? "").toLowerCase();
+  return /\b(?:html|vanilla)\b/.test(stack) && !isViteReactStack(stackOverview) && !/\b(?:next(?:\.js|js| \d+)|express|fastify|koa|hono|nestjs|server|vue|svelte|angular|django|flask|rails|laravel|php)\b/.test(stack);
+}
+
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
   const viteReact = isViteReactStack(stackOverview);
@@ -119,7 +125,12 @@ export function filesForTask(
             "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
             "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
           }
-        : {};
+        : projectKind === "web_saas" && isPlainPageStack(stackOverview)
+          ? {
+              "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n  </head>\n  <body>\n    <main id="app">\n      <h1>Starter Ready</h1>\n    </main>\n    <script type="module" src="/src/main.js"></script>\n  </body>\n</html>\n`,
+              "src/main.js": `// What each finished feature adds to the page is connected here.\ndocument.querySelector("#app")?.setAttribute("data-ready", "true");\n`,
+            }
+          : {};
       return {
         "package.json": packageJson(entry.path, stackOverview),
         "tsconfig.json": `${JSON.stringify(
@@ -281,7 +292,8 @@ export function filesForTask(
         `),
         "src/preview/server.ts":
           "export function preview(): { readonly route: \"/preview\" } {\n  return { route: \"/preview\" };\n}\n",
-        "src/preview/PreviewLabel.tsx": tagged,
+        // Only a React starter's compiler settings can read JSX: anywhere else this file failed every type check.
+        ...(isViteReactStack(stackOverview) ? { "src/preview/PreviewLabel.tsx": tagged } : {}),
       };
     }
     case "P0.B1":

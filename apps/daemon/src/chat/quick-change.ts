@@ -6,6 +6,7 @@ import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { attemptSiblingPaths } from "@ef-harness/sandbox";
@@ -61,6 +62,35 @@ function git(repo: string, args: readonly string[]): { readonly ok: boolean; rea
 }
 
 const isAncestor = (repo: string, older: string, newer: string): boolean => git(repo, ["merge-base", "--is-ancestor", older, newer]).ok;
+
+/** The build's own branch when it holds work the person's folder does not have yet, else what they have checked out. */
+function changeBase(repo: string): { readonly onBuild: boolean; readonly base: string } {
+  const head = git(repo, ["rev-parse", "HEAD"]).out;
+  const integration = git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${INTEGRATION}`]);
+  const onBuild = integration.ok && integration.out !== head && isAncestor(repo, head, integration.out);
+  return { onBuild, base: onBuild ? integration.out : head };
+}
+
+/**
+ * The files the words are about, searched where the change will be made. A finished app is on the build's branch until
+ * the person takes it, so their own folder does not have it yet.
+ */
+function findFiles(repo: string, words: string): string[] {
+  const { onBuild, base } = changeBase(repo);
+  const copy = onBuild ? fs.mkdtempSync(path.join(os.tmpdir(), "ef-find-")) : null;
+  try {
+    const folder = copy !== null && git(repo, ["-c", "core.hooksPath=", "worktree", "add", "--detach", "--force", copy, base]).ok ? copy : repo;
+    const ranked = rankFiles(folder, words, MAX_FILES).map((entry) => entry.file);
+    if (ranked.length > 0) return ranked;
+    const all = codeFiles(folder);
+    return all.length <= MAX_FILES ? all : [];
+  } finally {
+    if (copy !== null) {
+      git(repo, ["worktree", "remove", "--force", copy]);
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
+  }
+}
 
 export function pendingChange(runtime: ActiveProjectRuntime): PendingChange | null {
   try {
@@ -483,20 +513,13 @@ async function change(input: QuickChangeInput): Promise<string> {
   say("Looking for the files");
   await build.ensureGitIntegrationRepo(repo);
 
-  let files = plan ? [...plan.files] : rankFiles(repo, words, MAX_FILES).map((entry) => entry.file);
-  if (files.length === 0) {
-    const all = codeFiles(repo);
-    if (all.length <= MAX_FILES) files = all;
-  }
+  const files = plan ? [...plan.files] : findFiles(repo, words);
   if (files.length === 0) return "I could not find which file this is about. Name the screen, the file or the words you see, and send it again.";
 
   const previous = pendingChange(runtime);
   if (previous) forget(runtime, previous);
 
-  const head = git(repo, ["rev-parse", "HEAD"]).out;
-  const integration = git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${INTEGRATION}`]);
-  const onBuild = integration.ok && integration.out !== head && isAncestor(repo, head, integration.out);
-  const base = onBuild ? integration.out : head;
+  const { onBuild, base } = changeBase(repo);
   const onto = checkedOut(repo);
 
   const id = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;

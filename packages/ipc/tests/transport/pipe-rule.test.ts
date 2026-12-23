@@ -23,4 +23,14 @@ describe("the pipe name of a user", () => {
     const copy = new Function(`${stripTypeScriptTypes(source)}; return sanitize;`)() as (name: string) => string;
     for (const name of NAMES) expect(copy(name), name).toBe(sanitizePipeUser(name));
   });
+
+  it("is the same in the dev launcher", () => {
+    const dev = fs.readFileSync(fileURLToPath(new URL("../../../../opencode/packages/desktop/script/dev.ts", import.meta.url)), "utf8");
+    const lines = /const efUser = userInfo\(\)\.username[\s\S]*?\+ efSuffix\r?\n/.exec(dev)?.[0] ?? "";
+    for (const name of NAMES) {
+      const env: Record<string, string> = {};
+      new Function("userInfo", "process", "join", lines + '    : ""')(() => ({ username: name }), { env, platform: "win32" }, () => "");
+      expect(env.EF_HARNESS_PIPE, name).toBe(`\\\\.\\pipe\\efharness-dev-${sanitizePipeUser(name)}`);
+    }
+  });
 });

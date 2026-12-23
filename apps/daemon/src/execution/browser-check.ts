@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createProjectAppBootPort } from "./app-boot-port.js";
+import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
 
 export interface UiLocator {
@@ -146,7 +146,10 @@ export interface BrowserCheckOutcome {
 export function packagesMissing(checkoutPath: string): boolean {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(checkoutPath, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
-    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0 && !fs.existsSync(path.join(checkoutPath, "node_modules"));
+    // Plain files are served by EF itself: the tools that only check them are not needed to open them.
+    const scripts = runScriptsOf(checkoutPath);
+    const served = scripts.dev === null && scripts.start === null && staticRootOf(checkoutPath) !== null;
+    return Object.keys({ ...pkg.dependencies, ...(served ? {} : pkg.devDependencies) }).length > 0 && !fs.existsSync(path.join(checkoutPath, "node_modules"));
   } catch {
     return false;
   }

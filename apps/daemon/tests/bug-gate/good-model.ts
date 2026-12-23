@@ -48,7 +48,7 @@ export function goodAnswer(request: ModelRequest): { text: string } {
 }
 
 /** The newest turn that is a whole JSON object (the stage's input). */
-function jsonTurn(turns: readonly string[]): any {
+export function jsonTurn(turns: readonly string[]): any {
   for (const turn of turns) {
     if (!turn.trimStart().startsWith("{")) continue;
     try {

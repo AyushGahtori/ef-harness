@@ -20,6 +20,9 @@ export function looksLikeCodeQuestion(text: string): boolean {
   return /\?$|^(how|what|why|where|which|explain|show me|tell me|find)\b/i.test(message) && /[a-z]{3}/i.test(message);
 }
 
+/** EF's own click-through scripts: their words match almost any request, and a change to the app is never made there. */
+const PLANNED_JOURNEY = /^features\/[^/]+\/journey\.test\.mjs$/;
+
 /** The code files of a folder: what git tracks, else what is there. Never settings, keys, packages or EF's own folders. */
 export function codeFiles(folder: string): string[] {
   let files: string[];
@@ -29,7 +32,7 @@ export function codeFiles(folder: string): string[] {
   } catch {
     files = walk(folder, "", 0);
   }
-  return files.filter((name) => CODE.test(name) && !NEVER.test(name) && !OWN.test(name)).slice(0, 2_000);
+  return files.filter((name) => CODE.test(name) && !NEVER.test(name) && !OWN.test(name) && !PLANNED_JOURNEY.test(name)).slice(0, 2_000);
 }
 
 function walk(root: string, sub: string, depth: number): string[] {

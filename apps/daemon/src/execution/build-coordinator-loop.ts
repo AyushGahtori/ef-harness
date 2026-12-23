@@ -42,6 +42,7 @@ import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journey-check.js";
 import { mergeRefusedMessage } from "./build-outcome.js";
+import { markSetupTasksDone } from "./build-coordinator-records.js";
 
 /** A build with no event for this long is reported as slow, and again each time it passes. */
 const QUIET_BUILD_MS = 10 * 60_000;
@@ -722,7 +723,10 @@ export async function runPhase0IfNeeded(
   const dataDir = projectDataDirOf(runtime);
   if (runtime.stateDb.getMeta("phase0_gate0_status") === "gate0_pass") {
     const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb));
-    if (await starterFilesPresent(runtime.stateDb, runtime.workspaceDir, existing)) return null;
+    if (await starterFilesPresent(runtime.stateDb, runtime.workspaceDir, existing)) {
+      markSetupTasksDone(runtime.stateDb);
+      return null;
+    }
     // The note says the setup passed, but its files are gone (N10): run it again from the start.
     fs.rmSync(path.join(dataDir, "phase0-state.json"), { force: true });
   }
@@ -768,7 +772,10 @@ export async function runPhase0IfNeeded(
       projectKind: existingRepo ? "brownfield" : toProjectKind(planSnapshot.projectKind),
     });
     runtime.stateDb.setMeta("phase0_gate0_status", result.status);
-    if (result.status === "gate0_pass") await recordStarterCommit(runtime.stateDb, runtime.workspaceDir);
+    if (result.status === "gate0_pass") {
+      await recordStarterCommit(runtime.stateDb, runtime.workspaceDir);
+      markSetupTasksDone(runtime.stateDb);
+    }
     self.emit([
       {
         type: "build.phase0",

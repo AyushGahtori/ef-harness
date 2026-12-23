@@ -111,6 +111,9 @@ export interface UndoHost {
   say(sessionID: string, text: string): Promise<void>;
 }
 
+/** Undo changes the build's branch, not the person's folder. */
+const THEN_LAND = "Say /land to bring your folder up to date.";
+
 export class UndoFlow {
   constructor(private readonly host: UndoHost) {}
 
@@ -217,7 +220,7 @@ export class UndoFlow {
       const others = preview.hardDependents.length;
       await this.host.say(
         sessionID,
-        `Undid ${preview.title} together with ${String(others)} feature${others === 1 ? "" : "s"} that used it.`,
+        `Undid ${preview.title} together with ${String(others)} feature${others === 1 ? "" : "s"} that used it. ${THEN_LAND}`,
       );
       return;
     }
@@ -225,7 +228,7 @@ export class UndoFlow {
     const kept = preview.sharedHelpers.length + preview.sharedTables.length;
     await this.host.say(
       sessionID,
-      `Undid ${preview.title}. Removed ${removed} file${removed === 1 ? "" : "s"}; kept ${kept} shared piece${kept === 1 ? "" : "s"} that other features use.`,
+      `Undid ${preview.title}. Removed ${removed} file${removed === 1 ? "" : "s"}; kept ${kept} shared piece${kept === 1 ? "" : "s"} that other features use. ${THEN_LAND}`,
     );
   }
 }

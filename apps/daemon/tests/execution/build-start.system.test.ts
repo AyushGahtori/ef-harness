@@ -70,6 +70,10 @@ describe("checks before a build starts", () => {
     expect(await blockedWith(dir, { lockDir })).toBe("open_other");
     fs.writeFileSync(file, JSON.stringify({ pid: 2_000_000_000 }));
     expect(await blockedWith(dir, { lockDir })).toBe("passed");
+    // A live process that started after the mark was written only has the same id as the one that wrote it.
+    fs.writeFileSync(file, JSON.stringify({ pid: process.ppid }));
+    fs.utimesSync(file, new Date(2000, 0, 1), new Date(2000, 0, 1));
+    expect(await blockedWith(dir, { lockDir })).toBe("passed");
     release();
   });
 });
@@ -126,6 +130,15 @@ const hold = (runtime: ActiveProjectRuntime, taskId: string, reason: string) =>
 const run = { skipPhase0: true, maxRetriesPerTask: 0, taskExecutor: writeFeature };
 
 describe("a build that pauses or fails", () => {
+  it("answers Resume once the build has started, not when it has ended", async () => {
+    const { manager, runtime, coordinator } = await project();
+    const steering = new SteeringHandler({ projectRuntime: manager, modelGateway: createModelGateway({ projectId: runtime.projectId }), buildCoordinator: coordinator } as never);
+    let started = 0;
+    const reply = await steering.resumeBuild(runtime, { action: "Resume" }, async () => void (started += 1));
+    expect(reply.resumedBuildStatus).toBe("running");
+    expect(started).toBe(1);
+  }, 180_000);
+
   it("does not report held work as completed, and a new start releases only pause holds", async () => {
     const { manager, runtime, coordinator, workspaceDir } = await project({ "notes.txt": "mine" });
     hold(runtime, "task-two", "requirement_change");
@@ -170,6 +183,18 @@ describe("a build that pauses or fails", () => {
     const held = reopened.stateDb.writer.prepare("SELECT task FROM task_holds").all([]) as { task: string }[];
     expect(held.map((row) => row.task)).toEqual(["task-two"]);
   });
+
+  it("does not call a feature that is already merged a failed merge when built again", async () => {
+    const { runtime, coordinator, workspaceDir } = await project();
+    const first = await coordinator.startBuild(runtime, run);
+    expect(first.acceptedTaskIds, first.message).toHaveLength(2);
+    // Putting the build into the folder removes the merged feature branches.
+    for (const name of git(workspaceDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/harness/f").split("\n").filter(Boolean)) {
+      git(workspaceDir, "branch", "-D", name.trim());
+    }
+    const second = await coordinator.startBuild(runtime, run);
+    expect(second.message).not.toContain("could not be added");
+  }, 180_000);
 
   it("notices that the starter files are gone although the note says the setup passed", async () => {
     const { runtime, workspaceDir } = await project();

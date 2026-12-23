@@ -31,6 +31,9 @@ export function coercePhase0Kind(value: string): ProjectKind {
 }
 
 export class LocalPhase0RecipeGenerator {
+  /** The same words the worker is given: the stack decides which starter files P0.1 writes, so which it may write. */
+  constructor(private readonly stackOverview?: string) {}
+
   generate(input: Phase0SelectionInput): Phase0Plan {
     const projectKind = coercePhase0Kind(input.projectKind);
     const normalized: Phase0SelectionInput = {
@@ -40,7 +43,7 @@ export class LocalPhase0RecipeGenerator {
     };
     const capabilities = resolveCapabilities(normalized);
     const ids = expectedIds(projectKind, capabilities);
-    const recipes = ids.map((id) => recipeFor(id, projectKind));
+    const recipes = ids.map((id) => recipeFor(id, projectKind, this.stackOverview));
     assertOrder(projectKind, recipes);
     assertDisjoint(recipes);
     const selected = new Set(ids);
@@ -82,8 +85,8 @@ function omissionReason(id: string, projectKind: ProjectKind, capabilities: Phas
   return "not_applicable";
 }
 
-function recipeFor(id: string, projectKind: ProjectKind): Phase0Recipe {
-  const files = filesForTask(id, projectKind);
+function recipeFor(id: string, projectKind: ProjectKind, stackOverview?: string): Phase0Recipe {
+  const files = filesForTask(id, projectKind, stackOverview);
   const writeScope = id === "P0.1" ? [...Object.keys(files), "pnpm-lock.yaml"] : Object.keys(files);
   if (writeScope.length === 0) {
     throw new Phase0Error("phase0_order", `No foundation files for ${id}`);

@@ -78,6 +78,29 @@ describe("ast-scanners", () => {
     expect(report.recordedDeferralIds).toEqual([]);
   });
 
+  it("lets a to-do app use its own words, and still catches a lower-case marker in a comment", async () => {
+    const word = MARKER_TODO.toLowerCase();
+    const own = await audit([
+      {
+        path: "src/list.tsx",
+        status: "A",
+        content: [
+          `export const key = "${word}.items";`,
+          `export const state: "${word}" | "done" = "${word}";`,
+          `export const anchor = "#${word}";`,
+          `export function List() {`,
+          `  return <ul className="${word}-list"><li>Add a ${word}</li></ul>;`,
+          "}",
+          "",
+        ].join("\n"),
+      },
+    ]);
+    expect(ruleIds(own)).not.toContain("unfinished-marker");
+
+    const left = await audit([{ path: "src/app.ts", status: "A", content: `// ${word}: handle error\nexport const ready = true;\n` }]);
+    expect(ruleIds(left)).toContain("unfinished-marker");
+  });
+
   it("catches markers in comments, strings, template literals, and JSX text", async () => {
     const report = await audit([
       {

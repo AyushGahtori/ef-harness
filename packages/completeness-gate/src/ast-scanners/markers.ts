@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { StaticAuditContext, StaticAuditFinding } from "./types.js";
 import { makeFinding } from "./locate.js";
-import { deferralExpression, markerExpression } from "./terms.js";
+import { deferralExpression, isMarkerUse, markerExpression } from "./terms.js";
 import { collectComments } from "./ts-utils.js";
 
 export interface MarkerScan {
@@ -93,6 +93,7 @@ function scanMarkerSpan(
     const start = match.index ?? 0;
     const end = start + match[0].length;
     if (deferrals.some((deferral) => start < deferral.end && end > deferral.start)) continue;
+    if (!isMarkerUse(spanText, start, match[0])) continue;
     findings.push(
       markerFinding(
         file,

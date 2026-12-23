@@ -34,6 +34,8 @@ export function verifierLeafAudit(
     deletionDeclared: false,
     justifiedTaskNotes: [],
     registry: { names: [] },
+    // Without a list from the caller there is nothing to hold a name to: localStorage keys and routes would all fail.
+    ...(overrides.registry === undefined ? { namesUnlisted: true } : {}),
     vaultSecrets: [],
     ...overrides,
   };

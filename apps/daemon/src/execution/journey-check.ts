@@ -56,7 +56,7 @@ const fieldsOf = (raw: unknown): Record<string, unknown> => {
   }
 };
 
-/** Every active feature of the plan, with the steps written for it. */
+/** Every active feature of the plan, with the steps written for it. EF's own first setup is not one a person can use. */
 export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
   const steps = new Map<string, JourneyStep[]>();
   for (const row of sqlAll(db, "SELECT fields FROM nodes WHERE kind = 'check' AND status = 'active'")) {
@@ -65,7 +65,7 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
     const parsed = parseJourneySteps(fields.journey_steps);
     if (parsed.length > 0) steps.set(fields.feature, parsed);
   }
-  return sqlAll(db, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' ORDER BY id").map((row) => ({
+  return sqlAll(db, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' AND id <> 'phase0-foundation' ORDER BY id").map((row) => ({
     featureId: String(row.id),
     title: typeof row.title === "string" && row.title !== "" ? row.title : String(row.id),
     steps: steps.get(String(row.id)) ?? [],

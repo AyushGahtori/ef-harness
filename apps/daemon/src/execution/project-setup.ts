@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dependencyStoreRootOf, type GitWorkspace } from "@ef-harness/planner";
+import { dependencyStoreRootOf, isCanonicalLockfile, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -126,7 +126,7 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
 
   const { manifests, inputs } = await installInputs(repo, BRANCH);
   const wanted = await asksForPackages(manifests, show);
-  const locked = await show(lockName);
+  const locked = await lockAt(show, lockName);
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
   // A lockfile the developer brought is theirs; it is only refreshed once a package.json changes.
   if (locked !== null && !known) runtime.stateDb.setMeta(META_LOCK_INPUTS, inputs);
@@ -156,6 +156,12 @@ async function asksForPackages(manifests: readonly string[], show: (file: string
     if (file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test((await show(file)) ?? "")) return true;
   }
   return false;
+}
+
+/** The real lockfile, or null. The first setup's own stand-in lists names only: no package can be installed from it. */
+async function lockAt(show: (file: string) => Promise<string | null>, lockName: string): Promise<string | null> {
+  const text = await show(lockName);
+  return text !== null && isCanonicalLockfile(text) ? null : text;
 }
 
 /** A file's text at `ref`, or null when it is not there. */
@@ -188,7 +194,7 @@ async function lockfileAt(
     for (const file of [...manifests, ".npmrc", "pnpm-workspace.yaml", lockName]) {
       // Bytes, not text: a packed package is binary.
       const out = await execGit(["-C", repo, "cat-file", "blob", `${ref}:${file}`]);
-      if (out.status !== 0) continue;
+      if (out.status !== 0 || (file === lockName && isCanonicalLockfile(out.stdout))) continue;
       const target = path.join(stage, ...file.split("/"));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, out.bytes);
@@ -221,7 +227,7 @@ export async function withTaskPackages(
   const show = (file: string) => showAt(repo, sha, file);
   // A new project's first packages: nothing has written a lockfile yet, and a merge changes no file of its own.
   const unlocked =
-    !known && (await show("pnpm-lock.yaml")) === null && (await show("package-lock.json")) === null && (await asksForPackages(manifests, show));
+    !known && (await lockAt(show, "pnpm-lock.yaml")) === null && (await show("package-lock.json")) === null && (await asksForPackages(manifests, show));
   if (!changed && !unlocked && (!known || known === inputs)) return sha;
   if (manifests.length === 0) return sha;
   if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {

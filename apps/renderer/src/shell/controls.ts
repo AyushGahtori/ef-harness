@@ -131,7 +131,7 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
   "plan.acceptWarnings": { working: "Accepting…", result: () => ({ ok: true, message: "Warnings accepted." }) },
   "undo.list": read("undo.list"),
   "undo.preview": read("undo.preview"),
-  "undo.execute": { working: "Undoing…", then: ["undo.list"], result: (r) => said(r.undone ?? r.ok, "Undone.", r, "Nothing was undone.") },
+  "undo.execute": { working: "Undoing…", then: ["undo.list"], result: (r) => said(r.undone ?? r.ok, "Undone. Your folder changes when you put the build in it, on the Ship tab.", r, "Nothing was undone.") },
   "ship.readiness": read("ship.readiness"),
   "landing.status": read("landing.status"),
   "landing.preflight": read("landing.preflight"),

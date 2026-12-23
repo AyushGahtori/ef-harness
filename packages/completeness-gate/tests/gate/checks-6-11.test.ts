@@ -280,6 +280,16 @@ describe("static audit checks 6-11", () => {
     expect(report.receipt.lintEscapesCount).toBe(1);
   });
 
+  it("holds no name against a new project that keeps no list of them, and still finds a missing asset", () => {
+    const report = auditLeaf({
+      files: [added("src/kitchen/store.ts", `export function save(value: string) {\n  localStorage.setItem("kitchen.items", value);\n  return "logo-missing.png";\n}\n`)],
+      entryPoints: ["src/kitchen/store.ts"],
+      namesUnlisted: true,
+    });
+    expect(ruleIds(report)).not.toContain("check10.unregistered-name");
+    expect(ruleIds(report)).toContain("check10.missing-asset");
+  });
+
   it("hard-fails unregistered and foreign names and allows shared env vars", () => {
     const missingEnv = auditLeaf({
       files: [

@@ -61,7 +61,8 @@ export function parseEfTrailers(message: string): EfTrailers | null {
     values.set(match[1], (match[2] ?? "").trim());
   }
   for (const key of EF_TRAILER_KEYS) {
-    if (!values.get(key)) return null;
+    // A list may be empty: a feature added after a build has no requirements of its own.
+    if (!values.has(key) || (key === "EF-Feature" && !values.get(key))) return null;
   }
   return {
     feature: values.get("EF-Feature") ?? "",

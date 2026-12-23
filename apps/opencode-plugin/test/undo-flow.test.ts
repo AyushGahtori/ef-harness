@@ -154,7 +154,7 @@ describe("/undo flow", () => {
     const executes = calls.filter((call) => call.method === "undo.execute");
     expect(executes).toHaveLength(1);
     expect(executes[0]?.params).toEqual({ featureId: "f-cart", confirmed: true });
-    expect(says.at(-1)).toBe("Undid Cart totals. Removed 2 files; kept 1 shared piece that other features use.");
+    expect(says.at(-1)).toBe("Undid Cart totals. Removed 2 files; kept 1 shared piece that other features use. Say /land to bring your folder up to date.");
   });
 
   it("a double click on Undo removes once", async () => {
@@ -188,7 +188,7 @@ describe("/undo flow", () => {
     const executes = calls.filter((call) => call.method === "undo.execute");
     expect(executes).toHaveLength(1);
     expect(executes[0]?.params).toEqual({ featureId: "f-cart", confirmed: true, includeDependents: true });
-    expect(says.at(-1)).toBe("Undid Cart totals together with 1 feature that used it.");
+    expect(says.at(-1)).toBe("Undid Cart totals together with 1 feature that used it. Say /land to bring your folder up to date.");
   });
 
   it("a plain Undo sends no includeDependents", async () => {

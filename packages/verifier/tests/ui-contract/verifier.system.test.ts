@@ -458,3 +458,10 @@ describe("UiInteractionContractVerifier", () => {
     ).rejects.toBeInstanceOf(HumanStepRequired);
   });
 });
+
+describe("a missing browser", () => {
+  it("says what to do, not the name of an error", () => {
+    expect(new HumanStepRequired("install_playwright_chromium").message).toContain("npx playwright install chromium");
+    expect(new HumanStepRequired("install_playwright_chromium").message).not.toContain("HumanStepRequired");
+  });
+});

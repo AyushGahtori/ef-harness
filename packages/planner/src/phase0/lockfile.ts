@@ -29,7 +29,8 @@ export function dependenciesFromIntents(dependencies: readonly DependencyIntent[
 
 export function mergePackageDependencies(packageJson: string, dependencies: Readonly<Record<string, string>>): string {
   const parsed = JSON.parse(packageJson) as { dependencies?: Record<string, string> };
-  parsed.dependencies = { ...dependencies };
+  // Added to, never replaced: an install of nothing extra must not take the starter's own packages out.
+  parsed.dependencies = { ...parsed.dependencies, ...dependencies };
   return `${JSON.stringify(parsed, null, 2)}\n`;
 }
 

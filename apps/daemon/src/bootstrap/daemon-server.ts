@@ -195,9 +195,11 @@ import { readBrownfieldXray } from "../brownfield/xray-service.js";
 import { readDiscoveryControls, setDiscoveryStage, type DiscoveryControlsPort } from "../discovery/discovery-controls.js";
 import { readDiscoveryQa } from "../discovery/discovery-qa.js";
 import { scanExistingCodeFolder } from "../discovery/discovery-existing-code.js";
-import { listUndoableFeatures, previewFeatureUndo, undoChoiceFor, undoOutcome, type UndoRpcPort } from "../rpc/undo-rpc.js";
+import { listUndoableFeatures, previewFeatureUndo, undoChoiceFor, undoOutcome, type UndoRpcPort, removedAlready } from "../rpc/undo-rpc.js";
 import { claimOffer, readOfferKind } from "../rpc/offer-claims.js";
 import { runHumanFixStart, runHumanFixStatus, unconnectedCleanVerifier, type HumanFixVerifier } from "../rpc/human-fix-rpc.js";
+
+const HUMAN_FIX_NOT_READY = "Checking your own edits is not ready yet, so nothing was committed. Your files are as you left them.";
 import { defaultShipGitPorts, shipReadiness, type ShipGitPorts } from "../rpc/ship-readiness.js";
 import { ingestAttachmentsToCas } from "./m5-wiring.js";
 import { runWorkspaceScan } from "./workspace-scan.js";
@@ -1814,8 +1816,11 @@ export class HarnessDaemon {
         if (stopped) this.publish("task.state");
         return { stopped, state: this.task.view(this.windowCount()).state };
       }
-      await this.requireBuildCoordinator().stop(this.projectRuntime?.activeProject() ?? null, "rpc:build.stop");
-      return { stopped: true, state: "STOPPED" };
+      const coordinator = this.requireBuildCoordinator();
+      const active = this.projectRuntime?.activeProject() ?? null;
+      const wasRunning = coordinator.isRunning || coordinator.isPaused || (active !== null && quickChangeRunning(active.projectId));
+      await coordinator.stop(active, "rpc:build.stop");
+      return { stopped: true, state: "STOPPED", wasRunning };
     }
     if (method === "build.start") {
       // A build's own probe runs after the startup probe has stored its result, so the two never race.
@@ -1896,8 +1901,13 @@ export class HarnessDaemon {
         if (paused) this.publish("task.state");
         return { paused, state: this.task.view(this.windowCount()).state };
       }
-      await this.requireBuildCoordinator().pauseAll(this.projectRuntime?.activeProject() ?? null, "rpc:build.pauseAll");
-      return { paused: true, state: "PAUSED" };
+      const coordinator = this.requireBuildCoordinator();
+      const active = this.projectRuntime?.activeProject() ?? null;
+      const wasRunning = coordinator.isRunning || (active !== null && quickChangeRunning(active.projectId));
+      // With nothing going, nothing is marked paused.
+      if (!wasRunning) return { paused: false, state: "IDLE", wasRunning };
+      await coordinator.pauseAll(active, "rpc:build.pauseAll");
+      return { paused: true, state: "PAUSED", wasRunning };
     }
     if (method === "daemon.parkAndExit" || method === "daemon.shutdown") {
       return { accepted: true, pid: process.pid };
@@ -2664,6 +2674,8 @@ export class HarnessDaemon {
       return { ok: false, undone: false, reason: "featureId is required for EF Undo" };
     }
     const stateFile = resolveProjectPaths(runtime.projectId, this.opts.profileDir).databasePath;
+    // A second press: git would only say there is nothing to commit.
+    if (removedAlready(await this.undoRpcPort(), featureId)) return { ok: false, undone: false, reason: "That feature was already removed." };
     const engine = new FeatureUndoEngine({ repo: runtime.workspaceDir, stateFile });
     try {
       const result = await engine.execute(
@@ -3163,7 +3175,8 @@ export class HarnessDaemon {
     // Resume pressed while a pause is still winding down: carry on once it has, instead of doing nothing.
     const coordinator = this.requireBuildCoordinator();
     if (parsed.action === "Resume" && coordinator.isPaused && coordinator.isRunning) await coordinator.waitForIdle();
-    return this.requireSteeringHandler().resumeBuild(runtime, parsed);
+    // The reply does not wait for the build to end: a real one outlasts any caller's time limit.
+    return this.requireSteeringHandler().resumeBuild(runtime, parsed, () => this.continueBuild(runtime));
   }
 
   /**
@@ -3361,6 +3374,11 @@ export class HarnessDaemon {
 
   /** `humanFix.start {taskId, entry?, message?, paths?}` (MUST 2): the person's edits are verified clean. */
   private async humanFixStartRpc(params: Record<string, unknown>): Promise<unknown> {
+    // Nothing registers tasks for this or can check them yet: say so, and leave the person's files and git alone.
+    if (!this.opts.humanFixVerifier) {
+      const taskId = typeof params.taskId === "string" ? params.taskId.trim() : "";
+      return { status: "fail", taskId, commitSha: "", checked: [], failedCheckIds: [], reason: HUMAN_FIX_NOT_READY };
+    }
     return runHumanFixStart(await this.humanFixHost(), params);
   }
 
@@ -3378,7 +3396,8 @@ export class HarnessDaemon {
 
   /** `humanFix.status {taskId}`: where a task stands in its human fix. */
   private async humanFixStatusRpc(params: Record<string, unknown>): Promise<unknown> {
-    return runHumanFixStatus(await this.humanFixHost(), params);
+    const status = runHumanFixStatus(await this.humanFixHost(), params);
+    return this.opts.humanFixVerifier ? status : { ...status, notReady: HUMAN_FIX_NOT_READY };
   }
 
   private async replayFinishedChat(opId: string | null, resumeFrom: ResumeFromOffset | null = null): Promise<unknown> {

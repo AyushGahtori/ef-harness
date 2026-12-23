@@ -56,6 +56,11 @@ export function listUndoableFeatures(port: UndoRpcPort): UndoListing {
   }
 }
 
+/** True for a feature that was undone before: running it again would only get git's "nothing to commit". */
+export function removedAlready(port: UndoRpcPort, featureId: string): boolean {
+  return listUndoableFeatures(port).features.some((feature) => feature.featureId === featureId && feature.nodeStatus !== "active");
+}
+
 export interface UndoPreviewResult {
   readonly featureId: string;
   readonly title: string;

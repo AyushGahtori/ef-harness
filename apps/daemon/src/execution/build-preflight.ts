@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ProjectStateDb } from "@ef-harness/db";
+import { queryStartTime, type ProjectStateDb } from "@ef-harness/db";
 import { inspectPlace } from "../project/workspace-inspect.js";
 import { missingTools } from "./required-tools.js";
 
@@ -118,11 +118,18 @@ function otherBuildHolder(workspaceDir: string, lockDir?: string): number | null
     const held = JSON.parse(fs.readFileSync(lockFile(workspaceDir, lockDir), "utf8")) as { pid?: unknown };
     if (typeof held.pid !== "number" || held.pid === process.pid) return null;
     process.kill(held.pid, 0);
-    return held.pid;
+    return startedAfter(held.pid, fs.statSync(lockFile(workspaceDir, lockDir)).mtimeMs) ? null : held.pid;
   } catch {
     // No lock, an unreadable one, or its process has ended.
     return null;
   }
+}
+
+/** Windows gives a dead process's id to a new one: a process younger than the mark did not write it. */
+function startedAfter(pid: number, markedAtMs: number): boolean {
+  const started = Number(queryStartTime(pid));
+  // Elsewhere the value is not a time of day, and an unknown one proves nothing.
+  return Number.isFinite(started) && started > 1e12 && started > markedAtMs + 2000;
 }
 
 /** Marks this folder as being built by this process. The returned call takes the mark away. */

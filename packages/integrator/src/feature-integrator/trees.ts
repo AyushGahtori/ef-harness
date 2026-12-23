@@ -102,13 +102,45 @@ export async function replaceFiles(
   return buildTree(repo, [...map.values()]);
 }
 
+/** One `git` reads many files: one process per file cost a minute for each finished task, and more in a big project. */
+const BATCH_BYTES = 8 * 1024 * 1024;
+
 export async function snapshotFiles(repo: string, treeish: string): Promise<Map<string, string>> {
+  const listed = (await gitOk({ repo, args: ["ls-tree", "-r", "-l", treeish] })).stdout;
+  const entries = listed.split(/\r?\n/).flatMap((line) => {
+    const match = /^(\d+) blob ([0-9a-f]{40,64})\s+(\d+)\t(.+)$/.exec(line);
+    return match && match[1] !== "120000" ? [{ sha: match[2]!, size: Number(match[3]), path: match[4]! }] : [];
+  });
+  const texts = new Map<string, string>();
+  const sizes = new Map(entries.map((entry) => [entry.sha, entry.size]));
+  let batch: string[] = [];
+  let bytes = 0;
+  const read = async (): Promise<void> => {
+    if (batch.length === 0) return;
+    const out = (await gitOk({ repo, args: ["cat-file", "--batch"], input: `${batch.join("\n")}\n` })).stdout;
+    // Cut at the next file's header, not by length: the length is in bytes and this is decoded text.
+    let at = 0;
+    batch.forEach((sha, index) => {
+      const start = out.indexOf("\n", at) + 1;
+      const next = batch[index + 1];
+      const end = next === undefined ? out.length - 1 : out.indexOf(`\n${next} blob `, start);
+      texts.set(sha, out.slice(start, end));
+      at = end + 1;
+    });
+    batch = [];
+    bytes = 0;
+  };
+  for (const [sha, size] of sizes) {
+    if (size > BATCH_BYTES) continue;
+    if (bytes + size > BATCH_BYTES) await read();
+    batch.push(sha);
+    bytes += size;
+  }
+  await read();
   const files = new Map<string, string>();
-  for (const entry of await listTree(repo, treeish)) {
-    if (entry.mode === "120000" || entry.mode === "160000") continue;
-    const text = await tryReadPath(repo, treeish, entry.path);
-    if (text === null || text.includes("\u0000")) continue;
-    files.set(entry.path, text);
+  for (const entry of entries) {
+    const text = texts.get(entry.sha);
+    if (text !== undefined && !text.includes("\u0000")) files.set(entry.path, text);
   }
   return files;
 }

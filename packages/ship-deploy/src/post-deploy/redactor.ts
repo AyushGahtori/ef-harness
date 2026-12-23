@@ -38,7 +38,7 @@ function builtInPatterns(): readonly SecretPattern[] {
     pattern("GITHUB_TOKEN", `${pat}${token}`),
     pattern("AWS_ACCESS_KEY", `${akia}[A-Z0-9]{16}`),
     pattern("BEARER", "Bearer\\s+[A-Za-z0-9._~+/=\\-]{8,}"),
-    pattern("URL_USERINFO", "([a-z][a-z0-9+.-]*:\\/\\/)[^\\s:@/]+:[^\\s@/]+@"),
+    pattern("URL_USERINFO", "([a-z][a-z0-9+.-]{0,40}:\\/\\/)[^\\s:@/]+:[^\\s@/]+@"),
   ];
 }
 

@@ -853,8 +853,12 @@ export const FORK_PATCHES = [
               "  // EF: the built EF plugin in the sibling EF Harness repo, and a dev-only harnessd pipe and profile.\n" +
               '  process.env.EF_HARNESS_PLUGIN_DIR ??= join(import.meta.dirname, "../../../../ef-harness/apps/opencode-plugin")\n' +
               '  process.env.EF_HARNESS_PROFILE ??= join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "EFHarness-dev")\n' +
+              "  // EF: the backend's pipe rule: a name with letters outside ASCII also carries a hash of the real name.\n" +
+              "  const efUser = userInfo().username\n" +
+              "  const efHash = [...efUser].reduce((hash, letter) => Math.imul(hash ^ letter.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5)\n" +
+              '  const efSuffix = /[^\\x00-\\x7f]/.test(efUser) ? "-" + efHash.toString(16).padStart(8, "0") : ""\n' +
               '  process.env.EF_HARNESS_PIPE ??= process.platform === "win32"\n' +
-              '    ? "\\\\\\\\.\\\\pipe\\\\efharness-dev-" + userInfo().username.replace(/[^A-Za-z0-9._-]/g, "_")\n' +
+              '    ? "\\\\\\\\.\\\\pipe\\\\efharness-dev-" + (efUser.replace(/[^A-Za-z0-9._-]/g, "_") || "user") + efSuffix\n' +
               '    : join(process.env.EF_HARNESS_PROFILE, "harnessd.sock")\n',
           ],
         ],

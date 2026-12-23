@@ -1,6 +1,6 @@
 import { deleteOwnedFolder } from "@ef-harness/db";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { attemptLayout, checkoutAttemptFolder, disposeAttemptFolder } from "@ef-harness/sandbox";
@@ -173,6 +173,7 @@ export class FeatureUndoExecutor {
       if (fastPath) this.revertAll(slotGit, inventories);
       else this.surgicalAll(slot, inventories, dataHandling);
       this.assertMigrationsUntouched(slot, previousSha);
+      dropFeatureTests(slot, featureIds);
       const symbols = this.removedSymbols(inventories, previousSha);
       const audit = runStaticAudit(slot, symbols.routes, symbols.permissions);
       const regression = await this.deps.gate.run(slot, featureIds, audit);
@@ -460,4 +461,15 @@ function writeRepoFile(root: string, relative: string, text: string): void {
 
 function removeRepoFile(root: string, relative: string): void {
   rmSync(path.join(root, ...relative.split("/")), { force: true });
+}
+
+/** A removed feature's own tests go with it, also when planning wrote them before the feature was merged. */
+function dropFeatureTests(root: string, featureIds: readonly string[]): void {
+  for (const id of featureIds) {
+    const folder = path.join(root, "features", id);
+    if (!/^[\w.-]+$/.test(id) || id.startsWith(".") || !existsSync(folder)) continue;
+    for (const name of readdirSync(folder, { recursive: true, encoding: "utf8" })) {
+      if (/\.test\.(mjs|cjs|js|ts|mts|cts)$/.test(name)) rmSync(path.join(folder, name), { force: true });
+    }
+  }
 }

@@ -1,6 +1,6 @@
 // covers: AREA-VERIFY — undoes a feature and its hard dependents, falls back to surgical removal on a nav conflict, and refuses to move integration when the compare-and-swap loses
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanupRoots, initRepo, mergeFeature, engineFor, show } from "./support.js";
+import { cleanupRoots, initRepo, mergeFeature, engineFor, show, write } from "./support.js";
 
 afterAll(() => {
   cleanupRoots();
@@ -52,6 +52,26 @@ describe("planned feature undo", { timeout: 30_000 }, () => {
       expect(engine.graph.getFeature("F-Auth")?.nodeStatus).toBe("undone");
       expect(engine.graph.getFeature("F-AdminDashboard")?.nodeStatus).toBe("undone");
       expect(engine.graph.getFeature("F-Auth")?.featureId).toBe("F-Auth");
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("removes the undone feature's own test even when it was in the folder before the feature was merged", async () => {
+    const { root, repo, git } = initRepo();
+    const engine = engineFor(root, repo);
+    try {
+      // Planning writes the journey test into the folder first, so the feature's merge does not contain it.
+      write(repo, "features/F-Print/journey.test.mjs", 'await import("../../src/print.mjs");\n');
+      git.ok(["add", "-A"]);
+      git.ok(["commit", "-m", "planned"]);
+      const mergeSha = mergeFeature(git, "F-Print", { "src/print.mjs": "export const print = true;\n" });
+      engine.graph.registerFeature({ featureId: "F-Print", title: "Print", lifecycle: "DONE", branch: "harness/f/F-Print", mergeSha, specs: "Print", decisions: [], taskIds: ["T-F-Print"], landed: true });
+      const result = await engine.execute("F-Print", { apply: true });
+      expect(result.blockedReason).toBe("");
+      expect(result.landed).toBe(true);
+      expect(show(git, "harness/integration:src/print.mjs")).toBe("");
+      expect(show(git, "harness/integration:features/F-Print/journey.test.mjs")).toBe("");
     } finally {
       engine.close();
     }

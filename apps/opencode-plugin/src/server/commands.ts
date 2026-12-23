@@ -182,16 +182,17 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
     return `Saved your answer to #${found[1]!}. Agents on that feature will be told; run /build if the build has stopped.`;
   });
   define("pause", "Pause the build at the next safe point", async () => {
-    await client.call("build.pauseAll", {}, { opId: opId("pause") });
-    return "Build paused.";
+    const result = rec(await client.call("build.pauseAll", {}, { opId: opId("pause") }));
+    return result.wasRunning === false ? "No build is running, so there is nothing to pause." : "Build paused.";
   });
   define("stop", "Stop the build", async () => {
-    await client.call("build.stop", {}, { opId: opId("stop") });
-    return "Build stopped.";
+    const result = rec(await client.call("build.stop", {}, { opId: opId("stop") }));
+    return result.wasRunning === false ? "No build is running, so there is nothing to stop." : "Build stopped.";
   });
   define("resume", "Resume a paused build", async () => {
     const result = rec(await client.call("build.resume", { action: "Resume" }, { timeoutMs: 120_000 }));
-    return typeof result.resumedBuildStatus === "string" ? `Build ${result.resumedBuildStatus}.` : "Resume requested.";
+    if (result.resumedBuildStatus === "running") return "The build is running.";
+    return typeof result.resumedBuildStatus === "string" ? `Build ${result.resumedBuildStatus}.` : "There is no paused build to resume.";
   });
   define("status", "Show where the project stands", () => statusText(client));
   define("promote", "Promote a Quick Solo session into an EF Harness project thread", async (sessionID, args) => {

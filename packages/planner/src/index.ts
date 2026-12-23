@@ -671,6 +671,7 @@ export {
   Phase0KernelInstaller,
   Phase0StateStore,
   createPhase0Stack,
+  isCanonicalLockfile,
   stackPaths,
 } from "./phase0/index.js";
 export {

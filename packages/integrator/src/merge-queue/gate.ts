@@ -23,12 +23,23 @@ import {
 import { CHECK_IMPORT_HOOKS } from "../check-import-hooks.js";
 import { REGRESSION_BUDGET_MS } from "./constants.js";
 import { auditDiff, auditText, gitleaksOnRange, mergeDiff, scanSecrets } from "./audit.js";
+import { runGit } from "./git.js";
 import { applyMigrationsFromScratch, lintMigrations, readMigrationFiles } from "./migrations.js";
 import type { FailingCheck, GateResult, GateStepResult } from "./types.js";
 
 const require = createRequire(import.meta.url);
 const TEST_FILE = /\.(?:test|spec)\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const SOURCE_FILE = /\.(?:ts|tsx|mts|cts)$/;
+/** The planner writes this for every feature before any of them is built. */
+const PLANNED_JOURNEY = /^features\/([^/]+)\/journey\.test\.mjs$/;
+/** What a planned page or API journey says here, where no app is started. The build runs it against the started app. */
+const NO_APP = "APP_BASE_URL is not set, so the app cannot be reached";
+
+/** The features this tree holds, by the trailers of their merge commits. Empty outside the merge queue. */
+function mergedFeatures(worktree: string): ReadonlySet<string> {
+  const log = runGit(worktree, ["log", "--format=%(trailers:key=EF-Feature,valueonly)"]);
+  return new Set(log.status === 0 ? log.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : []);
+}
 
 interface StepOutcome {
   readonly step: GateStepResult;
@@ -317,7 +328,12 @@ export class CombinedRegressionGate {
 
   private async suite(worktree: string): Promise<StepOutcome & { journeyOwners: string[]; coveredFeatureIds: string[] }> {
     const started = Date.now();
-    const scripts = walk(worktree).filter((file) => TEST_FILE.test(file));
+    const merged = mergedFeatures(worktree);
+    // A feature that is not in the tree yet cannot pass its journey, and must not stop the ones that are.
+    const scripts = walk(worktree).filter((file) => {
+      const planned = PLANNED_JOURNEY.exec(file)?.[1];
+      return TEST_FILE.test(file) && (planned === undefined || merged.size === 0 || merged.has(planned));
+    });
     const failing: FailingCheck[] = [];
     const owners = new Set<string>();
     const results = await Promise.all(
@@ -336,6 +352,7 @@ export class CombinedRegressionGate {
     );
     for (const item of results) {
       if (item.result.exitCode === 0) continue;
+      if (PLANNED_JOURNEY.test(item.script) && item.result.trace.includes(NO_APP)) continue;
       const trace = item.result.trace.trim() || `exit ${item.result.exitCode}`;
       failing.push({
         id: item.owner ? `${item.owner}:${item.script}` : item.script,

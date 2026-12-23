@@ -239,7 +239,7 @@ const PARTIAL_TOKEN_TAIL = new RegExp(
   "i",
 );
 
-const PARTIAL_URL_AUTH_TAIL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]*$/i;
+const PARTIAL_URL_AUTH_TAIL = /\b[a-z][a-z0-9+.-]{0,40}:\/\/[^\s:@/]+:[^\s@/]*$/i;
 const PARTIAL_QUOTED_ASSIGN_TAIL = new RegExp(
   `(?:["'])?(?:${ASSIGNMENT_KEY})(?:["'])?\\s*${ASSIGNMENT_OPERATOR}\\s*(["'])[^"'\\r\\n]*$`,
   "i",

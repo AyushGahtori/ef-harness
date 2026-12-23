@@ -82,7 +82,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
   const deps: Phase0ControllerDeps = {
     repo,
     store,
-    generator: new LocalPhase0RecipeGenerator(),
+    generator: new LocalPhase0RecipeGenerator(options.stackOverview),
     compiler: new LocalDeterministicGraphCompiler(),
     installer,
     worker,

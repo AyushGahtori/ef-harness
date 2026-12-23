@@ -329,6 +329,10 @@ export async function acceptRecommended(
 }> {
   const runtime = await self.ensureProject();
   assertMatchingWorkItem(runtime, params.workItemId);
+  // Questions that are no longer on screen (a second press, another window) accept nothing.
+  if (params.scope !== "open" && params.batchId && params.batchId !== self.readActiveCard()?.batchId) {
+    return { delegatedCriterionIds: [], held: [], discovery: self.snapshotSectionSync(), messages: self.listChatMessages() };
+  }
   await answerGuess(self, runtime, "", params.threadId ?? null);
 
   const catalogData = buildCatalogPack(

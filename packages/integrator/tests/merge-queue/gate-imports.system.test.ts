@@ -40,3 +40,26 @@ describe("the merge check runs a feature script with the same imports as the tas
     }
   }, 120_000);
 });
+
+describe("the merge check runs the planned journeys of the features it has", () => {
+  it("leaves a feature that is not merged yet alone, and one whose journey needs the started app", async () => {
+    root = mkdtempSync(path.join(tmpdir(), "ef-gate-journeys-"));
+    const repo = path.join(root, "work");
+    write(repo, "features/F-built/journey.test.mjs", "process.exit(0);\n");
+    write(repo, "features/F-page/journey.test.mjs", 'console.error("APP_BASE_URL is not set, so the app cannot be reached");\nprocess.exitCode = 1;\n');
+    write(repo, "features/F-later/journey.test.mjs", 'import "../../src/later.js";\n');
+    gitOk(repo, ["init", "--initial-branch=main"]);
+    gitOk(repo, ["add", "-A"]);
+    gitOk(repo, ["commit", "-m", "base"]);
+    for (const id of ["F-page", "F-built"]) gitOk(repo, ["commit", "--allow-empty", "-m", `Merge ${id}\n\nEF-Feature: ${id}`]);
+    const sha = revParse(repo, "HEAD");
+    const gate = new CombinedRegressionGate({ evidenceRoot: path.join(root, "evidence") });
+    try {
+      const result = await gate.run({ repo, worktree: repo, baseSha: sha, headSha: sha });
+      expect(result.failingChecks.filter((check) => check.step === "journey")).toEqual([]);
+      expect(result.coveredFeatureIds).toEqual(["F-built", "F-page"]);
+    } finally {
+      gate.close();
+    }
+  }, 120_000);
+});

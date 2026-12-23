@@ -31,6 +31,7 @@ describe("the static part of the final check", () => {
   it.each([
     ["web_saas", "TypeScript 5, React 18, Vite 5, date-fns 3"],
     ["web_saas", "Next.js, Postgres, Stripe"],
+    ["web_saas", "HTML 5, JavaScript ES2022"],
     ["headless_cli", "TypeScript, Node"],
     ["api", "TypeScript, Express, SQLite"],
   ] as const)("finds nothing in the starter files EF writes itself: %s, %s", async (kind, stack) => {

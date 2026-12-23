@@ -100,7 +100,7 @@ function plainReason(error: unknown): string {
 
 function finishedTaskCount(db: ProjectStateDb): number {
   try {
-    const row = db.writer.prepare("SELECT COUNT(*) AS n FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE')").get() as { n?: unknown } | undefined;
+    const row = db.writer.prepare("SELECT COUNT(*) AS n FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE') AND task NOT IN (SELECT id FROM nodes WHERE json_extract(fields, '$.band') = 'phase0')").get() as { n?: unknown } | undefined;
     return Number(row?.n ?? 0);
   } catch {
     return 0;

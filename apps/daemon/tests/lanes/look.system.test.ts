@@ -15,6 +15,9 @@ describe("a question about the code", () => {
       fs.writeFileSync(path.join(dir, "src", "cart.ts"), "export const cart = [];\n");
       fs.writeFileSync(path.join(dir, ".env"), "LOGIN_PASSWORD=hunter2\n");
       const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { windowsHide: true });
+      // EF's own click-through script says the same words and is not part of the app.
+      fs.mkdirSync(path.join(dir, "features", "F-Login"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "features", "F-Login", "journey.test.mjs"), "// login work here\n");
       git("init");
       git("add", "-A");
 
@@ -22,6 +25,7 @@ describe("a question about the code", () => {
       expect(note).toContain("--- src/login.ts ---");
       expect(note).not.toContain("hunter2");
       expect(note).not.toContain("cart.ts");
+      expect(note).not.toContain("journey.test.mjs");
       expect(lookNote(dir, "where is the zebra handled?")).toBe("");
       expect(looksLikeCodeQuestion("how does login work here?")).toBe(true);
       expect(looksLikeCodeQuestion("thanks, looks good")).toBe(false);

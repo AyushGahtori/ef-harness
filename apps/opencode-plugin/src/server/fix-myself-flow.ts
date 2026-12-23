@@ -105,7 +105,10 @@ export class FixMyselfFlow {
   async start(sessionID: string, args: string): Promise<string> {
     const taskId = parseTaskArg(args);
     if (taskId === null) return "Say /fix-myself with the task id, for example /fix-myself T-4.";
-    const status = readFixStatus(await this.host.client.call("humanFix.status", { taskId }, { timeoutMs: 30_000 }));
+    const reply = await this.host.client.call("humanFix.status", { taskId }, { timeoutMs: 30_000 });
+    const notReady = (reply as { notReady?: unknown } | null)?.notReady;
+    if (typeof notReady === "string") return notReady;
+    const status = readFixStatus(reply);
     if (!status.found) return `No task ${taskId} is waiting for a human fix.`;
     await this.host.forms.open(
       {
