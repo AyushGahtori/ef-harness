@@ -104,13 +104,21 @@ export class GitWorkspace implements WorkspacePort {
   constructor(readonly repo: string, slotRoot?: string, dependencies?: DependencyOptions) {
     this.slotRoot = slotRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef095-slots-"));
     this.pool = dependencies ? new DependencyPool(dependencies) : null;
+    this.ensureWindowsLongPaths();
     // Every start sweeps. The hand-off does not wait, and sweepLeftoverRemovals logs instead of throwing.
     this.sweepLeftoverRemovals();
+  }
+
+  private ensureWindowsLongPaths(): void {
+    if (process.platform !== "win32") return;
+    if (!fs.existsSync(path.join(this.repo, ".git"))) return;
+    this.git(["config", "core.longpaths", "true"]);
   }
 
   init(): void {
     fs.mkdirSync(this.repo, { recursive: true });
     this.must(["init", "-b", "harness/integration"]);
+    this.ensureWindowsLongPaths();
     fs.writeFileSync(path.join(this.repo, "README.md"), "synthetic project\n", "utf8");
     this.must(["add", "README.md"]);
     this.must(["commit", "-m", "init"]);
