@@ -336,12 +336,23 @@ export async function buildMergeRequest(
   const requirementIds = [
     ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds)),
   ];
-  const plan = collectAcceptancePlan({
+  const rawPlan = collectAcceptancePlan({
     stateDb: runtime.stateDb,
     taskId: first.taskId,
     featureId,
     requirementIds,
   });
+  const plan =
+    rawPlan.checks.length > 0
+      ? rawPlan
+      : collectAcceptancePlan({
+          stateDb: runtime.stateDb,
+          taskId: first.taskId,
+          featureId,
+          requirementIds,
+          writeScope: [...new Set(featureTasks.flatMap((task) => task.writeScope))],
+          taskType: featureTasks.some((task) => task.taskId === "FI-APP") ? "completion" : "feature_integration",
+        });
   if (plan.checks.length === 0) return null;
 
   // The planned journey check gates landing; fall back to every feature check when the plan was

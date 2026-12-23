@@ -584,7 +584,15 @@ export function collectAcceptancePlan(input: {
         continue;
       }
     }
-    allChecks.push(spec);
+    allChecks.push(
+      isUnexecutablePlannerExample(spec)
+        ? {
+            ...spec,
+            expected: true,
+            assertion: "module_contract",
+          }
+        : spec,
+    );
   }
   // When a leaf task declares its writeScope, prefer checks that target its own files so
   // sibling tasks in the same feature do not all inherit identical feature-wide checks (B4).
@@ -594,15 +602,7 @@ export function collectAcceptancePlan(input: {
       : [];
   let checks: AcceptanceCheckSpec[];
   if (fileMatched.length > 0) {
-    checks = fileMatched.map((spec) =>
-      isUnexecutablePlannerExample(spec)
-        ? {
-            ...spec,
-            expected: true,
-            assertion: "module_contract",
-          }
-        : spec,
-    );
+    checks = fileMatched;
   } else if (phase === "task" && normalizedScope.size > 0) {
     let primaryExport: string | undefined;
     const concrete = [...normalizedScope].filter((file) => !file.includes("*") && /\.[a-z0-9]{1,5}$/i.test(file));

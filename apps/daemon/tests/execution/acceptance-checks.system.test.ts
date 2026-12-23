@@ -557,6 +557,19 @@ describe("driver details", () => {
     expect(byId.get("chk-pseudo-throws")?.assertion).toBe("module_contract");
     expect(byId.get("chk-pseudo-call")?.assertion).toBe("module_contract");
     expect(byId.get("chk-real-json")?.assertion).not.toBe("module_contract");
+
+    // Feature-landing callers omit writeScope; unexecutable planner examples must still downgrade.
+    const landingPlan = collectAcceptancePlan({
+      stateDb: opened.project,
+      taskId: "task-sqlite-store",
+      featureId: "feat-pseudo",
+      requirementIds: ["req-pseudo"],
+    });
+    const landingById = new Map(landingPlan.checks.map((c) => [c.checkId, c]));
+    expect(landingById.get("chk-pseudo-crud")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-pseudo-throws")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-pseudo-call")?.assertion).toBe("module_contract");
+    expect(landingById.get("chk-real-json")?.assertion).not.toBe("module_contract");
   });
 
   it("marks synthesized completion-task fallback module_contract checks as preservation so Phase 0 stubs do not trigger false_green_on_base", () => {
