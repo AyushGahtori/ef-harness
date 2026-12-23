@@ -476,8 +476,10 @@ function scanSpecialCasedAnswers(file: ChangedFile, examples: readonly string[])
     if (asked === null || asked.length === 0 || !asked.every((item) => known.has(item.value))) return;
     const words = new Set(asked.filter((item) => !item.number && PARTICULAR_RE.test(item.value)).map((item) => item.value));
     const written = ts.isObjectLiteralExpression(then.expression) || ts.isArrayLiteralExpression(then.expression);
-    // One particular word with a written-out result, or several exact values at once with any result.
-    if (!(words.size > 0 && written && answersWith(then.expression, words)) && asked.length < 2) return;
+    // One particular word with a written-out result, or a sum worked out in advance: two numbers in, a number out.
+    // `role === "admin" && status === "active"` and `x === 0 && y === 0` are rules, not examples.
+    const precomputed = asked.length > 1 && asked.every((item) => item.number && Math.abs(Number(item.value)) > 1) && answersWith(then.expression, words);
+    if (!(words.size > 0 && written && answersWith(then.expression, words)) && !precomputed) return;
     let scope: ts.Node = node;
     while (scope.parent !== undefined && !ts.isFunctionLike(scope)) scope = scope.parent;
     const body = scope.getText(source);

@@ -454,7 +454,7 @@ export async function verifyInCleanCheckout(
 }
 
 /** The words and numbers the visible checks put in. */
-function exampleInputs(checks: readonly { readonly visibility: string; readonly input?: string; readonly args?: readonly unknown[] }[]): string[] {
+export function exampleInputs(checks: readonly { readonly visibility: string; readonly input?: string; readonly args?: readonly unknown[] }[]): string[] {
   const found = new Set<string>();
   const add = (value: unknown): void => {
     if (typeof value === "string" || typeof value === "number") found.add(String(value));

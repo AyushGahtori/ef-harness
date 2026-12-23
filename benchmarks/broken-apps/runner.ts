@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createCompletenessGateRunner,
   type ChangedFile,
   type WorkspaceFile,
 } from "@ef-harness/completeness-gate";
@@ -53,7 +52,8 @@ import {
   type AcceptanceCheckSpec,
   type CheckSandbox,
 } from "../../apps/daemon/src/execution/acceptance-checks.js";
-import { createBuildAuditRunner } from "../../apps/daemon/src/execution/audit-blocking.js";
+import { createBuildAuditRunner, createFinalAuditRunner } from "../../apps/daemon/src/execution/audit-blocking.js";
+import { exampleInputs } from "../../apps/daemon/src/execution/build-coordinator-verify.js";
 import {
   readCheckoutSnapshot,
   runLayerBAudit,
@@ -586,6 +586,7 @@ export async function runBenchmarkCase(input: {
             files: changedFiles,
             workspaceFiles,
             vaultSecrets: [],
+            visibleExampleLiterals: exampleInputs(checks.filter((check) => check.featureId === task.featureId)),
           }),
         );
         if (!report.passed) {
@@ -792,6 +793,7 @@ export async function runBenchmarkCase(input: {
             files: changedFiles,
             workspaceFiles: taskWorkspaceFiles,
             vaultSecrets: [],
+            visibleExampleLiterals: exampleInputs(checks.filter((check) => check.featureId === task.featureId)),
           }),
         );
         const runner = new CleanVerifierRunner({
@@ -965,7 +967,7 @@ export async function runBenchmarkCase(input: {
       const snapshot = await readCheckoutSnapshot(NO_COORDINATOR, checkoutDir);
       const auditor = new DeterministicRepoAuditor({
         fixCostUnits: 1n,
-        staticAudit: bindCompletenessGateStaticAudit(createCompletenessGateRunner(), {
+        staticAudit: bindCompletenessGateStaticAudit(createFinalAuditRunner(false), {
           fixCostUnits: 1n,
           entryPoints: [snapshot.entryFile],
         }),

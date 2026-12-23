@@ -567,11 +567,9 @@ export function collectAcceptancePlan(input: {
   if (fileMatched.length > 0) {
     checks = fileMatched;
   } else if (phase === "task" && normalizedScope.size > 0) {
-    // Exports are looked for in code; `package.json` or a stylesheet listed first has none.
+    let primaryExport: string | undefined;
     const concrete = [...normalizedScope].filter((file) => !file.includes("*") && /\.[a-z0-9]{1,5}$/i.test(file));
-    const concreteFile = concrete.find((file) => /\.[cm]?[jt]sx?$/i.test(file)) ?? concrete[0];
-    if (concreteFile) {
-      let primaryExport: string | undefined;
+    if (concrete.length > 0) {
       try {
         const taskRow = sqlAll(
           input.stateDb,
@@ -584,6 +582,11 @@ export function collectAcceptancePlan(input: {
       } catch {
         // Ignore if task node lookup is unavailable.
       }
+    }
+    // Exports are looked for in code: not in `package.json` or a tool's config, and first in the file named after one.
+    const code = concrete.filter((file) => /\.[cm]?[jt]sx?$/i.test(file) && !/\.config\.[cm]?[jt]s$/i.test(file));
+    const concreteFile = code.find((file) => path.posix.basename(file).replace(/\.[^.]+$/, "") === primaryExport) ?? code[0] ?? concrete[0];
+    if (concreteFile) {
       checks = [
         {
           checkId: `task-contract-${safePathToken(input.taskId)}`,

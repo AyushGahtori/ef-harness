@@ -186,6 +186,8 @@ describe("an answer written for one visible example", () => {
     expect(special('export function form(id) {\n  if (id === "new") return { title: "", body: "" };\n  return load(id);\n}\n')).toEqual([]);
     expect(special('export function factor(unit) {\n  if (unit === "km") return { to: 1000 };\n  return { to: 1 };\n}\n')).toEqual([]);
     expect(special('export function role(name) {\n  if (name === "Admin") return { admin: true };\n  return { admin: false };\n}\n')).toEqual([]);
+    expect(special('export function may(role, state) {\n  if (role === "Admin" && state === "paid") return true;\n  return false;\n}\n')).toEqual([]);
+    expect(special('export function cell(a, b) {\n  if (a === 0 && b === 0) return 1;\n  return grid(a, b);\n}\n')).toEqual([]);
     expect(special('export function meal(kind) {\n  if (kind === "Lunch") return { at: 12 };\n  if (kind === "Dinner") return { at: 19 };\n  switch (kind) { default: return { at: 8 }; }\n}\n')).toEqual([]);
   });
 });
