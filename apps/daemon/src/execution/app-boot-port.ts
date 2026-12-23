@@ -7,14 +7,31 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import path from "node:path";
 import type { AppBootPort } from "@ef-harness/integrator";
-import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
+import { DEV_JOB_LIMITS, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
 import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
 import { readProjectConfig } from "./project-setup.js";
 
 const BUILD_TIMEOUT_MS = 5 * 60_000;
+const DEFAULT_STABILITY_MS = 600;
+
+/** Picks an OS-assigned ephemeral loopback port so audit/journey boots do not collide on port 3000. */
+function ephemeralLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => {
+        if (port > 0) resolve(port);
+        else reject(new Error("no free ephemeral loopback port available"));
+      });
+    });
+  });
+}
 
 export interface ProjectRunScripts {
   readonly build: string | null;
@@ -104,6 +121,8 @@ export function createProjectAppBootPort(input: {
   /** Where the job registry is kept. */
   readonly stateDir: string;
   readonly timeoutMs?: number;
+  /** How long the server must stay alive and keep answering after first response (catches crash-on-boot timers). */
+  readonly stabilityMs?: number;
 }): AppBootPort {
   return {
     async boot() {
@@ -117,6 +136,7 @@ export function createProjectAppBootPort(input: {
       }
       fs.mkdirSync(input.stateDir, { recursive: true });
       const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
+      let spawnedJob: Awaited<ReturnType<PreviewJobSupervisor["spawn"]>> | null = null;
       try {
         if (production) {
           const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
@@ -126,9 +146,31 @@ export function createProjectAppBootPort(input: {
           if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
           if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
         }
-        const port = await freeLoopbackPort(scripts.port);
+        const port = await ephemeralLoopbackPort();
         const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
+        spawnedJob = job;
         const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
+        // Verify the server stays alive briefly after its first answer (catches servers that start then die).
+        const stabilityMs = Math.max(0, input.stabilityMs ?? DEFAULT_STABILITY_MS);
+        const stableUntil = Date.now() + stabilityMs;
+        while (Date.now() < stableUntil) {
+          const exited = job.poll();
+          if (exited !== null) {
+            throw new Error(`\`${command}\` exited shortly after starting (code ${String(exited.code ?? "unknown")}):\n${outputTail(job)}`);
+          }
+          await wait(Math.min(100, Math.max(1, stableUntil - Date.now())));
+        }
+        const exitedAfterWait = job.poll();
+        if (exitedAfterWait !== null) {
+          throw new Error(`\`${command}\` exited shortly after starting (code ${String(exitedAfterWait.code ?? "unknown")}):\n${outputTail(job)}`);
+        }
+        const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(3_000), redirect: "manual" }).then(
+          (res) => res.status < 500,
+          () => false,
+        );
+        if (!stillUp || job.poll() !== null) {
+          throw new Error(`\`${command}\` stopped answering right after boot:\n${outputTail(job)}`);
+        }
         return {
           baseUrl,
           pid: job.pid,
@@ -141,6 +183,10 @@ export function createProjectAppBootPort(input: {
           },
         };
       } catch (error) {
+        if (spawnedJob !== null) {
+          await killTree(spawnedJob.pid);
+          await Promise.race([spawnedJob.exited, wait(5_000)]);
+        }
         await jobs.close();
         throw error;
       }
