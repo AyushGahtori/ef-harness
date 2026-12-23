@@ -144,6 +144,9 @@ function pinned(envelope: PromptEnvelope): {
   };
 }
 
+/** The question packs the catalog has; a domain outside them asks nothing. */
+export const OPENING_DOMAIN_PACKS = ["web", "api", "cli", "data", "auth", "payments", "notifications", "privacy", "ai-llm", "mobile", "desktop", "browser-extension"] as const;
+
 const OPENING_REVIEW_SCHEMA_GUIDE = [
   "Return strictly ONE valid JSON object (no markdown fences, no extra keys).",
   "Closed schema:",
@@ -155,20 +158,21 @@ const OPENING_REVIEW_SCHEMA_GUIDE = [
   '      "criterion": "product.purpose",',
   '      "kind": "value",',
   '      "value": "concise stated value or null if delegation/recommendation_request",',
-  '      "evidence": [{ "turn": "turn-0001", "start": 0, "end": 10, "quote": "exact substring of that developer turn" }]',
+  '      "evidence": [{ "turn": "turn-0001", "quote": "exact words copied from that developer turn" }]',
   "    }],",
   '    "smallest_gap": "brief gap description or null"',
   "  }],",
   '  "follow_up": { "rubric": "opening.4", "question": "one specific follow-up question" },',
-  '  "domains": [{ "pack": "web", "evidence": [{ "turn": "turn-0001", "start": 0, "end": 10, "quote": "exact substring" }], "certain": true }]',
+  '  "domains": [{ "pack": "web", "evidence": [{ "turn": "turn-0001", "quote": "exact words" }], "certain": true }]',
   "}",
   "Rules:",
   '- Top-level keys MUST be ONLY ["rubrics", "follow_up", "domains"].',
   '- rubric MUST be one of "opening.1", "opening.2", "opening.3", "opening.4", "opening.5".',
   "- Rubric -> allowed criterion IDs: opening.1=[product.purpose, delivery.platform]; opening.2=[product.audience, actors.roles]; opening.3=[workflows.primary, data.entities]; opening.4=[workflows.primary, product.stage]; opening.5=[constraints.stack_preferences, deploy.target, constraints.deadline_budget].",
   '- covered entries MUST be non-whitespace IDs; claims[].kind MUST be "value", "recommendation_request", or "delegation"; claims[].evidence MUST be non-empty.',
-  "- Every evidence span MUST use an existing developer turn id, exact 0-based start/end character offsets, and exact substring quote.",
-  "- follow_up may be null or { rubric, question }; domains may be [] (when certain is true, evidence must be non-empty; pack must have no whitespace).",
+  "- Every evidence span MUST name an existing developer turn id and copy the quote from that turn word for word. No character positions.",
+  "- follow_up may be null or { rubric, question }; domains may be [] (when certain is true, evidence must be non-empty).",
+  `- domains[].pack MUST be one of ${OPENING_DOMAIN_PACKS.join(", ")}.`,
 ].join("\n");
 
 export const BATCH_RESOLVE_SCHEMA_GUIDE = [
@@ -181,7 +185,7 @@ export const BATCH_RESOLVE_SCHEMA_GUIDE = [
   '    "status": "settled",',
   '    "basis": "explicit",',
   '    "value": "settled value string or null",',
-  '    "evidence": [{ "turn": "turn-0001", "start": 0, "end": 10, "quote": "exact substring of developer turn" }],',
+  '    "evidence": [{ "turn": "turn-0001", "quote": "exact words copied from a developer turn" }],',
   '    "rule": null,',
   '    "premises": [],',
   '    "delegation": null,',

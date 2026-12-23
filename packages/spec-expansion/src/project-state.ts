@@ -20,7 +20,7 @@ import type { ScheduleClaim, ScheduleSolveResult } from "./contradictions/z3-was
 import { solveSchedule } from "./contradictions/z3-wasm.js";
 import { ScopedRuleCollapser, type UniversalRule } from "./generators/collapse.js";
 import { MatrixGeneratorRegistry } from "./generators/registry.js";
-import type { MatrixId, RawMatrixCell, SettledProjectGraph } from "./generators/types.js";
+import type { GenerationRun, MatrixId, RawMatrixCell, SettledProjectGraph } from "./generators/types.js";
 import { MATRIX_IDS } from "./generators/types.js";
 
 export interface MatrixGenerationStats {
@@ -49,8 +49,12 @@ export class SpecMatrixGenerator {
 
   constructor(private readonly stateDb: ProjectStateDb) {}
 
-  generateMatrices(workItemId: string, graph: SettledProjectGraph): MatrixGenerationStats {
-    const run = this.registry.generate(graph);
+  /** `run` is given by a caller that already generated the cells and left some out. */
+  generateMatrices(
+    workItemId: string,
+    graph: SettledProjectGraph,
+    run: GenerationRun = this.registry.generate(graph),
+  ): MatrixGenerationStats {
     const collapsed = this.collapser.collapse(run);
     const repo = bindKnowledgeGraph(this.stateDb);
     const known = new Set(listNodes(repo).map((node) => node.id));

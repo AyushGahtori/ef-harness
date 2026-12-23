@@ -132,6 +132,17 @@ type DocOutcome =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly path: string; readonly problems: readonly string[]; readonly hardError?: string };
 
+/** The size up to which the documents rendered from the plan say enough about an app. */
+export const SMALL_PLAN = { features: 3, tasks: 30 } as const;
+
+/**
+ * Whether a model should rewrite the plan documents as prose. Nothing that builds the app reads them (workers get
+ * their brief), so for a small app the rendered documents are kept and no model call is paid for.
+ */
+export function needsAuthoredDocuments(features: number, tasks: number): boolean {
+  return features > SMALL_PLAN.features || tasks > SMALL_PLAN.tasks;
+}
+
 /**
  * Turn the structured plan into the human design documents. The structured plan has already been rendered:
  * every deterministic file exists. This pass may replace only ARCHITECTURE.md, features/*.md and master-plan.md,

@@ -17,6 +17,7 @@ import {
   META_NEGATIVE_CONSTRAINTS,
   META_PROJECT_CRITIC_HASH,
   META_PROJECT_LOCAL_QUESTIONS,
+  combinedUserTranscript,
   patchRawJsonField,
   tryLoadCorpusBundle,
 } from "./discovery-controller-support.js";
@@ -29,6 +30,7 @@ import {
   selectHighSignalCorpusQuestions,
 } from "./discovery-catalog.js";
 import { discoverySignals } from "./owner-language.js";
+import { delegatesTheRest } from "./topic-signals.js";
 
 export async function activateCorpusAndSeamsAndCritic(
   self: DiscoveryController,
@@ -130,22 +132,28 @@ export function applyNegativeConstraintsToOpenDecisions(
   negativeConstraints: readonly string[],
 ): void {
   const denyPayments = negativeConstraints.includes("no_payments");
-  if (!denyPayments) return;
+  const denyMessaging = negativeConstraints.includes("no_messaging");
+  if (!denyPayments && !denyMessaging) return;
   for (const dec of runtime.discovery.repo.listDecisions()) {
-    if (dec.fields.status === "settled") continue;
-    if (!/^(?:payments|billing|subscription|monetization)\b/i.test(dec.fields.criterion)) continue;
+    const money = denyPayments && /^(?:payments|billing|subscription|monetization)\b/i.test(dec.fields.criterion);
+    const messages = denyMessaging && /^messaging\./.test(dec.fields.criterion);
+    if (!money && !messages) continue;
+    // "We don't send e-mails or texts" ends a default EF chose before it, too. An answer the person gave stays theirs.
+    const chosenByEf = messages && (dec.fields.basis === "delegated" || dec.fields.basis === "defaulted");
+    if (dec.fields.status === "settled" && !(chosenByEf && dec.fields.value !== "not_applicable")) continue;
     const change = runtime.discovery.repo.allocateChangeSet({
       origin: "chat",
       author: "discovery",
       summary: `Exclude ${dec.fields.criterion} per negative constraint`,
     });
     const fresh = runtime.discovery.repo.getDecision(dec.id) ?? dec;
+    const { delegation: _chosen, ...carried } = fresh.fields;
     runtime.discovery.repo.updateDecision({
       id: fresh.id,
       title: fresh.title,
-      text: "not_applicable (free and local only)",
+      text: messages ? "not_applicable (no e-mails or texts are sent)" : "not_applicable (free and local only)",
       fields: {
-        ...fresh.fields,
+        ...carried,
         status: "settled",
         basis: "explicit",
         value: "not_applicable",
@@ -174,10 +182,12 @@ export async function runProjectLocalCriticIfNeeded(
   const settledSummary = decisions
     .filter((d) => d.fields.status === "settled")
     .map((d) => ({ criterionId: d.fields.criterion, value: String(d.fields.value ?? d.text) }));
-  const hashInput = JSON.stringify({
-    transcript: userTranscript,
-    settled: settledSummary.map((s) => `${s.criterionId}=${s.value}`),
-  });
+  // It reads what the person described. Picking answers to its questions, or handing the rest to EF, describes nothing new.
+  const spoken = runtime.discovery.repo.listTurns().filter((turn) => turn.author === "developer");
+  const latest = spoken.at(-1);
+  if (latest && delegatesTheRest(latest.text)) return;
+  const described = combinedUserTranscript(spoken.filter((turn) => turn.target === null && !delegatesTheRest(turn.text)));
+  const hashInput = described || userTranscript;
   const hash = crypto.createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
   if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
     return;

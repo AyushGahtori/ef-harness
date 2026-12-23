@@ -1,6 +1,7 @@
 // covers: a task with no requirements may omit visible checks; each requirement still needs one
 import { describe, expect, it } from "vitest";
 import { FeaturePlanError, FeaturePlannerV1Schema, validateFeaturePlan } from "../../src/feature-plan/index.js";
+import { visibleExamplesFrom } from "../../src/feature-plan/model-input.js";
 import type { PlanContext } from "../../src/feature-plan/ports.js";
 import type { FeaturePlanDocument, PlannedCheck, PlannedTask, RequirementInput } from "../../src/feature-plan/types.js";
 
@@ -214,5 +215,22 @@ describe("visible checks are required per requirement, not per task", () => {
     const parsed = FeaturePlannerV1Schema.parse(raw, "F-Catalog");
     expect(parsed.tasks[0]?.requirementIds).toEqual([]);
     expect(parsed.tasks[0]?.checks).toEqual([]);
+  });
+});
+
+describe("the examples the oracle author is shown", () => {
+  it("name the public function, never a private src path", () => {
+    const check = (entryPoint: string, input: string, exportName?: string) => ({
+      requirementIds: ["REQ-city"],
+      kind: "api" as const,
+      entryPoint,
+      exportName,
+      example: { input, expected: "[]", assertion: "equals" },
+    });
+    const shown = visibleExamplesFrom(
+      [requirement],
+      [check("src/city/list.ts", "listCities()"), check("src/city/list.ts", "x", "cityList"), check("GET /api/cities", "open")],
+    );
+    expect(shown.map((example) => example.entryPoint)).toEqual(["listCities", "cityList", "GET /api/cities"]);
   });
 });

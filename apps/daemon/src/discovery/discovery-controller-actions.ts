@@ -42,7 +42,10 @@ import {
   buildCatalogPack,
   readProjectLocalQuestions,
   shouldReevaluateDiscoveryForAnswer,
+  extractNegativeConstraints,
 } from "./discovery-catalog.js";
+import { delegateTheRest } from "./discovery-controller-entailment.js";
+import { delegatesTheRest } from "./topic-signals.js";
 import { findCatalogQuestion } from "./discovery-readiness.js";
 import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
 import { englishOf } from "./owner-language.js";
@@ -154,7 +157,7 @@ export async function answer(
         expectedVersion: fresh.version,
       });
       answeredText = `Kept your answer for ${decision.title}`;
-    } else if (selectedIds.includes("use_recommended_default")) {
+    } else if (selectedIds.includes("use_recommended_default") || (selectedIds.length === 0 && delegatesTheRest(freeText))) {
       const rec = initialDepth.stages.recommendationFor(decision.fields.criterion);
       if (rec.kind === "option") {
         self.applyDelegatedSettlement(
@@ -219,7 +222,13 @@ export async function answer(
 
       if (freeText.length > 0) {
         self.reconcileDelegatedDefaultsFromText(runtime, freeText, decision.fields.criterion);
+        // A short "no e-mails please" ends the messaging questions as surely as a long one.
+        self.applyNegativeConstraintsToOpenDecisions(runtime, extractNegativeConstraints(freeText));
       }
+    }
+    if (delegatesTheRest(freeText)) {
+      delegateTheRest(self, runtime, initialDepth, initialCatalog, freeText, threadId);
+      self.closeOpenBatches(runtime, "answered");
     }
 
     const startedAt = self.now();

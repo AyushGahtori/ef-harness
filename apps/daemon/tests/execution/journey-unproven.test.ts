@@ -1,0 +1,46 @@
+// covers: AREA-EXECUTION — what was never seen to work is named, and the worker reads the finished app's steps first
+import { describe, expect, it } from "vitest";
+import { journeyForWorker, readFeatureJourneys, unprovenBehaviours } from "../../src/execution/journey-check.js";
+
+const STEPS = [
+  { do: "goto", path: "/" },
+  { do: "fill", target: "label=Title", value: "Dune" },
+  { do: "click", target: "role=button[name=Add]" },
+  { do: "expectText", text: "Dune" },
+  { do: "reload" },
+  { do: "expectText", text: "Dune" },
+];
+
+/** A plan with one feature, its journey and one requirement. */
+const db = {
+  writer: {
+    prepare: (sql: string) => ({
+      all: () => {
+        if (sql.includes("kind = 'check'")) return [{ fields: JSON.stringify({ gate: "feature_journey", feature: "F-books", journey_steps: STEPS }) }];
+        if (sql.includes("kind = 'feature'")) return [{ id: "F-books", title: "Reading list" }];
+        if (sql.includes("'spec_item'")) return [{ id: "REQ-1", kind: "spec_item", title: "Books", text: "Users can add and delete books.", fields: JSON.stringify({ feature: "F-books" }) }];
+        return [];
+      },
+    }),
+  },
+} as never;
+
+describe("what stays unproven", () => {
+  const journeys = readFeatureJourneys(db);
+  const result = (status: "passed" | "not_tested") => [{ featureId: "F-books", title: "Reading list", status, detail: "" }];
+
+  it("names a promised behaviour no passed journey showed", () => {
+    expect(unprovenBehaviours(db, journeys, result("passed"))).toEqual(['that deleting works in "Reading list"']);
+  });
+
+  it("leaves a feature nobody tried to the list of untried ones", () => {
+    expect(unprovenBehaviours(db, journeys, result("not_tested"))).toEqual([]);
+  });
+
+  it("gives a worker the steps before it writes code", () => {
+    const brief = journeyForWorker(db, "F-books");
+    expect(brief).toContain("How the finished app will be checked");
+    expect(brief).toContain('3. click role=button[name=Add]');
+    expect(journeyForWorker(db, "F-other")).toBe("");
+  });
+});

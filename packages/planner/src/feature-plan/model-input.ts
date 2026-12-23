@@ -186,6 +186,7 @@ export function visibleExamplesFrom(requirements: readonly RequirementInput[], c
   readonly requirementIds: readonly string[];
   readonly kind: VisibleExample["kind"];
   readonly entryPoint: string;
+  readonly exportName?: string | undefined;
   readonly example: { readonly input: string; readonly expected: string; readonly assertion: string };
 }[]): VisibleExample[] {
   const allowed = new Set(requirements.map((requirement) => requirement.id));
@@ -196,7 +197,8 @@ export function visibleExamplesFrom(requirements: readonly RequirementInput[], c
       examples.push({
         requirementId,
         kind: check.kind,
-        entryPoint: check.entryPoint,
+        // The oracle author may not use a private src/ path, so it is not shown one: the public name stands in.
+        entryPoint: /^(?:src|app|packages)\//.test(check.entryPoint) ? check.exportName || calledName(check.example.input) || check.entryPoint : check.entryPoint,
         input: check.example.input,
         expected: check.example.expected,
         assertion: check.example.assertion,
@@ -204,6 +206,10 @@ export function visibleExamplesFrom(requirements: readonly RequirementInput[], c
     }
   }
   return examples;
+}
+
+function calledName(input: string): string | null {
+  return /^\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(/.exec(input)?.[1] ?? null;
 }
 
 export function assertNoWorkerCode(workerCode: string | null): void {

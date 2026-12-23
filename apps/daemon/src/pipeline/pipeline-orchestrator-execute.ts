@@ -25,6 +25,7 @@ import type {
 import {
   buildArchitectureRequirements,
   buildPlanningInputs,
+  universalRuleLines,
   readLeftOutFeatures,
   readNegativeConstraints,
   toProjectKind,
@@ -791,16 +792,10 @@ export async function executePipeline(
       finalGateRepair: acceptSoftGaps,
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
-        ...specResult.expandedSpec.rules
-          .filter(
-            (rule) =>
-              !/=>\s*(?:not_applicable|open_[a-z_]+)\b/i.test(rule.text) &&
-              !rule.id.includes(":not_applicable"),
-          )
-          .map((rule) => `${rule.id}: ${rule.text}`),
-        ...archResult.nodes
-          .filter((node) => node.kind === "rule" && node.status === "active")
-          .map((node) => `${node.id}: ${node.text}`),
+        ...universalRuleLines(
+          specResult.expandedSpec.rules,
+          archResult.nodes.filter((node) => node.kind === "rule" && node.status === "active"),
+        ),
         ...planChanges.map((change) => `Change the user asked for: ${change.text}`),
         // Situation 39/40 and other languages: what the person reads in the plan is in their language.
         ...(writtenInAnotherLanguage(self.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n")) ? ["Write every title and summary the person reads in the language of their description. Code, file names and ids stay English."] : []),

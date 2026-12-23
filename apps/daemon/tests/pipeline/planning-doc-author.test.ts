@@ -13,7 +13,7 @@ import {
   type GoldPlanInput,
 } from "@ef-harness/planner";
 import { tempDir } from "@ef-harness/test-kit";
-import { authorDesignDocuments } from "../../src/pipeline/planning-doc-author.js";
+import { authorDesignDocuments, needsAuthoredDocuments } from "../../src/pipeline/planning-doc-author.js";
 import type {
   GatewayRole,
   GatewayTurnInput,
@@ -325,6 +325,13 @@ async function run(sessionGateway: SessionGateway): Promise<{
 }
 
 describe("model-authored design documents", () => {
+  it("are not paid for on a small app: the documents rendered from the plan are kept", () => {
+    expect(needsAuthoredDocuments(2, 15)).toBe(false);
+    expect(needsAuthoredDocuments(3, 30)).toBe(false);
+    expect(needsAuthoredDocuments(4, 12)).toBe(true);
+    expect(needsAuthoredDocuments(2, 31)).toBe(true);
+  });
+
   it("replaces architecture, feature and plan documents while leaving task files alone", async () => {
     const gateway = new FakeSessionGateway((initial) => goodDocumentFromInstruction(initial));
     const { result, dir, logs, activities } = await run(gateway);

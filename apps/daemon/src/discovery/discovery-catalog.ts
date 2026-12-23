@@ -16,6 +16,18 @@ import {
   tryLoadCorpusBundle,
 } from "./discovery-controller-support.js";
 import { BUILTIN_CRITERIA } from "./discovery-readiness.js";
+import {
+  API_RE,
+  AUTH_RE,
+  PERSONAL_DETAILS_RE,
+  PRIVACY_RE,
+  REGULATED_DATA_RE,
+  isSmallLocalApp,
+  isUpkeepPointNotRaised,
+  messagingStance,
+  ownWords,
+} from "./topic-signals.js";
+import { SHOP_WORDING } from "./shop-wording.js";
 
 export function buildCatalogPack(
   decisions: readonly DecisionRecord[],
@@ -115,16 +127,18 @@ export function buildCatalogPack(
 
     const builtin = BUILTIN_CRITERIA[criterionId];
     const fromCorpus = corpusByCriterion.get(criterionId);
+    const shop = SHOP_WORDING[criterionId];
     const corpusOptions = fromCorpus?.options.map((opt) => ({
       id: opt.id,
       label: opt.consequences ? `${opt.label} (${opt.consequences})` : opt.label,
     }));
-    const options = (corpusOptions && corpusOptions.length > 0
+    const catalogOptions = (corpusOptions && corpusOptions.length > 0
       ? corpusOptions
       : builtin?.options) ?? [
       { id: "recommended", label: "Use recommended setup" },
       { id: "custom", label: "Specify custom behavior" },
     ];
+    const options = catalogOptions.map((opt) => ({ id: opt.id, label: shop?.options[opt.id] ?? opt.label }));
     const recommendations = fromCorpus
       ? (["prototype", "mvp", "production"] as const).map((stage) => ({
           stage,
@@ -169,7 +183,7 @@ export function buildCatalogPack(
 
     depthCatalog.push({
       criterionId,
-      label: builtin?.label ?? fromCorpus?.title ?? criterionId,
+      label: builtin?.label ?? shop?.label ?? fromCorpus?.title ?? criterionId,
       riskTier: fromCorpus?.risk_tier ?? builtin?.riskTier ?? "medium",
       reworkCost:
         fromCorpus !== undefined
@@ -199,7 +213,7 @@ export function buildCatalogPack(
     const recOptionId = recommendations.find((r) => r.stage === "mvp")?.optionId ?? options[0]?.id;
     questions.push({
       id: builtin?.questionId ?? fromCorpus?.id ?? `Q-${criterionId.replaceAll(".", "-")}`,
-      text: fromCorpus?.title ?? builtin?.questionText ?? `How should we handle ${criterionId}?`,
+      text: shop?.question ?? fromCorpus?.title ?? builtin?.questionText ?? `How should we handle ${criterionId}?`,
       options: options.map((opt, index) => ({
         id: opt.id,
         label: opt.label,
@@ -221,7 +235,7 @@ export function buildCatalogPack(
       conflictResolution: false,
       mustAsk,
       bundleGroup: null,
-      whyAsking: fromCorpus?.explain ?? builtin?.whyAsking ?? "Clarifies a key build choice.",
+      whyAsking: shop?.why ?? fromCorpus?.explain ?? builtin?.whyAsking ?? "Clarifies a key build choice.",
       projectLocal: false,
     });
   }
@@ -294,6 +308,9 @@ export function extractNegativeConstraints(transcript: string): string[] {
   if (/\blocal only|local browser|runs locally\b/i.test(transcript)) {
     out.push("local_only");
   }
+  if (messagingStance(transcript) === "denied") {
+    out.push("no_messaging");
+  }
   return out;
 }
 
@@ -303,16 +320,18 @@ export function resolveActivatedPackIds(
   openingReview: OpeningReviewResult | null,
   negativeConstraints: readonly string[],
 ): string[] {
-  const packs = new Set<string>(["core"]);
-  const combined = [
-    transcript,
-    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
-  ].join("\n");
+  // Every app keeps some data: the data points are always there, and the routine ones are chosen silently.
+  const packs = new Set<string>(["core", "data"]);
+  // The owner's own words and answers only. EF's criterion ids ("data.entities", "privacy.class") and the ids of
+  // options it chose itself are not something the owner raised.
+  const combined = ownerText(transcript, decisions);
+  const messaging = messagingStance(combined);
 
   const addDomain = (pack: string): void => {
     const p = pack.trim().toLowerCase();
     if (!p) return;
     if (p === "payments" && negativeConstraints.includes("no_payments")) return;
+    if (p === "notifications" && (messaging === "denied" || negativeConstraints.includes("no_messaging"))) return;
     if (
       (p === "mobile" || p === "native_mobile") &&
       !/\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i.test(combined)
@@ -336,11 +355,7 @@ export function resolveActivatedPackIds(
   if (/\b(?:web|browser|react|screen|page)\b/i.test(combined)) {
     packs.add("web");
   }
-  if (
-    /\b(?:sign[- ]?up|sign[- ]?in|log[- ]?in|auth(?:entication|orization|n|z)?|oauth|sso|otp|password|magic link|account|role|permission|onboarding)\b/i.test(
-      combined,
-    )
-  ) {
+  if (AUTH_RE.test(combined)) {
     packs.add("auth");
   }
   if (
@@ -348,17 +363,13 @@ export function resolveActivatedPackIds(
   ) {
     packs.add("data");
   }
-  if (/\b(?:otp|email|notification|alert|message|messaging|chat|realtime)\b/i.test(combined)) {
+  if (messaging === "raised" && !negativeConstraints.includes("no_messaging")) {
     packs.add("notifications");
   }
-  if (
-    /\b(?:privacy|personal data|moderation|report|block|abuse|photo|limit|rate limit)\b/i.test(
-      combined,
-    )
-  ) {
+  if (PRIVACY_RE.test(combined)) {
     packs.add("privacy-scale-obs");
   }
-  if (/\b(?:api|endpoint|rest|graphql|webhook)\b/i.test(combined)) {
+  if (API_RE.test(combined)) {
     packs.add("api");
   }
   if (
@@ -379,19 +390,21 @@ export const FULL_STACK_SIGNAL_RE =
   /\b(?:full[- ]?stack|authentication|database|postgres|prisma|firebase|supabase|next\.?js|stripe|payment processing|checkout)\b/i;
 
 export const B2B_MULTI_TENANT_SIGNAL_RE =
-  /\b(?:team|org|organization|workspace|tenant|multi[- ]?tenant|b2b|enterprise|company account|saas)\b/i;
+  /\b(?:multi[- ]?tenant|tenants?|b2b|saas|enterprise|orgs?|organi[sz]ations?|workspaces?|company accounts?|teams|(?:each|every|many|multiple|several|other) (?:teams?|company|companies|business(?:es)?|shops?))\b/i;
 
 export const MONEY_SIGNAL_RE =
-  /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|money|sell(?:s|ing|er)?|sales?|shop|store|orders?|checkout|invoic\w*|billing|subscri\w*|expenses?|budget|costs?|cart|buy\w*|donat\w*|fees?|wallet|refunds?)\b/i;
+  /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|money|sell(?:s|ing|er)?|sales?|shop|(?:a|my|the|our|online) store|(?<!in )orders?(?! (?:by|of)\b)|checkout|invoic\w*|billing|subscri\w*|expenses?|budget|costs?|cart|buy\w*|donat\w*|fees?|wallet|refunds?)\b/i;
 
 /**
  * Points that only need the person when their words raise them. With none of these words the plain default is chosen and
  * listed under "Chosen for you", where it can be changed. A to-do list is not asked about customer spaces or time zones.
  */
-export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: RegExp; readonly plain?: string }>> = {
+export const ASKED_ONLY_WHEN_RAISED: Readonly<
+  Record<string, { readonly words: RegExp; readonly plain?: string; readonly alsoWhenMessaging?: boolean }>
+> = {
   "tenancy.model": { words: B2B_MULTI_TENANT_SIGNAL_RE },
   "time.jobs_and_zones": {
-    words: /\b(?:schedul\w*|remind\w*|deadlines?|due|cut-?offs?|time ?zones?|calendar|appointments?|book(?:ing|ings)?|daily|weekly|monthly|cron|notif\w*|expir\w*|recurring|timers?|alarms?|shifts?)\b/i,
+    words: /\b(?:schedul\w*|remind\w*|deadlines?|due|cut-?offs?|time ?zones?|calendar|appointments?|bookings?|book (?:a|an|in|appointments?)|daily|weekly|monthly|cron|notif\w*|expir\w*|recurring|timers?|alarms?|shifts?)\b/i,
     plain: "no_clock_rules",
   },
   "audit.history": {
@@ -399,7 +412,8 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: R
     plain: "no_history",
   },
   "integrations.external": {
-    words: /\b(?:integrat\w*|apis?|google|slack|e-?mails?|sms|texts?|whatsapp|stripe|paypal|payments?|sync\w*|webhooks?|third[- ]party|openai|firebase|supabase|maps?|weather|calendar)\b/i,
+    words: /\b(?:integrat\w*|apis?|google|slack|sms|whatsapp|stripe|paypal|online payments?|pay(?:s|ing)? online|card payments?|sync\w*|webhooks?|third[- ]party|openai|firebase|supabase|google maps|weather|calendar)\b/i,
+    alsoWhenMessaging: true,
   },
   "privacy.class": {
     words: /\b(?:names?|e-?mails?|phones?|address\w*|health|medical|patients?|students?|child\w*|kids?|personal|customers?|clients?|members?|guests?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|gdpr|hipaa|passwords?|profiles?)\b/i,
@@ -411,7 +425,11 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: R
   "actors.roles": {
     words: /\b(?:admins?|owners?|staff|managers?|roles?|permissions?|customers?|clients?|members?|teams?|employees?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|users)\b/i,
   },
-  "constraints.deadline_budget": { words: MONEY_SIGNAL_RE },
+  // What the app costs to run: a shop that sells things has not raised it, paying online or naming a budget has.
+  "constraints.deadline_budget": {
+    words: /\b(?:budget|running costs?|cost(?:s|ing)? (?:me|us|nothing|money)|(?:for|keep it|stay) free|free to (?:use|run)|cheap(?:ly|er)?|paid (?:services?|plans?|apis?)|monthly (?:fees?|charges?|bill)|online payments?|pay(?:s|ing|ment)? online|card payments?|stripe|paypal)\b/i,
+    plain: "local_only",
+  },
   "data.storage.engine": { words: /\b(?:database|sqlite|postgres\w*|mysql|mongo\w*|firebase|supabase|sql)\b/i },
   "data.concurrency": {
     words: /\b(?:same time|concurren\w*|collaborat\w*|multiple users|multi[- ]?user|shared?|teams?|staff|book(?:ing|ings)?|inventory|stock|tickets?|seats?)\b/i,
@@ -419,6 +437,37 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: R
   },
   "data.backup": { words: /\b(?:back(?:s|ed)?[- ]?up\w*|restore|recovery|migrat\w*)\b/i, plain: "copy_the_file" },
 };
+
+/**
+ * Whether the owner's words raise a gated point, and the plain answer to take when they do not. Null for a point that
+ * is not gated. A small local app's list of names and phone numbers needs no privacy question: only data a law treats
+ * specially does.
+ */
+export function raisedGate(
+  criterionId: string,
+  said: string,
+): { readonly raised: boolean; readonly plain?: string | undefined } | null {
+  const gate = ASKED_ONLY_WHEN_RAISED[criterionId];
+  if (gate === undefined) return null;
+  if (criterionId === "privacy.class" && isSmallLocalApp(said)) {
+    return {
+      raised: REGULATED_DATA_RE.test(said),
+      plain: PERSONAL_DETAILS_RE.test(said) ? "basic_contact_data" : "no_personal_data",
+    };
+  }
+  const raised = gate.words.test(said) || (gate.alsoWhenMessaging === true && messagingStance(said) === "raised");
+  return { raised, plain: gate.plain };
+}
+
+/** What the owner typed or picked, without EF's own criterion ids and self-chosen option ids. */
+function ownerText(transcript: string, decisions: readonly DecisionRecord[]): string {
+  return ownWords(
+    [
+      transcript,
+      ...decisions.filter((d) => d.fields.basis === "explicit").map((d) => String(d.fields.value ?? "")),
+    ].join("\n"),
+  );
+}
 
 const OTHER_LANGUAGE_WORDS_RE = /\b(?:una|voglio|vorrei|ik|een|mijn|tienda|negocio|istiyorum|para|que|quiero|necesito|pour|avec|je|une|und|mit|eine|ich|uma|preciso)\b/i;
 
@@ -485,10 +534,8 @@ export function selectHighSignalCorpusQuestions(
 ): LoadedQuestion[] {
   const packSet = new Set(activatedPacks);
   const denyPayments = negativeConstraints.includes("no_payments");
-  const combinedContext = [
-    transcript,
-    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
-  ].join("\n");
+  const combinedContext = ownerText(transcript, decisions);
+  const denyMessaging = negativeConstraints.includes("no_messaging") || messagingStance(combinedContext) === "denied";
 
   const score = (item: LoadedQuestion): number => {
     const criterion = item.criteria[0] ?? "";
@@ -516,6 +563,8 @@ export function selectHighSignalCorpusQuestions(
     const primaryCriterion = q.criteria[0];
     if (!primaryCriterion || seenCriteria.has(primaryCriterion)) continue;
     if (seenCriteria.has(SAME_POINT[primaryCriterion] ?? "")) continue;
+    if (denyMessaging && /^messaging\./.test(primaryCriterion)) continue;
+    if (isUpkeepPointNotRaised(primaryCriterion, combinedContext)) continue;
     if (
       denyPayments &&
       (pack === "payments" || /^(?:payments|billing|subscription)\b/i.test(primaryCriterion))
@@ -603,9 +652,9 @@ export function selectActiveSeams(
   if (/\b(?:photo|image|upload|media|file)\b/i.test(transcript)) tokens.add("storage");
   if (/\b(?:db|sqlite|sql|profile|match|product)\b/i.test(transcript)) tokens.add("data");
   if (/\b(?:web|page|form|swipe|react|next\.?js|ui)\b/i.test(transcript)) tokens.add("route");
-  if (/\b(?:payment|checkout|stripe|buy now|order)\b/i.test(transcript)) tokens.add("payment");
+  if (/\b(?:payment|checkout|stripe|buy now)\b/i.test(transcript) && tokens.has("payments")) tokens.add("payment");
   return seams.filter((seam) => {
     const hay = `${seam.title} ${seam.activates_when.join(" ")}`.toLowerCase();
-    return [...tokens].some((tok) => hay.includes(tok));
+    return [...tokens].some((tok) => new RegExp(`\\b${tok}\\b`).test(hay));
   });
 }

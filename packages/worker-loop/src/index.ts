@@ -63,6 +63,8 @@ export {
   supportsPromptCacheKey,
   supportsPromptCacheRetention,
   usdToMicroUnits,
+  wireRequestText,
+  wireToolNamesIn,
 } from "./protocols/index.js";
 export type {
   AdapterCallOptions,

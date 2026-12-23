@@ -5,6 +5,7 @@ import { tempDir } from "@ef-harness/test-kit";
 import { collectAcceptancePlan } from "../../src/execution/acceptance-checks.js";
 import { SteeringHandler } from "../../src/steering/steering-handler.js";
 import { planAddedFeature } from "../../src/steering/plan-added-feature.js";
+import { readFeatureJourneys } from "../../src/execution/journey-check.js";
 
 afterEach(() => closeOpenProjectStateDbs());
 
@@ -36,6 +37,29 @@ describe("a feature added during a build", () => {
     expect(String(fields().compiled_brief_text)).toContain("include the date in the title");
     const acceptance = collectAcceptancePlan({ stateDb, taskId: "t", featureId: "f", requirementIds: [], writeScope: ["src/title.ts"], taskType: "leaf" });
     expect(acceptance.checks).toHaveLength(1);
+    stateDb.close();
+  });
+
+  it("is used on the finished app, without making a task check of the steps", async () => {
+    const { stateDb } = project();
+    stateDb.writer
+      .prepare("INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES ('f', 'feature', 1, 'h', 'Notes', 'add a note', '{}', 'active', 'c', 1, 1)")
+      .run([]);
+    await planAddedFeature({
+      db: stateDb,
+      modelGateway: gateway({
+        brief: "Add a note.",
+        files: ["src/note.ts"],
+        checks: [{ file: "src/note.ts", export: "note", expected: "n" }],
+        journey: [{ do: "goto", path: "/" }, { do: "fill", target: "label=Note", value: "milk" }, { do: "click", target: "role=button[name=Add]" }, { do: "expectText", text: "milk" }],
+      }),
+      featureId: "f",
+      taskId: "t",
+      words: "add a note that is saved",
+    });
+    // The same rule as for planned features: it is saved, so it is looked at again after a reload.
+    expect(readFeatureJourneys(stateDb)[0]!.steps.map((step) => step.do)).toEqual(["goto", "fill", "click", "expectText", "reload", "expectText"]);
+    expect(collectAcceptancePlan({ stateDb, taskId: "t", featureId: "f", requirementIds: [], writeScope: ["src/note.ts"], taskType: "leaf" }).checks).toHaveLength(1);
     stateDb.close();
   });
 

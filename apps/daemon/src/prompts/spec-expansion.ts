@@ -20,5 +20,5 @@ Rules:
 - Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.
 - Strictly honor negative constraints: if free/local only or no payments is requested, NEVER include payments, subscriptions, billing, or payment touches.`;
 
-export const DOMAIN_SPEC_PROMPT = definePrompt({ id: "domain-spec.system", version: "1.0.0", text: DOMAIN_SPEC_SYSTEM_PROMPT_TEXT });
+export const DOMAIN_SPEC_PROMPT = definePrompt({ id: "domain-spec.system", version: "1.1.0", text: DOMAIN_SPEC_SYSTEM_PROMPT_TEXT });
 

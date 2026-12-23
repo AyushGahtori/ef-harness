@@ -97,6 +97,7 @@ import {
 import {
   applyAskValueDelegation,
   applyDelegatedSettlement,
+  delegateTheRest,
   reconcileDelegatedDefaultsFromText,
   verifyThroughEntailmentGate,
 } from "./discovery-controller-entailment.js";
@@ -107,6 +108,7 @@ import {
   writeCriticFailure,
 } from "./discovery-controller-critic.js";
 import { chatNoReplyError } from "./discovery-controller-support.js";
+import { delegatesTheRest } from "./topic-signals.js";
 export {
   NO_PROVIDER_KEY_NOTICE,
   acceptRecommendedNotice,
@@ -398,6 +400,11 @@ export class DiscoveryController {
       );
       const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, words, threadId);
       const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript, threadId);
+      if (delegatesTheRest(english ?? words)) {
+        const rest = delegateTheRest(this, runtime, enrichedDepth, enrichedCatalog, words, threadId);
+        if (rest.length > 0) this.closeOpenBatches(runtime, "answered");
+        autoDelegated.push(...rest);
+      }
 
       this.emitActivity(runtime.workItemId, {
         active: true,

@@ -58,6 +58,13 @@ describe("what a journey has to prove", () => {
     expect(behaviours("Users sign in and log out.")).toEqual(["signIn", "signOut"]);
     expect(behaviours("Support --help, --tax and GET /api/books?author=.")).toEqual(["--tax", "?author="]);
     expect(behaviours("A book cannot be deleted while it is lent.")).toEqual([]);
+    expect(behaviours("Users can add, update and remove items.")).toEqual(["change", "create", "delete"]);
+  });
+
+  it("names nothing the app never offered", () => {
+    for (const text of ["The count updates as the list changes.", "Changes are saved.", "Surrounding spaces are removed.", "The theme can be toggled.", "No editing is needed."]) {
+      expect(behaviours(text), text).toEqual([]);
+    }
   });
 
   it("lists what is not proven, in plain words", () => {

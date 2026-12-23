@@ -264,7 +264,9 @@ function sentence(type: string, p: Payload): Line | null {
         ? line("checking", "check", "done", `Used "${str(p.title)}" in the app: it works.`)
         : p.status === "failed"
           ? line("checking", "check", "failed", `Used "${str(p.title)}" in the app: it does not work.`, str(p.detail) || undefined)
-          : line("checking", "check", "info", `"${str(p.title)}" could not be tried in the app.`, str(p.detail) || undefined);
+          : p.pending === true
+            ? line("checking", "check", "info", `"${str(p.title)}" is not tried yet. It is used once the whole app is put together.`)
+            : line("checking", "check", "info", `"${str(p.title)}" could not be tried in the app.`, str(p.detail) || undefined);
     case "build.repair_started":
       return line("checking", "step", "started", "Fixing a problem the final check found.", str(p.finding) || undefined);
     case "build.repair_done":

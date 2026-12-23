@@ -120,6 +120,10 @@ export function unprovenBehaviours(db: ProjectStateDb, journeys: readonly Featur
   );
   const requirements = new Map<string, CoverageRequirement[]>();
   const stores = new Set<string>();
+  // A feature asked for in chat has no requirement of its own: the person's words are it.
+  for (const row of sqlAll(db, "SELECT id, text FROM nodes WHERE kind = 'feature' AND status = 'active' AND fields LIKE '%mid_build_steering%'")) {
+    requirements.set(String(row.id), [{ id: String(row.id), text: String(row.text ?? "") }]);
+  }
   for (const row of sqlAll(db, "SELECT id, kind, title, text, fields FROM nodes WHERE kind IN ('spec_item', 'edge_case', 'requirement', 'journey', 'entity') AND status = 'active' ORDER BY id")) {
     const declared = fieldsOf(row.fields).feature;
     const feature = typeof declared === "string" ? declared : featureOf.get(String(row.id));
@@ -136,8 +140,8 @@ export function unprovenBehaviours(db: ProjectStateDb, journeys: readonly Featur
   const unproven = journeys
     .filter((journey) => passed.has(journey.featureId))
     .flatMap((journey) =>
-      // The feature's own name promises something too ("Search recipes").
-      journeyGaps([...(requirements.get(journey.featureId) ?? []), { id: journey.featureId, text: journey.title }], journey.steps, { keeps: stores.has(journey.featureId) }).map(
+      // Only what a requirement promises or a control the journey presses: a feature's name promises nothing.
+      journeyGaps(requirements.get(journey.featureId) ?? [], journey.steps, { keeps: stores.has(journey.featureId) }).map(
         (gap) => `${gap.phrase} in "${journey.title}"`,
       ),
     );
@@ -176,6 +180,8 @@ export function parseTarget(target: string): UiLocator {
   return { by: simple[1] as UiLocator["by"], value };
 }
 
+/** The journey opens or presses something on a page. */
+export const usesPages = (journey: FeatureJourney): boolean => journey.steps.some(needsBrowser);
 const needsBrowser = (step: JourneyStep): boolean =>
   !["request", "expectStatus", "expectBody", "expectNoBody", "expectOrder", "run", "expectExit"].includes(step.do);
 /** A journey of commands alone: nothing has to be started for it. */

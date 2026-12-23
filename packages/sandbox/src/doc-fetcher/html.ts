@@ -86,7 +86,32 @@ export function extractVisibleText(html: string): string {
 }
 
 export function htmlToMarkdown(html: string): string {
-  return renderChildren(parseHtml(html).children).replace(/[ \t]+\n/g, "\n").trim();
+  const root = parseHtml(html);
+  return renderChildren(pageBody(root)).replace(/[ \t]+\n/g, "\n").trim();
+}
+
+/** Menus and side bars are not the page: left in, a long menu fills the whole size cap and the text is never read. */
+const CHROME_TAGS = new Set(["nav", "aside", "footer"]);
+const CHROME_ROLES = new Set(["navigation", "complementary", "contentinfo"]);
+
+/** The page's own text: its main part when it names one, else everything but the menus. */
+function pageBody(root: ElementNode): readonly Node[] {
+  let main: ElementNode | null = null;
+  walkElements(root, (element) => {
+    if (main === null && (element.name === "main" || element.attrs.role === "main")) main = element;
+  });
+  const chosen = main as ElementNode | null;
+  if (chosen !== null && textContent(chosen.children, false).trim().length > 0) return withoutChrome(chosen.children);
+  const trimmed = withoutChrome(root.children);
+  return textContent(trimmed, false).trim().length > 0 ? trimmed : root.children;
+}
+
+function withoutChrome(nodes: readonly Node[]): Node[] {
+  return nodes.flatMap((node): Node[] => {
+    if (node.type === "text") return [node];
+    if (CHROME_TAGS.has(node.name) || CHROME_ROLES.has(node.attrs.role ?? "")) return [];
+    return [{ ...node, children: withoutChrome(node.children) }];
+  });
 }
 
 export function isHiddenElement(element: ElementNode): boolean {

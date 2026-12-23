@@ -98,31 +98,16 @@ function parseEvidence(value: unknown, pathName: string, issues: SchemaIssue[]):
   if (typeof value.turn !== "string" || value.turn.length === 0) {
     issues.push({ path: `${pathName}.turn`, message: "turn id is required" });
   }
-  if (typeof value.start !== "number" || !Number.isInteger(value.start) || value.start < 0) {
-    issues.push({ path: `${pathName}.start`, message: "start must be an integer >= 0" });
-  }
-  if (typeof value.end !== "number" || !Number.isInteger(value.end)) {
-    issues.push({ path: `${pathName}.end`, message: "end must be an integer" });
-  }
   if (typeof value.quote !== "string" || value.quote.length === 0) {
     issues.push({ path: `${pathName}.quote`, message: "quote is required" });
   }
-  if (
-    typeof value.turn === "string" &&
-    typeof value.start === "number" &&
-    typeof value.end === "number" &&
-    typeof value.quote === "string" &&
-    value.end <= value.start
-  ) {
-    issues.push({ path: `${pathName}.end`, message: "end must be greater than start" });
-  }
   if (issues.some((issue) => issue.path.startsWith(pathName))) return null;
-  return {
-    turn: value.turn as string,
-    start: value.start as number,
-    end: value.end as number,
-    quote: value.quote as string,
-  };
+  // Offsets are only a hint: code finds the quote in the turn by its words (realignEvidenceSpans) and the verifier
+  // still rejects a quote that is not there, so a missing or miscounted offset costs no second model call.
+  const quote = value.quote as string;
+  const start = Number.isInteger(value.start) && (value.start as number) >= 0 ? (value.start as number) : 0;
+  const end = Number.isInteger(value.end) && (value.end as number) > start ? (value.end as number) : start + quote.length;
+  return { turn: value.turn as string, start, end, quote };
 }
 
 function parseEvidenceList(value: unknown, pathName: string, issues: SchemaIssue[]): EvidenceSpan[] {
@@ -190,11 +175,39 @@ export function parseBlocked(value: unknown): ParseHit<never> | { readonly kind:
 const STATUSES = ["settled", "partial", "missing", "conflict"] as const;
 const BASES = ["explicit", "derived", "delegated"] as const;
 
-export function parseBatchProposal(value: unknown, pathName: string): { proposal: BatchProposal | null; issues: SchemaIssue[] } {
+/**
+ * Variants that change no meaning: the camelCase spelling of a key, and an empty key left out. A settled claim still
+ * needs its basis, value and evidence.
+ */
+function canonicalProposal(input: Record<string, unknown>): Record<string, unknown> {
+  const value: Record<string, unknown> = { ...input };
+  for (const [from, to] of [
+    ["criterionId", "criterion"],
+    ["questionId", "question"],
+    ["missingDetail", "missing_detail"],
+  ] as const) {
+    if (value[from] === undefined) continue;
+    if (value[to] === undefined) value[to] = value[from];
+    delete value[from];
+  }
+  value["rule"] ??= null;
+  value["premises"] ??= [];
+  value["delegation"] ??= null;
+  value["conflict"] ??= null;
+  value["missing_detail"] ??= null;
+  if (value["status"] !== "settled") {
+    value["basis"] ??= null;
+    value["value"] ??= null;
+  }
+  return value;
+}
+
+export function parseBatchProposal(input: unknown, pathName: string): { proposal: BatchProposal | null; issues: SchemaIssue[] } {
   const issues: SchemaIssue[] = [];
-  if (!isRecord(value)) {
+  if (!isRecord(input)) {
     return { proposal: null, issues: [{ path: pathName, message: "proposal must be an object" }] };
   }
+  const value = canonicalProposal(input);
   rejectExtra(
     value,
     [
@@ -746,6 +759,10 @@ export function loadDiscoveryPromptText(promptId: DiscoveryPromptId): string {
   return extractBlockquote(openingPrompts, promptId);
 }
 
+/**
+ * The skill's own "Output" example uses other key names than the closed schema that follows it, and asks for character
+ * offsets code does not need. Both are left out, so the prompt says one thing.
+ */
 export function loadInferOrAskSkillDigest(): string {
   if (skillBody) return skillBody;
   const raw = readRepoFile("skills/infer-or-ask/SKILL.md");
@@ -753,7 +770,11 @@ export function loadInferOrAskSkillDigest(): string {
   if (version !== "1") {
     throw new Error("infer-or-ask skill is not version 1");
   }
-  skillBody = raw.replace(/^---[\s\S]*?---\s*/, "").trim();
+  skillBody = raw
+    .replace(/^---[\s\S]*?---\s*/, "")
+    .replace(/^## Output\b[\s\S]*?(?=^## )/m, "")
+    .replace("(turn ID and offsets)", "(turn ID and the exact words)")
+    .trim();
   return skillBody;
 }
 

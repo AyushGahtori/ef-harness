@@ -1,7 +1,7 @@
 {
   "domain-spec.system": {
-    "version": "1.0.0",
-    "sha256": "cef05b0ece180d549f746bc4e06468e1eadabd13c701a7deb280c405215d5731"
+    "version": "1.1.0",
+    "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
   },
   "feature-planner.schema-guide": {
     "version": "1.7.0",
@@ -44,8 +44,8 @@
     "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
   },
   "system-architect.role": {
-    "version": "1.0.0",
-    "sha256": "23abd45fa32a8de30b49507cd9e647f201d35d4beb4bd12352c45400e510325f"
+    "version": "1.1.0",
+    "sha256": "7c11e99945d3933ab5a73b3f7b570da5a671f15747eac315ad7a2a150a2a6afa"
   },
   "system-architect.zone2": {
     "version": "1.0.0",

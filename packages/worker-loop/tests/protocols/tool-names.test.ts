@@ -6,6 +6,7 @@ import {
   prepareAnthropicMessages,
   prepareGemini,
   prepareOpenAIResponses,
+  wireRequestText,
   type ModelProtocolAdapter,
   type StreamEvent,
 } from "../../src/protocols/index.js";
@@ -90,5 +91,17 @@ describe("how much a step thinks", () => {
     ).body as { generationConfig: unknown; tools: Array<{ functionDeclarations: Array<Record<string, unknown>> }> };
     expect(gemini.generationConfig).toMatchObject({ thinkingConfig: { thinkingLevel: "low" } });
     expect(gemini.tools[0]!.functionDeclarations[0]).not.toHaveProperty("parameters");
+  });
+});
+
+describe("the pinned part of a worker request", () => {
+  const rules = "Use kb.search to look things up.\nStay in scope.";
+  const body = `[zone:kernel]\n${rules}\n[zone:task]\nTools:\n- kb.search\n- kb.read_note\nthen harness.run\n[zone:history]\nfile says kb.search and Stay in scope.`;
+
+  it("says the kernel rules once, names tools as they are sent, and lists none that was not offered", () => {
+    const sent = wireRequestText(body, rules, ["kb.search", "harness.run"]);
+    const [pinned, history] = sent.split("\n[zone:history]");
+    expect(pinned).toBe("[zone:kernel]\n[zone:task]\nTools:\n- kb_search\nthen harness_run");
+    expect(history).toBe("\nfile says kb.search and Stay in scope.");
   });
 });

@@ -34,6 +34,7 @@ import {
   sessionDbFromWriter,
 } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
+import { plannerPromptInput } from "./planner-prompt-input.js";
 import {
   assertOracleCandidate,
   assertPlannerCandidate,
@@ -297,7 +298,7 @@ export function guardFeatureModel(
             ].join("\n"),
             zone2: "Return strictly one valid JSON object. No markdown prose.",
             messages: [
-              { role: "user", text: serializeForPrompt(originalInput) },
+              { role: "user", text: serializeForPrompt(plannerPromptInput(originalInput)) },
               ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
               ...(gateNotes.length > 0
                 ? [{ role: "user" as const, text: `The last plan failed these checks. Fix each one: ${gateNotes.join(" ")}` }]
@@ -394,7 +395,7 @@ export function guardFeatureModel(
         } as const;
         const first = await modelCall(() =>
           session.ask({
-            instruction: serializeForPrompt(originalInput),
+            instruction: serializeForPrompt(plannerPromptInput(originalInput)),
             taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
             expectJson: true,
             ...common,

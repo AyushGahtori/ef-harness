@@ -58,6 +58,22 @@ export function readNegativeConstraints(stateDb: ProjectStateDb): string[] {
   }
 }
 
+/** A collapsed matrix rule that only says a case does not happen, or is still open. */
+export function saysNothingToBuild(text: string): boolean {
+  return /^ALL\b[^\n]*=>\s*(?:not_applicable|open_[a-z_]+)\b/i.test(text);
+}
+
+/** The rules every worker is told, once each: the architecture graph holds the same rules as the spec. */
+export function universalRuleLines(
+  ...sources: readonly (readonly { readonly id: string; readonly text: string }[])[]
+): string[] {
+  const lines = sources
+    .flat()
+    .filter((rule) => !saysNothingToBuild(rule.text) && !rule.id.includes(":not_applicable"))
+    .map((rule) => `${rule.id}: ${rule.text}`);
+  return [...new Set(lines)];
+}
+
 export function buildArchitectureRequirements(
   expandedSpec: ExpandedSpecArtifact,
   negativeConstraints: readonly string[] = [],
@@ -81,6 +97,7 @@ export function buildArchitectureRequirements(
   for (const req of expandedSpec.requirements) {
     if (req.id.startsWith("cell:") || req.id.startsWith("expanded:")) continue;
     const body = req.earsText || req.text;
+    if (saysNothingToBuild(body)) continue;
     if (isExcludedByNegativeConstraints(`${req.id} ${body}`, negativeConstraints)) continue;
     const id = claimId(req.id);
     if (seen.has(id)) continue;

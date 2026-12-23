@@ -240,6 +240,12 @@ async function authorOne(
   };
   const aborted = (error: unknown): boolean =>
     signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+  // A cheaper model may call the list "steps": the same list under a shorter name, so it is read, not sent back.
+  const canonical = (raw: Record<string, unknown>): Record<string, unknown> => {
+    if (raw.scope_steps !== undefined || !Array.isArray(raw.steps)) return raw;
+    const { steps, ...rest } = raw;
+    return { ...rest, scope_steps: steps };
+  };
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
@@ -249,8 +255,9 @@ async function authorOne(
   try {
     stop();
     calls += 1;
-    let base = await node.ask(taskPart(packet, true), meta);
-    if (base === null) return fail("the model returned no JSON object");
+    const first = await node.ask(taskPart(packet, true), meta);
+    if (first === null) return fail("the model returned no JSON object");
+    let base = canonical(first);
     let verdict = check(base);
     while ("problems" in verdict && repairs < MAX_TASK_AUTHOR_REPAIRS) {
       stop();

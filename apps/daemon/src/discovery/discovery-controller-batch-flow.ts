@@ -34,6 +34,7 @@ import {
   saveOpeningReviewSnapshot,
   shouldInvokeClarify,
 } from "./discovery-controller-support.js";
+import { onceClarified } from "./clarify-cache.js";
 import type { DepthRuntime } from "./discovery-depth-store.js";
 import { buildCriterionStates, findCatalogQuestion } from "./discovery-readiness.js";
 
@@ -554,7 +555,10 @@ export async function refreshVisibleQuestionCard(
   const items: DiscoveryQuestionItem[] = [];
   let currentOptionsVersion = nextVersionBase;
   const criterionIds = decisions.map((d) => d.fields.criterion);
-  const guard = new AntiNagGuard(new DeterministicClarifyRephraser(), orchestrator ?? undefined);
+  const guard = new AntiNagGuard(
+    new DeterministicClarifyRephraser(),
+    orchestrator ? onceClarified(runtime.stateDb, orchestrator) : undefined,
+  );
 
   for (let index = 0; index < visibleSnapshots.length; index += 1) {
     const snap = visibleSnapshots[index];

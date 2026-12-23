@@ -19,6 +19,8 @@ import {
   EditToolDispatcher,
   GeminiApiAdapter,
   KERNEL_RULES_TEXT,
+  wireRequestText,
+  wireToolNamesIn,
   LocalSixZoneContextBuilder,
   MemoryReadObservationCache,
   NATIVE_TOOL_CATALOG,
@@ -476,7 +478,8 @@ function createProtocolModelStream(input: {
           replayItems.push({ canonicalJson: JSON.stringify({ encrypted_content: item.encryptedContent }) });
         }
       }
-      const messages: ConversationMessage[] = [{ role: "user", text: request.body }];
+      // One copy of the kernel rules, and tool names as the tool list spells them.
+      const messages: ConversationMessage[] = [{ role: "user", text: wireRequestText(request.body, KERNEL_RULES_TEXT, request.tools) }];
       const workerCachePolicy = cachePolicyFor({
         provider: input.provider,
         role: "worker",
@@ -490,7 +493,7 @@ function createProtocolModelStream(input: {
           model,
           profile: input.profile,
           route,
-          prefix: { zone1: KERNEL_RULES_TEXT, zone2: "" },
+          prefix: { zone1: wireToolNamesIn(KERNEL_RULES_TEXT, new Set(request.tools)), zone2: "" },
           messages,
           tools: buildToolDefinitions(request.tools),
           replayItems,

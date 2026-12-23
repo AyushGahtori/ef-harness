@@ -12,6 +12,7 @@ export {
   type CacheTtl,
 } from "./cache-policy.js";
 export { usdToMicroUnits, CurrencyParseError } from "./currency-port.js";
+export { wireRequestText, wireToolNamesIn } from "./tool-names.js";
 export {
   assertSiwcCompliantBody,
   classifyProviderFailure,

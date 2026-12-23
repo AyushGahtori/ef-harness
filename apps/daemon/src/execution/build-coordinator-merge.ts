@@ -29,7 +29,7 @@ import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { openEnforcingSelector } from "./host-sandbox.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
-import { readFeatureJourneys, runJourneys } from "./journey-check.js";
+import { readFeatureJourneys, runJourneys, usesPages } from "./journey-check.js";
 import { adviseCrossCuttingRules } from "./rule-advisory.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
@@ -299,6 +299,14 @@ export async function landAcceptedFeatures(
 async function journeyAtLanding(self: BuildCoordinator, runtime: ActiveProjectRuntime, slot: string, featureId: string): Promise<void> {
   const journeys = readFeatureJourneys(runtime.stateDb).filter((journey) => journey.featureId === featureId && journey.steps.length > 0);
   if (journeys.length === 0) return;
+  // The pages are joined to the app only after every feature is in: using them now would call a working feature broken.
+  const early = journeys.find(usesPages);
+  if (early !== undefined) {
+    const detail = "not tried yet: its pages are used once the whole app is put together";
+    self.journeyResults.set(featureId, { featureId, title: early.title, status: "not_tested", detail });
+    self.emit([{ type: "build.journey", payload: { featureId, title: early.title, status: "not_tested", detail, pending: true } }]);
+    return;
+  }
   const [result] = await runJourneys({
     journeys,
     checkoutPath: slot,

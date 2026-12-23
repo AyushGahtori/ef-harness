@@ -28,13 +28,26 @@ export interface CoverageOptions {
   readonly keeps?: boolean;
 }
 
+/**
+ * "Update", "change", "save" and "remove" are also what an app does by itself ("the count updates", "spaces are
+ * removed"). They count only when a person does them, so that nothing the app never offered is named as unchecked.
+ */
+const byPerson = (verbs: string): RegExp =>
+  new RegExp(
+    `\\b(?:users?|people|person|owners?|admins?|members?|visitors?|you|i)\\s+(?:(?:can|may|could|should|must|wants? to|(?:is|are) able to)\\s+(?:[\\w-]+,?\\s+){0,4}?(?:${verbs})\\b|(?:${verbs})s\\b)|(?:^|[.:]\\s+)(?:${verbs})\\s+(?:a|an|their|an existing|existing)\\b`,
+    "gi",
+  );
+
 const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
-  ["create", /\b(?:add(?:s|ing)?|create[sd]?|creating|save[sd]?|saving|submit(?:s|ted|ting)?|upload(?:s|ed|ing)?)\b/gi],
-  ["change", /\b(?:edit(?:s|ed|ing)?|updat(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|modif(?:y|ies|ied)|chang(?:e|es|ed|ing))\b/gi],
-  ["delete", /\b(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|discard(?:s|ed|ing)?|clear completed)\b/gi],
+  ["create", /\b(?:add(?:s|ing)?|create[sd]?|creating|submit(?:s|ted|ting)?|upload(?:s|ed|ing)?)\b/gi],
+  ["create", byPerson("save")],
+  ["change", /\b(?:edit(?:s|ed|ing)?|renam(?:e|es|ed|ing))\b/gi],
+  ["change", byPerson("update|change|modify")],
+  ["delete", /\b(?:delet(?:e|es|ed|ing)|discard(?:s|ed|ing)?|clear completed)\b/gi],
+  ["delete", byPerson("remove")],
   [
     "tick",
-    /\b(?:(?:un)?tick(?:s|ed|ing)?|check(?:s|ed|ing)? off|toggl(?:e|es|ed|ing)|mark(?:s|ed|ing)? (?:[\w-]+ ){0,2}(?:as )?(?:done|complete|completed|read|paid)|complete[sd]? (?:or \w+ )?(?:a |an |the )?(?:task|todo|to-do|item|habit|chore)s?)\b/gi,
+    /\b(?:(?:un)?tick(?:s|ed|ing)?|check(?:s|ed|ing)? off|toggl(?:e|es|ed|ing) (?:[\w-]+ ){0,3}?(?:done|complet\w*|tasks?|todos?|items?|habits?)|mark(?:s|ed|ing)? (?:[\w-]+ ){0,2}(?:as )?(?:done|complete|completed|read|paid)|complete[sd]? (?:or \w+ )?(?:a |an |the )?(?:task|todo|to-do|item|habit|chore)s?)\b/gi,
   ],
   ["filter", /\b(?:filter(?:s|ed|ing)?|shows? only|by category|by status)\b/gi],
   ["search", /\b(?:search(?:es|ed|ing)?)\b/gi],
@@ -44,7 +57,7 @@ const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
 ];
 
 const KEPT = /\b(?:save[sd]?|saving|persist\w*|store[sd]?|keeps?|kept|remember\w*|reload\w*|refresh\w*|restart\w*|surviv\w*|database|local ?storage|still there)\b/i;
-const NOT_BEFORE = /\b(?:not|never|cannot|can't|without)\s+(?:\w+\s+)?$/i;
+const NOT_BEFORE = /\b(?:no|not|never|cannot|can't|without)\s+(?:\w+\s+)?$/i;
 const EDIT_TARGET = /edit|rename|update|change/i;
 const DELETE_TARGET = /delete|remove|clear|trash|discard/i;
 const SIGN_IN_TARGET = /sign[- ]?in|log[- ]?in|register|sign[- ]?up/i;
@@ -65,7 +78,7 @@ const PHRASES: Readonly<Record<Exclude<Behaviour, "option" | "control">, string>
 const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`;
 
 function says(text: string, pattern: RegExp): boolean {
-  return [...text.matchAll(pattern)].some((match) => !NOT_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)));
+  return [...text.matchAll(pattern)].some((match) => !NOT_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)) && !/\b(?:not|never)\b/i.test(match[0]));
 }
 
 interface Wanted {

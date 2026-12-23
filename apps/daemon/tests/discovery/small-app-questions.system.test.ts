@@ -43,7 +43,12 @@ interface Discovery {
 }
 
 /** Sends the description, takes the recommended answer to each question, and returns what was asked. */
-async function interview(text: string): Promise<{ readonly asked: string[]; readonly replies: string[]; readonly end: Discovery }> {
+async function interview(
+  text: string,
+  thenSays: readonly string[] = [],
+  /** Typed under the first card that is not about what the app is, in place of picking a choice. */
+  typed: string | null = null,
+): Promise<{ readonly asked: string[]; readonly replies: string[]; readonly end: Discovery }> {
   // A model that answers nothing usable: what is asked then comes from EF's own rules alone.
   vi.spyOn(ModelGateway.prototype as unknown as { resolveCredentials: () => Promise<void> }, "resolveCredentials").mockResolvedValue();
   vi.spyOn(ModelGateway.prototype, "routingSummary").mockReturnValue({ configured: true, roles: {}, routes: {}, spentMicroUsd: 0, capMicroUsd: 1e7 } as never);
@@ -74,14 +79,22 @@ async function interview(text: string): Promise<{ readonly asked: string[]; read
   const replies = [sent.reply];
   const asked: string[] = [];
   let end = sent.discovery;
+  for (const more of thenSays) {
+    const next = (await client.request("chat.send", { text: more })) as { reply: string; discovery: Discovery };
+    replies.push(next.reply);
+    end = next.discovery;
+  }
   while (!end.readiness.canStart.ready && asked.length < 30) {
     const question = end.currentCard!.questions[0]!;
     asked.push(question.criterionId);
     const option = question.options.find((item) => item.recommended) ?? question.options[0]!;
+    const words = typed !== null && !/^(?:product|workflows)\./.test(question.criterionId) ? typed : null;
+    if (words !== null) typed = null;
     const result = (await client.request("discovery.answer", {
       questionId: question.questionId,
       optionsVersion: question.optionsVersion,
-      selectedOptionIds: [option.id],
+      selectedOptionIds: words === null ? [option.id] : [],
+      ...(words === null ? {} : { freeText: words }),
     })) as { discovery: Discovery; messages: readonly { readonly text: string }[] };
     replies.push(result.messages.at(-1)!.text);
     end = result.discovery;
@@ -153,5 +166,44 @@ describe("the questions for a small app", () => {
     expect(chosen).not.toContain("time.jobs_and_zones");
     expect(chosen).not.toContain("constraints.deadline_budget");
     expect(asked).toContain("product.purpose");
+  });
+
+  it("end for good at 'we don't send emails or texts', and at 'sensible defaults for the rest'", async () => {
+    vi.spyOn(ModelGateway.prototype, "adapterForRole").mockReturnValue({
+      completeTurn: async () => ({ text: "", parsed: { questions: [] }, finishReason: "stop" }),
+      completeJson: async () => ({ text: "{}", parsed: {} }),
+    } as never);
+    const BAKERY =
+      "I run a small bakery and I want customers to order custom cakes - size, flavour, message on top, pickup date - and a list where I can see and mark orders ready.";
+    const { asked, end } = await interview(BAKERY, [
+      "We don't send emails or texts, the message is just icing written on the cake!",
+      "Just pick sensible simple defaults for the rest, I just want the cake order form and my order list.",
+    ]);
+
+    expect(asked.filter((id) => /^(?:messaging|privacy)\./.test(id))).toEqual([]);
+    expect(end.readiness.canStart.ready).toBe(true);
+    expect(end.currentCard).toBeNull();
+    const chosen = new Map(end.chosenForYou.map((entry) => [entry.criterionId, entry.value]));
+    expect([...chosen.keys()].filter((id) => /^(?:messaging\.|privacy\.(?!class))/.test(id))).toEqual([]);
+    expect(chosen.get("privacy.class") ?? "Names").toContain("Names");
+    expect(chosen.size).toBeGreaterThan(5);
+  });
+
+  it("take the same words typed under a question card", async () => {
+    vi.spyOn(ModelGateway.prototype, "adapterForRole").mockReturnValue({
+      completeTurn: async () => ({ text: "", parsed: { questions: [] }, finishReason: "stop" }),
+      completeJson: async () => ({ text: "{}", parsed: {} }),
+    } as never);
+
+    const { asked, end } = await interview(
+      "I run a small bakery. Customers order cakes and get an email when the cake is ready.",
+      [],
+      "We don't send emails or texts after all. Just pick sensible simple defaults for the rest.",
+    );
+
+    const after = asked.slice(asked.findIndex((id) => !/^(?:product|workflows)\./.test(id)) + 1);
+    expect(after.filter((id) => !/^(?:product|workflows)\./.test(id))).toEqual([]);
+    expect(end.readiness.canStart.ready).toBe(true);
+    expect(end.chosenForYou.filter((entry) => entry.criterionId.startsWith("messaging.") && entry.value !== "not_applicable")).toEqual([]);
   });
 });

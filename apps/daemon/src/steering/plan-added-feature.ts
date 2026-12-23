@@ -4,6 +4,7 @@
  */
 import crypto from "node:crypto";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import { parseJourneySteps, strengthenJourney } from "@ef-harness/planner";
 import { codeFiles } from "../lanes/look.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
@@ -15,8 +16,10 @@ Answer with one JSON object only:
 {"title": "short task title",
  "brief": "what to build, how it connects to the existing files, and what done looks like",
  "files": ["relative/path.ts"],
- "checks": [{"file": "relative/path.ts", "export": "functionName", "input": [arguments], "expected": value, "assertion": "one plain sentence"}]}
-Use the existing files when the feature belongs in them. Every check calls an exported function in one of "files" and compares its return value. Give at least one check.`;
+ "checks": [{"file": "relative/path.ts", "export": "functionName", "input": [arguments], "expected": value, "assertion": "one plain sentence"}],
+ "journey": [{"do":"goto","path":"/"}, {"do":"fill","target":"label=Title","value":"Dune"}, {"do":"click","target":"role=button[name=Add]"}, {"do":"expectText","text":"Dune"}, {"do":"reload"}, {"do":"expectText","text":"Dune"}]}
+Use the existing files when the feature belongs in them. Every check calls an exported function in one of "files" and compares its return value. Give at least one check.
+journey is what a person does on the finished app to see this feature work, and what must show. Other steps: expectNoText {text}, expectChecked {target, checked}, expectValue {target, value}, expectCount {target, count}, request {method, path, body}, expectStatus {status}, expectBody {contains}, expectNoBody {contains}, run {args, files}, expectExit {code}. Do the thing, look at the result, and where data is kept reload and look again. Use [] when nothing of it can be seen or called.`;
 
 export interface AddedFeaturePlan {
   readonly checks: number;
@@ -98,6 +101,19 @@ export async function planAddedFeature(input: {
     compiled_brief_text: `${title}\n\nThe request, in the user's words: ${words}\n\n${brief}\n\nWrite only these files: ${files.join(", ")}.`,
   });
   run(db, "UPDATE nodes SET title = ?, fields = ?, content_hash = ?, change_set = ?, updated_rev = ?, version = version + 1 WHERE id = ?", [title, task, crypto.createHash("sha256").update(task).digest("hex"), csId, rev, taskId]);
+  // The finished app is used for this feature too. The worker reads these steps before it writes the code. The node has
+  // no entry point, so no task check is made from it.
+  const requirements = [{ id: featureId, text: words }];
+  const journey = strengthenJourney(requirements, parseJourneySteps(answer.journey));
+  if (journey.length > 0) {
+    const fields = JSON.stringify({ feature: featureId, gate: "feature_journey", journey_steps: journey });
+    run(
+      db,
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES (?, 'check', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [`journey-${taskId}`, crypto.createHash("sha256").update(fields).digest("hex"), `journey-${taskId}`, "feature journey", fields, csId, rev, rev],
+    );
+  }
   checks.forEach((check, index) => {
     const id = `check-${taskId}-${String(index + 1)}`;
     const assertion = typeof check.assertion === "string" ? check.assertion.slice(0, 300) : "returns the expected value";

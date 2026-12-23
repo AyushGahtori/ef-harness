@@ -217,7 +217,8 @@ describe("feature journeys", () => {
       expect(first.status, first.message).toBe("failed");
       expect(first.behaviour).toMatchObject({ tested: [], failed: [{ featureId: "feat-books", detail: FAILED_STEP }], notTested: [] });
       expect(first.finalAudit.blockingFindings!.map((item) => item.detail).join()).toContain(FAILED_STEP);
-      expect(events.find((event) => event.type === "build.journey")?.payload).toMatchObject({ status: "failed", detail: FAILED_STEP });
+      // At landing the pages are not joined yet, so a page journey is judged on the finished app only.
+      expect(events.find((event) => event.type === "build.journey")?.payload).toMatchObject({ status: "not_tested", pending: true, detail: expect.stringContaining("not tried yet") });
 
       const second = await coordinator.startBuild(runtime, options);
       expect(handoffs.filter((id) => id === "repair:feat-books")).toHaveLength(1);

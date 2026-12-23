@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { BatchResolveV1Schema } from "@ef-harness/shared-contracts";
 import { BATCH_RESOLVE_SCHEMA_GUIDE, clarifyIssues, questionDigitProblem } from "../../src/prompts/discovery-prompt-orchestrator.js";
-import { parseBatchDocument } from "../../src/prompts/ports.js";
+import { loadInferOrAskSkillDigest, parseBatchDocument } from "../../src/prompts/ports.js";
 import type { ClarifyRequest } from "../../src/prompts/types.js";
 
 /** The JSON object the batch-resolve prompt shows the model, cut out of the guide text. */
@@ -77,5 +77,25 @@ describe("clarify digit rule", () => {
 
   it("reports a number that appears in none of the allowed text", () => {
     expect(questionDigitProblem("Keep it for 30 days?", "Keep it for 7 days", "")).toBe("question invents digit run 30");
+  });
+});
+
+describe("harmless variants a cheaper model writes", () => {
+  it("are read without another call: camelCase keys, no character offsets, empty keys left out", () => {
+    const example = promptExample().proposals[0]!;
+    const { criterion, question: _question, ...rest } = example;
+    for (const key of ["rule", "premises", "delegation", "conflict", "missing_detail"]) delete rest[key];
+    const parsed = parseBatchDocument({
+      proposals: [{ ...rest, criterionId: criterion, questionId: "Q-1", evidence: [{ turn: "turn-0001", quote: "local only" }] }],
+    });
+    expect(parsed.kind).toBe("value");
+    const proposal = parsed.kind === "value" ? parsed.value.proposals[0] : undefined;
+    expect(proposal).toMatchObject({ criterion, question: "Q-1", evidence: [{ turn: "turn-0001", start: 0, end: 10, quote: "local only" }] });
+  });
+
+  it("are not suggested by the skill text the prompt includes", () => {
+    const digest = loadInferOrAskSkillDigest();
+    expect(digest.length).toBeGreaterThan(200);
+    expect(digest).not.toMatch(/criterionId|questionId|missingDetail|offsets|## Output/);
   });
 });

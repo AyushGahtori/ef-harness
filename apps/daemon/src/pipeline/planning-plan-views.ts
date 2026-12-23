@@ -19,7 +19,7 @@ import {
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
 import { countActiveChecks, repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
 import { draftFiles } from "./draft-files.js";
-import { authorDesignDocuments } from "./planning-doc-author.js";
+import { authorDesignDocuments, needsAuthoredDocuments } from "./planning-doc-author.js";
 import type {
   CompiledTaskSummary,
   DependencyGraphSummary,
@@ -219,7 +219,9 @@ export async function exportPlanViews(
 
   // The structured plan is already written. The model turns it into the design documents; on any miss the
   // deterministic files above stay in place. Off by default for direct stage callers; the pipeline enables it.
-  if (self.authorDesignDocs) {
+  if (self.authorDesignDocs && !needsAuthoredDocuments(savedPlans.length, args.compiledTasks.length)) {
+    self.onLog?.("info", "planning.docs.skipped", { reason: "small app: the documents rendered from the plan are kept" });
+  } else if (self.authorDesignDocs) {
     const projectTitle = self.stateDb.getMeta("project_title");
     await authorDesignDocuments({
       stateDb: self.stateDb,

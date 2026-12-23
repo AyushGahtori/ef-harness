@@ -6,6 +6,17 @@ import {
 } from "../../src/doc-fetcher/index.js";
 
 describe("sanitizeHtmlToQuotedMarkdown", () => {
+  it("reads the page, not its menus, so a size cap is not spent on navigation", () => {
+    const menu = `<nav><a href="#c">Skip to main content</a><ul><li>HTML reference</li></ul></nav>`;
+    const page = `<html><body><header>${menu}</header><main><aside>Side menu</aside><h1>IndexedDB API</h1><p>Stores structured data.</p></main><footer>Cookie links</footer></body></html>`;
+    const bare = `<html><body>${menu}<h1>File API</h1><p>Reads files.</p></body></html>`;
+    for (const [html, kept] of [[page, "Stores structured data."], [bare, "Reads files."]] as const) {
+      const markdown = sanitizeHtmlToQuotedMarkdown(html, { url: "https://developer.mozilla.org/x", fetchedAt: "2026-01-01T00:00:00Z", pageVersion: "0" }).markdown;
+      expect(markdown).toContain(kept);
+      expect(markdown).not.toMatch(/Skip to main content|HTML reference|Side menu|Cookie links/);
+    }
+  });
+
   it("keeps tables and code, strips hidden injection, and escapes framing", () => {
     const tag = String.fromCodePoint(0xe0001);
     const html = `<!doctype html>

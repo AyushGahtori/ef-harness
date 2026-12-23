@@ -65,6 +65,7 @@ import {
   summarizeMatrices,
   toCellSummaries,
 } from "./spec-expansion-cells.js";
+import { pruneUnreachableStatuses } from "./spec-expansion-reachable.js";
 export { extractDomainOutline } from "./spec-expansion-domain-outline.js";
 export {
   entitiesFromDecisions,
@@ -327,11 +328,12 @@ export class SpecExpansionStage {
     );
     const registry = new MatrixGeneratorRegistry();
     const collapser = new ScopedRuleCollapser();
-    const generationRun = registry.generate(graph);
+    const said = [developerTurnsText, ...decisions.map((decision) => decision.value ?? decision.text)].join("\n");
+    const generationRun = pruneUnreachableStatuses(registry.generate(graph), graph, said);
     const collapsed = collapser.collapse(generationRun);
 
     const matrixGen = new SpecMatrixGenerator(input.stateDb);
-    matrixGen.generateMatrices(input.workItemId, graph);
+    matrixGen.generateMatrices(input.workItemId, graph, generationRun);
     const cellFiller = new SpecCellFiller(input.stateDb);
     cellFiller.materialize(input.workItemId);
     syncMaterializedSpecNodes(repo, input.workItemId, decisions);

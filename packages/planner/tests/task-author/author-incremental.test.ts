@@ -126,3 +126,23 @@ describe("authorTasks onAuthored", () => {
     expect(result.get("P0.2")?.modelCalls).toBe(0);
   });
 });
+
+describe("authorTasks reading the model's keys", () => {
+  it("reads a list called steps as scope_steps instead of asking for it again", async () => {
+    const asked: string[][] = [];
+    const node = (): TaskAuthorNode => ({
+      fork: () => node(),
+      prime: () => undefined,
+      ask: () => Promise.resolve({ steps: ["one", "two", "three", "four", "five"] }),
+      repair: (problems) => {
+        asked.push([...problems]);
+        return Promise.resolve(null);
+      },
+    });
+    await authorTasks({ world: worldOfFirstTasks(1), port: { open: () => node() } });
+
+    expect(asked.length).toBeGreaterThan(0);
+    // The list was read: what is reported is about its items, not a missing list.
+    expect(asked[0]!.join(" ")).toMatch(/scope_steps\[0\] must be an object/);
+  });
+});

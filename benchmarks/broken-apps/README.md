@@ -38,3 +38,6 @@ fault count ("fault-specific").
   on something unseen. Before changing a check again, add new broken and new working cases, measure them once, and
   only then tune.
 - The planner is not measured: each app carries a written plan. A check the planner would never write is not tested.
+- `outcome` is the "it works, but wrongly" group (`variants-outcome.ts`): 12 broken apps and 6 correct ones.
+- With `EF_BENCH_JOURNEYS=planned` the journeys were written by hand from fixed templates, one per kind of behaviour.
+  They show what the checks catch when the planner writes such journeys, not that a model does.

@@ -95,16 +95,17 @@ const QuotedTextSchema = z
   .min(1)
   .refine((value) => value.trim().length > 0, "quote must not be blank");
 
+/** `start` and `end` are optional hints: code finds the quote in the turn by its words. */
 export const TurnEvidenceSchema = z
   .object({
     turn: IdSchema,
-    start: NonNegativeIntSchema,
-    end: PositiveIntSchema,
+    start: NonNegativeIntSchema.optional(),
+    end: PositiveIntSchema.optional(),
     quote: QuotedTextSchema,
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (value.end <= value.start) {
+    if (value.start !== undefined && value.end !== undefined && value.end <= value.start) {
       addIssue(ctx, ["end"], "end must be greater than start");
     }
   });

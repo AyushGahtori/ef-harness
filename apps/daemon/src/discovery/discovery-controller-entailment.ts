@@ -22,14 +22,15 @@ import {
 } from "@ef-harness/discovery";
 import { type ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { DiscoveryController } from "./discovery-controller.js";
-import { type CatalogPackData, patchRawJsonField } from "./discovery-controller-support.js";
+import { type CatalogPackData, inferDelegationLimits, patchRawJsonField } from "./discovery-controller-support.js";
 import {
   type DepthRuntime,
   StateDbDepthDecisionStore,
   stripBasisIfOpen,
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
-import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, writtenInAnotherLanguage } from "./discovery-catalog.js";
+import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
+import { NEVER_DEFAULTED, ownWords } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -365,8 +366,8 @@ export function applyAskValueDelegation(
   const said = heard.replace(/\([^)]*\)/g, " ");
   const english = signals.text ? signals.english : !writtenInAnotherLanguage(said);
   const raised = (criterionId: string): boolean => {
-    const gate = ASKED_ONLY_WHEN_RAISED[criterionId];
-    return gate !== undefined && (!english || gate.words.test(said));
+    const gate = raisedGate(criterionId, said);
+    return gate !== null && (!english || gate.raised);
   };
 
   // A default chosen before the person raised the point is put back to them.
@@ -443,7 +444,7 @@ export function applyAskValueDelegation(
     const rec = depth.stages.recommendationFor(criterionId);
     if (rec.kind !== "option") continue;
     // Where the usual recommendation would add work nobody asked for, the plain choice is taken instead.
-    const plain = criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : onlyWhenRaised?.plain;
+    const plain = criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : raisedGate(criterionId, said)?.plain;
     const usePlain = plain !== undefined && entry.options.some((option) => option.id === plain);
     self.applyDelegatedSettlement(
       runtime,
@@ -458,6 +459,47 @@ export function applyAskValueDelegation(
       },
     );
     if (!delegated.includes(criterionId)) delegated.push(criterionId);
+  }
+  return delegated;
+}
+
+/**
+ * "Just pick sensible defaults for the rest": every point still open is settled now, privacy and compliance ones too,
+ * and listed under "Chosen for you". Only what the app is and who it is for stay with the owner, and a contradiction.
+ */
+export function delegateTheRest(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  depth: DepthRuntime,
+  catalogData: CatalogPackData,
+  quote: string,
+  threadId: string | null,
+): string[] {
+  const signals = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns());
+  const said = ownWords(signals.text || quote);
+  const turn = runtime.discovery.repo.listTurns({ threadId }).at(-1)?.id ?? "turn-0001";
+  const delegated: string[] = [];
+  for (const decision of runtime.discovery.repo.listDecisions()) {
+    const { criterion, status } = decision.fields;
+    if (status === "settled" || status === "conflict" || status === "deferred") continue;
+    if (NEVER_DEFAULTED.has(criterion)) continue;
+    const entry = catalogData.depthCatalog.find((item) => item.criterionId === criterion);
+    if (!entry) continue;
+    const rec = depth.stages.recommendationFor(criterion);
+    if (rec.kind !== "option") continue;
+    const gate = raisedGate(criterion, said);
+    const plain =
+      criterion === "data.money_storage" && !MONEY_SIGNAL_RE.test(said) ? "no_money" : gate?.raised === false ? gate.plain : undefined;
+    const optionId = plain !== undefined && entry.options.some((option) => option.id === plain) ? plain : rec.optionId;
+    self.applyDelegatedSettlement(
+      runtime,
+      decision,
+      optionId,
+      "You asked for sensible defaults for the rest. You can change it at any time.",
+      depth.stages.profile().stage,
+      { scope: quote.trim().slice(0, 300), limits: inferDelegationLimits(quote), turn },
+    );
+    delegated.push(criterion);
   }
   return delegated;
 }

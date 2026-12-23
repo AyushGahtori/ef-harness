@@ -20,5 +20,5 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.0.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.1.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

@@ -1,7 +1,7 @@
 import { TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
 
 /** Bump when the guide, the example or the rules below change: it is part of the cache key of every task. */
-export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.1";
+export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.2";
 
 /** One compact, generic web-app task. Written for the prompt only; it names nothing from any real plan. */
 const EXAMPLE = {
@@ -54,4 +54,4 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
 
 export const TASK_AUTHOR_ROLE_PROMPT = "You are task-author@1. You write the build detail of one planned task, from the plan's own facts.";
 
-export const TASK_AUTHOR_STAGE_GUIDE = "Return strictly one valid JSON object. No markdown prose.";
+export const TASK_AUTHOR_STAGE_GUIDE = `Return strictly one valid JSON object. No markdown prose. Its keys are schema, basis, scope_steps (${String(TASK_DETAIL_LIMITS.steps.min)} to ${String(TASK_DETAIL_LIMITS.steps.max)}), edge_cases (${String(TASK_DETAIL_LIMITS.edgeCases.min)} to ${String(TASK_DETAIL_LIMITS.edgeCases.max)}), invariants (${String(TASK_DETAIL_LIMITS.invariants.min)} to ${String(TASK_DETAIL_LIMITS.invariants.max)}), exports, handoff_to, acceptance.`;
