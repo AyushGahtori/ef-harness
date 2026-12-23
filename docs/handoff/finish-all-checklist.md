@@ -125,3 +125,8 @@ All agents H, I, J, K + reviewer done and committed (f9140df6); review findings 
 Full fast+system run: 7375 passed, 6 failures explained. Build OK. One whole-path run passed (282 s).
 Running: bug gate 20x = background bqmbp0er7 -> scratchpad/gate20.log; agent a137efea99df5a84f (screens vs backend).
 Then: commit agent, bad-model file in one go, pnpm build, final fast+system run, fill final-report.md, SendUserFile, CronDelete e23b0364.
+
+## 09:56, 2026-12-23: resumed after a blue screen at 03:56 (bugcheck 0x3B; 8 bugchecks in 30 days, mixed codes)
+Gate so far: 25 passes, 1 native worker crash (not repeated), 1 stalled build (unexplained). Not 20 in a row.
+Run everything gently (maxWorkers=1). Next: rebuild, fast+system once, bad-model in one go, report, SendUserFile,
+CronDelete e23b0364. The 20x series: only with the owner's go-ahead (machine crashes).

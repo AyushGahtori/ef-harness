@@ -42,18 +42,30 @@ yet turned an idea into a working app, and several things only you can supply ar
 timeout, wrong shape, rate limit, half a file) was tested at four stages; each case passed when run by itself,
 but the file has not been run from start to finish in one go.
 
+## Done overnight (23 Dec)
+
+- Changing an answer now re-plans only what it affects; more contradictions are caught.
+- A paused build can be acted on: raise the cap, try a stronger model, leave a task out or bring it back,
+  rate-limit countdown.
+- Quick fix: yes/no and undo buttons, and it says whether the fault showed before and is gone.
+- Support file: includes the self-check and is previewed before saving.
+- Git no longer stalls a running build; startup recovery runs after the window connects.
+- Newer data is never overwritten by an older app; clearer read-only database message.
+- A reviewer read the day's changes and found real bugs, now fixed: a "yes" to a question could put an
+  unapproved fix in; "keep" could carry other commits onto another branch; test steps could call other servers;
+  the daily spending limit did not stop planning or chat.
+- Also fixed: a reply cut off by shutdown, a long silent wait when offline, Stop during an unanswered call,
+  planning that hung after two garbled replies, and two sandbox gaps.
+
 ## Still unfinished (not waiting on you)
 
-- Stalls: Git calls inside the build engine, database opening and large reads still block the backend (S2, S7).
-- Changed answers: only look-and-feel changes reuse earlier work; others redo the design and plan.
-- Contradiction checks cover only a few known pairs.
-- Quick fix: no reproduce-first step, typed yes/no instead of buttons, no undo button.
-- Paused build: no "raise the cap" button and no countdown.
-- Support file: does not include the self-check and has no preview.
+- Database opening and large reads at startup still run on the main thread.
+- No "restore the newest compatible backup" button when a newer EF wrote the data.
+- Contradiction checks are keyword rules, so unusual wording is missed.
+- A quick fix still runs its start check outside the sandbox unless the change touches how the app starts.
 - Cross-cutting rules are advice only, and only where a check exists.
-- On Windows, a build script with pre/post steps, quotes, variables or pipes still cannot run in the sandbox.
-- Error list (E18): mostly handled. Partly: model switching, some Retry buttons, read-only database, no offline
-  sandbox. Not handled: one database format error whose cause was never found.
+- On Windows, a build script with pre/post steps, quotes, variables or pipes cannot run in the sandbox.
+- Contrast and layout of the newest cards have not been seen on screen.
 
 ## What only you can do
 
@@ -68,6 +80,7 @@ but the file has not been run from start to finish in one go.
 | Licences | Choose EF's licence; add texts for 35 packages that ship without one |
 | Privacy note and terms | Add your name, contact and date to `docs/privacy.md`; write terms |
 | Sandbox access to npm/pnpm | Widening the sandbox's search path is a security decision |
+| Requirement limits (P2) | The plan says "about 40 / 100 / 200" without saying what counts as small or large |
 | OpenCode free models | Decide whether to turn them off (without a key, prompts can go to opencode.ai) |
 | "Antigravity" wording | Remove the name from the Connections screen, or relax the release check |
 | Own sign-in IDs and model list | R23, R27 |
