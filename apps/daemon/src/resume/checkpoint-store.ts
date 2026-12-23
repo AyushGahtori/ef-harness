@@ -27,6 +27,11 @@ export interface DevCompletedFeature {
   readonly sealReceipt: SealReceipt;
   readonly workerBriefs: ReadonlyArray<readonly [string, unknown]>;
   readonly hiddenChecks?: readonly unknown[];
+  /** What the feature was planned from, and the group ids it was planned under (see pipeline/feature-reuse.ts). */
+  readonly inputsHash?: string;
+  readonly groupIds?: readonly string[];
+  /** Kept across a changed answer or plan change: reused only when what it was planned from is the same. */
+  readonly carried?: boolean;
 }
 
 export interface DevPlanningCheckpoint {
@@ -343,11 +348,54 @@ export function swapCheckpointForAnswers(projectDataDir: string, workItemId: str
     fs.mkdirSync(path.dirname(kept(old.decisionsHash)), { recursive: true });
     fs.copyFileSync(file, kept(old.decisionsHash));
   }
+  // Each feature plan is its own file, so the folder is set aside with the index.
+  const folder = featureDir(projectDataDir, workItemId);
+  const keptFolder = (of: string): string => kept(of).replace(/\.json$/, "");
+  if (fs.existsSync(folder)) {
+    fs.rmSync(keptFolder(old.decisionsHash), { recursive: true, force: true });
+    fs.cpSync(folder, keptFolder(old.decisionsHash), { recursive: true });
+  }
   clearCheckpoint(projectDataDir, workItemId, "spec_expansion");
   if (!fs.existsSync(kept(hash))) return null;
   fs.copyFileSync(kept(hash), file);
+  if (fs.existsSync(keptFolder(hash))) fs.cpSync(keptFolder(hash), folder, { recursive: true });
   const loaded = loadCheckpoint(projectDataDir, workItemId);
   return loaded.ok && loaded.checkpoint?.decisionsHash === hash ? loaded.checkpoint : null;
+}
+
+/**
+ * M5: the design and plan are made again, and each saved feature plan stays available to the new plan. `drop` names the
+ * features a change is about; `keep` says which earlier stages stay as they are.
+ */
+export function carryFeaturePlans(
+  projectDataDir: string,
+  old: DevPipelineCheckpoint,
+  options: {
+    readonly decisionsHash: string;
+    readonly answers?: DevPipelineCheckpoint["answers"];
+    readonly drop?: ReadonlySet<string>;
+    readonly keep?: readonly ("spec_expansion" | "research")[];
+  },
+): DevPipelineCheckpoint {
+  const completed: Record<string, DevCompletedFeature> = {};
+  for (const [id, feature] of Object.entries(old.stages.planning?.completedFeatures ?? {})) {
+    // A plan saved without its fingerprint cannot be shown to be untouched, so it is planned again.
+    if (!options.drop?.has(id) && feature.inputsHash) completed[id] = { ...feature, carried: true };
+  }
+  clearCheckpoint(projectDataDir, old.workItemId, "spec_expansion");
+  const stages: Record<string, unknown> = { planning: { completedFeatures: completed } };
+  for (const stage of options.keep ?? []) if (old.stages[stage]) stages[stage] = old.stages[stage];
+  const next: DevPipelineCheckpoint = {
+    ...old,
+    decisionsHash: options.decisionsHash,
+    ...(options.answers ? { answers: options.answers } : {}),
+    updatedAt: Date.now(),
+    lastFailedStage: null,
+    lastError: null,
+    stages: stages as DevPipelineCheckpoint["stages"],
+  };
+  saveAtomic(projectDataDir, next);
+  return next;
 }
 
 export function clearCheckpoint(projectDataDir: string, workItemId: string, fromStage?: ResumeStage): void {

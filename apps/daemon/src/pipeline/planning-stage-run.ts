@@ -57,6 +57,7 @@ import {
 } from "./planning-leaf-tasks.js";
 import { checkPlanCompleteness, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
 import { draftFiles } from "./draft-files.js";
+import { featureInputsHash, reusableFeaturePlans } from "./feature-reuse.js";
 import {
   addRealDependencies,
   reviewPromptFor,
@@ -376,8 +377,25 @@ export async function run(
   // task implement several specs. The member map restores per-requirement traceability below.
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
   const groupRegistry = new RequirementGroupRegistry();
+  const architectureFacts = self.readArchitectureFacts();
+  const featureInputs = new Map(
+    wave1Specs.map((feature) => {
+      const leaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
+      const own = (items: readonly { readonly featureId: string }[] | undefined): unknown[] => (items ?? []).filter((item) => item.featureId === feature.id);
+      const hash = featureInputsHash({
+        feature,
+        requirements: leaves.map((leaf) => leaf.requirements),
+        contracts: own(input.contracts),
+        entities: own(input.entities),
+        stack: architectureFacts.stack,
+      });
+      return [feature.id, { hash, groups: leaves.length }] as const;
+    }),
+  );
+  const reusable = reusableFeaturePlans(input.cachedPlanning?.completedFeatures ?? {}, featureInputs);
   const allocateRequirementGroupId = createRequirementGroupIdAllocator(
     new Set([
+      ...reusable.groupIds,
       ...input.features.map((feature) => feature.id),
       ...input.requirements.map((requirement) => requirement.id),
     ]),
@@ -391,7 +409,6 @@ export async function run(
   const featureNumberById = new Map(plannedFeatureIds.map((id, index) => [id, index + 1] as const));
   /** Features the model could not plan, collected across every wave: the stage fails after the last one, naming them all. */
   const unrecoverableFailures: FeaturePlanUnrecoverableError[] = [];
-  const architectureFacts = self.readArchitectureFacts();
   const ownershipMap = self.ownershipMap;
   /** Names each planned feature makes public; later waves read them as upstream exports. */
   const exportsByFeature = new Map<string, readonly string[]>();
@@ -409,8 +426,9 @@ export async function run(
         const batch = waveSpecs.slice(offset, offset + MAX_PARALLEL_FEATURE_PLANS);
         const batchPayloads = batch.map((feature) => {
           const featureLeaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
+          const savedGroupIds = reusable.features[feature.id]?.groupIds;
           const reqs = featureLeaves.map((leaf, index) => {
-            const groupId = allocateRequirementGroupId();
+            const groupId = savedGroupIds?.length === featureLeaves.length ? savedGroupIds[index]! : allocateRequirementGroupId();
             memberIdsByRequirementGroup.set(
               groupId,
               leaf.requirements.map((requirement) => requirement.id),
@@ -450,18 +468,25 @@ export async function run(
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
           });
-          return { feature, reqs, contracts, entities, architectureContext };
+          const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
+          return { feature, reqs, contracts, entities, architectureContext, saved };
         });
 
         const batchWork = batchPayloads.map(
-          async ({ feature, reqs, contracts, entities, architectureContext }) => {
-            const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
+          async ({ feature, reqs, contracts, entities, architectureContext, saved }) => {
+            const cached = reusable.features[feature.id];
             if (cached && cachedFeatureStillMatches(cached)) {
               self.rehydrateHiddenChecks(featureDb, feature.id, cached.hiddenChecks);
               self.onLog?.("info", "planning.feature.resumed_from_checkpoint", {
                 featureId: feature.id,
               });
               self.writeFeaturePlanFile(feature.id, cached.featurePlan);
+              exportsByFeature.set(feature.id, exportedNames(cached.featurePlan));
+              if (cached.carried) {
+                // From here on it is this run's own plan.
+                reusable.features[feature.id] = { ...cached, carried: false };
+                input.onFeatureCompleted?.(feature.id, reusable.features[feature.id]!);
+              }
               return {
                 planDoc: cached.featurePlan,
                 receipt: cached.sealReceipt,
@@ -495,16 +520,7 @@ export async function run(
             });
             session.beginGraphCompile(createdAt + 1);
             const planDoc = session.currentPlan();
-            exportsByFeature.set(
-              feature.id,
-              [
-                ...new Set(
-                  [...planDoc.tasks, planDoc.integration].flatMap((task) => [
-                    ...(task.exports ?? []),
-                  ]),
-                ),
-              ].sort(),
-            );
+            exportsByFeature.set(feature.id, exportedNames(planDoc));
             const briefs = [...planDoc.tasks, planDoc.integration].map(
               (task) => [task.id, session.authorizeWorker(task.id)] as const,
             );
@@ -514,6 +530,7 @@ export async function run(
             if (!self.featureFallbackIds.has(feature.id)) {
               input.onFeatureCompleted?.(feature.id, {
                 completedAt: self.now(),
+                ...saved,
                 featurePlan: planDoc,
                 sealReceipt: receipt,
                 workerBriefs: briefs.map((brief) => [brief[0], brief[1]] as const),
@@ -628,7 +645,7 @@ export async function run(
         const plan = featurePlans.find((item) => item.featureId === rename.featureId);
         if (plan !== undefined) {
           self.writeFeaturePlanFile(plan.featureId, plan);
-          const cached = input.cachedPlanning?.completedFeatures?.[plan.featureId];
+          const cached = reusable.features[plan.featureId];
           const brief =
             cached?.workerBriefs.find(([taskId]) => taskId === rename.from)?.[1] ??
             workerBriefsByTask.get(rename.from);
@@ -735,7 +752,7 @@ export async function run(
     for (const plan of featurePlans) {
       if (planFingerprintBefore.get(plan.featureId) === JSON.stringify(plan)) continue;
       self.writeFeaturePlanFile(plan.featureId, plan);
-      const cached = input.cachedPlanning?.completedFeatures?.[plan.featureId];
+      const cached = reusable.features[plan.featureId];
       if (cached !== undefined && !self.featureFallbackIds.has(plan.featureId)) {
         const liveIds = new Set([...plan.tasks, plan.integration].map((task) => task.id));
         input.onFeatureCompleted?.(plan.featureId, {
@@ -1189,4 +1206,9 @@ export async function run(
     planPreview,
     leafPlan,
   };
+}
+
+/** The names a feature's tasks make public, for the features planned after it. */
+function exportedNames(plan: FeaturePlanDocument): string[] {
+  return [...new Set([...plan.tasks, plan.integration].flatMap((task) => [...(task.exports ?? [])]))].sort();
 }

@@ -25,6 +25,7 @@ import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   clearCheckpoint,
   swapCheckpointForAnswers,
+  carryFeaturePlans,
   computeDecisionsHash,
   loadCheckpoint,
   patchStage,
@@ -983,6 +984,8 @@ export class PipelineOrchestrator {
           saveAtomic(dir, applyLookChange(old, change, hash, answers));
           const saved = loadCheckpoint(dir, runtime.workItemId);
           checkpoint = saved.ok ? saved.checkpoint : null;
+        } else {
+          checkpoint = carryFeaturePlans(dir, old, { decisionsHash: hash, answers: answerMarks(answers) });
         }
         if (old.stages.spec_expansion) {
           this.projectRuntime.appendTurn?.({ role: "assistant", text: replanNotice({ change, features, spentMicroUsd: spentSoFarMicroUsd(this.modelGateway) }) });

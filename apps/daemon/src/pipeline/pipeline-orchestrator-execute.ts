@@ -442,6 +442,8 @@ export async function executePipeline(
         basis: decision.basis,
       }));
       const continuationContext = stateDb.getMeta("continuation_reconciliation_context") ?? "";
+      // After a change, the architect is told the features it already has, so the untouched ones keep their ids.
+      const carried = Object.entries(dev.checkpoint?.stages.planning?.completedFeatures ?? {}).filter(([, feature]) => feature.carried);
       let continuationObservedSubsystems: readonly {
         readonly id: string;
         readonly path: string;
@@ -527,6 +529,16 @@ export async function executePipeline(
                   id: "D-continuation-reconciliation",
                   title: "Existing workspace & architecture continuation map",
                   text: continuationContext.slice(0, 2_500),
+                  basis: "explicit" as const,
+                },
+              ]
+            : []),
+          ...(carried.length > 0
+            ? [
+                {
+                  id: "D-existing-features",
+                  title: "Features already designed",
+                  text: `Keep the id and title of every feature the change does not touch: ${carried.map(([id]) => id).join(", ")}.`.slice(0, 2_000),
                   basis: "explicit" as const,
                 },
               ]
@@ -747,6 +759,13 @@ export async function executePipeline(
   const completedFeatures: Record<string, DevCompletedFeature> = {
     ...(dev.checkpoint?.stages.planning?.completedFeatures ?? {}),
   };
+  // A plan carried from before a change, for a feature the new design no longer has, is thrown away.
+  const designed = new Set(planningInputs.features.map((feature) => feature.id));
+  for (const [id, feature] of Object.entries(completedFeatures)) {
+    if (!feature.carried || designed.has(id)) continue;
+    delete completedFeatures[id];
+    self.dropDevFeature(dev, id);
+  }
   const repairContracts = [...planningInputs.contracts];
   let acceptSoftGaps = false;
   /** Only warnings (G4, G5) are left: run the stage once more with them as warnings, so planning continues to the preview. */
@@ -935,6 +954,7 @@ export async function executePipeline(
 
   self.noteDevStage(dev, "planning", {
     ...(dev.checkpoint?.stages.planning ?? {}),
+    completedFeatures: { ...completedFeatures },
     completedAt: self.now(),
   });
   self.savePlanSnapshot(stateDb, planSummary);

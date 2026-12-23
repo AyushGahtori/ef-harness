@@ -10,6 +10,14 @@ export function affectedByChange(stateDb: ProjectStateDb, targets: readonly stri
   return `This touches ${String(features(hit))} of ${String(features(rows))} features, ${String(hit.length)} of ${String(rows.length)} tasks. `;
 }
 
+function featuresOf(stateDb: ProjectStateDb, targets: readonly string[]): ReadonlySet<string> {
+  if (targets.length === 0) return new Set();
+  const rows = stateDb.writer.all(
+    "SELECT id, json_extract(fields, '$.feature') AS feature FROM nodes WHERE kind = 'task' AND status = 'active'",
+  ) as readonly Record<string, unknown>[];
+  return new Set(rows.filter((row) => targets.includes(String(row.id))).map((row) => String(row.feature)));
+}
+
 /**
  * B7: before a build exists, a requested change goes to the plan, not to plain chat. The request is recorded, the design
  * and plan are made again with it, and nothing is built until the person starts it.
@@ -17,7 +25,7 @@ export function affectedByChange(stateDb: ProjectStateDb, targets: readonly stri
 import crypto from "node:crypto";
 import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
-import { clearCheckpoint } from "../resume/checkpoint-store.js";
+import { carryFeaturePlans, clearCheckpoint, loadCheckpoint } from "../resume/checkpoint-store.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
 
 /** Planning states: there is no running or started build whose tasks a change could be made to. */
@@ -81,10 +89,17 @@ export async function revisePlan(input: {
   const quoted = `“${words.slice(0, 200)}”`;
   // Counted before planning starts again and replaces the tasks.
   const touched = affectedByChange(runtime.stateDb, sorted.targets);
+  const changed = featuresOf(runtime.stateDb, sorted.targets);
   try {
     if (pipeline.isRunning()) await pipeline.stop();
     // The spec and research are kept; the design and the plan are made again so the change is in them.
-    clearCheckpoint(path.dirname(runtime.stateDbPath), runtime.workItemId, "architecture");
+    const dir = path.dirname(runtime.stateDbPath);
+    const loaded = loadCheckpoint(dir, runtime.workItemId);
+    // M5: the features the change is about are planned again; the others may be used as they are. When the message could
+    // not be tied to any task, every feature is planned again.
+    if (loaded.ok && changed.size > 0) {
+      carryFeaturePlans(dir, loaded.checkpoint, { decisionsHash: loaded.checkpoint.decisionsHash, answers: loaded.checkpoint.answers, drop: changed, keep: ["spec_expansion", "research"] });
+    } else clearCheckpoint(dir, runtime.workItemId, "architecture");
     await pipeline.retry({ wait: false });
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);

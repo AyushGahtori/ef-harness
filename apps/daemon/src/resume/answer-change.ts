@@ -128,6 +128,6 @@ export function replanNotice(input: { readonly change: LookOnlyChange | null; re
   if (change) {
     return `Your changed answer is about the look. This changes ${String(change.redo.length)} of ${String(features)} features; the requirements, the design and the other ${String(change.kept)} feature plans are kept.${cost}`;
   }
-  const what = features > 0 ? `the requirements, the design and all ${String(features)} feature plans` : "the requirements and the design";
-  return `Your changed answer affects what the app does, so ${what} are made again. The earlier work is saved and comes back if you change the answer back.${cost}`;
+  const reuse = features > 0 ? ` Of the ${String(features)} feature plans, those the change does not touch are used again.` : "";
+  return `Your changed answer affects what the app does, so the requirements and the design are made again.${reuse} The earlier work is saved and comes back if you change the answer back.${cost}`;
 }

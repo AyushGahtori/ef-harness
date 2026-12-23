@@ -84,3 +84,43 @@ describe("WP13 plain contradiction rules", () => {
     expect(onlyAmount).toHaveLength(0);
   });
 });
+
+describe("P9 topic rules", () => {
+  const ids = (first: string, second: string) =>
+    plainContradictionConflicts({ decisions: [decision("decision:a", "project.a", first), decision("decision:b", "project.b", second)], requirements: [] }).map((item) => item.id);
+
+  it.each([
+    ["no payments", "Members pay online for the monthly plan", "P9:payments"],
+    ["No backend, static site only", "Send email reminders before each lesson", "P9:server"],
+    ["Nothing is saved", "Keeps a history of past scores", "P9:storage"],
+    ["Offline only", "Cloud backup of every note", "P9:internet"],
+    ["No notifications", "Remind users a day before", "P9:notifications"],
+    ["no uploads", "Users can upload a photo", "P9:uploads"],
+    ["Web app only", "Publish it in the app store", "P9:platform"],
+    ["English only", "A French version too", "P9:language"],
+    ["Just for me", "Invite friends to the list", "P9:single-user"],
+  ])("%s against %s", (first, second, id) => {
+    expect(ids(first, second)).toEqual([id]);
+    expect(ids(second, first)).toEqual([id]);
+  });
+
+  it("reads a 'none' answer to a payments question as no payments", () => {
+    const found = plainContradictionConflicts({
+      decisions: [decision("decision:a", "billing.model", "none"), decision("decision:b", "project.b", "Pay with a card")],
+      requirements: [],
+    });
+    expect(found.map((item) => item.id)).toEqual(["P9:payments"]);
+  });
+
+  it.each([
+    ["No login for visitors", "Admins sign in with a password"],
+    ["No login", "No admin area and no ownership"],
+    ["No payments", "Subscriptions to the newsletter"],
+    ["No server", "Scores are saved in the browser"],
+    ["Works offline", "Sync to the cloud when online"],
+    ["No notifications yet", "Send reminders in a later version"],
+    ["No payments", "A library where members check out books"],
+  ])("leaves %s with %s alone", (first, second) => {
+    expect(ids(first, second)).toEqual([]);
+  });
+});
