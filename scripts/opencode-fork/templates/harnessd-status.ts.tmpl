@@ -65,9 +65,15 @@ function defaultPipe(profile: string): string {
   return path.join(profile, "harnessd.sock")
 }
 
+// The same rule as the backend (packages/ipc pipe-rule.mjs): a name with letters outside ASCII also carries a hash of
+// the real name, so two such users never share a pipe.
 function sanitize(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_")
-  return cleaned.length > 0 ? cleaned : "user"
+  if (cleaned.length === 0) return "user"
+  if (!/[^\u0000-\u007f]/.test(name)) return cleaned
+  let hash = 0x811c9dc5
+  for (let i = 0; i < name.length; i += 1) hash = Math.imul(hash ^ name.charCodeAt(i), 0x01000193) >>> 0
+  return cleaned + "-" + hash.toString(16).padStart(8, "0")
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

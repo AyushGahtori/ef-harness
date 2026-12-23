@@ -124,3 +124,14 @@ describe("projects.summary cache", () => {
     });
   });
 });
+
+describe("projects.summary for a folder that is gone", () => {
+  it("says so on each read, cached row or not", () => {
+    const held = cache(1_000, new Set(["a"]));
+    const input = { records: [record("a", "Gone"), { ...record("b", "Here"), path: process.cwd() }], foregroundProjectId: null, profileDir: process.cwd(), open: () => facts("discovering"), cache: held };
+    summarizeProjects(input);
+    const rows = summarizeProjects(input);
+    expect(rows.find((row) => row.projectId === "a")?.folderMissing).toBe(true);
+    expect(rows.find((row) => row.projectId === "b")?.folderMissing).toBeUndefined();
+  });
+});

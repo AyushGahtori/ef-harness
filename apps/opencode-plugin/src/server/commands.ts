@@ -1,6 +1,8 @@
 import { PROJECT_STAGE_IDS, type PanelId, type ProjectStageId } from "../rpc.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { isPlanOnlyProject } from "./discovery-notes.js";
+import { PLAN_ONLY_TEXT, phaseLabel } from "../gui/view-model.js";
 import { describePlan, readPlanSummary, retryPlanning, startBuild } from "./plan-flow.js";
 import type { DiscoveryFlow } from "./discovery-controls.js";
 import { stageSummary } from "./discovery-controls.js";
@@ -81,10 +83,12 @@ export async function statusText(client: HarnessdClient): Promise<string> {
   const discovery = rec(sections.discovery);
   const can = rec(rec(discovery.readiness).canStart);
   const preview = readPlanSummary({ planPreview: sections.planPreview, plan: sections.plan });
+  const planOnly = discovery.planOnly === true;
+  const phase = planOnly && project.phase === "plan_preview" ? PLAN_ONLY_TEXT : (phaseLabel(typeof project.phase === "string" ? project.phase : null) ?? "not started");
   const lines = [
-    project.title ? `Project: ${String(project.title)} (${String(project.phase ?? "unknown phase")})` : "No EF project is open for this folder yet.",
+    project.title ? `Project: ${String(project.title)} (${phase})` : "No EF project is open for this folder yet.",
     typeof can.headline === "string" ? `Discovery: ${can.headline}` : undefined,
-    preview.available ? describePlan(preview) : undefined,
+    preview.available ? describePlan(preview, planOnly) : undefined,
   ].filter((line): line is string => line !== undefined);
   return lines.join("\n");
 }
@@ -162,7 +166,7 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
       "Deferred.",
     );
   });
-  define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }))));
+  define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 })), await isPlanOnlyProject(client)));
   define("retry", "Run planning again from where it stopped", async () => (await retryPlanning(client)).message);
   define("build", "Start the build: /build agents=3 L1=low L3=max (also: install, allow-internet)", async (_session, args) => (await startBuild(client, args)).message);
   define("answer", "See what EF asked you, and answer: /answer 2 use Postgres", async (_session, args) => {

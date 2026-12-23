@@ -230,7 +230,7 @@ describe("EF Context panel view", () => {
     });
     expect(rows[1]).toMatchObject({ answer: "dark", marks: ["Chosen for you"] });
     expect(rows[2]).toMatchObject({
-      question: "tax",
+      question: "Tax",
       answer: "Waiting for an answer",
       waiting: true,
       marks: [],

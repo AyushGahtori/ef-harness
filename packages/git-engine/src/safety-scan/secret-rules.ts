@@ -214,7 +214,7 @@ function scanPatterns(text: string, hits: TextHit[], seen: Set<string>): void {
 }
 
 function scanBasicAuth(text: string, hits: TextHit[], seen: Set<string>): void {
-  const expression = /[a-z][a-z0-9+.-]*:\/\/([^/\s:@]{1,80}):([^/\s@]{8,})@/gi;
+  const expression = /[a-z][a-z0-9+.-]{0,40}:\/\/([^/\s:@]{1,80}):([^/\s@]{8,})@/gi;
   for (const match of text.matchAll(expression)) {
     const secret = match[2] ?? "";
     if (!secret || isPlaceholder(secret) || shannonEntropy(secret) < 3.5) continue;

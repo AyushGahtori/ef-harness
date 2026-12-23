@@ -800,6 +800,7 @@ export function setup(ctx: Context): void {
             budget: status.budget,
             stopped: status.stopped ?? null,
             planShown: shownPlans()[planKey(directory ?? "", current()?.id)] === true,
+            planOnly: status.phase === "plan_only",
           }
         : undefined,
       now: Date.now(),
@@ -830,7 +831,7 @@ export function setup(ctx: Context): void {
           // only points at it. One click, one form (B8).
           setShownPlans((shown) => ({ ...shown, [planKey(folder, sessionID)]: true }));
           if (body.alreadyShown === true) {
-            ctx.toast.show({ title: "The plan is already in this chat", description: "It is above. Press Start build there.", variant: "default" });
+            ctx.toast.show({ title: "The plan is already in this chat", description: "It is above in this chat.", variant: "default" });
           }
         })
         .catch((error: unknown) => ctx.toast.show({ title: "That did not start", description: errorText(error), variant: "error" }))

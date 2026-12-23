@@ -442,7 +442,7 @@ export class BuildCoordinator {
   /** Base commits (by their files) whose checks were already seen to fail: a second attempt does not run them again. */
   readonly redProofs = new Map<string, Extract<Awaited<ReturnType<typeof proveRedBeforeGreen>>, { ok: true }>>();
   lastProbe: RuntimeProbeRecord | null = null;
-  relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
+  relayState: { readonly identity: string; readonly relay: ProviderRelay } | null = null;
   private pacingBridge: DaemonAllowancePacingBridge | null = null;
   /** Spend per UTC day, built from receipts once and topped up with new rows only. */
   private dailySpend: { readonly tail: UsageReceiptTail; readonly byDay: Map<number, number> } | null = null;
@@ -745,6 +745,8 @@ export class BuildCoordinator {
   }
 
   async stop(runtime?: ActiveProjectRuntime | null, reason = "user_stop"): Promise<void> {
+    // With no build going or paused there is nothing to report as stopped.
+    const worked = this.isRunning || this.paused;
     this.stopped = true;
     this.stopping.abort();
     this.stopReason = reason;
@@ -754,7 +756,7 @@ export class BuildCoordinator {
     }
     await this.terminateLiveSessions(targetRuntime, "fenced", reason);
     void this.sandboxJobs;
-    this.emit([{ type: "build.stopped", payload: { reason, timestamp: this.now() } }]);
+    if (worked) this.emit([{ type: "build.stopped", payload: { reason, timestamp: this.now() } }]);
   }
 
   async waitForIdle(): Promise<void> {

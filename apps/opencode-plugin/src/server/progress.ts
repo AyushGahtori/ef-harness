@@ -5,6 +5,8 @@ import type { PluginLog } from "./log.js";
 import { failureHint } from "./live-progress.js";
 import { planTitles } from "./plan-titles.js";
 import { reasonSentence } from "./reason-text.js";
+import { PLAN_ONLY_TEXT } from "../gui/view-model.js";
+import { isPlanOnlyProject } from "./discovery-notes.js";
 
 export interface Milestone {
   readonly key: string;
@@ -174,19 +176,22 @@ export class ProgressFeed {
     this.posted.add(milestone.key);
     this.milestones.push(milestone);
     this.onMilestone?.(milestone, event);
+    let line: Milestone = milestone;
     this.chain = this.chain.then(async () => {
+      // The event does not say whether the owner wanted code, so ask before telling them a build is waiting.
+      if (line.type === "pipeline.plan_preview" && (await isPlanOnlyProject(this.client))) line = { ...line, text: `${PLAN_ONLY_TEXT}.` };
       for (const sessionID of this.sessions()) {
         try {
           await this.post({
             sessionID,
-            text: `[EF] ${milestone.text}`,
-            description: milestone.text,
-            metadata: { ef: true, event: milestone.type, seq: event.seq },
+            text: `[EF] ${line.text}`,
+            description: line.text,
+            metadata: { ef: true, event: line.type, seq: event.seq },
             resume: false,
           });
-          this.log("progress.posted", { sessionID, type: milestone.type, text: milestone.text });
+          this.log("progress.posted", { sessionID, type: line.type, text: line.text });
         } catch (error) {
-          this.log("progress.post_failed", { sessionID, type: milestone.type, error: String(error) });
+          this.log("progress.post_failed", { sessionID, type: line.type, error: String(error) });
         }
       }
     });

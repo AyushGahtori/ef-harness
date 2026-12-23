@@ -128,6 +128,15 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): HarnessdOp
   };
 }
 
+/**
+ * The output pipe of a program that never started (its folder path is too long for Windows) errors on its own, with no
+ * listener. The failed start is already reported by the child itself, so this must not take the backend down.
+ */
+export function isFailedSpawnPipeError(error: unknown): boolean {
+  const record = error as NodeJS.ErrnoException | null;
+  return record?.code === "ENOTCONN" && record.syscall === "read";
+}
+
 /** Errors nobody handled in one minute before the backend gives up: more than that is not one bad task. */
 export const REJECTION_LIMIT_PER_MINUTE = 10;
 
@@ -150,6 +159,10 @@ export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): 
     appendFatal(profileDir, kind, err, extra);
   };
   process.on("uncaughtException", (err, origin) => {
+    if (isFailedSpawnPipeError(err)) {
+      appendWarning(profileDir, "spawn_pipe_error", err.message);
+      return;
+    }
     writeFatal("uncaughtException", err, { origin });
     process.exit(1);
   });

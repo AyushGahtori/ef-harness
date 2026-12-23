@@ -59,6 +59,9 @@ export function runProcess(options: RunProcessOptions): Promise<RunProcessResult
       windowsHide: true,
       stdio: [options.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
+    // A spawn that fails (a folder path too long for Windows) also errors its output pipes, after "error" on the child.
+    child.stdout?.on("error", () => undefined);
+    child.stderr?.on("error", () => undefined);
     if (options.stdin !== undefined) {
       child.stdin?.on("error", () => undefined);
       child.stdin?.end(options.stdin);

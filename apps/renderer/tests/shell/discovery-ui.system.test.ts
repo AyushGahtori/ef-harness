@@ -1018,7 +1018,7 @@ describe("discovery and question card shell UI", () => {
     });
     html = shell.renderHtml();
     expect(html).toContain('data-role="plan-approval-prompt"');
-    expect(html).toContain("Approve &amp; Start Build");
+    expect(html).toContain(">Start build</button>");
     expect(html).toContain("Coding will not start without your permission.");
     shell.dispose();
   });

@@ -69,6 +69,10 @@ async function execute(params: Record<string, unknown>, runtime: ActiveProjectRu
   const targetBranch = await branchOf(repo);
   if (ctx.building()) return { ok: false, targetBranch, reason: "The build is still running. Land it when it finishes." };
   if ((await unlandedCommitCount(repo)) === 0) return { ok: true, alreadyLanded: true, targetBranch };
+  // What was confirmed is what was looked at: a build that moved on since then is checked again first.
+  if (typeof params.commit === "string" && (await git(repo, ["rev-parse", INTEGRATION])).out !== params.commit) {
+    return { ok: false, targetBranch, reason: "The build changed since you checked it. Check what would change again." };
+  }
   const executor = new ZeroStashLandingExecutor({
     dataDir: projectDataDirOf(runtime),
     // Both sides moved. Pre-flight has already merged them in memory and sends any conflict to the dialog, so what
@@ -104,7 +108,9 @@ async function undo(runtime: ActiveProjectRuntime, ctx: LandingRpcContext): Prom
   const targetBranch = await branchOf(repo);
   const receipt = getLatestLandingReceiptForBranch(targetBranch, landingReceiptFile(repo, projectDataDirOf(runtime)));
   if (!receipt) return { ok: false, targetBranch, reason: "There is no landing to undo on this branch." };
-  if ((await git(repo, ["rev-parse", "HEAD"])).out !== receipt.landedSha) {
+  const head = (await git(repo, ["rev-parse", "HEAD"])).out;
+  if (head === receipt.preLandSha) return { ok: false, targetBranch, reason: "That merge is already undone." };
+  if (head !== receipt.landedSha) {
     return { ok: false, targetBranch, reason: `${targetBranch} has changed since the build was put in it, so it was left as it is.` };
   }
   // `--keep` moves the branch and its files back, and refuses (changing nothing) when that would lose an edit. It goes
@@ -127,12 +133,15 @@ async function status(runtime: ActiveProjectRuntime): Promise<Record<string, unk
     git(repo, ["rev-parse", "HEAD"]),
     unlandedCommitCount(repo),
   ]);
+  const receipt = getLatestLandingReceiptForBranch(targetBranch, landingReceiptFile(repo, projectDataDirOf(runtime))) ?? null;
   return {
     targetBranch,
     unlandedCommits,
     integrationSha: integration.ok ? integration.out : null,
     headSha: head.ok ? head.out : null,
-    lastReceipt: getLatestLandingReceiptForBranch(targetBranch, landingReceiptFile(repo, projectDataDirOf(runtime))) ?? null,
+    lastReceipt: receipt,
+    // Only while the branch still stands where that merge left it.
+    canUndo: receipt !== null && head.ok && head.out === receipt.landedSha,
   };
 }
 

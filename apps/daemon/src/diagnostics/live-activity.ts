@@ -324,6 +324,15 @@ function blankStages(): MutableStage[] {
   }));
 }
 
+/** The timeline grows with every step: it stays out of the person's history, unlike the plan files beside it. */
+function ignoreTimeline(folder: string): void {
+  try {
+    fs.writeFileSync(path.join(folder, ".gitignore"), "activity-timeline.jsonl\n", { flag: "wx" });
+  } catch {
+    // Already there.
+  }
+}
+
 function blankProject(): ProjectActivity {
   return { stages: blankStages(), thinkingBlocks: [], createdFiles: [] };
 }
@@ -376,7 +385,10 @@ export class LiveActivityBuffer {
       const timelinePath = this.timelinePaths.get(projectId);
       if (timelinePath) {
         try {
+          // A project folder that was deleted or moved must not come back holding only this file.
+          if (!fs.existsSync(path.dirname(path.dirname(timelinePath)))) return;
           fs.mkdirSync(path.dirname(timelinePath), { recursive: true });
+          ignoreTimeline(path.dirname(timelinePath));
           fs.appendFileSync(timelinePath, `${JSON.stringify(event)}\n`, "utf8");
         } catch {
           // Non-fatal disk write failure.

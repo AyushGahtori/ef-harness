@@ -135,7 +135,7 @@ describe("Workstream 5 UI papercuts and sandbox opt-in", () => {
     expect(failedHtml).toContain("Connection stream dropped during model reasoning (terminated)");
   });
 
-  it("blocks Approve & Start Build with explicit Windows sandbox warning until opted in", () => {
+  it("blocks Start build with explicit Windows sandbox warning until opted in", () => {
     const { shell, client } = createConnectedShell({
       snapshot: createDaemonSnapshot({ run: "idle" }),
     });

@@ -20,6 +20,8 @@ export type ShellDownlink =
       params: { snapshot: DaemonSnapshot };
     }
   | { jsonrpc: "2.0"; method: "disconnected" }
+  /** harnessd answered `snapshot.get` with an error: connected, with no project to show. */
+  | { jsonrpc: "2.0"; method: "snapshot_refused"; params: { message: string } }
   /** The pipe came back after a drop: subscribe again and read a fresh snapshot. */
   | { jsonrpc: "2.0"; method: "reconnected" }
   | {
@@ -64,6 +66,7 @@ export interface PreloadMessagePort {
 export interface SubscriberHandlers {
   onEvent: (event: DaemonEvent) => void;
   onDisconnect: () => void;
+  onSnapshotRefused?: (message: string) => void;
   onResyncRequired: (info: { streamEpoch: string; latestSeq: number }) => void;
   onSnapshot: (snapshot: DaemonSnapshot) => void;
 }
@@ -149,6 +152,12 @@ export class EventStreamSubscriber {
     if (message.method === "disconnected") {
       this.resyncing = true;
       this.handlers.onDisconnect();
+      return;
+    }
+    if (message.method === "snapshot_refused") {
+      // Events apply again; a resubscribe still owed happens with the next snapshot.
+      this.resyncing = false;
+      this.handlers.onSnapshotRefused?.(message.params.message);
       return;
     }
     if (message.method === "reconnected") {

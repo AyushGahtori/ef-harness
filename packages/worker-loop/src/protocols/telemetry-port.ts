@@ -191,7 +191,8 @@ function builtinPatterns(): BuiltinPattern[] {
     },
     {
       label: "URL_BASIC_AUTH",
-      source: "[a-z][a-z0-9+.-]*:\\/\\/[^\\/\\s:@]+:[^\\/\\s@]{8,}@",
+      // The scheme length is bounded: an open-ended one takes seconds on a long pasted word.
+      source: "[a-z][a-z0-9+.-]{0,40}:\\/\\/[^\\/\\s:@]+:[^\\/\\s@]{8,}@",
     },
     {
       label: "ASSIGNMENT",

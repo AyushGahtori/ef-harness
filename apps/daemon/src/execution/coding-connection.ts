@@ -86,7 +86,7 @@ async function savedKey(
 }
 
 /** A custom provider's key goes to its own address and nowhere else. */
-function customUpstream(self: BuildCoordinator, provider: string): { readonly upstream?: string } {
+export function customUpstream(self: BuildCoordinator, provider: string): { readonly upstream?: string } {
   const broker = self.opts.getBroker();
   if (provider !== "custom" || !broker) return {};
   const url = new ApiKeyGlobalDbConnections(self.opts.profileDir, broker)

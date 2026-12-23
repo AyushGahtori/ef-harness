@@ -11,6 +11,7 @@ import { UndoCard } from "./UndoCard.js";
 import { formatMicroUsd } from "./board-cards.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { ErrorCard } from "./ErrorCard.js";
+import { PlanNotes } from "./PlanNotes.js";
 import { StopPlanningButton } from "./RecoveryControls.js";
 import { nowModel, QUIET_NOTICE_MS, quietNotice, timeLeft } from "./now.js";
 
@@ -136,6 +137,8 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
       </ol>
 
       {problem ? <ErrorCard view={view} title="Planning stopped" message={problem} onCommand={onCommand} onSelectTab={onSelectTab} /> : null}
+
+      <PlanNotes view={view} onCommand={onCommand} />
 
       <BuildWaitingCard view={view} onCommand={onCommand} now={now} />
 

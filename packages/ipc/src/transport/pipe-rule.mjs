@@ -9,10 +9,23 @@ export const PROD_PROFILE_NAME = "EFHarness";
 export const DEV_PIPE_PREFIX = "efharness-dev-";
 export const PROD_PIPE_PREFIX = "efharness-";
 
-/** A user name made safe for a pipe name. */
+/** 32-bit FNV-1a as 8 hex: small and stable, so every copy of the rule can carry it. */
+function shortHash(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * A user name made safe for a pipe name. A name with letters outside ASCII also gets a hash of the real name: without
+ * it two names of the same length in another script would become the same underscores, and share one pipe. ASCII names
+ * keep the pipe they have always had.
+ */
 export function sanitizePipeUser(userName) {
-  const cleaned = String(userName ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
-  return cleaned.length > 0 ? cleaned : "user";
+  const raw = String(userName ?? "");
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, "_");
+  if (cleaned.length === 0) return "user";
+  return /[^\u0000-\u007f]/.test(raw) ? `${cleaned}-${shortHash(raw)}` : cleaned;
 }
 
 /**

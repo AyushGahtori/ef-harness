@@ -113,6 +113,8 @@ export function readDiscoveryQaEntries(value: unknown): DiscoveryQaEntry[] | nul
       recommended: row.recommended === true,
       chosenForYou: row.chosenForYou === true,
       mustAsk: row.mustAsk === true,
+      ...(row.source === "message" || row.source === "asked" ? { source: row.source } : {}),
+      ...(typeof row.fromText === "string" && row.fromText.length > 0 ? { fromText: row.fromText } : {}),
     });
   }
   return entries;

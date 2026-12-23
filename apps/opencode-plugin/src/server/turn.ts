@@ -57,6 +57,7 @@ export interface Storage {
 interface DiscoveryLike {
   readonly phase?: string;
   readonly currentCard?: QuestionCard | null;
+  readonly planOnly?: boolean;
   readonly readiness?: { canStart?: { ready?: boolean; headline?: string; blockers?: readonly { label?: string }[] } };
 }
 
@@ -116,6 +117,7 @@ function lastAssistantText(messages: ChatLike["messages"]): string {
 export function describeDiscovery(discovery: DiscoveryLike | undefined): string {
   const can = discovery?.readiness?.canStart;
   if (can?.ready) {
+    if (discovery?.planOnly) return "I have what I need. I'm turning your decisions into a plan and will post progress here. No code will be written.";
     return "Discovery is complete. I'm turning your decisions into specifications, architecture and a plan. I'll post progress here and ask you to start the build when the plan is ready.";
   }
   const headline = can?.headline?.trim();

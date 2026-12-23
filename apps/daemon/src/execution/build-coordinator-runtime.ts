@@ -6,6 +6,7 @@ import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
 import { readRoleModels } from "../models/role-model-settings.js";
 import { subscriptionWorkerModel } from "./build-crew.js";
 import { PROVIDER_DEFAULTS } from "../models/model-catalog.js";
+import { customUpstream } from "./coding-connection.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { probeAllForeignRuntimes, type RuntimeSelectionMode } from "./foreign-runtime-registry.js";
 import {
@@ -241,7 +242,8 @@ export async function providerConnection(
   }
   void runtime;
   const route = providerRoute(keyInfo.provider);
-  const relay = await self.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey, upstream);
+  const address = upstream ?? customUpstream(self, keyInfo.provider).upstream;
+  const relay = await self.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey, address);
   return {
     connectionId: `conn-${keyInfo.provider}`,
     provider: toProviderId(keyInfo.provider),
@@ -276,7 +278,13 @@ export async function ensureProviderRelay(
   apiKey: string,
   upstream?: string,
 ): Promise<ProviderRelay> {
-  if (self.relayState !== null && self.relayState.provider === provider)
+  // Without its own address a custom key would go to the default one, which belongs to another company.
+  if (provider === "custom" && !upstream && !self.opts.relayUpstreamBaseUrl) {
+    throw new Error("Your custom AI connection has no address. Open Connections, add its base URL, then try again.");
+  }
+  // The address and the key are part of what a relay is: another one of either needs another relay.
+  const identity = JSON.stringify([provider, upstream ?? "", apiKey]);
+  if (self.relayState !== null && self.relayState.identity === identity)
     return self.relayState.relay;
   if (self.relayState !== null) {
     await self.relayState.relay.close();
@@ -316,7 +324,7 @@ export async function ensureProviderRelay(
       });
     },
   });
-  self.relayState = { provider, relay };
+  self.relayState = { identity, relay };
   self.emit([{ type: "build.runtime_relay", payload: { provider, upstream: relay.upstream } }]);
   return relay;
 }

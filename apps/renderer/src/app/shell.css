@@ -353,6 +353,16 @@ html[data-embed] [data-zone="center"] {
   padding-left: 18px;
 }
 
+[data-component="plan-changes"] ul,
+[data-component="taken-from-text"] ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 #composer-input {
   width: 100%;
   min-height: 54px;

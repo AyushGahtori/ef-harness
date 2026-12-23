@@ -46,6 +46,7 @@ import {
   DEV_PROFILE_NAME,
   defaultLocalAppData,
   pipePathForProfile,
+  sanitizePipeUser,
   profileMismatchMessage,
   servedOtherProfile,
 } from "../../packages/ipc/src/transport/pipe-name.mjs";
@@ -537,8 +538,7 @@ function nonEmpty(value) {
 
 /** The pipe-name rule the desktop and plugin use: anything outside [A-Za-z0-9._-] becomes "_". */
 export function sanitizeName(name) {
-  const cleaned = String(name ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
-  return cleaned.length > 0 ? cleaned : "user";
+  return sanitizePipeUser(name);
 }
 
 /** The OS user name for the pipe name. Falls back to "user" where the OS cannot say. */

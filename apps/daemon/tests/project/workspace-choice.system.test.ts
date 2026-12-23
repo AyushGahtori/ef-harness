@@ -167,3 +167,14 @@ describe("workspace helpers", () => {
     expect(() => refuseSubfolderIn(path.join(home, "Desktop"), home)).not.toThrow();
   });
 });
+
+describe("a folder path too long for Windows", () => {
+  it.runIf(process.platform === "win32")("is refused in words, and nothing is made", async () => {
+    const folder = path.join(tempDir("long"), ...Array<string>(4).fill("d".repeat(60)));
+    const manager = new ProjectRuntimeManager({ profileDir: tempDir("profile") });
+    managers.push(manager);
+    await expect(manager.createProject({ workspaceDir: folder, title: "Deep" })).rejects.toThrow(/too long for Windows/);
+    await expect(manager.openProject({ workspaceDir: folder })).rejects.toThrow(/too long for Windows/);
+    expect(fs.existsSync(folder)).toBe(false);
+  });
+});

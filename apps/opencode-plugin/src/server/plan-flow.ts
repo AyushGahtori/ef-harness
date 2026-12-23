@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { PLAN_ONLY_TEXT } from "../gui/view-model.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 
 const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
@@ -57,7 +58,7 @@ export function readPlanSummary(planGet: unknown): PlanSummary {
   };
 }
 
-export function describePlan(summary: PlanSummary): string {
+export function describePlan(summary: PlanSummary, planOnly = false): string {
   if (!summary.available) return "The plan is not ready yet. I'll post here when it is.";
   const bits = [
     summary.taskCount !== undefined ? `${summary.taskCount} tasks` : undefined,
@@ -65,7 +66,8 @@ export function describePlan(summary: PlanSummary): string {
     summary.wallClock ? `about ${summary.wallClock}` : undefined,
     summary.estimate === undefined && summary.cost ? `estimated cost ${summary.cost}` : undefined,
   ].filter((bit): bit is string => bit !== undefined);
-  const head = bits.length > 0 ? `Plan ready: ${bits.join(", ")}.` : "Plan ready.";
+  const opening = planOnly ? `${PLAN_ONLY_TEXT}. The plan` : "Plan ready";
+  const head = bits.length > 0 ? `${opening}: ${bits.join(", ")}.` : `${opening}${planOnly ? " is ready to read" : ""}.`;
   const money = summary.estimate === undefined ? "" : ` ${summary.estimate}.`;
   return summary.approved ? `${head}${money} It is already approved.` : `${head}${money}`;
 }

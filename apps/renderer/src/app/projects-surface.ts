@@ -19,6 +19,7 @@ export interface ProjectSummaryRow {
   readonly needsYouReasons: readonly string[];
   readonly spentMicroUsd: number | null;
   readonly lastActivityAt: number | null;
+  readonly folderMissing?: boolean;
 }
 
 export interface ProjectsRpcPort {

@@ -135,7 +135,22 @@ export function createProductShell(
   shell.stream.requestSnapshot();
   const projects = new ProjectsSurface(live, () => shell.refreshView(), options.host ?? null);
   live.rpcTaps.add((method, body) => {
-    if (method === "projects.summary") projects.accept(body);
+    if (method !== "projects.summary") return;
+    projects.accept(body);
+    // Opening a project publishes no event, so a page that had none asks again when the poll shows one.
+    const open = (body as { foregroundProjectId?: unknown } | null)?.foregroundProjectId;
+    // The same poll tells of the rest that nothing announces: another project in front (another window), the one on
+    // screen removed, or its folder deleted or put back.
+    const shown = shell.daemon.store.view().projectInfo;
+    const row = projects.rows.find((item) => item.projectId === shown?.projectId);
+    const stale =
+      (shell.needsSnapshot() && (typeof open === "string" || Boolean(embed?.projectId))) ||
+      (shown !== null && shown !== undefined && projects.error === null && (
+        (!embed?.projectId && typeof open === "string" && open !== shown.projectId) ||
+        !row ||
+        Boolean(row.folderMissing) !== Boolean(shown.folderMissing)
+      ));
+    if (stale) shell.stream.requestSnapshot();
   });
   shell.setCommandInterceptor((command) => projects.activate(command));
   // Poll projects.summary so the unified dashboard's All Projects & Diagnostics tabs stay live.

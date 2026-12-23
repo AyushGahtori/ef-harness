@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { PatchSection } from "@ef-harness/shared-contracts";
 import type { GovernorSection, NeedsSection } from "@ef-harness/shared-contracts";
 import type { SqlDb } from "./databases.js";
@@ -34,6 +35,7 @@ export function projectSection(summary: ActiveProjectSummary | null): unknown {
     stateDbPath: summary.stateDbPath,
     turnCount: summary.turnCount,
     hasActiveCard: summary.hasActiveCard,
+    ...(fs.existsSync(summary.workspaceDir) ? {} : { folderMissing: true }),
   };
 }
 

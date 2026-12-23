@@ -35,6 +35,7 @@ const firstLine = (reply: unknown): string => (typeof reply === "string" ? reply
 const read = (name: string): Control => ({ working: "Loading…", keep: name, result: () => ({ ok: true, message: "" }) });
 
 export const CONTROL_METHODS = [
+  "discovery.answer",
   "inbox.resolve",
   "build.waiting",
   "build.retryTask",
@@ -84,6 +85,7 @@ export const CONTROL_METHODS = [
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
+  "discovery.answer": { working: "Saving…", result: (r) => said(r.accepted, "Saved.", r, "Not saved.") },
   "inbox.resolve": { working: "Sending…", result: (r) => said(r.resolved, "Answer sent.", r, "The answer was not accepted.") },
   "build.waiting": read("build.waiting"),
   "build.retryTask": {
@@ -133,8 +135,8 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
   "ship.readiness": read("ship.readiness"),
   "landing.status": read("landing.status"),
   "landing.preflight": read("landing.preflight"),
-  "landing.execute": { working: "Merging…", then: ["landing.status"], result: (r) => said(r.ok, `Put into ${String(r.targetBranch)}.`, r, "Nothing was merged.") },
-  "landing.undo": { working: "Undoing…", then: ["landing.status"], result: (r) => said(r.ok, `${String(r.targetBranch)} is back to how it was.`, r, "Nothing was undone.") },
+  "landing.execute": { working: "Merging…", then: ["ship.readiness", "landing.status"], result: (r) => said(r.ok, `Put into ${String(r.targetBranch)}.`, r, "Nothing was merged.") },
+  "landing.undo": { working: "Undoing…", then: ["ship.readiness", "landing.status"], result: (r) => said(r.ok, `${String(r.targetBranch)} is back to how it was.`, r, "Nothing was undone.") },
   "combination.wave.start": { working: "Saving…", result: (r) => said(r.ok, "Marked as in progress.", r, "No fix could be marked.") },
   "combination.wave.pause": { working: "Pausing…", result: (r) => said(r.ok, "Paused.", r, "Not paused.") },
   "combination.blocker.resolve": { working: "Saving…", result: (r) => said(r.ok, "Marked as solved.", r, "Not saved.") },

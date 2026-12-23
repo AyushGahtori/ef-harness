@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inProcessDaemon, tempDir, type TestDaemon } from "@ef-harness/test-kit";
 import { readTopLevelEntries } from "../../src/discovery/discovery-existing-code.js";
+import { inspectPlace } from "../../src/project/workspace-inspect.js";
 
 let daemon: TestDaemon;
 
@@ -116,5 +117,15 @@ describe("the planning step's folder listing", () => {
     fs.writeFileSync(path.join(folder, "app.js"), "");
     expect(readTopLevelEntries(folder, folder)).toEqual(["app.js"]);
     fs.rmSync(folder, { recursive: true, force: true });
+  });
+});
+
+describe("a network folder", () => {
+  it("is refused with what to do, before it is read", async () => {
+    for (const folder of ["\\\\server\\share\\app", "//server/share/app"]) {
+      const found = await inspectPlace(folder, false);
+      expect(found).toMatchObject({ kind: "blocked" });
+      expect(found.kind === "blocked" && found.reason).toContain("network address");
+    }
   });
 });

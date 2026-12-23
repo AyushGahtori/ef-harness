@@ -4,6 +4,7 @@ import { ConfirmButton } from "./ConfirmButton.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
+import { PLAN_ONLY_TEXT } from "../shell/run-status.js";
 
 interface LandingCardProps {
   readonly view: DaemonView;
@@ -34,6 +35,16 @@ export function LandingCard({ view, onCommand }: LandingCardProps) {
   const overlaps = current && check.path === "C";
   const edited = current ? list(check.overlappingPaths) : [];
   const files = current && typeof check.changedFileCount === "number" ? check.changedFileCount : null;
+
+  // Nothing was built, on purpose: a list of what stops shipping would only be noise.
+  if (view.discovery?.planOnly) {
+    return (
+      <section className="ef-card" style={{ marginBottom: 14 }}>
+        <h3 className="ef-section-title">{PLAN_ONLY_TEXT}</h3>
+        <div className="ef-muted-line">There is nothing to ship until you build the app.</div>
+      </section>
+    );
+  }
 
   return (
     <section className="ef-card" style={{ marginBottom: 14 }}>
@@ -81,7 +92,7 @@ export function LandingCard({ view, onCommand }: LandingCardProps) {
           ) : null}
         </>
       )}
-      {status?.lastReceipt ? (
+      {status?.lastReceipt && status.canUndo !== false ? (
         <div className="ef-setting">
           <ConfirmButton
             view={view}

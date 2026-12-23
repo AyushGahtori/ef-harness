@@ -37,7 +37,7 @@ import {
 import { initializeNewRepo } from "@ef-harness/git-engine";
 import { scopedProjectId } from "./project-scope.js";
 import { META_CHOSEN_FOLDER } from "../discovery/discovery-existing-code.js";
-import { allocateSubfolder, classifyWorkspace, refuseSubfolderIn, sameFolder, slugForTitle } from "./workspace-choice.js";
+import { allocateSubfolder, classifyWorkspace, refuseSubfolderIn, sameFolder, slugForTitle, isNetworkAddress, NETWORK_ADDRESS_REFUSED } from "./workspace-choice.js";
 import { repriceStaleDeepSeekReceipts } from "../models/model-gateway.js";
 
 export const PROJECT_PIPELINE_PHASES = [
@@ -1174,11 +1174,21 @@ export class ProjectRuntimeManager {
   }
 }
 
+/** Windows cannot start a program in a folder path near 260 characters, and Git adds its own files under the project. */
+export const MAX_WINDOWS_PROJECT_PATH = 220;
+
 function validateWorkspaceInput(workspaceDir: string): string {
   if (typeof workspaceDir !== "string" || workspaceDir.trim().length === 0) {
     throw new Error("Project workspace directory must not be empty.");
   }
-  return path.resolve(workspaceDir);
+  if (isNetworkAddress(workspaceDir)) throw new Error(NETWORK_ADDRESS_REFUSED);
+  const resolved = path.resolve(workspaceDir);
+  if (process.platform === "win32" && resolved.length > MAX_WINDOWS_PROJECT_PATH) {
+    throw new Error(
+      `That folder's path is too long for Windows (${String(resolved.length)} characters). Move the project to a shorter path, for example C:\\Projects, and open it there.`,
+    );
+  }
+  return resolved;
 }
 
 function validateTitle(title: string): string {
