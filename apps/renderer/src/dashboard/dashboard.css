@@ -15,14 +15,14 @@
   --efd-border-strong: rgba(148, 163, 184, 0.26);
   --efd-text: #eef2ff;
   --efd-text-muted: #94a3b8;
-  --efd-text-dim: #64748b;
+  --efd-text-dim: #8291a8;
   --efd-cyan: #22d3ee;
   --efd-blue: #60a5fa;
   --efd-indigo: #818cf8;
   --efd-violet: #a78bfa;
   --efd-emerald: #34d399;
   --efd-amber: #fbbf24;
-  --efd-rose: #f43f5e;
+  --efd-rose: #fb5c77;
   --efd-dot: rgba(148, 163, 184, 0.12);
   --efd-radius: 12px;
   --efd-radius-sm: 8px;
@@ -468,14 +468,14 @@
 
 .ef-btn.primary-cyan {
   border-color: rgba(34, 211, 238, 0.55);
-  background: linear-gradient(135deg, #2563eb, #06b6d4);
+  background: linear-gradient(135deg, #1d4ed8, #0e7490);
   color: #ffffff;
   font-weight: 600;
 }
 
 .ef-btn.primary-indigo {
   border-color: rgba(129, 140, 248, 0.55);
-  background: linear-gradient(135deg, #4f46e5, #06b6d4);
+  background: linear-gradient(135deg, #4f46e5, #0e7490);
   color: #ffffff;
   font-weight: 600;
 }
@@ -518,6 +518,11 @@
 @container efd (max-width: 600px) {
   .ef-plan-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.ef-replay-bar { flex-wrap: wrap; }
+
+/* A file path has no spaces to break at, so it breaks anywhere instead of running off the card. */
+.ef-pill-badge.ef-pill-path { max-width: 100%; white-space: normal; overflow-wrap: anywhere; border-radius: 8px; }
 
 .ef-kpi-card {
   background: var(--efd-bg-inset);
@@ -735,6 +740,7 @@
 }
 
 .ef-task-card {
+  overflow-wrap: anywhere;
   text-align: left;
   width: 100%;
   background: var(--efd-bg-card);
@@ -1395,11 +1401,11 @@
   --efd-text: #0f172a;
   --efd-text-muted: #475569;
   --efd-text-dim: #57657a;
-  --efd-cyan: #0e7490;
+  --efd-cyan: #0b657e;
   --efd-blue: #1d4ed8;
   --efd-indigo: #4338ca;
   --efd-violet: #6d28d9;
-  --efd-emerald: #047857;
+  --efd-emerald: #036c4e;
   --efd-amber: #92400e;
   --efd-rose: #be123c;
   --efd-dot: rgba(15, 23, 42, 0.12);

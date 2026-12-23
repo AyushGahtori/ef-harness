@@ -55,6 +55,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
   // "~45 min with 3 parallel workers vs …" is a sentence: the figure goes on top, the rest below it in small type.
   const [timeFigure, ...timeRest] = wallClock.split(" with ");
   const timeNote = timeRest.length > 0 ? `with ${timeRest.join(" with ")}` : "Start to finish";
+  // A reason in words instead of a figure gets the whole row, or it stacks one word per line in a narrow window.
+  const timeIsSentence = (timeFigure ?? "").length > 18;
   const paperworkCap = preview?.paperworkCapPercent !== null && preview?.paperworkCapPercent !== undefined
     ? `${String(preview.paperworkCapPercent)}%`
     : "—";
@@ -182,8 +184,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                     <div className="ef-kpi-sub">Estimate</div>
                   </div>
                 ) : null}
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{timeFigure}</div>
+                <div className="ef-kpi-card" style={timeIsSentence ? { gridColumn: "1 / -1" } : undefined}>
+                  <div className="ef-kpi-val" style={timeIsSentence ? { fontSize: 14, lineHeight: 1.4 } : undefined}>{timeFigure}</div>
                   <div className="ef-kpi-label">Estimated time</div>
                   <div className="ef-kpi-sub">{timeNote}</div>
                 </div>
@@ -368,7 +370,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   <div className="ef-section-kicker">Exported Plan Artifacts ({exportedFiles.length})</div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 4 }}>
                     {exportedFiles.slice(0, 8).map((file) => (
-                      <span key={file} className="ef-pill-badge" style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
+                      <span key={file} className="ef-pill-badge ef-pill-path" style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
                         {file}
                       </span>
                     ))}

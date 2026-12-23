@@ -31,14 +31,18 @@ function nameOf(feature: { featureId: string; title: string }, names: ReadonlyMa
   if (known) return known;
   if (feature.title && feature.title !== feature.featureId) return feature.title;
   const words = feature.featureId.replace(/^(F|f|feature)[-_:]/, "").replace(/[-_:]+/g, " ").trim();
-  return words ? words[0]!.toUpperCase() + words.slice(1) : feature.featureId;
+  // A generated id (a hash or a bare number) says nothing to anyone, so it is not shown.
+  if (!words || /^(\d+|(?=[a-f ]*\d)[0-9a-f ]{8,})$/i.test(words)) return "A feature without a name";
+  return words[0]!.toUpperCase() + words.slice(1);
 }
 
 /** A sentence from the backend with its feature ids turned into names. */
 function withNames(text: string, names: ReadonlyMap<string, string>): string {
-  let out = text;
-  for (const [id, name] of [...names].sort((a, b) => b[0].length - a[0].length)) out = out.split(id).join(name);
-  return out;
+  if (names.size === 0) return text;
+  const ids = [...names.keys()].sort((a, b) => b.length - a.length).map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // Whole ids only, in one pass: a file path that happens to contain an id stays as it is.
+  const whole = new RegExp(`(?<![\\w/.-])(${ids.join("|")})(?![\\w-]|[/.]\\w)`, "g");
+  return text.replace(whole, (id) => names.get(id) ?? id);
 }
 
 /** Merged features, and what undoing one would remove before anything is removed. */
@@ -59,7 +63,14 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
 
   const dependents = shown ? (shown.hardDependents as unknown[]).length : 0;
   const files = shown ? list(shown.filesToRemove) : [];
-  const names = featureNames(view);
+  const names = new Map(featureNames(view));
+  // Every listed or dependent feature gets a name too, so the backend's sentences never show an id.
+  for (const feature of features) names.set(feature.featureId, nameOf(feature, names));
+  for (const id of shown ? list(shown.hardDependents) : []) names.set(id, nameOf({ featureId: id, title: id }, names));
+  // The backend's first line is "Undo <id> <title>", which would say the name twice.
+  const explanation = shown
+    ? withNames(String(shown.plainEnglish ?? "").replace(/^Undo [^\n]*/, () => `Undo ${names.get(String(shown.featureId)) ?? "this feature"}`), names)
+    : "";
 
   return (
     <section className="ef-card">
@@ -67,7 +78,7 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
       <ul className="ef-check-list">
         {features.map((feature) => (
           <li key={feature.featureId}>
-            {nameOf(feature, names)}
+            <span style={{ marginRight: 8 }}>{names.get(feature.featureId)}</span>
             {feature.undoable ? (
               <ActionButton
                 view={view}
@@ -84,13 +95,13 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
             )}
             {shown && chosen === feature.featureId ? (
               <div>
-                <p>{withNames(String(shown.plainEnglish ?? ""), names)}</p>
+                <p style={{ whiteSpace: "pre-line" }}>{explanation}</p>
                 <p className="ef-muted-line">{files.length > 0 ? `Files removed: ${files.join(", ")}` : "No file is removed."}</p>
                 <ConfirmButton
                   view={view}
                   command={control("undo.execute", { featureId: feature.featureId, confirmed: true, includeDependents: dependents > 0 })}
                   onCommand={onCommand}
-                  question={`Undo "${nameOf(feature, names)}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
+                  question={`Undo "${names.get(feature.featureId) ?? "this feature"}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
                   confirmLabel="Undo it"
                 >
                   {dependents > 0 ? "Undo together" : "Undo"}

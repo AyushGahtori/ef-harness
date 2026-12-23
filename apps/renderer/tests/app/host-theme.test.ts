@@ -58,6 +58,18 @@ describe("words", () => {
     expect(html).not.toContain("F-Core");
     expect(html).not.toContain("F-sign-in");
   });
+
+  it("never shows a generated id as a feature's name", () => {
+    const store = new DaemonStore({
+      clock: new ManualClock(),
+      initial: createDaemonSnapshot({
+        replies: { "undo.list": { projectId: "", body: { features: [{ featureId: "F-9c1f04ab7d", title: "F-9c1f04ab7d", undoable: true, reason: null }] } } },
+      } as never),
+    });
+    const html = renderToStaticMarkup(createElement(UndoCard, { view: store.view(), onCommand: () => {} })).replace(/<[^>]*>/g, " ");
+    expect(html).toContain("A feature without a name");
+    expect(html).not.toContain("9c1f04ab7d");
+  });
 });
 
 describe("the next update's note", () => {

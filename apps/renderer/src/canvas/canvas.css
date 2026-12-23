@@ -76,13 +76,13 @@
   --ef-purple: #5b4ad1;
   --ef-purple-soft: rgba(91, 74, 209, 0.1);
   --ef-purple-border: rgba(91, 74, 209, 0.35);
-  --ef-teal: #0f9688;
+  --ef-teal: #0a7268;
   --ef-teal-soft: rgba(15, 150, 136, 0.1);
   --ef-teal-border: rgba(15, 150, 136, 0.38);
-  --ef-amber: #b77406;
+  --ef-amber: #8f5a05;
   --ef-amber-soft: rgba(183, 116, 6, 0.11);
   --ef-amber-border: rgba(183, 116, 6, 0.4);
-  --ef-red: #d93829;
+  --ef-red: #c22f22;
   --ef-red-soft: rgba(217, 56, 41, 0.1);
   --ef-red-border: rgba(217, 56, 41, 0.4);
   --ef-blue: #2563eb;
@@ -188,7 +188,6 @@
 
 .ef-canvas-crumb-sep {
   color: var(--ef-muted);
-  opacity: 0.7;
   flex: 0 0 auto;
 }
 
