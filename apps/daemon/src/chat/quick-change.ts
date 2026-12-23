@@ -200,7 +200,7 @@ function linkPackages(from: string, to: string): void {
   }
 }
 
-interface Check {
+export interface Check {
   readonly name: string;
   /** Null: not run. Empty: passed. */
   readonly failure: string | null;
@@ -278,6 +278,25 @@ function reportChecks(after: readonly Check[], before: readonly Check[] | null):
       const fresh = check.name === "Type check" ? check.failure.split("\n").filter((line) => !lines.has(line)).join("\n") : check.failure;
       if (old && (check.name !== "Type check" || fresh === "")) return `${check.name}: fails, and it failed before this change too.`;
       return `${check.name}: FAILED after this change.\n${fresh.slice(0, 600)}`;
+    })
+    .join("\n");
+}
+
+/** "fix ...", "... is broken", "... does not work": a fault is named, so it is looked for on the unchanged copy too. */
+const NAMES_A_FAULT = /\b(fix|bug|broken|crash(es|ed|ing)?|not working|(does|do|is)(n['’]?t| not) (work|do))/i;
+
+/** Whether the checks showed the fault before the change, and whether it is gone. Checks that passed prove neither. */
+export function reportFault(after: readonly Check[], before: readonly Check[]): string {
+  const shown = before.filter((check) => check.failure);
+  if (shown.length === 0) {
+    const ran = before.some((check) => check.failure === "");
+    return `${ran ? "The checks did not show the fault on the unchanged copy" : "No check could run on the unchanged copy"}, so I cannot tell whether it is gone. Try it yourself.`;
+  }
+  return shown
+    .map((check) => {
+      const now = after.find((item) => item.name === check.name)?.failure;
+      const outcome = now === "" ? "it passes now, so that failure is gone" : now ? "it still fails" : "it could not be run after it, so I cannot say it is gone";
+      return `Before the change, ${check.name.toLowerCase()} failed on the unchanged copy. After it, ${outcome}.`;
     })
     .join("\n");
 }
@@ -423,7 +442,8 @@ async function change(input: QuickChangeInput): Promise<string> {
       : null;
     const after = await runChecks(slot, jobs, runIn, noStart);
     let before: Check[] | null = null;
-    if (after.some((check) => check.failure)) {
+    const fault = !plan && NAMES_A_FAULT.test(words);
+    if (fault || after.some((check) => check.failure)) {
       await runCommandAsync("git", ["-C", slot, "checkout", "-q", "-f", "--detach", base], { timeoutMs: 600_000 });
       before = await runChecks(slot, jobs, runIn);
     }
@@ -435,6 +455,7 @@ async function change(input: QuickChangeInput): Promise<string> {
     return [
       `${plan ? "The feature" : "Small fix"} is ready on a separate copy. Changed: ${changed.join(", ")}.`,
       reportChecks(after, before),
+      ...(fault && before ? [reportFault(after, before)] : []),
       "```diff",
       diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (${String(diff.length - MAX_DIFF)} more characters)` : diff,
       "```",

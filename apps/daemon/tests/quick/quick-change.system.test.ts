@@ -246,6 +246,19 @@ describe("a small change to an existing project (B14)", () => {
     expect(app.page()).toBe(PAGE);
   });
 
+  it("looks for a named fault on the unchanged copy and says whether it is gone", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    fs.writeFileSync(path.join(app.folder, "test.js"), 'import { button } from "./src/button.js";\nif (button.label !== "Store") process.exit(1);\n');
+    app.run("commit", "-am", "a failing test");
+    const shown = await app.say("fix the button label, it is broken");
+    expect(shown).toContain("Before the change, tests failed on the unchanged copy. After it, it passes now, so that failure is gone.");
+  });
+
+  it("does not claim a fix when no check showed the fault", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    expect(await app.say("the save button does not work")).toContain("The checks did not show the fault on the unchanged copy");
+  });
+
   it("leaves your own uncommitted edit alone when it is in the same file", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
     await app.say("change the button text to Store");

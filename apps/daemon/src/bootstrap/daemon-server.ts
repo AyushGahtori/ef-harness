@@ -41,7 +41,7 @@ import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
 import { execGit } from "@ef-harness/git-engine";
 import { createGitSectionReader } from "./git-section.js";
 import { classifyWorkspace } from "../project/workspace-choice.js";
-import { answerDocumentOffer, documentQuestionOpen, findUserDocuments, offerUserDocuments } from "../discovery/user-documents.js";
+import { answerDocumentOffer, documentQuestionForCards, documentQuestionOpen, findUserDocuments, offerUserDocuments } from "../discovery/user-documents.js";
 import { frontDesk, isExistingUnplanned, takeRoute, type FrontDeskDeps } from "../chat/front-desk.js";
 import { META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
@@ -2700,14 +2700,22 @@ export class HarnessDaemon {
       ...(parsed.selectedOptionIds !== undefined ? { selectedOptionIds: parsed.selectedOptionIds } : {}),
       ...(freeText !== undefined ? { freeText } : {}),
     });
+    this.askAboutDocuments(runtime);
     this.maybeTriggerPipelineAfterDiscovery(parsed.threadId ?? null);
     return receipts.length > 0 ? { ...res, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : res;
+  }
+
+  /** M6: the interview may be answered through cards alone, so the documents question is put here too. */
+  private askAboutDocuments(runtime: ActiveProjectRuntime): void {
+    const question = documentQuestionForCards(runtime.stateDb);
+    if (question) this.requireProjectRuntime().appendTurn({ role: "assistant", text: question });
   }
 
   private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAcceptRecommendedParamsSchema.parse(withoutOperation(params));
     this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().acceptRecommended(parsed);
+    this.askAboutDocuments(await this.requireDiscoveryController().ensureProject());
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
   }
@@ -2716,6 +2724,7 @@ export class HarnessDaemon {
     const parsed = DiscoveryAutopilotParamsSchema.parse(withoutOperation(params));
     this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().autopilot(parsed);
+    this.askAboutDocuments(await this.requireDiscoveryController().ensureProject());
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
   }
@@ -2724,6 +2733,7 @@ export class HarnessDaemon {
     const parsed = DiscoverySkipOrDeferParamsSchema.parse(withoutOperation(params));
     this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().skipOrDefer(parsed);
+    this.askAboutDocuments(await this.requireDiscoveryController().ensureProject());
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
   }

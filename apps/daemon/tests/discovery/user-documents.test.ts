@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { findUserDocuments, userDocumentsText } from "../../src/discovery/user-documents.js";
+import { answerDocumentOffer, documentQuestionForCards, documentQuestionOpen, findUserDocuments, offerUserDocuments, userDocumentsText } from "../../src/discovery/user-documents.js";
 
 describe("the owner's documents", () => {
   it("finds them in the folder and docs, ignores code and secrets, and says what was cut", () => {
@@ -24,5 +24,36 @@ describe("the owner's documents", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the documents question after a card answer (M6)", () => {
+  const offered = () => {
+    const meta = new Map<string, string>();
+    const db = { getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) };
+    offerUserDocuments(db, [{ file: "README.md", chars: 3, excerpt: "app" }]);
+    return { db, meta };
+  };
+
+  it("is put once, and yes or no answers it", () => {
+    for (const [answer, used] of [["yes", true], ["no", false]] as const) {
+      const { db, meta } = offered();
+      expect(documentQuestionForCards(db)).toBe("I found README.md (1 page) in your folder. Use them? Say yes or no.");
+      expect(documentQuestionForCards(db)).toBeNull();
+      expect(documentQuestionOpen(db)).toBe(true);
+      expect(answerDocumentOffer(db, answer, "used")).toHaveProperty("reply");
+      expect((meta.get("used") ?? "").includes("README.md")).toBe(used);
+      expect(documentQuestionForCards(db)).toBeNull();
+    }
+  });
+
+  it("does not swallow another message", () => {
+    const { db } = offered();
+    documentQuestionForCards(db);
+    expect(answerDocumentOffer(db, "pause", "used")).toBeNull();
+    expect(documentQuestionOpen(db)).toBe(false);
+    expect(documentQuestionForCards(db)).toBeNull();
+    expect(answerDocumentOffer(db, "add dark mode", "used")).toHaveProperty("reply");
+    expect(answerDocumentOffer(db, "yes", "used")).toEqual({ text: "add dark mode" });
   });
 });

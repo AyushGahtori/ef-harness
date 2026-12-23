@@ -60,7 +60,10 @@ interface Offer {
   readonly names: readonly string[];
   readonly text: string;
   /** The message that waits for the answer. */
+  /** Empty when the question was put after a card answer: no message waits. */
   readonly held?: string;
+  /** Put once after a card answer; cards never put it again. */
+  readonly asked?: boolean;
 }
 
 interface Meta {
@@ -76,6 +79,23 @@ export function offerUserDocuments(db: Meta, documents: readonly UserDocument[])
     return `${doc.file} (${String(pages)} page${pages === 1 ? "" : "s"})`;
   });
   db.setMeta(META_OFFER, JSON.stringify({ names, text: userDocumentsText(documents) } satisfies Offer));
+}
+
+const questionOf = (offer: Offer): string => `I found ${offer.names.join(" and ")} in your folder. Use them? Say yes or no.`;
+
+/** M6: an interview answered only through cards sends no message, so the question is put after a card answer. Once. */
+export function documentQuestionForCards(db: Meta): string | null {
+  let offer: Offer;
+  try {
+    const raw = db.getMeta(META_OFFER);
+    if (!raw) return null;
+    offer = JSON.parse(raw) as Offer;
+  } catch {
+    return null;
+  }
+  if (offer.held !== undefined || offer.asked) return null;
+  db.setMeta(META_OFFER, JSON.stringify({ ...offer, held: "", asked: true } satisfies Offer));
+  return questionOf(offer);
 }
 
 /** True while the person has been asked and not answered: their next message is the answer. */
@@ -96,14 +116,20 @@ export function answerDocumentOffer(db: Meta, message: string, usedKey: string):
   } catch {
     return null;
   }
-  const question = `I found ${offer.names.join(" and ")} in your folder. Use them? Say yes or no.`;
+  const question = questionOf(offer);
   if (offer.held === undefined) {
     db.setMeta(META_OFFER, JSON.stringify({ ...offer, held: message }));
     return { reply: question };
   }
   const yes = /^(?:yes|y|use them|yes please|yes,? use them)\s*[.!]*$/i.test(message.trim());
-  if (!yes && !/^(?:no|n|no thanks|don'?t use them|no,? don'?t)\s*[.!]*$/i.test(message.trim())) return { reply: question };
+  if (!yes && !/^(?:no|n|no thanks|don'?t use them|no,? don'?t)\s*[.!]*$/i.test(message.trim())) {
+    if (offer.held !== "") return { reply: question };
+    // Asked after a card: another message is not swallowed. A later message to the interview asks again and waits.
+    db.setMeta(META_OFFER, JSON.stringify({ names: offer.names, text: offer.text, asked: true } satisfies Offer));
+    return null;
+  }
   db.setMeta(usedKey, yes ? offer.text : "");
   db.setMeta(META_OFFER, "");
+  if (offer.held === "") return { reply: yes ? "I will use them from here on." : "I will leave them out." };
   return { text: offer.held };
 }
