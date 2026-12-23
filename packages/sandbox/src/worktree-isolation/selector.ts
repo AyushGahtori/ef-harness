@@ -59,6 +59,15 @@ export class WorktreeIsolationSelector implements IsolationResolver {
   }
 }
 
+/**
+ * The sealed attempt folder's own temp folder, or null when the worktree was not sealed with enforced ACLs. The engine
+ * uses it whatever the request says, so no caller can leave the guard off by omitting or misnaming the temp folder.
+ */
+export function sealedTempPathOf(worktreePath: string): string | null {
+  const { tempPath } = attemptSiblingPaths(path.resolve(worktreePath));
+  return isSealedWithGuard(worktreePath, tempPath) ? tempPath : null;
+}
+
 /** True only for an attempt worktree whose sealed record says the ACLs were enforced and whose temp folder matches. */
 export function isSealedWithGuard(worktreePath: string, tempPath: string): boolean {
   const worktree = path.resolve(worktreePath);

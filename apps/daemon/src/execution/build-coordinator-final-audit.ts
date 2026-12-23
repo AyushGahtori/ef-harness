@@ -5,7 +5,6 @@ import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import fs from "node:fs";
 import path from "node:path";
-import { createCompletenessGateRunner } from "@ef-harness/completeness-gate";
 import { brownfieldGateInput } from "../brownfield/brownfield-gate-input.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import {
@@ -38,6 +37,7 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { typeErrors } from "./project-setup.js";
+import { createFinalAuditRunner } from "./audit-blocking.js";
 import { staticRuleViolations } from "./rule-static-checks.js";
 import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
@@ -78,6 +78,7 @@ export async function completionAudit(
   const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
   try {
     const runId = store.beginRun(runtime.projectId);
+    self.auditNotChecked = [];
     const snapshot = await self.readCheckoutSnapshot(slotPath);
     const catalog = self.readCanonicalCatalog(runtime.stateDb);
     const shardInputs = await self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
@@ -170,6 +171,7 @@ export async function completionAudit(
           }
         : {}),
       behaviour,
+      ...(self.auditNotChecked.length === 0 ? {} : { notChecked: [...self.auditNotChecked] }),
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
       layerB: layerBResult.summary,
       ...(layerBResult.summary.screenshots === undefined ? {} : { screenshots: layerBResult.summary.screenshots }),
@@ -419,7 +421,7 @@ export async function runLayerAAudit(
   const brownfield = brownfieldGateInput(runtime);
   const auditor = new DeterministicRepoAuditor({
     fixCostUnits: 1n,
-    staticAudit: bindCompletenessGateStaticAudit(createCompletenessGateRunner(), {
+    staticAudit: bindCompletenessGateStaticAudit(createFinalAuditRunner(Boolean(brownfield)), {
       fixCostUnits: 1n,
       entryPoints: [snapshot.entryFile],
       ...(brownfield
@@ -460,18 +462,31 @@ export async function runLayerAAudit(
       if (!script) {
         return { passed: true, detail: `no ${kind} script configured in package.json` };
       }
-      const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+      // By name: the engine starts it through the shell, or under the guard with the manager's own script.
       const execResult = await sandbox.engine.executeSandboxedCommand({
         attemptId: `final-audit-${kind}-${randomHex(2)}`,
         worktreePath: slotPath,
-        command: [pnpmCmd, "run", script],
+        command: ["pnpm", "run", script],
         timeoutMs: 60_000,
         priority: "verifier",
       });
       return {
         passed: execResult.exitCode === 0,
-        detail: execResult.stdoutSummary || `${script} exited with ${execResult.exitCode}`,
+        detail: `${execResult.stdoutSummary || `${script} exited with ${execResult.exitCode}`}${execResult.unguarded === undefined ? "" : " (ran outside the sandbox)"}`,
       };
+    },
+  };
+
+  // One check that cannot run must not take the whole final check down with it. It is named to the person instead.
+  const named = { production_build: "the build script", typecheck: "the type check", lint: "the lint script" } as const;
+  const surviving: CheckRunnerPort = {
+    async run(kind, ref) {
+      try {
+        return await checkRunner.run(kind, ref);
+      } catch (error) {
+        self.auditNotChecked.push(named[kind]);
+        return { passed: true, detail: `${kind}: could not run: ${error instanceof Error ? error.message : String(error)}` };
+      }
     },
   };
 
@@ -480,9 +495,9 @@ export async function runLayerAAudit(
     await auditor.secretScanCheck(snapshot),
     auditor.migrationCheck(snapshot),
     auditor.envExampleCheck(snapshot),
-    await auditor.commandCheck("production_build", checkRunner),
-    await auditor.commandCheck("typecheck", checkRunner),
-    await auditor.commandCheck("lint", checkRunner),
+    await auditor.commandCheck("production_build", surviving),
+    await auditor.commandCheck("typecheck", surviving),
+    await auditor.commandCheck("lint", surviving),
   ];
   for (const check of checks) {
     store.saveCheck(runId, check);

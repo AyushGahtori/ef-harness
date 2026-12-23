@@ -188,6 +188,10 @@ export async function runSingleTask(
         enqueuedAtMs: self.now(),
         executionRole: "worker",
         needsHeavyLane: false,
+      }).catch((error: unknown) => {
+        // Everything after this gives the thinking place back at the end; a refused slot must do it here.
+        governor.releaseThinking(task.taskId);
+        throw error;
       })
     : null;
   const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);

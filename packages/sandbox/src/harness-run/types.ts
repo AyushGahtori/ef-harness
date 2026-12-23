@@ -44,6 +44,10 @@ export interface SandboxedCommandResult {
   readonly mode: ExecutionMode;
   /** For tier "worktree": "C" when the low-integrity guard ran the command, "none" when no OS guard did. */
   readonly guard?: "C" | "none";
+  /** Set when a guarded command failed because the guard stopped something it needed. The line that shows it. */
+  readonly guardBlock?: string;
+  /** Set when the command ran without the guard because the guard had stopped it. The line that showed that. */
+  readonly unguarded?: string;
   readonly exitCode: number;
   readonly timedOut: boolean;
   readonly oomKilled: boolean;

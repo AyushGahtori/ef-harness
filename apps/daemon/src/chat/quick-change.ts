@@ -302,10 +302,10 @@ function testCommandOf(tree: string): readonly string[] | null {
 }
 
 /**
- * The tests run the code just written. Without a guard they run with the person's own rights, so they need the same yes
- * as the start check.
+ * Code just written runs with the person's own rights when there is no guard, so running it needs the same yes as the
+ * start check. Null when it may run.
  */
-async function noTestReason(build: BuildCoordinator, runtime: ActiveProjectRuntime, tree: string): Promise<string | null> {
+async function noRunReason(build: BuildCoordinator, runtime: ActiveProjectRuntime, tree: string): Promise<string | null> {
   if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed") return null;
   const decision = await build.sandboxChoice?.selector.resolve({
     task: {
@@ -321,7 +321,7 @@ async function noTestReason(build: BuildCoordinator, runtime: ActiveProjectRunti
     command: { commandId: "quick", executable: process.execPath, args: [] },
   });
   if (decision?.kind === "run" && decision.direct !== true) return null;
-  return "you have not allowed EF to run this app, and with no sandbox for them its tests would run its code on your PC";
+  return "you have not allowed EF to run this app, and with no sandbox its code would run on your PC";
 }
 
 /** Boots the app once and stops it. Runs outside the sandbox: call only with the person's yes (see noStartReason). */
@@ -338,10 +338,12 @@ async function startCheck(tree: string, stateDir: string, noStart: string | null
   }
 }
 
+const BLOCKED = "EF's sandbox blocked it";
+
 async function runChecks(
   tree: string,
   stateDir: string,
-  run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
+  run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string; readonly blocked?: string }>,
   /** Why the app is not started, when it must not be. */
   noStart: string | null,
   /** Why the tests are not run, when they must not be. */
@@ -361,20 +363,34 @@ async function runChecks(
     }
   };
 
+  // A check the guard stopped is not run, never a failure of the change.
+  let blocked = false;
+  const guarded = async (command: readonly string[]) => {
+    const result = await run(command);
+    blocked ||= result.blocked !== undefined;
+    return result;
+  };
   await attempt("Type check", fs.existsSync(path.join(tree, "tsconfig.json")), "this project has none", async () => {
     if (!fs.existsSync(path.join(tree, "node_modules", "typescript", "bin", "tsc"))) return null;
     // Without the position: an error that only moved is not a new one.
-    return (await typeErrors(tree, null, run)).replace(/\(\d+,\d+\)/g, "");
+    const errors = (await typeErrors(tree, null, guarded)).replace(/\(\d+,\d+\)/g, "");
+    return blocked ? null : errors;
   });
+  if (blocked) checks[checks.length - 1] = { name: "Type check", failure: null, why: BLOCKED };
 
   const test = testCommandOf(tree);
   if (test !== null && noTests !== null) checks.push({ name: "Tests", failure: null, why: noTests });
   else {
     await attempt("Tests", test !== null, "this project has none", async () => {
-      const result = await run(test!);
+      blocked = false;
+      const result = await guarded(test!);
+      if (blocked) return null;
       return result.exitCode === 0 ? "" : result.output.trim().slice(-800) || `exit ${String(result.exitCode)}`;
     });
   }
+
+  const tests = checks[checks.length - 1];
+  if (tests?.name === "Tests" && blocked) checks[checks.length - 1] = { name: "Tests", failure: null, why: BLOCKED };
 
   checks.push(missing && noStart === null ? { name: "Start check", failure: null, why: "the packages are not installed" } : await startCheck(tree, stateDir, noStart));
   return checks;
@@ -515,10 +531,12 @@ async function change(input: QuickChangeInput): Promise<string> {
     if (target.kind === "none") return `${target.reason} Nothing was changed.`;
     slots.branch(branch, base);
     slot = await slots.checkout(branch, `quick-${id}`);
-    const sandbox = await build.createCheckSandbox(runtime);
+    // Without their yes, a command the sandbox blocks stays not run.
+    const sandbox = await build.createCheckSandbox(runtime, runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed");
     // The worker's own records go to a scratch database: this is no task of the plan, and must never look like one.
     scratch = openProjectStateDb({ rootDir: scratchDir, projectId: `quick-${id}` });
     seedAttempt(scratch, { taskId, attemptId, title, model: workerModel ?? driver.model, slot, base, now: build.now() });
+    const unguarded = await noRunReason(build, runtime, slot);
     say(`Changing ${files.join(", ")}`);
     const run = await runCodingWorker(build, { ...runtime, stateDb: scratch }, driver, title, {
       git: slots,
@@ -537,6 +555,9 @@ async function change(input: QuickChangeInput): Promise<string> {
       writeScope: files,
       requirements: [],
       level: task.level,
+      ...(unguarded === null
+        ? {}
+        : { runRefused: `Not run: ${unguarded}. Do not try to run anything; make the change by editing the files.` }),
       ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
     });
     if (build.stopped || build.paused) return "Stopped. Nothing was changed.";
@@ -547,15 +568,14 @@ async function change(input: QuickChangeInput): Promise<string> {
     say("Running the type check, tests and start check");
     const installed = path.join(repo, "node_modules");
     if (fs.existsSync(installed)) linkPackages(installed, path.join(slot, "node_modules"));
-    // The guard only takes a command that names the sealed folder's own temp folder.
-    const runIn = commandIn(sandbox, slot, attemptId, attemptSiblingPaths(slot).tempPath);
-    const noTests = await noTestReason(build, runtime, slot);
+    const runIn = commandIn(sandbox, slot, attemptId);
+    const noTests = await noRunReason(build, runtime, slot);
     const jobs = path.join(dataDir, "quick-jobs");
     const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
     const noStart = noStartReason(runtime, slot, changed);
     const unstarted = noStart !== null;
     const after = await runChecks(slot, jobs, runIn, noStart, noTests);
-    const untested = noTests !== null && testCommandOf(slot) !== null;
+    const untested = testCommandOf(slot) !== null && (noTests !== null || after.some((check) => check.name === "Tests" && check.why === BLOCKED));
     let before: Check[] | null = null;
     const fault = !plan && NAMES_A_FAULT.test(words);
     if (fault || after.some((check) => check.failure)) {

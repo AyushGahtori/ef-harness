@@ -193,6 +193,8 @@ export async function landAcceptedFeatures(
     telemetryDbPath: path.join(dataDir, "telemetry.db"),
     artifactRoot: path.join(dataDir, "check-artifacts"),
     isolation: choice.selector,
+    // Landing is part of the build the person started.
+    unguardedFallback: true,
     prepareWorktree: (worktree) => mergeWorktreePackages(self, runtime, git, worktree),
     onCommitted: () => runtime.stateDb.adoptDataVersion(),
     stage0: {
@@ -232,6 +234,8 @@ export async function landAcceptedFeatures(
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/already landed/i.test(message)) {
+          // Merged before a restart: it still counts for wiring and for "your app is ready".
+          landed[featureId] = queue.integrationSha();
           earlierDone.push(featureId);
           continue;
         }

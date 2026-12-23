@@ -310,6 +310,8 @@ export interface FinalAuditSummary {
   readonly runId: string | null;
   readonly reason?: string;
   readonly passed?: boolean;
+  /** Checks that could not run, in words for the person. */
+  readonly notChecked?: readonly string[];
   readonly blockingFindingCount?: number;
   readonly blockingFindings?: readonly {
     readonly id: string;
@@ -430,8 +432,6 @@ export class BuildCoordinator {
   runOptions: BuildRunOptions | null = null;
   /** Type errors of an attempt that failed them, so its retry is told. */
   readonly typeErrors = new Map<string, string>();
-  /** Per attempt: the check EF's sandbox stopped from running. */
-  readonly blockedChecks = new Map<string, string>();
   /** Merges are resolved one at a time, and a conflict two tries could not solve is not tried again. */
   mergeChain: Promise<unknown> = Promise.resolve();
   readonly failedMerges = new Set<string>();
@@ -878,8 +878,8 @@ export class BuildCoordinator {
     return runLayerCAudit(this, runtime, store, runId, snapshot, catalog, shardInputs, layerA);
   }
 
-  createCheckSandbox(runtime: ActiveProjectRuntime): Promise<CheckSandbox> {
-    return createCheckSandboxImpl(this, runtime);
+  createCheckSandbox(runtime: ActiveProjectRuntime, unguardedFallback?: boolean): Promise<CheckSandbox> {
+    return createCheckSandboxImpl(this, runtime, unguardedFallback);
   }
 
   verifyInCleanCheckout(
@@ -1146,6 +1146,9 @@ export class BuildCoordinator {
   ): void {
     return emitCodedFiles(this, runtime, worktreePath, taskTitle, changedFiles);
   }
+
+  /** Final checks of this run that could not run. */
+  auditNotChecked: string[] = [];
 
   /** When the build last reported anything. */
   lastEmitAt = Date.now();

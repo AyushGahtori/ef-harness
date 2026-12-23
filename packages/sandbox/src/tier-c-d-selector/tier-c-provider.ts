@@ -126,12 +126,15 @@ export class TierCRestrictedTokenProvider implements SandboxTierProvider {
     if (!instance.worktreePath || !instance.tempPath || !instance.capabilitySid) {
       throw new TierCLaunchError("Tier C execution requires a prepared warm instance.");
     }
-    const env = buildTierCEnvironment({
+    const scrubbed = buildTierCEnvironment({
       tempPath: instance.tempPath,
       systemRoot: this.systemRoot,
       pathEntries: this.pathEntries ?? [path.join(this.systemRoot, "System32"), executableDirectory(command.executable)],
       extra: { EF_HARNESS_ATTEMPT_ID: instance.id },
     });
+    // The guard does not let a process start a child with piped output, which `node --test` does once per file. With
+    // no isolation the test files run in the runner's own process. The option exists from Node 23.
+    const env = Number(process.versions.node.split(".")[0]) >= 23 ? { ...scrubbed, NODE_OPTIONS: "--test-isolation=none" } : scrubbed;
     const pidFile = path.join(instance.tempPath, `${command.commandId}.pid`);
     const controlFile = path.join(instance.tempPath, `${command.commandId}.control`);
     // The broker gives the child no output pipes, so the capture wrapper runs inside the sandbox and writes the

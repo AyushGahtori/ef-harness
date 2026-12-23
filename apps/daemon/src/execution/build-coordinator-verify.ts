@@ -58,6 +58,8 @@ import {
 export async function createCheckSandboxImpl(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
+  /** A build the person started: that is their yes to running the project's code with their rights. */
+  unguardedFallback = true,
 ): Promise<CheckSandbox> {
   const choice = self.sandboxChoice ?? (await openEnforcingSelector());
   self.sandboxChoice = choice;
@@ -67,6 +69,7 @@ export async function createCheckSandboxImpl(
       projectId: runtime.projectId,
       isolation: choice.selector,
       tierProvider: choice.provider,
+      unguardedFallback,
     });
   try {
     const sandbox = open(projectDataDirOf(runtime));
@@ -80,13 +83,11 @@ export async function createCheckSandboxImpl(
 }
 
 /** Runs a command in the sandbox and reads its whole output back. */
-/** `attemptTempDir`: the sealed folder's own temp folder, without which the Windows guard is not used. */
-export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string, attemptTempDir?: string) {
-  return async (command: readonly string[]): Promise<{ readonly exitCode: number; readonly output: string }> => {
+export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string) {
+  return async (command: readonly string[]): Promise<{ readonly exitCode: number; readonly output: string; readonly blocked?: string }> => {
     const raw = await sandbox.engine.executeSandboxedCommand({
       attemptId: attemptId.replace(/[^A-Za-z0-9._-]+/g, "-"),
       worktreePath,
-      ...(attemptTempDir === undefined ? {} : { attemptTempDir }),
       command: [...command],
       timeoutMs: 120_000,
       priority: "verifier",
@@ -95,7 +96,7 @@ export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId
     if (raw.artifactId.length > 0) {
       output = await sandbox.artifacts.readRaw(raw.artifactId).then((bytes) => bytes.toString("utf8"), () => raw.stdoutSummary);
     }
-    return { exitCode: raw.exitCode, output };
+    return { exitCode: raw.exitCode, output, ...(raw.guardBlock === undefined ? {} : { blocked: raw.guardBlock }) };
   };
 }
 
