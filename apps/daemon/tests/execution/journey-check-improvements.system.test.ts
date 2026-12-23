@@ -228,4 +228,54 @@ describe("journey-check runtime error, cookie, empty-input and CLI verification"
     expect(badResults.some((r) => r.status === "failed" && /exit.*0|missing/i.test(r.detail))).toBe(true);
     expect(goodResults.some((r) => r.status === "failed")).toBe(false);
   });
+
+  it("does not fail ordinary command-line tools", async () => {
+    const tools: Readonly<Record<string, string>> = {
+      // takes whatever it is given as a name
+      greet: 'const [name] = process.argv.slice(2);\nif (!name) { console.log("Usage: greet <name>"); process.exit(1); }\nconsole.log(`Hello ${name}`);',
+      // prints usage and leaves with 1 for anything it does not know, --help included
+      usage: 'console.error("Usage: tool <command>"); process.exit(1);',
+      // --file is where it keeps its data, so a missing one is created
+      todo: 'import fs from "node:fs";\nconst args = process.argv.slice(2);\nif (args.includes("--help")) { console.log("Usage: todo --file <path>"); process.exit(0); }\nconst at = args.indexOf("--file");\nif (at >= 0) fs.writeFileSync(args[at + 1], "[]");',
+    };
+    for (const [name, code] of Object.entries(tools)) {
+      const made = makeTempProject({ "package.json": JSON.stringify({ name, type: "module", bin: { [name]: "./cli.mjs" } }), "cli.mjs": code });
+      const results = await runJourneys({ journeys: [{ featureId: "F-Cli", title: "CLI tool", steps: [] }], checkoutPath: made.checkout, stateDir: made.stateDir });
+      expect(results, name).toEqual([{ featureId: "F-Cli", title: "CLI tool", status: "not_tested", detail: "no journey was planned for it" }]);
+    }
+  });
+
+  it("does not fail a journey because the app logged a refusal it then shows", async () => {
+    const browser: AuditBrowser = {
+      async newContext() {
+        return {
+          async newPage() {
+            const listeners: ((message: unknown) => void)[] = [];
+            return {
+              on(event: string, fn: (message: unknown) => void) {
+                if (event === "console") listeners.push(fn);
+              },
+              async goto() {
+                for (const fn of listeners) fn({ type: () => "error", text: () => "Error: Wrong email or password" });
+                return { status: () => 200 };
+              },
+              async waitForLoadState() {
+                return undefined;
+              },
+              getByText: () => ({ first: () => ({ waitFor: async () => undefined }) }),
+            } as never;
+          },
+          async close() {},
+        };
+      },
+      async close() {},
+    };
+    const results = await runJourneys({
+      journeys: [{ featureId: "F", title: "Sign in", steps: [{ do: "goto", path: "/" }, { do: "expectText", text: "Wrong" }] }],
+      checkoutPath: tempDir("ef-journey-log"),
+      stateDir: tempDir("ef-journey-log-state"),
+      ports: { boot: { boot: async () => ({ baseUrl: "http://127.0.0.1:45556", pid: process.pid, alive: () => true, stop: async () => undefined }) }, launch: async () => browser },
+    });
+    expect(results[0]).toMatchObject({ status: "passed" });
+  });
 });

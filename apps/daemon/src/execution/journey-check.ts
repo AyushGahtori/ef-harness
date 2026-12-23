@@ -9,6 +9,7 @@ import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { AppBootPort } from "@ef-harness/integrator";
 import { parseJourneySteps, type JourneyStep } from "@ef-harness/planner";
+import { serverEnv } from "../preview/dev-process.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import {
   BLANK_PAGE_CHECK_SCRIPT,
@@ -61,7 +62,8 @@ interface JourneyPage extends CheckPage {
 }
 
 const STEP_TIMEOUT_MS = 5_000;
-const RAW_JS_CRASH_RE = /Cannot read propert(?:y|ies) of (?:null|undefined)|is not a function|is not defined|\b(?:TypeError|ReferenceError)\b/i;
+/** Words only a crash writes; "that name is not defined" is an ordinary message. */
+const RAW_JS_CRASH_RE = /Cannot read propert(?:y|ies) of (?:null|undefined)|\b(?:TypeError|ReferenceError):/;
 
 const fieldsOf = (raw: unknown): Record<string, unknown> => {
   try {
@@ -145,15 +147,15 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
     const errors: string[] = [];
     page?.on("pageerror", (error) => errors.push(`Uncaught ${error.name}: ${error.message}`));
     page?.on("console", (message) => {
+      // An app may log a refused sign-in or a bad entry it then explains; only a crash fails the journey.
       const text = message.text();
-      if (message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) {
-        errors.push(`Console error: ${text}`);
-      }
+      if (message.type() === "error" && (RAW_JS_CRASH_RE.test(text) || /^Uncaught\b|Unhandled\b/.test(text))) errors.push(`Console error: ${text}`);
     });
     page?.on("response", (response) => {
       const status = response.status();
       const url = response.url();
-      if (status >= 500) {
+      // 502 and 503 are how an app says another service is not there.
+      if (status === 500) {
         errors.push(`Server error HTTP ${String(status)} on ${url}`);
       } else if (status === 404 && /\.(?:m?js|css)(?:\?|$)/i.test(url)) {
         errors.push(`Missing script/style HTTP 404 on ${url}`);
@@ -273,7 +275,7 @@ async function probeEmptyApiInputs(baseUrl: string, paths: readonly string[]): P
         signal: AbortSignal.timeout(10_000),
       });
       const text = await res.text();
-      if (res.status >= 500) {
+      if (res.status === 500) {
         return `empty input probe POST ${apiPath} (${body}) crashed with HTTP ${String(res.status)}: ${text.slice(0, 160)}`;
       }
       if (RAW_JS_CRASH_RE.test(text)) {
@@ -299,17 +301,22 @@ async function probeEmptyBrowserForm(baseUrl: string, browser: AuditBrowser): Pr
     if ((response?.status() ?? 0) >= 400) return "";
     await page.waitForLoadState?.("networkidle", { timeout: 2_000 }).catch(() => undefined);
 
+    // List items with nothing to read and nothing to see.
+    const blankItems = `[...document.querySelectorAll("li")].filter((li) => {
+      const clone = li.cloneNode(true);
+      for (const b of clone.querySelectorAll("button")) b.remove();
+      return (clone.textContent || "").trim().length === 0 && !clone.querySelector("img, svg, input, select, a, video, canvas, [style], [class*=icon]");
+    }).length`;
     const before = await page
-      .evaluate<{ hasForm: boolean; emptyLists: number }>(
+      .evaluate<{ hasForm: boolean; blank: number }>(
         `(() => {
           const form = document.querySelector("form");
           const btn = form ? form.querySelector('button[type="submit"], button:not([type]), input[type="submit"]') : null;
           const visible = Boolean(btn && btn.getBoundingClientRect().width > 0 && btn.getBoundingClientRect().height > 0);
-          const lists = [...document.querySelectorAll("ul, ol")].filter((l) => l.children.length === 0).length;
-          return { hasForm: visible, emptyLists: lists };
+          return { hasForm: visible, blank: ${blankItems} };
         })()`,
       )
-      .catch(() => ({ hasForm: false, emptyLists: 0 }));
+      .catch(() => ({ hasForm: false, blank: 0 }));
 
     if (!before.hasForm) return "";
     const submitBtn = page.locator('form button[type="submit"], form button:not([type]), form input[type="submit"]').first() as JourneyLocator;
@@ -319,24 +326,9 @@ async function probeEmptyBrowserForm(baseUrl: string, browser: AuditBrowser): Pr
     if (pageErrors.length > 0) {
       return `submitting an empty form on / threw: ${pageErrors[0]!}`;
     }
-    if (before.emptyLists > 0) {
-      const addedBlank = await page
-        .evaluate<boolean>(
-          `(() => {
-            for (const list of document.querySelectorAll("ul, ol")) {
-              for (const li of list.querySelectorAll("li")) {
-                const clone = li.cloneNode(true);
-                for (const b of clone.querySelectorAll("button")) b.remove();
-                if ((clone.textContent || "").trim().length === 0) return true;
-              }
-            }
-            return false;
-          })()`,
-        )
-        .catch(() => false);
-      if (addedBlank) {
-        return "submitting an empty form on / added a blank list item instead of rejecting empty input";
-      }
+    const after = await page.evaluate<number>(blankItems).catch(() => 0);
+    if (after > before.blank) {
+      return "submitting an empty form on / added a blank list item instead of rejecting empty input";
     }
     return "";
   } catch {
@@ -364,34 +356,37 @@ function cliBinEntryOf(checkoutPath: string): string | null {
 
 function execNodeCli(binPath: string, args: readonly string[], cwd: string): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolve) => {
-    execFile(process.execPath, [binPath, ...args], { cwd, timeout: 10_000, windowsHide: true }, (error, stdout, stderr) => {
+    // The app's own code: it gets no key or token of the daemon's.
+    execFile(process.execPath, [binPath, ...args], { cwd, env: serverEnv(0), timeout: 10_000, windowsHide: true }, (error, stdout, stderr) => {
       const code = error && typeof (error as { code?: unknown }).code === "number" ? Number((error as { code?: unknown }).code) : error ? 1 : 0;
       resolve({ exitCode: code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
     });
   });
 }
 
+/** Node's print of an error nobody caught. */
+const CRASH_TRACE_RE = /\n\s+at [^\n]+:\d+:\d+/;
+
+/**
+ * What is wrong for any command-line tool: it crashes when asked for help or given a flag it does not know, or it is
+ * told to read a file that is not there and reports success. How it words its usage is its own business.
+ */
 async function verifyCliBinaryContract(checkoutPath: string, binPath: string): Promise<string> {
   const help = await execNodeCli(binPath, ["--help"], checkoutPath);
-  if (help.exitCode !== 0) {
-    return `CLI --help exited with ${String(help.exitCode)}: ${(help.stderr || help.stdout).trim().slice(0, 200)}`;
-  }
-  if (help.stdout.trim().length === 0) {
-    return "CLI --help exited 0 but printed no usage text to stdout";
+  const unknown = await execNodeCli(binPath, ["--ef-unknown-flag-check"], checkoutPath);
+  for (const [flag, run] of [["--help", help], ["an unknown flag", unknown]] as const) {
+    if (run.exitCode !== 0 && CRASH_TRACE_RE.test(run.stderr)) return `the command-line tool crashed on ${flag}: ${run.stderr.trim().slice(0, 300)}`;
   }
 
-  const badFlag = await execNodeCli(binPath, ["--ef-unknown-flag-check"], checkoutPath);
-  if (badFlag.exitCode === 0) {
-    return `CLI accepted unknown flag --ef-unknown-flag-check with exit 0 (stderr: ${badFlag.stderr.trim().slice(0, 120) || "empty"})`;
-  }
-
-  const fileFlagMatch = /(?:^|\s)(--file|--input|-f)(?:\s|=|<)/i.exec(help.stdout);
-  if (fileFlagMatch?.[1]) {
-    const flag = fileFlagMatch[1];
-    const missingFile = path.join(os.tmpdir(), `ef-nonexistent-input-${String(Date.now())}.csv`);
-    const missing = await execNodeCli(binPath, [flag, missingFile], checkoutPath);
-    if (missing.exitCode === 0) {
-      return `CLI ${flag} <missing-file> exited 0 instead of non-zero error code (stderr: ${missing.stderr.trim().slice(0, 160)})`;
+  // Only a flag its own help calls something to read: a `--file` that keeps the tool's data may well be created.
+  const input = /(?:^|\s|\[)(--input|--file|-f)[ =]+<(?:input|path|file|csv|json|txt)[^>]*>/i.exec(help.stdout);
+  if (help.exitCode === 0 && input?.[1] && !/\b(?:store|database|data file|saved? (?:to|in))\b/i.test(help.stdout)) {
+    const missingFile = path.join(os.tmpdir(), `ef-nonexistent-input-${String(process.pid)}-${String(Date.now())}.csv`);
+    const missing = await execNodeCli(binPath, [input[1], missingFile], checkoutPath);
+    const created = fs.existsSync(missingFile);
+    if (created) fs.rmSync(missingFile, { force: true });
+    if (missing.exitCode === 0 && !created) {
+      return `CLI ${input[1]} <missing-file> exited 0 instead of non-zero error code (stderr: ${missing.stderr.trim().slice(0, 160)})`;
     }
   }
 
@@ -428,31 +423,11 @@ export async function runJourneys(input: {
     }
     const scripts = runScriptsOf(input.checkoutPath);
     if (scripts.dev === null && scripts.start === null && staticRootOf(input.checkoutPath) === null) {
+      // A command-line tool that fails on its face is reported. One that does not is still not a feature tried.
       const cliBin = cliBinEntryOf(input.checkoutPath);
-      if (cliBin !== null) {
-        const cliProblem = await verifyCliBinaryContract(input.checkoutPath, cliBin);
-        if (cliProblem !== "") {
-          const target = input.journeys.at(-1);
-          const failedEntry: JourneyResult = {
-            featureId: target?.featureId ?? "cli-contract",
-            title: target?.title ?? "CLI binary contract",
-            status: "failed",
-            detail: cliProblem,
-          };
-          return [
-            ...results.filter((r) => r.featureId !== failedEntry.featureId),
-            ...planned.filter((j) => j.featureId !== failedEntry.featureId).map((j) => result(j, "not_tested", "the project has no HTTP server")),
-            failedEntry,
-          ];
-        }
-        const target = input.journeys.at(-1);
-        if (target && target.steps.length === 0) {
-          return [
-            ...results.filter((r) => r.featureId !== target.featureId),
-            result(target, "passed", "CLI binary contract (--help, unknown flag, missing input) passed"),
-          ];
-        }
-        return all("not_tested", "the project has nothing that can be started");
+      const cliProblem = cliBin === null ? "" : await verifyCliBinaryContract(input.checkoutPath, cliBin);
+      if (cliProblem !== "") {
+        return [...all("not_tested", "the project has nothing that can be started"), { featureId: "cli-contract", title: "The command-line tool", status: "failed", detail: cliProblem }];
       }
       return planned.length === 0 ? results : all("not_tested", "the project has nothing that can be started");
     }

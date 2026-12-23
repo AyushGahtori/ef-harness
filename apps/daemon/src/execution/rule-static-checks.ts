@@ -49,10 +49,19 @@ const SESSION_ISSUE_RE = /Set-Cookie|\.cookie\s*\(|\bsessions?\s*\.\s*create\b|\
 const PASSWORD_CHECK_RE = /\b(?:verify|check|compare|validate)\w*Password\b|\b(?:scrypt|pbkdf2|bcrypt|argon2|timingSafeEqual)\b|password_?hash|passwordHash/i;
 const USER_SCOPE_PARAM_RE = /^_?(?:user|owner|account|tenant)_?id$/i;
 const USER_SCOPE_SQL_COL_RE = /\b(?:user_id|userId|owner_id|ownerId|account_id|tenant_id)\b/i;
+/** `app.use` of these sets sessions up and turns nobody away. */
+const SESSION_SETUP_RE = /^\s*(?:session|cookieSession|cookieParser|passport\.(?:initialize|session))\b/;
+const ANY_IDENTITY_RE = /auth|session|user|token|owner|admin|permission|allow|secret|key|credential|role|member/i;
+/** `listNotesForUser(user.id)`: data of one signed-in person, asked for with who they are. */
+const PER_USER_CALL_RE = /\b\w+(?:For|By|Of)(?:User|Owner|Account)\s*\(\s*(?!\s*(?:req|request)\.(?:params|query|body))[^)]*\b(?:user|userId)\b/i;
+const USER_LOOKUP_RE = /\bfind\w*(?:User|Email|Username)\w*\s*\(|\bgetUser\w*\s*\(|\busers?\s*\.\s*(?:find|findOne|findUnique|findFirst|get)\s*\(|\bfrom\s+users\b/i;
+/** What a person shows to prove who they are. */
+const PROOF_RE = /^_?(?:password|passwd|pwd|pass|code|otp|pin|token|credentials?|assertion|signature|secret)$/i;
 const PUBLIC_DIR_SEG_RE = /^(?:\.\/)?(?:public|static)$/i;
-const UPLOAD_SEG_RE = /^(?:uploads?|files?|attachments?|media)$/i;
-const UPLOAD_VAR_RE = /upload|attachment|storage|dest/i;
-const POSITIVE_STATUS_RE = /\b(?:saved|success|submitted|created|done|updated|uploaded)\b/i;
+const UPLOAD_SEG_RE = /^uploads?$/i;
+const UPLOAD_VAR_RE = /upload/i;
+const POSITIVE_STATUS_RE = /\b(?:saved|success|successful|successfully|submitted|created|done|updated|uploaded)\b/i;
+const NEGATED_RE = /\b(?:not|no|nothing|never|fail|failed|failure|could ?not|unable|cannot|error|wrong|invalid|denied|again|problem)\b|n['’]t\b|false/i;
 const ERROR_SIGNAL_RE = /\b(?:setError|showError|onError|reportError|alert|toast|reject)\b|console\.error|\b(?:err|error|errors|errorMsg|errorLine|errorText|alert)\b/i;
 
 function isNodeUsedInBody(body: ts.Node, identName: string): boolean {
@@ -73,6 +82,51 @@ function isNodeUsedInBody(body: ts.Node, identName: string): boolean {
   };
   walk(body);
   return used;
+}
+
+/** True when the code says, or sets, that the thing worked: "Saved", `success: true`, `setSaved(true)`. */
+function saysItWorked(node: ts.Node): boolean {
+  const text = ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateHead(node) || ts.isTemplateTail(node) ? node.text : "";
+  if (text !== "" && POSITIVE_STATUS_RE.test(text) && !NEGATED_RE.test(text)) return true;
+  if (ts.isPropertyAssignment(node) && /^(?:success|ok|saved)$/i.test(node.name.getText()) && node.initializer.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (ts.isCallExpression(node) && /^set(?:Success|Saved|Done|Submitted)$/i.test(node.expression.getText()) && node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword) return true;
+  return ts.forEachChild(node, (child) => saysItWorked(child) || undefined) === true;
+}
+
+/** True when what the person sent as proof (or the whole request) is handed to a function or compared with something. */
+function looksAtProof(handler: ts.Node): boolean {
+  // The names the request's own values were put in; a session token made here proves nothing.
+  const sent = new Set<string>(["req", "request"]);
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.initializer && /\bbody\b|\.json\(\)|formData/i.test(node.initializer.getText())) {
+      if (ts.isIdentifier(node.name)) sent.add(node.name.text);
+      else for (const element of node.name.elements) if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) sent.add(element.name.text);
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(handler);
+  const holdsProof = (node: ts.Node): boolean => {
+    if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return false;
+    if (ts.isIdentifier(node)) return node.text === "req" || node.text === "request" || (sent.has(node.text) && (PROOF_RE.test(node.text) || /body|data|form|input/i.test(node.text)));
+    if (ts.isPropertyAccessExpression(node)) {
+      const text = node.getText();
+      return /^(?:req|request)\.body$/.test(text) || (PROOF_RE.test(node.name.text) && (/\bbody\b/.test(text) || sent.has(node.expression.getText())));
+    }
+    return ts.forEachChild(node, (child) => holdsProof(child) || undefined) === true;
+  };
+  const walk = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression.getText();
+      // Turning a value into text, or writing it out, checks nothing.
+      if (!/^(?:String|Boolean|Number)$|^console\./.test(callee) && node.arguments.some(holdsProof)) return true;
+    }
+    if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+      const literal = (side: ts.Expression): boolean => ts.isStringLiteralLike(side) || ts.isNumericLiteral(side) || side.getText() === "undefined" || side.kind === ts.SyntaxKind.NullKeyword;
+      if (!literal(node.left) && !literal(node.right) && !ts.isTypeOfExpression(node.left) && (holdsProof(node.left) || holdsProof(node.right))) return true;
+    }
+    return ts.forEachChild(node, (child) => walk(child) || undefined) === true;
+  };
+  return walk(handler);
 }
 
 function normalizeRoutePath(raw: string): string {
@@ -135,7 +189,9 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
   const names = new Set<string>();
   const imports = new Set<string>();
   let hasServerListen = false;
+  const literals: string[] = [];
   const collect = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) literals.push(node.getText(source));
     if (ts.isIdentifier(node)) names.add(node.text);
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) imports.add(node.moduleSpecifier.text);
     if (ts.isCallExpression(node)) {
@@ -243,9 +299,13 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
     readonly basePath: string;
     readonly line: number;
     readonly hasMiddlewareAuth: boolean;
-    readonly hasInlineAuthRejection: boolean;
+    /** Written where it is registered, turns nobody away, and is wrong to leave open beside a protected sibling. */
+    readonly open: boolean;
   }
   const routeRegs: RouteRegistration[] = [];
+  const framework = [...imports].some((name) => /^(?:express|fastify|hono|koa|@koa\/router|koa-router)$/.test(name));
+  /** `app.use(requireAuth)` guards the routes, so a route without its own guard is not open. */
+  let guardsAll = false;
 
   const insideExpressStatic = (node: ts.Node): boolean => {
     for (let p = node.parent; p; p = p.parent) {
@@ -285,6 +345,8 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
                 if (
                   table &&
                   !/^(users|accounts|sessions)$/.test(table) &&
+                  // A table with no owner column anywhere is shared by everyone on purpose, unless the function says it is one person's.
+                  (/(?:For|By|Of)(?:User|Owner|Account)/.test(fnName) || literals.some((sql) => new RegExp(String.raw`\b${table}\b`, "i").test(sql) && USER_SCOPE_SQL_COL_RE.test(sql))) &&
                   /^\s*(?:select|update|delete)\b/i.test(sqlText) &&
                   !USER_SCOPE_SQL_COL_RE.test(sqlText)
                 ) {
@@ -330,7 +392,7 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
         const isEmptyBlock =
           ts.isBlock(node.thenStatement) &&
           node.thenStatement.statements.filter((s) => !ts.isEmptyStatement(s)).length === 0;
-        const showsSuccess = POSITIVE_STATUS_RE.test(thenText);
+        const showsSuccess = saysItWorked(node.thenStatement);
         if (!reportsError && (isEmptyBlock || showsSuccess)) {
           add(
             "X-11",
@@ -365,6 +427,8 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
         }
       }
 
+      if (method === "use" && node.arguments.some((arg) => AUTH_MIDDLEWARE_RE.test(arg.getText(source)) && !SESSION_SETUP_RE.test(arg.getText(source)))) guardsAll = true;
+
       // Express/router route checks (X-01 sibling authz + X-14 login without password verification).
       if (HTTP_METHODS.has(method.toLowerCase()) && first) {
         const routePath = stringValue(first);
@@ -374,18 +438,25 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
           const finalHandler = handlers.at(-1);
           const hasMiddlewareAuth = middlewareArgs.some((arg) => AUTH_MIDDLEWARE_RE.test(arg.getText(source)));
           const handlerText = finalHandler ? finalHandler.getText(source) : "";
-          const hasInlineAuthRejection = /\b(?:401|403)\b/.test(handlerText);
-          routeRegs.push({
-            method: method.toUpperCase(),
-            routePath,
-            basePath: resourceBasePath(routePath),
-            line: line(node),
-            hasMiddlewareAuth,
-            hasInlineAuthRejection,
-          });
+          const inline = finalHandler !== undefined && (ts.isArrowFunction(finalHandler) || ts.isFunctionExpression(finalHandler));
+          if (framework && finalHandler !== undefined) {
+            const writes = /^(?:put|patch|delete)$/i.test(method);
+            routeRegs.push({
+              method: method.toUpperCase(),
+              routePath,
+              basePath: resourceBasePath(routePath),
+              line: line(node),
+              hasMiddlewareAuth,
+              // A public list beside a protected write is ordinary. Wrong is a change that never asks who it is, or
+              // one person's data asked for by a route nobody had to sign in to reach.
+              open: inline && !/\b(?:401|403)\b/.test(handlerText) && ((writes && !ANY_IDENTITY_RE.test(handlerText)) || PER_USER_CALL_RE.test(handlerText)),
+            });
+          }
 
-          if (rules.has("X-14") && method.toLowerCase() === "post" && LOGIN_ROUTE_RE.test(routePath) && finalHandler) {
-            if (SESSION_ISSUE_RE.test(handlerText) && !PASSWORD_CHECK_RE.test(handlerText)) {
+          if (rules.has("X-14") && method.toLowerCase() === "post" && LOGIN_ROUTE_RE.test(routePath) && inline && !middlewareArgs.some((arg) => /passport|auth|verify/i.test(arg.getText(source)))) {
+            // A sign-in by name only, or by a one-time code, is not a password that was skipped.
+            const knowsAccounts = /password/i.test(handlerText) || USER_LOOKUP_RE.test(handlerText);
+            if (SESSION_ISSUE_RE.test(handlerText) && !PASSWORD_CHECK_RE.test(handlerText) && knowsAccounts && !looksAtProof(finalHandler)) {
               add("X-14", line(node), `login route \`POST ${routePath}\` issues a session without verifying the password.`);
             }
           }
@@ -453,11 +524,11 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
   };
   visit(source);
 
-  // X-01: Flag any route on a resource path where sibling routes require auth middleware, yet this route checks no auth.
-  if (rules.has("X-01") && routeRegs.length > 1) {
+  // X-01: a route left open on a resource whose other routes require sign-in.
+  if (rules.has("X-01") && !guardsAll) {
     const protectedBases = new Set(routeRegs.filter((r) => r.hasMiddlewareAuth).map((r) => r.basePath));
     for (const reg of routeRegs) {
-      if (protectedBases.has(reg.basePath) && !reg.hasMiddlewareAuth && !reg.hasInlineAuthRejection) {
+      if (protectedBases.has(reg.basePath) && !reg.hasMiddlewareAuth && reg.open) {
         add(
           "X-01",
           reg.line,
@@ -470,96 +541,135 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
   return found;
 }
 
+/** A call's address: its path, and whether something unknown is stuck to the end of it. */
+function fetchedPath(node: ts.Expression | undefined): { readonly path: string; readonly open: boolean } | null {
+  if (!node) return null;
+  if (ts.isStringLiteralLike(node)) return { path: node.text.split("?")[0]!, open: false };
+  if (!ts.isTemplateExpression(node)) return null;
+  let path = node.head.text;
+  for (const span of node.templateSpans) {
+    if (path.includes("?")) break;
+    // `/items/${id}` is one part of the path; `/items${query}` may be anything.
+    if (!path.endsWith("/")) return { path, open: true };
+    path += `:param${span.literal.text}`;
+  }
+  return { path: path.split("?")[0]!, open: false };
+}
+
+function methodOf(options: ts.Expression | undefined): string | null {
+  if (!options) return "GET";
+  if (!ts.isObjectLiteralExpression(options)) return null;
+  let method = "GET";
+  for (const property of options.properties) {
+    if (ts.isSpreadAssignment(property)) return null;
+    if (property.name?.getText() !== "method") continue;
+    const value = ts.isPropertyAssignment(property) ? stringValue(property.initializer) : null;
+    if (value === null) return null;
+    method = value.toUpperCase();
+  }
+  return method;
+}
+
+/** Whether a registered route answers this path. `:x` is any one part, `*` and `[...x]` are the rest. */
+function routeAnswers(route: string, call: { readonly path: string; readonly open: boolean }): boolean {
+  const parts = (value: string): string[] => value.split("/").filter((part) => part !== "");
+  const want = parts(call.path);
+  const have = parts(route);
+  for (let i = 0; i < have.length; i += 1) {
+    const part = have[i]!;
+    if (part.includes("*")) return true;
+    const asked = want[i];
+    if (asked === undefined) return call.open || have.slice(i).every((left) => left.endsWith("?"));
+    const last = i === want.length - 1;
+    if (!(part.startsWith(":") || asked === ":param" || part === asked || (call.open && last && part.startsWith(asked)))) return false;
+  }
+  return call.open || have.length === want.length;
+}
+
 /**
- * Cross-checks literal client `fetch("/api/...")` calls against registered Express/router endpoints in the same repo.
- * Only flags when the project defines at least one backend `/api/...` route.
+ * Cross-checks literal client `fetch("/api/...")` calls against the routes the same repo registers. It reports only
+ * when every route can be read: a proxy, a computed prefix or hand-written routing means it says nothing.
  */
 export function checkProjectRouteContract(
   files: readonly { readonly path: string; readonly content: string }[],
 ): RuleViolation[] {
-  const serverRoutes = new Set<string>();
-  const routerRoutes = new Set<string>();
-  const mountPrefixes = new Set<string>([""]);
-  const clientCalls: { readonly file: string; readonly line: number; readonly method: string; readonly path: string; readonly normalized: string }[] = [];
+  const routes: { readonly method: string; readonly path: string }[] = [];
+  const prefixes = new Set<string>();
+  const calls: { readonly file: string; readonly line: number; readonly method: string | null; readonly path: string; readonly open: boolean }[] = [];
+  let unreadable = false;
 
   for (const file of files) {
-    if (!CODE.test(file.path) || SKIPPED.test(file.path)) continue;
+    if (!CODE.test(file.path)) continue;
+    if (/createProxyMiddleware|http-proxy|\bproxy\s*:/.test(file.content) || /(^|\/)(server\/api\/|\+server\.)/.test(file.path)) unreadable = true;
+    if (SKIPPED.test(file.path)) continue;
+    // Next.js: the file is the route.
+    const next = /(?:^|\/)(?:app\/(api(?:\/.*)?)\/route|pages\/(api\/.*?)(?:\/index)?)\.[cm]?[jt]sx?$/.exec(file.path);
+    if (next) {
+      const path = `/${(next[1] ?? next[2])!}`.replace(/\[\[?\.\.\.[^\]]*\]\]?/g, "*").replace(/\[([^\]]+)\]/g, ":$1");
+      routes.push({ method: "ALL", path });
+      continue;
+    }
     const kind = /\.tsx$/i.test(file.path) ? ts.ScriptKind.TSX : /\.jsx$/i.test(file.path) ? ts.ScriptKind.JSX : /\.[cm]?js$/i.test(file.path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
     const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, kind);
     const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-    const isServerFile = /\b(?:express|fastify|hono|koa)\b/.test(file.content);
+    const isServerFile = /\b(?:express|fastify|hono|koa)\b/i.test(file.content);
+    if (isServerFile && /\b(?:req|request)\.url\b|\bpathname\s*===/.test(file.content)) unreadable = true;
 
     const walk = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
-        if (isServerFile && ts.isPropertyAccessExpression(callee)) {
-          const m = callee.name.text.toLowerCase();
-          const owner = callee.expression.getText(source).toLowerCase();
-          const routePath = stringValue(node.arguments[0]);
-          if (m === "use" && routePath && routePath.startsWith("/")) {
-            mountPrefixes.add(routePath.replace(/\/+$/, ""));
-          } else if ((HTTP_METHODS.has(m) || m === "all") && routePath && routePath.startsWith("/")) {
-            const norm = normalizeRoutePath(routePath);
-            if (owner.includes("router")) {
-              routerRoutes.add(`${m.toUpperCase()} ${norm}`);
-            } else {
-              serverRoutes.add(`${m.toUpperCase()} ${norm}`);
-            }
+        const [first, second] = node.arguments;
+        if (ts.isPropertyAccessExpression(callee)) {
+          const m = callee.name.text;
+          const owner = callee.expression.getText(source);
+          const path = stringValue(first);
+          const server = isServerFile || /^(?:app|router|server|fastify)$/i.test(owner);
+          if (server && (m === "use" || m === "basePath" || (m === "route" && second !== undefined))) {
+            if (path !== null && path.startsWith("/")) prefixes.add(path.replace(/\/+$/, ""));
+            // A prefix kept in a constant cannot be followed.
+            else if (second !== undefined && first && (ts.isTemplateExpression(first) || (ts.isIdentifier(first) && /path|prefix|base|url|api/i.test(first.text)))) unreadable = true;
+          } else if (server && m === "route" && path !== null) {
+            routes.push({ method: "ALL", path });
+          } else if (server && (HTTP_METHODS.has(m) || m === "all") && second !== undefined) {
+            if (path !== null && path.startsWith("/")) routes.push({ method: m.toUpperCase(), path });
+            else if (isServerFile && first && ts.isTemplateExpression(first)) unreadable = true;
           }
         }
-        if (!isServerFile && ts.isIdentifier(callee) && callee.text === "fetch" && node.arguments[0]) {
-          const rawUrl = templateRouteValue(node.arguments[0]);
-          if (rawUrl && rawUrl.startsWith("/api/")) {
-            let method = "GET";
-            const opts = node.arguments[1];
-            if (opts && ts.isObjectLiteralExpression(opts)) {
-              for (const prop of opts.properties) {
-                if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === "method") {
-                  const val = stringValue(prop.initializer);
-                  if (val) method = val.toUpperCase();
-                }
-              }
-            }
-            clientCalls.push({
-              file: file.path,
-              line: lineOf(node),
-              method,
-              path: rawUrl.split("?")[0]!,
-              normalized: normalizeRoutePath(rawUrl),
-            });
-          }
+        if (ts.isIdentifier(callee) && callee.text === "fetch" && !isServerFile) {
+          const url = fetchedPath(first);
+          if (url && url.path.startsWith("/api/")) calls.push({ file: file.path, line: lineOf(node), method: methodOf(second), ...url });
         }
+      }
+      if (ts.isPropertyAssignment(node) && isServerFile) {
+        const name = node.name.getText(source);
+        if (name === "prefix") {
+          const value = stringValue(node.initializer);
+          if (value === null) unreadable = true;
+          else prefixes.add(value.replace(/\/+$/, ""));
+        }
+        // fastify.route({ method, url })
+        const url = name === "url" ? stringValue(node.initializer) : null;
+        if (url !== null && url.startsWith("/")) routes.push({ method: "ALL", path: url });
       }
       ts.forEachChild(node, walk);
     };
     walk(source);
   }
 
-  for (const prefix of mountPrefixes) {
-    for (const entry of routerRoutes) {
-      const [method, routePath] = entry.split(" ");
-      serverRoutes.add(`${method} ${normalizeRoutePath(`${prefix}${routePath}`)}`);
-    }
-  }
+  // Routers inside routers: a path may sit under up to three prefixes.
+  const all = new Set([""]);
+  for (let depth = 0; depth < 3; depth += 1) for (const outer of [...all]) for (const inner of prefixes) if (all.size < 200) all.add(`${outer}${inner}`);
+  const registered = routes.flatMap((route) => [...all].map((prefix) => ({ method: route.method, path: `${prefix}${route.path}`.replace(/(.)\/+$/, "$1") })));
+  if (unreadable || !registered.some((route) => route.path === "/api" || route.path.startsWith("/api/"))) return [];
 
-  const hasBackendApi = [...serverRoutes].some((r) => r.includes(" /api/") || r.endsWith(" /api"));
-  if (!hasBackendApi || clientCalls.length === 0) return [];
-
-  const violations: RuleViolation[] = [];
-  for (const call of clientCalls) {
-    if (
-      !serverRoutes.has(`${call.method} ${call.normalized}`) &&
-      !serverRoutes.has(`ALL ${call.normalized}`)
-    ) {
-      violations.push({
-        ruleId: "X-11",
-        file: call.file,
-        line: call.line,
-        problem: `frontend calls \`${call.method} ${call.path}\`, but no matching backend route is registered.`,
-      });
-    }
-  }
-  return violations;
+  return calls
+    .filter((call) => !registered.some((route) => (call.method === null || route.method === "ALL" || route.method === call.method || (call.method === "HEAD" && route.method === "GET")) && routeAnswers(route.path, call)))
+    .map((call) => ({
+      ruleId: "X-11",
+      file: call.file,
+      line: call.line,
+      problem: `frontend calls \`${call.method ?? "?"} ${call.path}\`, but no matching backend route is registered.`,
+    }));
 }
 
 /** The new side of `git diff --unified=0`: each changed file and the line numbers added to it. */
@@ -672,14 +782,8 @@ export async function staticRuleViolations(input: {
   if (rules.has("X-11") && addedMap.size > 0) {
     const projectFiles = walkCodeFiles(input.checkout);
     const routeViolations = checkProjectRouteContract(projectFiles);
-    for (const v of routeViolations) {
-      const added = addedMap.get(v.file);
-      // Report when the calling client line was added OR when any server route file in the repo was modified.
-      const serverTouched = [...addedMap.keys()].some((f) => CODE.test(f) && !SKIPPED.test(f));
-      if ((added && added.has(v.line)) || serverTouched) {
-        found.push(v);
-      }
-    }
+    // Only calls the build wrote: the person's existing code is never held against it.
+    found.push(...routeViolations.filter((v) => addedMap.get(v.file)?.has(v.line) === true));
   }
   return found;
 }

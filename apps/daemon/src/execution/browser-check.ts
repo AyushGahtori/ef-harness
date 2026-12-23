@@ -109,10 +109,19 @@ export const BLANK_PAGE_CHECK_SCRIPT = `(() => {
   const body = document.body;
   if (!body) return true;
   if ((body.innerText || "").trim().length > 0) return false;
-  const controls = [...body.querySelectorAll("input, textarea, select, button, img, svg, canvas, video, iframe")];
-  return !controls.some((el) => {
+  const seen = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
+  };
+  return ![...body.querySelectorAll("*")].some((el) => {
+    // A web component's content is not in innerText.
+    if (el.shadowRoot) return true;
+    if (!seen(el)) return false;
+    if (el.matches("input, textarea, select, button, img, svg, canvas, video, iframe, [onclick], [role]")) return true;
+    // A board or a swatch is drawn with coloured boxes and no words.
+    if (el.children.length > 0) return false;
+    const style = getComputedStyle(el);
+    return style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(style.borderTopWidth) > 0;
   });
 })()`;
 
@@ -130,7 +139,14 @@ function escapeForName(name: string): string {
 }
 
 /** Opens `route` and returns what is wrong with it; an empty list means the check holds. */
-export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, route: string, locators: readonly UiLocator[]): Promise<string[]> {
+export async function problemsOnPage(
+  browser: AuditBrowser,
+  baseUrl: string,
+  route: string,
+  locators: readonly UiLocator[],
+  /** Off for one task's check: the parts its page calls may belong to a task that is not built yet. */
+  { requests = true }: { readonly requests?: boolean } = {},
+): Promise<string[]> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
     const page = (await context.newPage()) as unknown as CheckPage;
@@ -138,7 +154,7 @@ export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, rou
     page.on("pageerror", (error) => problems.push(`Uncaught ${error.name}: ${error.message}`));
     page.on("console", (message) => {
       const text = message.text();
-      if (message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) {
+      if (requests && message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) {
         problems.push(`Console error: ${text}`);
       }
     });
@@ -146,7 +162,7 @@ export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, rou
       const status = response.status();
       const url = response.url();
       // Expected unauthenticated session probes (401/403) and missing favicons are not page breakage.
-      if (status >= 400 && status !== 401 && status !== 403 && !url.endsWith("/favicon.ico")) {
+      if (requests && status >= 400 && status !== 401 && status !== 403 && !url.endsWith("/favicon.ico")) {
         problems.push(`HTTP ${String(status)} on ${url}`);
       }
     });
@@ -207,7 +223,7 @@ export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promi
       return { pass: false, blocked: false, detail: `The app did not start: ${error instanceof Error ? error.message : String(error)}` };
     }
     try {
-      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec));
+      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec), { requests: false });
       return { pass: problems.length === 0, blocked: false, detail: problems.join("; ") };
     } finally {
       await app.stop();

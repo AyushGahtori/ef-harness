@@ -7,31 +7,15 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import net, { type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { AppBootPort } from "@ef-harness/integrator";
-import { DEV_JOB_LIMITS, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
+import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
 import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
 import { readProjectConfig } from "./project-setup.js";
 
 const BUILD_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_STABILITY_MS = 600;
-
-/** Picks an OS-assigned ephemeral loopback port so audit/journey boots do not collide on port 3000. */
-function ephemeralLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => {
-        if (port > 0) resolve(port);
-        else reject(new Error("no free ephemeral loopback port available"));
-      });
-    });
-  });
-}
 
 export interface ProjectRunScripts {
   readonly build: string | null;
@@ -146,7 +130,8 @@ export function createProjectAppBootPort(input: {
           if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
           if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
         }
-        const port = await ephemeralLoopbackPort();
+        // The project's own port when it is free: many apps listen there whatever PORT says.
+        const port = await freeLoopbackPort(scripts.port);
         const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
         spawnedJob = job;
         const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
@@ -164,8 +149,9 @@ export function createProjectAppBootPort(input: {
         if (exitedAfterWait !== null) {
           throw new Error(`\`${command}\` exited shortly after starting (code ${String(exitedAfterWait.code ?? "unknown")}):\n${outputTail(job)}`);
         }
-        const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(3_000), redirect: "manual" }).then(
-          (res) => res.status < 500,
+        // Any answer will do: a page that says 500 is read by the browser check, not taken for a dead server.
+        const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(10_000), redirect: "manual" }).then(
+          () => true,
           () => false,
         );
         if (!stillUp || job.poll() !== null) {

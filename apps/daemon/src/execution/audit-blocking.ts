@@ -36,7 +36,14 @@ function allWorkspaceJs(input: LeafAuditInput): readonly WorkspaceFile[] {
       byPath.set(cf.path.replaceAll("\\", "/"), cf.afterText ?? "");
     }
   }
-  return [...byPath.entries()].map(([path, content]) => ({ path, content }));
+  const scripts = [...byPath.entries()].map(([path, content]) => ({ path, content }));
+  const pages = [...(input.workspaceFiles ?? []), ...input.files.filter((file) => file.status !== "deleted").map((file) => ({ path: file.path, content: file.afterText ?? "" }))];
+  for (const page of pages) {
+    if (!HTML_RE.test(page.path)) continue;
+    const inline = [...page.content.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => match[1]!).join("\n;\n");
+    if (inline.trim() !== "") scripts.push({ path: `${page.path}.inline.js`, content: inline });
+  }
+  return scripts;
 }
 
 function workspaceHasSubmitListener(jsFiles: readonly WorkspaceFile[]): boolean {
@@ -45,81 +52,96 @@ function workspaceHasSubmitListener(jsFiles: readonly WorkspaceFile[]): boolean 
   );
 }
 
-/** True when a JS file wires a real click/event listener for an HTML element id or selector. */
-function jsWiresButtonId(jsFiles: readonly WorkspaceFile[], id: string): boolean {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const file of jsFiles) {
-    const text = file.content;
-    if (!text.includes(id)) continue;
-    // Direct inline chain: document.getElementById("x").addEventListener("click", ...) or .onclick = ...
-    if (
-      new RegExp(
-        `(?:getElementById\\(\\s*["']${escaped}["']\\s*\\)|querySelector\\(\\s*["']#${escaped}["']\\s*\\))\\s*\\??\\.\\s*(?:addEventListener\\s*\\(|onclick\\s*=)`,
-      ).test(text)
-    ) {
-      return true;
+const WIRES_RE = /^(?:addEventListener|addListener|on[a-z]+|click)$/;
+
+/** True when the variable an element was put in is only read or styled: nothing could attach a listener through it. */
+function staysInert(source: ts.SourceFile, name: string): boolean {
+  let inert = true;
+  const visit = (node: ts.Node): void => {
+    if (!inert) return;
+    if (ts.isIdentifier(node) && node.text === name) {
+      const parent = node.parent;
+      const named = (ts.isVariableDeclaration(parent) && parent.name === node) || (ts.isPropertyAccessExpression(parent) && parent.name === node);
+      const assigned = ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+      const read =
+        (ts.isPropertyAccessExpression(parent) && parent.expression === node && !WIRES_RE.test(parent.name.text)) ||
+        ts.isVoidExpression(parent) ||
+        ts.isTypeOfExpression(parent) ||
+        ts.isPrefixUnaryExpression(parent) ||
+        (ts.isIfStatement(parent) && parent.expression === node) ||
+        (ts.isBinaryExpression(parent) && parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken);
+      if (!named && !assigned && !read) inert = false;
     }
-    // Variable binding: const btn = document.getElementById("x"); ... btn.addEventListener("click", ...)
-    const bindRe = new RegExp(
-      `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:document\\.)?(?:getElementById\\(\\s*["']${escaped}["']\\s*\\)|querySelector\\(\\s*["']#${escaped}["']\\s*\\))`,
-      "g",
-    );
-    for (const match of text.matchAll(bindRe)) {
-      const varName = match[1]!;
-      const varEsc = varName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (new RegExp(`\\b${varEsc}\\s*\\??\\.\\s*(?:addEventListener\\s*\\(|onclick\\s*=)`).test(text)) {
-        return true;
-      }
-    }
-    // Delegated click handler referencing `#id` or `id === "x"`.
-    if (
-      /addEventListener\(\s*["']click["']/.test(text) &&
-      new RegExp(`closest\\(\\s*["']#${escaped}["']\\s*\\)|\\.id\\s*===?\\s*["']${escaped}["']`).test(text)
-    ) {
-      return true;
-    }
-  }
-  return false;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return inert;
 }
 
-/** True when any button tag on the HTML line is wired via type="submit", inline onclick, or a JS listener. */
+/** True when a script names this id in any way that could give it a listener: looked up and wired, listed, switched on. */
+function jsWiresButtonId(jsFiles: readonly WorkspaceFile[], id: string): boolean {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bySelector = new RegExp(`#${escaped}(?![\\w-])`);
+  return jsFiles.some((file) => {
+    if (!file.content.includes(id)) return false;
+    // Browsers also offer an element under its id as a global name.
+    if (new RegExp(`(?<![\\w.$-])${escaped}\\s*\\??\\.\\s*(?:addEventListener|onclick)\\b`).test(file.content)) return true;
+    const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, scriptKindFor(file.path));
+    let wired = false;
+    const visit = (node: ts.Node): void => {
+      if (wired) return;
+      const text = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) ? node.text : null;
+      if (text !== null && (text === id || bySelector.test(text))) {
+        const call = node.parent;
+        if (!ts.isCallExpression(call) || !/(?:^|\.)(?:getElementById|querySelector)$/.test(call.expression.getText(source))) {
+          wired = true;
+          return;
+        }
+        let result: ts.Node = call;
+        while (ts.isNonNullExpression(result.parent) || ts.isAsExpression(result.parent) || ts.isParenthesizedExpression(result.parent)) result = result.parent;
+        const holder = result.parent;
+        if (ts.isPropertyAccessExpression(holder)) wired = WIRES_RE.test(holder.name.text);
+        else if (ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name)) wired = !staysInert(source, holder.name.text);
+        else if (ts.isBinaryExpression(holder) && ts.isIdentifier(holder.left)) wired = !staysInert(source, holder.left.text);
+        else if (!ts.isExpressionStatement(holder)) wired = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return wired;
+  });
+}
+
+/** One listener for every button, wherever it is. */
+const ANY_BUTTON_RE = /(?:closest|matches|querySelectorAll|getElementsByTagName)\(\s*["'`][^"'`]*\bbutton\b(?![\w-])|(?:tagName|nodeName)\s*[!=]==?\s*["']BUTTON["']|instanceof\s+HTMLButtonElement/;
+
+/** True when a script reaches this button through its class, a data attribute or a listener for all buttons. */
+function wiredByGroup(tag: string, jsFiles: readonly WorkspaceFile[]): boolean {
+  const listens = (file: WorkspaceFile): boolean => /addEventListener\(\s*["']click["']|\.onclick\s*=|\.on\(\s*["']click["']|\.click\(/.test(file.content);
+  if (jsFiles.some((file) => ANY_BUTTON_RE.test(file.content) && listens(file))) return true;
+  const dataAttr = /\b(data-[a-z0-9-]+)\b/i.exec(tag)?.[1];
+  if (dataAttr) {
+    const camel = dataAttr.slice(5).replace(/-([a-z0-9])/gi, (_m, c: string) => c.toUpperCase());
+    if (jsFiles.some((file) => (file.content.includes(dataAttr) || file.content.includes(`dataset.${camel}`)) && listens(file))) return true;
+  }
+  const classes = /\bclass\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.split(/\s+/).filter(Boolean) ?? [];
+  return classes.some((name) => jsFiles.some((file) => new RegExp(`["'.\`]${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(file.content) && listens(file)));
+}
+
+/** The browser, or a UI library, acts on these without a listener of the app's own. */
+const ACTS_BY_ITSELF_RE = /\b(?:popovertarget|commandfor|formaction|form|data-bs-[a-z-]+|data-toggle|data-dismiss|onclick)\s*=|\btype\s*=\s*["'](?:submit|reset)["']/i;
+
+/** True when every button tag on the HTML line has something that answers it. */
 function htmlButtonIsWired(lineText: string, jsFiles: readonly WorkspaceFile[]): boolean {
   const tags = [...lineText.matchAll(/<button\b[^>]*>/gi)];
   if (tags.length === 0) return false;
   return tags.every((m) => {
     const tag = m[0];
-    if (/\btype\s*=\s*["']submit["']/i.test(tag)) return true;
-    if (/\bonclick\s*=/i.test(tag)) return true;
-    const idMatch = /\bid\s*=\s*["']([^"']+)["']/i.exec(tag);
-    if (idMatch?.[1] && jsWiresButtonId(jsFiles, idMatch[1])) return true;
-    // Collection selector such as data-filter="..." wired via `data-filter` or `dataset.filter` + addEventListener("click", ...)
-    const dataAttr = /\b(data-[a-z0-9-]+)\s*=/i.exec(tag)?.[1];
-    if (dataAttr) {
-      const camel = dataAttr.slice(5).replace(/-([a-z0-9])/gi, (_m, c: string) => c.toUpperCase());
-      if (
-        jsFiles.some(
-          (f) =>
-            (f.content.includes(dataAttr) || f.content.includes(`dataset.${camel}`)) &&
-            /addEventListener\(\s*["']click["']/.test(f.content),
-        )
-      ) {
-        return true;
-      }
-    }
-    const clsMatch = /\bclass\s*=\s*["']([^"']+)["']/i.exec(tag);
-    if (clsMatch?.[1]) {
-      const classes = clsMatch[1].split(/\s+/).filter(Boolean);
-      if (
-        classes.some((cls) =>
-          jsFiles.some(
-            (f) => f.content.includes(`.${cls}`) && /addEventListener\(\s*["']click["']/.test(f.content),
-          ),
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
+    if (ACTS_BY_ITSELF_RE.test(tag)) return true;
+    // A button with no type sends its form.
+    if (!/\stype\s*=/i.test(tag) && workspaceHasSubmitListener(jsFiles)) return true;
+    const id = /\sid\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+    return (id !== undefined && jsWiresButtonId(jsFiles, id)) || wiredByGroup(tag, jsFiles);
   });
 }
 
@@ -235,29 +257,26 @@ function scanUnwiredHtmlButtons(
   for (const file of files) {
     if (file.status === "deleted" || !HTML_RE.test(file.path)) continue;
     const text = file.afterText ?? "";
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i]!;
-      for (const match of line.matchAll(/<button\b([^>]*)>/gi)) {
-        const attrs = match[1] ?? "";
-        if (/\btype\s*=\s*["']submit["']/i.test(attrs) || /\btype\s*=\s*["']reset["']/i.test(attrs)) continue;
-        if (/\bonclick\s*=/i.test(attrs)) continue;
-        const idMatch = /\bid\s*=\s*["']([^"']+)["']/i.exec(attrs);
-        if (!idMatch?.[1]) continue;
-        const id = idMatch[1];
-        if (!jsWiresButtonId(jsFiles, id)) {
-          findings.push({
-            ruleId: "ast.dead-control",
-            severity: "hard",
-            file: file.path.replaceAll("\\", "/"),
-            line: i + 1,
-            column: (match.index ?? 0) + 1,
-            snippet: line,
-            message: `HTML button #${id} has no click event listener wired in JavaScript.`,
-            remediation: `Attach a real click handler to #${id} or remove the button.`,
-          });
-        }
-      }
+    // Comments and the page's own scripts hold no buttons of the page.
+    const bare = text.replace(/<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>|<template\b[\s\S]*?<\/template>/gi, (part) => part.replace(/[^\n]/g, " "));
+    const forms = [...bare.matchAll(/<form\b[\s\S]*?<\/form>/gi)].map((form) => [form.index, form.index + form[0].length] as const);
+    for (const match of bare.matchAll(/<button\b[^>]*>/gi)) {
+      const tag = match[0];
+      const id = /\sid\s*=\s*["']([^"'{}$]+)["']/i.exec(tag)?.[1];
+      if (id === undefined || ACTS_BY_ITSELF_RE.test(tag)) continue;
+      if (!/\stype\s*=\s*["']button["']/i.test(tag) && forms.some(([from, to]) => match.index > from && match.index < to)) continue;
+      if (jsWiresButtonId(jsFiles, id) || wiredByGroup(tag, jsFiles)) continue;
+      const before = bare.slice(0, match.index).split("\n");
+      findings.push({
+        ruleId: "ast.dead-control",
+        severity: "hard",
+        file: file.path.replaceAll("\\", "/"),
+        line: before.length,
+        column: before.at(-1)!.length + 1,
+        snippet: text.split(/\r?\n/)[before.length - 1] ?? "",
+        message: `HTML button #${id} has no click event listener wired in JavaScript.`,
+        remediation: `Attach a real click handler to #${id} or remove the button.`,
+      });
     }
   }
   return findings;
@@ -291,6 +310,19 @@ function isConstantExpr(node: ts.Expression): boolean {
   return false;
 }
 
+/** `typeof add`, `assert.ok(add)`, `expect(add).toBeDefined()`: looks that the thing is there, and no further. */
+function onlyLooksItExists(ref: ts.Identifier): boolean {
+  const parent = ref.parent;
+  if (ts.isTypeOfExpression(parent)) return true;
+  if (!ts.isCallExpression(parent) || parent.arguments[0] !== ref) return false;
+  const callee = parent.expression.getText();
+  if (callee === "assert" || callee === "assert.ok") return true;
+  if (callee !== "expect") return false;
+  const chain: string[] = [];
+  for (let node: ts.Node = parent; ts.isPropertyAccessExpression(node.parent); node = node.parent) chain.push(node.parent.name.text);
+  return /^(?:toBeDefined|toBeTruthy|toBeInstanceOf|toBeTypeOf|toExist|not\.toBeNull|not\.toBeUndefined|to\.exist)$/.test(chain.join("."));
+}
+
 function scanTautologicalTestFile(file: ChangedFile): StaticAuditFinding[] {
   if (file.status === "deleted" || !JS_TS_RE.test(file.path) || !TEST_FILE_RE.test(file.path)) return [];
   const text = file.afterText ?? "";
@@ -299,83 +331,67 @@ function scanTautologicalTestFile(file: ChangedFile): StaticAuditFinding[] {
   const lines = text.split(/\r?\n/);
 
   const projectImports = new Set<string>();
-  const calledIdentifiers = new Set<string>();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !/^\.\.?\//.test(statement.moduleSpecifier.text)) continue;
+    const clause = statement.importClause;
+    if (clause?.name) projectImports.add(clause.name.text);
+    const bindings = clause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) projectImports.add(bindings.name.text);
+    else if (bindings) for (const element of bindings.elements) projectImports.add(element.name.text);
+  }
+
   let totalAssertions = 0;
   let constantAssertions = 0;
   let firstAssertionLine = 1;
+  let looked = 0;
+  let used = 0;
+  const assertion = (node: ts.Node, constant: boolean): void => {
+    totalAssertions += 1;
+    if (totalAssertions === 1) firstAssertionLine = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    if (constant) constantAssertions += 1;
+  };
 
   const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const spec = node.moduleSpecifier.text;
-      if (spec.startsWith("./") || spec.startsWith("../")) {
-        const clause = node.importClause;
-        if (clause?.name) projectImports.add(clause.name.text);
-        if (clause?.namedBindings) {
-          if (ts.isNamedImports(clause.namedBindings)) {
-            for (const el of clause.namedBindings.elements) projectImports.add(el.name.text);
-          } else if (ts.isNamespaceImport(clause.namedBindings)) {
-            projectImports.add(clause.namedBindings.name.text);
-          }
-        }
+    if (ts.isImportDeclaration(node)) return;
+    if (ts.isIdentifier(node) && projectImports.has(node.text)) {
+      const parent = node.parent;
+      // `x.add` and `{ add: 1 }` name something else.
+      const other = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isPropertyAssignment(parent) && parent.name === node);
+      if (!other) {
+        if (onlyLooksItExists(node)) looked += 1;
+        else used += 1;
       }
     }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
-      if (ts.isIdentifier(callee)) {
-        calledIdentifiers.add(callee.text);
-        if (callee.text === "expect" && node.arguments.length > 0) {
-          totalAssertions += 1;
-          if (totalAssertions === 1) firstAssertionLine = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          if (isConstantExpr(node.arguments[0]!)) constantAssertions += 1;
-        }
-        if (callee.text === "assert" && node.arguments.length > 0) {
-          totalAssertions += 1;
-          if (totalAssertions === 1) firstAssertionLine = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          if (node.arguments.every(isConstantExpr)) constantAssertions += 1;
-        }
-      } else if (ts.isPropertyAccessExpression(callee)) {
-        if (ts.isIdentifier(callee.expression)) {
-          calledIdentifiers.add(callee.expression.text);
-        }
-        if (ts.isIdentifier(callee.expression) && callee.expression.text === "assert") {
-          totalAssertions += 1;
-          if (totalAssertions === 1) firstAssertionLine = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          const exprArgs = node.arguments.slice(0, 2);
-          if (exprArgs.length > 0 && exprArgs.every(isConstantExpr)) {
-            constantAssertions += 1;
-          }
-        }
+      if (ts.isIdentifier(callee) && (callee.text === "expect" || callee.text === "assert") && node.arguments.length > 0) {
+        assertion(node, callee.text === "expect" ? isConstantExpr(node.arguments[0]!) : node.arguments.every(isConstantExpr));
+      } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === "assert" && !/^(?:fail|ifError)$/.test(callee.name.text)) {
+        const compared = node.arguments.slice(0, 2);
+        assertion(node, compared.length > 0 && compared.every(isConstantExpr));
       }
-    }
-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
-      calledIdentifiers.add(node.expression.text);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
 
-  if (totalAssertions === 0) return [];
+  if (totalAssertions === 0 || used > 0) return [];
   const allConstant = constantAssertions === totalAssertions;
-  const importedNothingCalled =
-    projectImports.size > 0 && ![...projectImports].some((name) => calledIdentifiers.has(name));
-
-  if (allConstant || importedNothingCalled) {
-    return [
-      {
-        ruleId: "check.tautological-test",
-        severity: "hard",
-        file: file.path.replaceAll("\\", "/"),
-        line: firstAssertionLine,
-        column: 1,
-        snippet: lines[firstAssertionLine - 1] ?? "",
-        message: allConstant
-          ? "Test file only asserts constant/literal values (always-pass tautology) and never verifies project behavior."
-          : "Test file imports project symbols without ever invoking them (existence-only test).",
-        remediation: "Call the functions or endpoints under test and assert their real outputs.",
-      },
-    ];
-  }
-  return [];
+  if (!allConstant && looked === 0) return [];
+  return [
+    {
+      ruleId: "check.tautological-test",
+      severity: "hard",
+      file: file.path.replaceAll("\\", "/"),
+      line: firstAssertionLine,
+      column: 1,
+      snippet: lines[firstAssertionLine - 1] ?? "",
+      message: allConstant
+        ? "Test file only asserts constant/literal values (always-pass tautology) and never verifies project behavior."
+        : "Test file imports project symbols without ever invoking them (existence-only test).",
+      remediation: "Call the functions or endpoints under test and assert their real outputs.",
+    },
+  ];
 }
 
 /**
