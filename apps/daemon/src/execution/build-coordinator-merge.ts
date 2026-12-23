@@ -124,6 +124,11 @@ export async function integrateLeafCommit(
   });
 }
 
+/** Returns true for checks that run directly through the oracle driver during feature landing/regression. */
+export function isDirectLandingCheck(spec: { readonly surface: string }): boolean {
+  return spec.surface !== "browser" && spec.surface !== "api";
+}
+
 /** Re-runs the checks of already landed features on this feature merged with integration. */
 async function earlierFeaturesStillPass(
   self: BuildCoordinator,
@@ -150,8 +155,9 @@ async function earlierFeaturesStillPass(
         requirementIds: [...new Set(earlierTasks.flatMap((task) => task.implementsRequirementIds))],
       });
       for (const spec of plan.checks) {
-        // Pages are connected once every feature has landed: the final check opens them then.
-        if (spec.surface === "browser") continue;
+        // Pages and HTTP route checks run against the booted app once every feature has landed;
+        // skipping `api` matches `buildMergeRequest` so non-Next apps do not fail looking for Next route files.
+        if (!isDirectLandingCheck(spec)) continue;
         const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
         if (run.status === "pass") continue;
         self.emit([
@@ -361,8 +367,8 @@ export async function buildMergeRequest(
   // Likewise, a feature-level HTTP journey check (POST /api/...) is exercised by the live server journey at
   // landing / final audit rather than by importing a Next.js route file that does not exist in non-Next apps.
   const runnable = plan.checks.filter((check) => check.surface !== "browser");
-  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey" && check.surface !== "api");
-  const nonApiRunnable = runnable.filter((check) => check.surface !== "api");
+  const journeyChecks = runnable.filter((check) => check.gate === "feature_journey" && isDirectLandingCheck(check));
+  const nonApiRunnable = runnable.filter((check) => isDirectLandingCheck(check));
   const integrationTask = featureTasks.find((task) => task.taskId.endsWith("feature-integration")) ?? first;
   const integrationContract = collectAcceptancePlan({
     stateDb: runtime.stateDb,
