@@ -302,6 +302,9 @@ export function scanMigrations(files: readonly RepoFile[], fixCostUnits: bigint)
   return findings;
 }
 
+/** Set by the system or the tools, not by the person who runs the app. */
+const NOT_A_SETTING = new Set(["NODE_ENV", "CI", "DEV", "PROD", "DEBUG", "TZ", "HOME", "PATH"]);
+
 export function scanEnvExample(files: readonly RepoFile[], fixCostUnits: bigint): ConfirmedFinding[] {
   const example = files.find((file) => file.path === ".env.example");
   const declared = new Set<string>();
@@ -315,11 +318,12 @@ export function scanEnvExample(files: readonly RepoFile[], fixCostUnits: bigint)
   const seen = new Set<string>();
   for (const file of files) {
     if (!isProductFile(file.path)) continue;
-    const pattern = /process\.env\.([A-Z0-9_]+)/g;
+    // A setting with a fallback beside it is optional, so leaving it out of the example breaks nothing.
+    const pattern = /process\.env\.([A-Z0-9_]+)(?!\w|\s*(?:\?\?|\|\|))/g;
     let match = pattern.exec(file.content);
     while (match) {
       const name = match[1];
-      if (name && !seen.has(name)) {
+      if (name && !seen.has(name) && !NOT_A_SETTING.has(name)) {
         seen.add(name);
         if (!declared.has(name)) {
           const line = lineOfIndex(file.content, match.index);

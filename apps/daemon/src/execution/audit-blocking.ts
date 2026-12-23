@@ -8,11 +8,12 @@ import { createCompletenessGateRunner, type CompletenessGateRunner } from "@ef-h
 const ADVISORY_UNTIL_PLANNED = new Set(["check9.dead-export", "check9.unused-file"]);
 
 /**
- * Rules that compare a file with one task's plan: which names it may add, what it may touch, who uses its exports. Each
+ * Rules that compare a file with one task's plan: which names and fixed data it may add, what it may touch, who uses its
+ * exports. Each
  * task was held to them before it was merged. The finished app is no one task, so there they would call every file EF or
  * a worker made for the first time a fault. A project that existed before EF has a list of its names, and keeps that rule.
  */
-const NEEDS_A_TASK = /^check(7\.protected-path|9\.|11\.out-of-scope)/;
+const NEEDS_A_TASK = /^check(6\.hardcoded-records|7\.protected-path|9\.|11\.out-of-scope)/;
 const NEEDS_KNOWN_NAMES = /^check10\./;
 
 /** The static audit of the finished app. */
