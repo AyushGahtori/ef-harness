@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–50 completed; file 51 is running.
+Last update: files 1–60 completed; file 61 is running.
 
 ## Done
 
@@ -54,6 +54,16 @@ Last update: files 1–50 completed; file 51 is running.
 48. PASS — apps/daemon/tests/pipeline/wave-architecture-duplicate-ids.release.test.ts (15.3s)
 49. PASS — apps/daemon/tests/preview/preview.release.test.ts (126.4s)
 50. PASS — apps/daemon/tests/rpc/combination-handlers.release.test.ts (10.1s)
+51. PASS — apps/daemon/tests/rpc/human-fix-rpc-pass.release.test.ts (16.2s)
+52. PASS — apps/daemon/tests/rpc/human-fix-rpc.release.test.ts (20.5s)
+53. PASS — apps/daemon/tests/rpc/offer-claims.release.test.ts (12.8s)
+54. PASS — apps/daemon/tests/rpc/sandbox-status.release.test.ts (22.0s)
+55. PASS — apps/daemon/tests/ship/m6-ship-portability-rpc.release.test.ts (24.0s)
+56. FAIL — apps/opencode-plugin/test/bridge.release.test.ts (3.6s)
+57. FAIL — apps/opencode-plugin/test/commands.release.test.ts (3.4s)
+58. FAIL — apps/opencode-plugin/test/continuity.release.test.ts (5.1s)
+59. FAIL — apps/opencode-plugin/test/discovery.release.test.ts (5.0s)
+60. FAIL — apps/opencode-plugin/test/project-place.release.test.ts (3.3s)
 
 ## Failure groups so far
 
@@ -61,13 +71,13 @@ Last update: files 1–50 completed; file 51 is running.
 - B out of date: 0 confirmed
 - C missing service, tool, or account: 0
 - D time limit only: 0
-- Pending solo reruns: 4 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Rerun each file alone after the sequential sweep before classification.
-- Counts through 50: 46 pass, 4 fail, 0 not run so far.
-- Not run: 102 of 152 included files (3 of 155 source files excluded as requested)
+- Pending solo reruns: 9 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. Rerun each file alone after the sequential sweep before classification.
+- Counts through 60: 51 pass, 9 fail, 0 not run so far.
+- Not run: 92 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 51, `apps/daemon/tests/rpc/human-fix-rpc-pass.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 61, `apps/renderer/tests/canvas-graph/interactive-canvas-layout.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
