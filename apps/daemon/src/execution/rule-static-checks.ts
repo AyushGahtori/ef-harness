@@ -18,8 +18,8 @@ export interface RuleViolation {
   readonly problem: string;
 }
 
-/** The rules with a check below. X-01, 03, 06, 09, 12 and 14 need a running app or judgement and stay advice. */
-export const STATIC_RULE_IDS = ["X-02", "X-04", "X-05", "X-07", "X-08", "X-10", "X-11", "X-13"] as const;
+/** The rules with a check below. X-03, 06, 09 and 12 still need a running app or judgement and stay advice. */
+export const STATIC_RULE_IDS = ["X-01", "X-02", "X-04", "X-05", "X-07", "X-08", "X-10", "X-11", "X-13", "X-14"] as const;
 
 const SKIPPED = /(^|\/)(node_modules|dist|build|out|coverage|vendor|fixtures?|__tests__|__mocks__|tests?|e2e|examples?|docs)\/|\.(test|spec|stories)\.|\.min\.|\.d\.[cm]?ts$|(opengraph|twitter)-image\./i;
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
@@ -42,6 +42,64 @@ const PERSONAL = /^(password|passwordHash|password_hash|ssn|cvv|cardNumber|card_
 const ABOUT_A_FIELD = /(errors?|messages?|rules?|labels?)$|^(touched|validation|fields?|schema|i18n|t|copy|text|strings|selectors|placeholders|ids)$/i;
 const PUBLIC_ENV = /PUBLIC|^VITE_|^REACT_APP_/;
 const DEVELOPMENT_ONLY = /NODE_ENV|development|debug|isDev|isProd|production/i;
+const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+const AUTH_MIDDLEWARE_RE = /auth|session|protect|guard|requireUser|requireLogin|loggedIn|verifyToken|jwt/i;
+const LOGIN_ROUTE_RE = /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i;
+const SESSION_ISSUE_RE = /Set-Cookie|\.cookie\s*\(|\bsessions?\s*\.\s*create\b|\bcreateSession\b|\bjwt\s*\.\s*sign\b|\bsignToken\b|\breq\.session\b/i;
+const PASSWORD_CHECK_RE = /\b(?:verify|check|compare|validate)\w*Password\b|\b(?:scrypt|pbkdf2|bcrypt|argon2|timingSafeEqual)\b|password_?hash|passwordHash/i;
+const USER_SCOPE_PARAM_RE = /^_?(?:user|owner|account|tenant)_?id$/i;
+const USER_SCOPE_SQL_COL_RE = /\b(?:user_id|userId|owner_id|ownerId|account_id|tenant_id)\b/i;
+const PUBLIC_DIR_SEG_RE = /^(?:\.\/)?(?:public|static)$/i;
+const UPLOAD_SEG_RE = /^(?:uploads?|files?|attachments?|media)$/i;
+const UPLOAD_VAR_RE = /upload|attachment|storage|dest/i;
+const POSITIVE_STATUS_RE = /\b(?:saved|success|submitted|created|done|updated|uploaded)\b/i;
+const ERROR_SIGNAL_RE = /\b(?:setError|showError|onError|reportError|alert|toast|reject)\b|console\.error|\b(?:err|error|errors|errorMsg|errorLine|errorText|alert)\b/i;
+
+function isNodeUsedInBody(body: ts.Node, identName: string): boolean {
+  let used = false;
+  const walk = (node: ts.Node): void => {
+    if (used) return;
+    if (ts.isVoidExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === identName) {
+      return;
+    }
+    if (ts.isIdentifier(node) && node.text === identName) {
+      const parent = node.parent;
+      if (parent && ts.isPropertyAccessExpression(parent) && parent.name === node) return;
+      if (parent && ts.isPropertyAssignment(parent) && parent.name === node) return;
+      used = true;
+      return;
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(body);
+  return used;
+}
+
+function normalizeRoutePath(raw: string): string {
+  const clean = raw.split("?")[0]!.trim().replace(/\/+$/, "") || "/";
+  return clean.replace(/\/:[A-Za-z_][\w]*/g, "/:param").replace(/\/\$\{[^}]+\}/g, "/:param");
+}
+
+function resourceBasePath(routePath: string): string {
+  const normalized = normalizeRoutePath(routePath);
+  return normalized.replace(/(?:\/:param)+$/, "") || "/";
+}
+
+function stringValue(node: ts.Expression | undefined): string | null {
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  return null;
+}
+
+function templateRouteValue(node: ts.Expression | undefined): string | null {
+  if (!node) return null;
+  const literal = stringValue(node);
+  if (literal !== null) return literal;
+  if (ts.isTemplateExpression(node)) {
+    return node.head.text + node.templateSpans.map((span) => `/:param${span.literal.text}`).join("").replace(/\/\/:param/g, "/:param");
+  }
+  return null;
+}
 
 /** Runs the checks of `rules` on one file's text. */
 export function checkFile(file: string, text: string, rules: ReadonlySet<string>): RuleViolation[] {
@@ -76,12 +134,18 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
   const line = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const names = new Set<string>();
   const imports = new Set<string>();
+  let hasServerListen = false;
   const collect = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) names.add(node.text);
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) imports.add(node.moduleSpecifier.text);
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
-      const [first] = node.arguments;
-      if (first && ts.isStringLiteral(first)) imports.add(first.text);
+    if (ts.isCallExpression(node)) {
+      if (ts.isIdentifier(node.expression) && node.expression.text === "require") {
+        const [first] = node.arguments;
+        if (first && ts.isStringLiteral(first)) imports.add(first.text);
+      }
+      if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "listen") {
+        hasServerListen = true;
+      }
     }
     ts.forEachChild(node, collect);
   };
@@ -173,7 +237,110 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
     }
   };
 
+  interface RouteRegistration {
+    readonly method: string;
+    readonly routePath: string;
+    readonly basePath: string;
+    readonly line: number;
+    readonly hasMiddlewareAuth: boolean;
+    readonly hasInlineAuthRejection: boolean;
+  }
+  const routeRegs: RouteRegistration[] = [];
+
+  const insideExpressStatic = (node: ts.Node): boolean => {
+    for (let p = node.parent; p; p = p.parent) {
+      if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && p.expression.name.text === "static") {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const inspectFunctionLike = (node: ts.FunctionLikeDeclarationBase, fnName: string): void => {
+    if (!node.body) return;
+    // X-14: verifyPassword(password, storedHash) ignoring its hash parameter accepts any password.
+    if (rules.has("X-14") && /^(?:verify|check|compare|validate)Password$/i.test(fnName) && node.parameters.length >= 2) {
+      const hashParam = node.parameters[1];
+      if (hashParam && ts.isIdentifier(hashParam.name) && /hash|digest|stored|expected|secret/i.test(hashParam.name.text)) {
+        if (!isNodeUsedInBody(node.body, hashParam.name.text)) {
+          add("X-14", line(node), `password verification function \`${fnName}\` ignores \`${hashParam.name.text}\` and can accept any password.`);
+        }
+      }
+    }
+
+    // X-01: user/owner-scoped DB helper ignoring userId and running unscoped SELECT/UPDATE/DELETE (IDOR / cross-user leak).
+    if (rules.has("X-01")) {
+      const userParam = node.parameters.find((p) => ts.isIdentifier(p.name) && USER_SCOPE_PARAM_RE.test(p.name.text));
+      if (userParam && ts.isIdentifier(userParam.name)) {
+        const paramName = userParam.name.text;
+        const paramUsed = isNodeUsedInBody(node.body, paramName);
+        if (!paramUsed) {
+          const checkSql = (inner: ts.Node): void => {
+            if (ts.isCallExpression(inner) && ts.isPropertyAccessExpression(inner.expression)) {
+              const m = inner.expression.name.text;
+              if (/^(prepare|query|execute|exec|all|get|run)$/.test(m) && inner.arguments[0]) {
+                const sqlText = pieces(inner.arguments[0]).fixed;
+                const tableMatch = /\b(?:from|update|delete\s+from)\s+["`\[]?([A-Za-z_][\w]*)/i.exec(sqlText);
+                const table = tableMatch?.[1]?.toLowerCase() ?? "";
+                if (
+                  table &&
+                  !/^(users|accounts|sessions)$/.test(table) &&
+                  /^\s*(?:select|update|delete)\b/i.test(sqlText) &&
+                  !USER_SCOPE_SQL_COL_RE.test(sqlText)
+                ) {
+                  add(
+                    "X-01",
+                    line(inner),
+                    `\`${fnName || "handler"}\` accepts \`${paramName}\` but queries \`${table}\` without scoping by user/owner (cross-user data leak / IDOR).`,
+                  );
+                }
+              }
+            }
+            ts.forEachChild(inner, checkSql);
+          };
+          checkSql(node.body);
+        }
+      }
+    }
+  };
+
   const visit = (node: ts.Node): void => {
+    if (ts.isFunctionDeclaration(node)) {
+      inspectFunctionLike(node, node.name?.text ?? "");
+    } else if (ts.isMethodDeclaration(node)) {
+      inspectFunctionLike(node, ts.isIdentifier(node.name) ? node.name.text : "");
+    } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      let inferredName = "";
+      if (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
+        inferredName = node.parent.name.text;
+      } else if (ts.isPropertyAssignment(node.parent) && ts.isIdentifier(node.parent.name)) {
+        inferredName = node.parent.name.text;
+      }
+      inspectFunctionLike(node, inferredName);
+    }
+
+    if (ts.isIfStatement(node) && rules.has("X-11")) {
+      const cond = node.expression.getText(source).replace(/\s+/g, " ");
+      const checksHttpFail =
+        /^!\s*(?:res|response|resp|r)\.ok$/.test(cond) ||
+        /\b(?:res|response|resp|r)\.status\s*>=\s*400\b/.test(cond);
+      if (checksHttpFail) {
+        const thenText = node.thenStatement.getText(source);
+        const reportsError = /\bthrow\b/.test(thenText) || ERROR_SIGNAL_RE.test(thenText);
+        const isEmptyBlock =
+          ts.isBlock(node.thenStatement) &&
+          node.thenStatement.statements.filter((s) => !ts.isEmptyStatement(s)).length === 0;
+        const showsSuccess = POSITIVE_STATUS_RE.test(thenText);
+        if (!reportsError && (isEmptyBlock || showsSuccess)) {
+          add(
+            "X-11",
+            line(node),
+            "a failed HTTP response (`!res.ok`) is swallowed or shown as success instead of reporting the error to the user.",
+          );
+        }
+      }
+    }
+
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateTail(node)) {
       const key = PROVIDER_KEY.exec(node.text)?.[0];
       if (key !== undefined && !MADE_UP_KEY.test(key)) add("X-05", line(node), "a secret key is written into the code. Read it from configuration (an environment variable).");
@@ -188,6 +355,43 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "";
       const owner = ts.isPropertyAccessExpression(callee) ? callee.expression.getText(source) : "";
       const [first, second] = node.arguments;
+
+      // Persistence: server entrypoint calling `.listen(` while passing literal `":memory:"` to DB/app setup.
+      if (hasServerListen && rules.has("X-11") && !/\.test\.|\.spec\./i.test(file)) {
+        for (const arg of node.arguments) {
+          if ((ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) && arg.text === ":memory:") {
+            add("X-11", line(node), 'server entrypoint opens SQLite with ":memory:", so saved data is lost on restart.');
+          }
+        }
+      }
+
+      // Express/router route checks (X-01 sibling authz + X-14 login without password verification).
+      if (HTTP_METHODS.has(method.toLowerCase()) && first) {
+        const routePath = stringValue(first);
+        if (routePath && routePath.startsWith("/")) {
+          const handlers = node.arguments.slice(1);
+          const middlewareArgs = handlers.slice(0, -1);
+          const finalHandler = handlers.at(-1);
+          const hasMiddlewareAuth = middlewareArgs.some((arg) => AUTH_MIDDLEWARE_RE.test(arg.getText(source)));
+          const handlerText = finalHandler ? finalHandler.getText(source) : "";
+          const hasInlineAuthRejection = /\b(?:401|403)\b/.test(handlerText);
+          routeRegs.push({
+            method: method.toUpperCase(),
+            routePath,
+            basePath: resourceBasePath(routePath),
+            line: line(node),
+            hasMiddlewareAuth,
+            hasInlineAuthRejection,
+          });
+
+          if (rules.has("X-14") && method.toLowerCase() === "post" && LOGIN_ROUTE_RE.test(routePath) && finalHandler) {
+            if (SESSION_ISSUE_RE.test(handlerText) && !PASSWORD_CHECK_RE.test(handlerText)) {
+              add("X-14", line(node), `login route \`POST ${routePath}\` issues a session without verifying the password.`);
+            }
+          }
+        }
+      }
+
       if (first && /^(query|execute|exec|prepare|all|get|run|\$queryRawUnsafe|\$executeRawUnsafe)$/.test(method)) {
         const sql = pieces(first);
         if (SQL_STATEMENT.test(sql.fixed) && sql.inserted.some((value) => fromRequest(value) && !checkedInFile(value))) {
@@ -221,6 +425,22 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
           }
         }
       }
+      // X-08: Non-multer uploads saved under public/ or static/ via path.join / path.resolve.
+      if (
+        rules.has("X-08") &&
+        /^(join|resolve)$/.test(method) &&
+        /^path$/.test(owner) &&
+        !insideExpressStatic(node)
+      ) {
+        const literalArgs = node.arguments.map((a) => stringValue(a)).filter((s): s is string => s !== null);
+        const hasPublicDir = literalArgs.some((seg) => PUBLIC_DIR_SEG_RE.test(seg) || /^(\.\/)?(public|static)\//i.test(seg));
+        const hasUploadSeg = literalArgs.some((seg) => UPLOAD_SEG_RE.test(seg) || /(?:public|static)\/(?:uploads?|files?|attachments?)/i.test(seg));
+        const assignedToUpload =
+          ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name) && UPLOAD_VAR_RE.test(node.parent.name.text);
+        if (hasPublicDir && (hasUploadSeg || assignedToUpload)) {
+          add("X-08", line(node), "uploads are stored in a public folder, where anyone can open or run them. Store them outside it.");
+        }
+      }
       if (/^(send|json|end|write)$/.test(method) && /^(res|response|reply|Response|NextResponse)\b/.test(owner)) {
         // A function that asks which environment it is in may show the stack in development only.
         if (node.arguments.flatMap(stackUses).length > 0 && !DEVELOPMENT_ONLY.test(around(node))) {
@@ -232,7 +452,114 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
     ts.forEachChild(node, visit);
   };
   visit(source);
+
+  // X-01: Flag any route on a resource path where sibling routes require auth middleware, yet this route checks no auth.
+  if (rules.has("X-01") && routeRegs.length > 1) {
+    const protectedBases = new Set(routeRegs.filter((r) => r.hasMiddlewareAuth).map((r) => r.basePath));
+    for (const reg of routeRegs) {
+      if (protectedBases.has(reg.basePath) && !reg.hasMiddlewareAuth && !reg.hasInlineAuthRejection) {
+        add(
+          "X-01",
+          reg.line,
+          `route \`${reg.method} ${reg.routePath}\` accesses protected resource \`${reg.basePath}\` without checking authentication.`,
+        );
+      }
+    }
+  }
+
   return found;
+}
+
+/**
+ * Cross-checks literal client `fetch("/api/...")` calls against registered Express/router endpoints in the same repo.
+ * Only flags when the project defines at least one backend `/api/...` route.
+ */
+export function checkProjectRouteContract(
+  files: readonly { readonly path: string; readonly content: string }[],
+): RuleViolation[] {
+  const serverRoutes = new Set<string>();
+  const routerRoutes = new Set<string>();
+  const mountPrefixes = new Set<string>([""]);
+  const clientCalls: { readonly file: string; readonly line: number; readonly method: string; readonly path: string; readonly normalized: string }[] = [];
+
+  for (const file of files) {
+    if (!CODE.test(file.path) || SKIPPED.test(file.path)) continue;
+    const kind = /\.tsx$/i.test(file.path) ? ts.ScriptKind.TSX : /\.jsx$/i.test(file.path) ? ts.ScriptKind.JSX : /\.[cm]?js$/i.test(file.path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+    const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, kind);
+    const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    const isServerFile = /\b(?:express|fastify|hono|koa)\b/.test(file.content);
+
+    const walk = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if (isServerFile && ts.isPropertyAccessExpression(callee)) {
+          const m = callee.name.text.toLowerCase();
+          const owner = callee.expression.getText(source).toLowerCase();
+          const routePath = stringValue(node.arguments[0]);
+          if (m === "use" && routePath && routePath.startsWith("/")) {
+            mountPrefixes.add(routePath.replace(/\/+$/, ""));
+          } else if ((HTTP_METHODS.has(m) || m === "all") && routePath && routePath.startsWith("/")) {
+            const norm = normalizeRoutePath(routePath);
+            if (owner.includes("router")) {
+              routerRoutes.add(`${m.toUpperCase()} ${norm}`);
+            } else {
+              serverRoutes.add(`${m.toUpperCase()} ${norm}`);
+            }
+          }
+        }
+        if (!isServerFile && ts.isIdentifier(callee) && callee.text === "fetch" && node.arguments[0]) {
+          const rawUrl = templateRouteValue(node.arguments[0]);
+          if (rawUrl && rawUrl.startsWith("/api/")) {
+            let method = "GET";
+            const opts = node.arguments[1];
+            if (opts && ts.isObjectLiteralExpression(opts)) {
+              for (const prop of opts.properties) {
+                if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === "method") {
+                  const val = stringValue(prop.initializer);
+                  if (val) method = val.toUpperCase();
+                }
+              }
+            }
+            clientCalls.push({
+              file: file.path,
+              line: lineOf(node),
+              method,
+              path: rawUrl.split("?")[0]!,
+              normalized: normalizeRoutePath(rawUrl),
+            });
+          }
+        }
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(source);
+  }
+
+  for (const prefix of mountPrefixes) {
+    for (const entry of routerRoutes) {
+      const [method, routePath] = entry.split(" ");
+      serverRoutes.add(`${method} ${normalizeRoutePath(`${prefix}${routePath}`)}`);
+    }
+  }
+
+  const hasBackendApi = [...serverRoutes].some((r) => r.includes(" /api/") || r.endsWith(" /api"));
+  if (!hasBackendApi || clientCalls.length === 0) return [];
+
+  const violations: RuleViolation[] = [];
+  for (const call of clientCalls) {
+    if (
+      !serverRoutes.has(`${call.method} ${call.normalized}`) &&
+      !serverRoutes.has(`ALL ${call.normalized}`)
+    ) {
+      violations.push({
+        ruleId: "X-11",
+        file: call.file,
+        line: call.line,
+        problem: `frontend calls \`${call.method} ${call.path}\`, but no matching backend route is registered.`,
+      });
+    }
+  }
+  return violations;
 }
 
 /** The new side of `git diff --unified=0`: each changed file and the line numbers added to it. */
@@ -277,6 +604,37 @@ function rulesInScope(stateDb: ProjectStateDb): Set<string> {
   );
 }
 
+function walkCodeFiles(root: string): { readonly path: string; readonly content: string }[] {
+  const out: { readonly path: string; readonly content: string }[] = [];
+  const visit = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "dist" || entry.name === "build") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(full);
+      } else if (entry.isFile()) {
+        const rel = path.relative(root, full).replaceAll("\\", "/");
+        if (!CODE.test(rel) || SKIPPED.test(rel)) continue;
+        try {
+          const stat = fs.lstatSync(full);
+          if (!stat.isFile() || stat.size > MAX_BYTES) continue;
+          out.push({ path: rel, content: fs.readFileSync(full, "utf8") });
+        } catch {
+          continue;
+        }
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
 /**
  * Every violation on a line that `head` has and the developer's own branch does not: their existing code is never held
  * against the build.
@@ -294,8 +652,9 @@ export async function staticRuleViolations(input: {
   if (base.status !== 0) return [];
   const diff = await execGit(["-C", input.repo, "-c", "core.quotepath=off", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base.stdout.trim(), input.head], { timeoutMs: 60_000 });
   if (diff.status !== 0) return [];
+  const addedMap = addedLines(diff.stdout);
   const found: RuleViolation[] = [];
-  for (const [file, added] of addedLines(diff.stdout)) {
+  for (const [file, added] of addedMap) {
     if (SKIPPED.test(file) || added.size === 0) continue;
     const absolute = path.join(input.checkout, ...file.split("/"));
     let text: string;
@@ -307,6 +666,19 @@ export async function staticRuleViolations(input: {
       continue;
     }
     found.push(...checkFile(file, text, rules).filter((violation) => added.has(violation.line)));
+  }
+
+  if (rules.has("X-11") && addedMap.size > 0) {
+    const projectFiles = walkCodeFiles(input.checkout);
+    const routeViolations = checkProjectRouteContract(projectFiles);
+    for (const v of routeViolations) {
+      const added = addedMap.get(v.file);
+      // Report when the calling client line was added OR when any server route file in the repo was modified.
+      const serverTouched = [...addedMap.keys()].some((f) => CODE.test(f) && !SKIPPED.test(f));
+      if ((added && added.has(v.line)) || serverTouched) {
+        found.push(v);
+      }
+    }
   }
   return found;
 }
