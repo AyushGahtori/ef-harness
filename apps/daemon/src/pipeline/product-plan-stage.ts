@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
-  addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, lostLifecycles, lostRules,
+  addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
   isUsableProductPlan,
   keepBuilt,
@@ -23,6 +23,8 @@ import {
   withRetentionAssumption,
   PRODUCT_DOC,
   type ProductCapability,
+  type ProductLifecycle,
+  type ProductRule,
   type ProductDecision,
   type ProductPlan,
   type ProductPlanRecord,
@@ -182,7 +184,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const facts = { decisions: asked, exclusions: input.exclusions };
   // What is new or says something else since the plan before: only that explains a capability going away.
   const changed = new Set(stored ? decisions.filter((item) => stored.sources[item.id] !== item.value.slice(0, 160)).map((item) => short.get(item.id)!) : []);
-  const keptFacts = { ...facts, changed };
+  const keptFacts = { ...facts, changed, ...(before ? { earlier: before } : {}) };
   const taken = new Set(
     (input.stateDb.writer.all("SELECT id FROM nodes WHERE COALESCE(json_extract(fields, '$.record_type'), '') <> ?", [NODE_RECORD]) as readonly Record<string, unknown>[]).map((row) => String(row.id)),
   );
@@ -196,6 +198,14 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     rules: lostRules([...seenRules.values()], plan, keptFacts),
     lifecycles: lostLifecycles([...seenLives.values()], plan, keptFacts),
   });
+
+  // What any answer left out. Put back by code, or by the model because it was told to, the owner hears of it.
+  const droppedOnce = { capabilities: new Map<string, ProductCapability>(), rules: new Map<string, ProductRule>(), lifecycles: [] as ProductLifecycle[] };
+  const noteDropped = (gone: ReturnType<typeof lost>): void => {
+    for (const item of gone.capabilities) droppedOnce.capabilities.set(item.id, item);
+    for (const item of gone.rules) droppedOnce.rules.set(item.id, item);
+    droppedOnce.lifecycles.push(...gone.lifecycles);
+  };
 
   const reworded = (plan: ProductPlan): string[] =>
     changedRules([...seenRules.values()], plan, keptFacts).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
@@ -229,6 +239,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
         const settled = settleIds(plan, taken);
         const faults = validateProductPlan(plan, facts);
         const gone = lost(settled);
+        if (before) noteDropped(gone);
         problems = [
           ...faults,
           ...gone.capabilities.map(lostMessage),
@@ -274,12 +285,15 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
 
   // What is still missing after the repair is put back by code, and the open points are those of the plan kept.
   const gone = lost(best.plan);
+  noteDropped(gone);
   const back = keepCapabilities(best.plan, gone.capabilities, permitted);
   const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: keepLifecycles(back.lifecycles, gone.lifecycles) };
   const complete = keepBuilt(restored, built);
-  const whole = before ? keepReviewLater(before, complete) : complete;
+  const whole = before ? keepReviewLater(before, complete, keptFacts) : complete;
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
-  const open = [...validateProductPlan(whole, facts), ...putOffWishes(whole, asked), ...reworded(whole)];
+  // Built features and what a review put off, added by code where the model left them out.
+  const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));
+  const open = [...keptMessages(stillIn(whole, droppedOnce, added)), ...validateProductPlan(whole, facts), ...putOffWishes(whole, asked), ...reworded(whole)];
   // Back to the real ids, in the plan and in the messages about it.
   const problems = open.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
   const record: StoredProductPlan = {
@@ -295,6 +309,28 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   saveRecord(input.stateDb, record);
   if (problems.length > 0) input.onNote?.(`The product plan still has ${String(problems.length)} open point(s); they are listed in PRODUCT.md.`);
   return record;
+}
+
+/** Of what was left out on the way, the part the finished plan holds. */
+function stillIn(
+  plan: ProductPlan,
+  dropped: { readonly capabilities: ReadonlyMap<string, ProductCapability>; readonly rules: ReadonlyMap<string, ProductRule>; readonly lifecycles: readonly ProductLifecycle[] },
+  added: readonly ProductCapability[],
+): Parameters<typeof keptMessages>[0] {
+  const lives = new Map<string, { thing: string; states: Set<string>; moves: Map<string, ProductLifecycle["moves"][number]>; basis: readonly string[] }>();
+  for (const item of dropped.lifecycles) {
+    const now = plan.lifecycles.find((one) => one.thing === item.thing);
+    if (!now) continue;
+    const life = lives.get(item.thing) ?? { thing: item.thing, states: new Set<string>(), moves: new Map(), basis: item.basis };
+    for (const state of item.states) if (now.states.includes(state)) life.states.add(state);
+    for (const move of item.moves) if (now.moves.some((one) => one.from === move.from && one.to === move.to)) life.moves.set(`${move.from}>${move.to}`, move);
+    lives.set(item.thing, life);
+  }
+  return {
+    capabilities: [...[...dropped.capabilities.values()].filter((item) => plan.capabilities.some((one) => one.id === item.id && inVersionOne(one.priority))), ...added.filter((item) => !dropped.capabilities.has(item.id))],
+    rules: [...dropped.rules.values()].filter((item) => plan.rules.some((one) => one.id === item.id)),
+    lifecycles: [...lives.values()].map((item) => ({ ...item, states: [...item.states], moves: [...item.moves.values()] })).filter((item) => item.states.length + item.moves.length > 0),
+  };
 }
 
 /**

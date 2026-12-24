@@ -327,6 +327,36 @@ describe("nothing is lost on the way", () => {
     expect(ids(changed)).toContain("CAP-mark-ready");
   });
 
+  const cancellable = () => {
+    const plan = bakeryPlan();
+    plan.lifecycles[0]!.states.push("cancelled");
+    plan.lifecycles[0]!.moves.push({ from: "received", to: "cancelled", actor: "owner" });
+    plan.rules.push({ id: "RULE-cancel", text: "The owner can cancel a received order.", basis: ["D1"] });
+    return plan;
+  };
+
+  it.each(["Please remove cancelling orders.", "Orders should not be cancellable."])("does not put back what the owner asked to lose: %s", async (text) => {
+    const stateDb = project();
+    await makeProductPlan(input(stateDb, scripted(cancellable()).gateway));
+    const made = await makeProductPlan(input(stateDb, scripted(bakeryPlan(), bakeryPlan()).gateway, { changes: [{ id: "change-1", text }] }));
+    expect(made!.plan.lifecycles[0]!.states).not.toContain("cancelled");
+    expect(made!.plan.rules.map((item) => item.id)).not.toContain("RULE-cancel");
+    expect(renderProductMd(made!)).not.toContain("EF kept");
+  });
+
+  it.each([
+    ["the model leaves it out twice", [bakeryPlan(), bakeryPlan()]],
+    ["the model puts it back when told", [bakeryPlan(), cancellable()]],
+  ])("tells the owner what it kept when %s", async (_what, answers) => {
+    const stateDb = project();
+    await makeProductPlan(input(stateDb, scripted(cancellable()).gateway));
+    const made = await makeProductPlan(input(stateDb, scripted(...answers).gateway, { changes: [{ id: "change-1", text: "Show the opening hours" }] }));
+    expect(made!.plan.lifecycles[0]!.states).toContain("cancelled");
+    const md = renderProductMd(made!);
+    expect(md).toContain('EF kept the rule "The owner can cancel a received order." because the new plan dropped it without a reason. Say so if it should go.');
+    expect(md).toContain('EF kept the state "cancelled" of order because the new plan dropped it');
+  });
+
   it("brings back the plan of an earlier set of answers without a model", async () => {
     const stateDb = project();
     const a = await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));

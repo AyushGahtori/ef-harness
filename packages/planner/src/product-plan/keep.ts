@@ -3,8 +3,17 @@ import { inVersionOne } from "./parse.js";
 import type { ProductCapability, ProductDecision, ProductLifecycle, ProductPermission, ProductPlan, ProductRule } from "./types.js";
 import { CAPABILITY_ID, DENIED, EXCLUDED, PLATFORM_WORDS, RULE_ID, sameName } from "./validate.js";
 
+/** "cancel", "cancelling", "cancellation" and "cancellable" compare as one word. */
+function stem(word: string): string {
+  const cut = word.replace(/(?:ations?|ables?|ibles?|ings?|ed|es|s|e)$/u, "");
+  return (cut.length >= 4 ? cut : word.replace(/s$/, "")).replace(/(\p{L})\1$/u, "$1");
+}
+
 const words = (value: string): string[] =>
-  value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3).map((word) => word.replace(/s$/, ""));
+  value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3).map(stem);
+
+/** Words any sentence may hold: sharing one says nothing about what is asked to go. */
+const FILLER = new Set(words("that this with from they them their have does should would could please more only also when what want need never remove removing drop delete take leave longer without instead into each will able your there then than just some button page feature version completely"));
 
 /**
  * Gives every capability and rule an id of its own: an empty, badly shaped, repeated or already taken one is replaced.
@@ -51,30 +60,53 @@ export interface KeptFacts {
   readonly exclusions: readonly string[];
   /** Ids of the answers and changes that are new or different since the earlier plan. */
   readonly changed: ReadonlySet<string>;
+  /** The plan before, to tell the words that are everywhere in it from the ones that name one part. */
+  readonly earlier?: ProductPlan;
 }
 
-const REMOVES = /^\s*no\b|\b(?:remove|delete|drop|without|no longer|not (?:need|want)|n't (?:need|want)|take out|leave out|get rid|stop|no more|instead of|cancel|for now)\b/i;
+// "cancel" alone is something an app does ("customers can cancel"), so it removes nothing.
+const REMOVES = /^\s*(?:no\b|(?:please\s+)?cancel the\b)|\b(?:remove|delete|drop|without|no longer|not (?:need|want)|n't (?:need|want)|should not|shouldn't|must not|cannot|can't|take out|leave out|get rid|stop|no more|instead of|for now)\b/i;
 
 /** A settled change that accounts for a capability of version 1 being gone or put off. */
 function explained(old: ProductCapability, now: ProductCapability | undefined, facts: KeptFacts): boolean {
   const known = new Set(facts.decisions.map((item) => item.id));
   // Said openly: it is still in the plan, as later or no, and names an answer for it.
   if (now !== undefined && now.basis.some((id) => known.has(id))) return true;
-  return (
-    PLATFORM_WORDS.test(`${old.id} ${old.title}`) ||
-    goneForAReason(old.basis, `${old.title}. ${old.story}`, old.title, 1, facts)
-  );
+  return PLATFORM_WORDS.test(`${old.id} ${old.title}`) || goneForAReason(old.basis, `${old.title}. ${old.story}`, old.title, facts);
 }
 
 /** True when what an item rested on changed, it was ruled out, or a change asks to remove what it is `about`. */
-function goneForAReason(basis: readonly string[], said: string, about: string, shared: number, facts: KeptFacts): boolean {
+function goneForAReason(basis: readonly string[], said: string, about: string, facts: KeptFacts): boolean {
   const known = new Set(facts.decisions.map((item) => item.id));
   // The answer it rested on is gone or says something else now.
   if (basis.some((id) => id !== "proposed" && (!known.has(id) || facts.changed.has(id)))) return true;
   if (facts.exclusions.some((exclusion) => EXCLUDED[exclusion]?.test(said.replace(DENIED, " ")))) return true;
-  // A name with no word long enough to compare explains nothing.
-  const needed = Math.min(shared, words(about).length);
-  return needed > 0 && facts.decisions.some((item) => facts.changed.has(item.id) && REMOVES.test(item.value) && sharedWords(about, item.value) >= needed);
+  return asksToRemove(about, facts);
+}
+
+/**
+ * The owner's newest word wins: a change that asks to remove something and shares one word with `about` explains its
+ * loss. Who uses the app and the things with states are in nearly every sentence, so where the change also names
+ * something else of the plan ("cancelling orders"), they alone do not count.
+ */
+function asksToRemove(about: string, facts: KeptFacts): boolean {
+  const plan = facts.earlier;
+  const everywhere = new Set(words([...(plan?.actors.map((item) => item.name) ?? []), ...(plan?.lifecycles.map((item) => item.thing) ?? [])].join(" ")));
+  const named = new Set(
+    words(
+      [
+        ...(plan?.capabilities.map((item) => `${item.title} ${item.story}`) ?? []),
+        ...(plan?.rules.map((item) => item.text) ?? []),
+        ...(plan?.lifecycles.flatMap((item) => item.states) ?? []),
+      ].join(" "),
+    ),
+  );
+  return facts.decisions.some((item) => {
+    if (!facts.changed.has(item.id) || !REMOVES.test(item.value)) return false;
+    const asked = new Set(words(item.value).filter((word) => !FILLER.has(word)));
+    const narrower = [...asked].some((word) => named.has(word) && !everywhere.has(word));
+    return words(about).some((word) => asked.has(word) && !(narrower && everywhere.has(word)));
+  });
 }
 
 function sharedWords(a: string, b: string): number {
@@ -90,7 +122,7 @@ export function lostRules(earlier: readonly ProductRule[], plan: ProductPlan, fa
       // A newer answer that says it another way, or a settled conflict it lost.
       !plan.rules.some((item) => item.basis.some((id) => facts.changed.has(id)) && sharedWords(old.text, item.text) > 0) &&
       !plan.settled_conflicts.some((item) => old.basis.some((id) => id !== item.winner && item.inputs.includes(id))) &&
-      !goneForAReason(old.basis, old.text, old.text, 2, facts),
+      !goneForAReason(old.basis, old.text, old.text, facts),
   );
 }
 
@@ -101,10 +133,10 @@ export function lostRules(earlier: readonly ProductRule[], plan: ProductPlan, fa
 export function lostLifecycles(earlier: readonly ProductLifecycle[], plan: ProductPlan, facts: KeptFacts): ProductLifecycle[] {
   return earlier.flatMap((old) => {
     const now = plan.lifecycles.find((item) => sameName(item.thing, old.thing));
-    if (now === undefined) return goneForAReason(old.basis, old.thing, old.thing, 1, facts) ? [] : [old];
+    if (now === undefined) return goneForAReason(old.basis, old.thing, old.thing, facts) ? [] : [old];
     // The answer it rests on now is new: it decided how the thing goes.
     if (now.basis.some((id) => facts.changed.has(id))) return [];
-    const gone = (about: string): boolean => goneForAReason(old.basis, about, about, 1, facts);
+    const gone = (about: string): boolean => goneForAReason(old.basis, about, about, facts);
     const states = old.states.filter((state) => !now.states.some((one) => sameName(one, state)) && !gone(state));
     const moves = old.moves.filter(
       (move) =>
@@ -115,6 +147,24 @@ export function lostLifecycles(earlier: readonly ProductLifecycle[], plan: Produ
     );
     return states.length + moves.length === 0 ? [] : [{ thing: old.thing, states, moves, basis: old.basis }];
   });
+}
+
+const WITHOUT_A_REASON = "because the new plan dropped it without a reason. Say so if it should go.";
+
+/** One open point for each thing EF keeps against the new plan, so nothing is put back without the owner hearing of it. */
+export function keptMessages(kept: { readonly capabilities: readonly ProductCapability[]; readonly rules: readonly ProductRule[]; readonly lifecycles: readonly ProductLifecycle[] }): string[] {
+  const quoted = (values: readonly string[]): string => values.map((value) => `"${value}"`).join(", ");
+  return [
+    ...kept.capabilities.map((item) => `EF kept "${item.title}" ${WITHOUT_A_REASON}`),
+    ...kept.rules.map((item) => `EF kept the rule "${item.text}" ${WITHOUT_A_REASON}`),
+    ...kept.lifecycles.map((item) => {
+      const what =
+        item.states.length > 0
+          ? `the ${item.states.length === 1 ? "state" : "states"} ${quoted(item.states)}`
+          : `the step ${item.moves.map((move) => `from "${move.from}" to "${move.to}"`).join(" and ")}`;
+      return `EF kept ${what} of ${item.thing} ${WITHOUT_A_REASON}`;
+    }),
+  ];
 }
 
 export function keepLifecycles(now: readonly ProductLifecycle[], lost: readonly ProductLifecycle[]): ProductLifecycle[] {
@@ -142,7 +192,7 @@ export function changedRules(earlier: readonly ProductRule[], plan: ProductPlan,
     if (now === undefined || !saysSomethingElse(old.text, now.text)) return [];
     const settled =
       [...old.basis, ...now.basis].some((id) => facts.changed.has(id)) ||
-      goneForAReason(old.basis, old.text, old.text, 2, facts) ||
+      goneForAReason(old.basis, old.text, old.text, facts) ||
       plan.settled_conflicts.some((item) => old.basis.some((id) => id !== item.winner && item.inputs.includes(id)));
     return settled ? [] : [{ old, now }];
   });
@@ -217,12 +267,12 @@ export function keepBuilt(plan: ProductPlan, built: readonly string[]): ProductP
 const FOUND_BY_REVIEW = "Found while walking through the plan; it needs something outside version 1";
 
 /** A remade plan keeps what a review put off: the model never saw the review, so it may drop or reword it. */
-export function keepReviewLater(before: ProductPlan, plan: ProductPlan): ProductPlan {
+export function keepReviewLater(before: ProductPlan, plan: ProductPlan, facts?: KeptFacts): ProductPlan {
   const put = before.capabilities.filter((item) => item.reason === FOUND_BY_REVIEW);
   if (put.length === 0) return plan;
   const same = (a: ProductCapability, b: ProductCapability): boolean => sameName(a.id, b.id) || sameName(a.title, b.title);
   const capabilities = plan.capabilities.map((item) => (!inVersionOne(item.priority) && put.some((one) => same(one, item)) ? { ...item, reason: FOUND_BY_REVIEW } : item));
-  const missing = put.filter((one) => !capabilities.some((item) => same(one, item)));
+  const missing = put.filter((one) => !capabilities.some((item) => same(one, item)) && !(facts && asksToRemove(one.title, facts)));
   return { ...plan, capabilities: [...capabilities, ...missing] };
 }
 

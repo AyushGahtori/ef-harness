@@ -1,7 +1,7 @@
 // covers: AREA-PLAN — nothing of the product plan is dropped or widened without a word
 import { describe, expect, it } from "vitest";
 import { requiredBehaviours } from "../../src/feature-plan/journey-coverage.js";
-import { keepBuilt, lostCapabilities, putOffWishes, settleIds } from "../../src/product-plan/keep.js";
+import { keepBuilt, lostCapabilities, lostLifecycles, lostRules, putOffWishes, settleIds } from "../../src/product-plan/keep.js";
 import { parseProductPlan } from "../../src/product-plan/parse.js";
 import { productRequirements, productRuleLines } from "../../src/product-plan/requirements.js";
 import { bakeryPlan } from "./bakery.js";
@@ -94,5 +94,35 @@ describe("what is read from the plan", () => {
     const plan = read(bakeryPlan());
     expect(productRuleLines(plan)).toHaveLength(plan.rules.length);
     expect(productRuleLines(plan)[0]).toContain(plan.rules[0]!.id);
+  });
+});
+
+describe("a change that asks to remove something", () => {
+  const basis = ["D1"];
+  const lifecycle = { thing: "order", states: ["placed", "ready", "cancelled"], moves: [{ from: "placed", to: "ready", actor: "owner" }, { from: "placed", to: "cancelled", actor: "owner" }], basis };
+  const rule = { id: "RULE-cancel", text: "The owner can cancel a placed order.", basis };
+  const phone = { id: "RULE-phone", text: "An order needs a phone number.", basis };
+  const plan = read(bakeryPlan());
+  const before = { ...plan, lifecycles: [lifecycle], rules: [rule, phone] };
+  const after = { ...plan, lifecycles: [{ ...lifecycle, states: ["placed", "ready"], moves: lifecycle.moves.slice(0, 1) }], rules: [] };
+  const facts = (value: string) => ({
+    decisions: [{ id: "D1", title: "t", value: "Customers order bread for pickup", basis: "explicit" }, { id: "C1", title: "Change", value, basis: "explicit" }],
+    exclusions: [],
+    changed: new Set(["C1"]),
+    earlier: before,
+  });
+
+  it.each(["Please remove cancelling orders.", "Drop the cancel button, I never cancel.", "No cancellation of orders, remove it.", "Orders should not be cancellable."])("lets it go: %s", (change) => {
+    expect(lostLifecycles([lifecycle], after, facts(change))).toEqual([]);
+    // Naming the thing everything is about is not asking to lose every rule about it.
+    expect(lostRules([rule, phone], after, facts(change)).map((item) => item.id)).toEqual(["RULE-phone"]);
+  });
+
+  it("lets a whole thing go when the change names nothing else", () => {
+    expect(lostLifecycles([lifecycle], { ...plan, lifecycles: [] }, facts("Remove orders completely."))).toEqual([]);
+  });
+
+  it("does not read a wish to cancel as a wish to lose it", () => {
+    expect(lostLifecycles([lifecycle], after, facts("Customers can cancel their own order too."))).toHaveLength(1);
   });
 });
