@@ -86,6 +86,7 @@ function architectureContextFromInput(value: unknown): { architectureContext?: A
     ...(requiredRouteFiles !== undefined ? { requiredRouteFiles } : {}),
     ...(screens !== undefined ? { screens } : {}),
     ...(stack !== undefined ? { stack } : {}),
+    ...(isRecord(value.product) ? { product: value.product as unknown as NonNullable<ArchitectureContext["product"]> } : {}),
   };
   return { architectureContext: context };
 }
@@ -219,10 +220,10 @@ export function assertPlannerCandidate(
   raw: unknown,
   featureId: string,
   context: PlanContext | null,
-  options: { readonly requireLeafRequirements?: boolean } = {},
+  options: { readonly requireLeafRequirements?: boolean; readonly checkDelivers?: boolean } = {},
 ): void {
   const doc = FeaturePlannerV1Schema.parse(raw, featureId);
-  if (context) validateFeaturePlan(doc, context, { requireLeafRequirements: options.requireLeafRequirements === true });
+  if (context) validateFeaturePlan(doc, context, { requireLeafRequirements: options.requireLeafRequirements === true, checkDelivers: options.checkDelivers === true });
 }
 
 const BARE_EXPORT = /^[A-Za-z_$][\w$]*$/;

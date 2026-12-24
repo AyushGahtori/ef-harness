@@ -33,6 +33,8 @@ export interface AuthorTask {
   readonly behaviors: readonly string[];
   readonly contractIds: readonly string[];
   readonly entityIds: readonly string[];
+  /** What the task says it delivers. */
+  readonly delivers?: readonly string[];
   readonly requirementIds: readonly string[];
   readonly touches: readonly string[];
   readonly exports: readonly string[];
@@ -182,6 +184,7 @@ function shownTask(world: AuthorWorld, raw: AuthorTask): { task: AuthorTask; mus
     {
       featureId: task.featureId,
       requirementIds: task.requirementIds,
+      ...(task.delivers ? { delivers: task.delivers } : {}),
       entityIds: task.entityIds,
       touches: task.touches,
       exports: task.exports,

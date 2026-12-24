@@ -156,4 +156,38 @@ describe("plan scorecard", () => {
     const lost = score(plan(["REQ-1"]));
     expect([lost.capability_coverage.value, lost.idle_features.value]).toEqual([1, 1]);
   });
+
+  // The feature planner is given one group, so its tasks cite the group and say in `delivers` what they build.
+  it.each([
+    ["to-do", ["CAP-add-task", "RULE-title"]],
+    ["bakery", ["CAP-manage-products", "RULE-euros"]],
+  ])("reads what each task delivers: %s", (_shape, [capabilityId, ruleId]) => {
+    const plan = (delivers) => (p) => {
+      p.productPlan = { capabilities: [{ id: capabilityId, title: "The thing", priority: "must" }], rules: [{ id: ruleId, text: "A rule" }], patterns: [] };
+      for (const task of p.features["F-Teas"].tasks) Object.assign(task, { requirementIds: ["LEAFGROUP-001"], ...(delivers ? { delivers } : {}) });
+    };
+    const said = score(plan([capabilityId, ruleId]));
+    expect([said.capability_coverage.value, said.idle_features.value, said.requirements_without_task.value]).toEqual([0, 0, 0]);
+    const unsaid = score(plan(undefined));
+    expect([unsaid.capability_coverage.value, unsaid.idle_features.value, unsaid.requirements_without_task.value]).toEqual([1, 1, 2]);
+  });
+
+  it("does not take an API route for a page", () => {
+    const m = score((p) => void p.pages.push({ kind: "route", path: "/api/teas", featureId: "F-Teas", files: ["src/api.ts"] }));
+    expect(m.page_coverage.value).toBe(0);
+  });
+
+  it("does not take an error message about an e-mail field for sending mail", () => {
+    const decided = "| Messages | The app sends no messages. | explicit |";
+    const asked = score((p) => {
+      p.decisions.push(decided);
+      p.architecture += "\nAnswer 400 with: Send the email and password as JSON.\n";
+    });
+    expect(asked.contradictions.value).toBe(0);
+    const mailed = score((p) => {
+      p.decisions.push(decided);
+      p.architecture += "\nSend the email to the customer when the tea is ready.\n";
+    });
+    expect(mailed.contradictions.value).toBe(1);
+  });
 });

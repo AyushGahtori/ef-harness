@@ -58,7 +58,12 @@ const CHECKS = [
   {
     id: "no outbound messages",
     when: /no messages|no outbound (messages|email)|sends? no messages/i,
-    bad: [/\/api\/[\w/{}-]*(email|sms|notif)/i, /CREATE TABLE[^(]*(notification|email_queue|outbox)/i, /\b(send|sends|sending) (an? |the )?(e-?mail|sms|text message|notification)/i],
+    bad: [
+      /\/api\/[\w/{}-]*(email|sms|notif)/i,
+      /CREATE TABLE[^(]*(notification|email_queue|outbox)/i,
+      // Not "send the email and password": that asks a person for a field, it mails nothing.
+      /\b(send|sends|sending) (an? |the )?(e-?mail(?!\s*(and|or|,|address|field|as json))|sms|text message|notification)/i,
+    ],
     good: /\b(no|never|not|without)\b[^.]{0,30}(e-?mail|sms|message|notification)/i,
   },
   {
@@ -148,7 +153,8 @@ export function machineRequirements(plan) {
 const pagesOf = (plan) => {
   const wiring = (plan.snapshot?.wiringNeeds ?? []).filter((need) => need.kind === "route").map((need) => ({ path: need.path, feature: need.featureId, files: need.files ?? [] }));
   const named = (plan.db?.nodes ?? []).filter((node) => node.kind === "feature").flatMap((node) => (node.fields.names ?? []).filter((n) => n.kind === "page_route").map((n) => ({ path: n.value, feature: node.id, files: [] })));
-  return [...wiring, ...named.filter((page) => !wiring.some((w) => w.path === page.path))];
+  // An API route is wired like a page, but nobody opens it.
+  return [...wiring, ...named.filter((page) => !wiring.some((w) => w.path === page.path))].filter((page) => !/^\/api(\/|$)/.test(page.path));
 };
 
 export function idleFeatures(plan) {
@@ -156,7 +162,7 @@ export function idleFeatures(plan) {
   if (plan.features.length === 0) return skipped("idle_features", title, "no feature files");
   if (plan.product) {
     const wanted = new Set(plan.product.capabilities.filter((c) => c.priority === "must" || c.priority === "should").map((c) => c.id));
-    const idle = plan.features.filter((f) => !f.tasks.some((t) => (t.requirementIds ?? []).some((id) => wanted.has(id))));
+    const idle = plan.features.filter((f) => !f.tasks.some((t) => citedBy(t).some((id) => wanted.has(id))));
     return result("idle_features", title, idle.map((f) => at(f.file, `${f.id}: no task cites a capability of version 1`)), { note: "judged by the product plan's capabilities" });
   }
   const pages = pagesOf(plan);
@@ -389,10 +395,13 @@ export function setupTasks(plan) {
 
 // ---- 11. traceability -----------------------------------------------------------------------------------------------
 
+/** What a task says it is for: the group it was planned from, and what it says it delivers. */
+const citedBy = (task) => [...(task.requirementIds ?? []), ...(task.delivers ?? [])];
+
 function tasksWithRequirements(plan) {
   const out = new Map();
   for (const t of plan.snapshot?.tasks ?? []) out.set(t.taskId, t.implementsRequirementIds ?? []);
-  for (const t of plan.features.flatMap((f) => f.tasks)) out.set(t.id, t.requirementIds ?? []);
+  for (const t of plan.features.flatMap((f) => f.tasks)) out.set(t.id, citedBy(t));
   for (const d of plan.taskDocs) if (!out.has(d.id)) out.set(d.id, [...new Set(d.text.match(/\b(LEAFGROUP-\d+|CAP-[\w-]+|RULE-[\w-]+)/g) ?? [])]);
   return out;
 }
@@ -428,7 +437,7 @@ export function capabilityCoverage(plan) {
   if (!plan.product) return skipped("capability_coverage", title, "the project has no product plan");
   const offenders = [];
   for (const capability of plan.product.capabilities.filter((c) => c.priority === "must" || c.priority === "should")) {
-    const owners = plan.features.filter((f) => f.tasks.some((t) => (t.requirementIds ?? []).includes(capability.id)));
+    const owners = plan.features.filter((f) => f.tasks.some((t) => citedBy(t).includes(capability.id)));
     if (owners.length === 0) offenders.push(at(capability.id, `${capability.title}: no feature or task`));
     else if (!owners.some((f) => f.journey.length > 0)) offenders.push(at(capability.id, `${capability.title}: no journey in the feature that builds it`));
   }

@@ -19,6 +19,7 @@ import {
   deterministicOracleRepair,
   impossibleSteps,
   ACCOUNT_ROUTE,
+  acceptanceProof,
   journeyGaps,
   parseJourneySteps,
   type StoredTaskDetail,
@@ -341,11 +342,28 @@ export function guardFeatureModel(
         const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
         const prose = unrunnableChecks(raw);
         const never = impossibleSteps(parseJourneySteps(raw.journey), context.contracts, accountRoutes);
+        const capabilities = context.architectureContext?.product?.capabilities ?? [];
+        const proves = Array.isArray(raw.proves) ? raw.proves.filter((ref): ref is string => typeof ref === "string") : [];
+        const unshown = acceptanceProof(capabilities, proves, parseJourneySteps(raw.journey)).open;
         return [
           gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
           prose.length === 0 ? "" : unrunnableNote(prose),
           never.length === 0 ? "" : `These journey steps can never pass. ${never.join(" ")}`,
+          unshown.length === 0 ? "" : `The journey does not yet show these acceptance cases: ${unshown.join(", ")}. Show them and name them in "proves".`,
         ].filter(Boolean).join(" ");
+      };
+      // Set for the last try after the repairs: what no task delivers is then an open point, not a failed plan.
+      let deliversOpen = false;
+      const openDelivers = (accepted: unknown): unknown => {
+        const items = planContextFromModelInput(originalInput, featureId)?.architectureContext?.product?.items ?? [];
+        const doc = accepted as { tasks?: readonly { delivers?: unknown }[]; wiring_tasks?: readonly { delivers?: unknown }[]; feature_integration?: { delivers?: unknown } };
+        const delivered = new Set([...(doc.tasks ?? []), ...(doc.wiring_tasks ?? []), doc.feature_integration ?? {}].flatMap((task) => (Array.isArray(task.delivers) ? task.delivers : [])));
+        const missing = items.filter((item) => item.required && !delivered.has(item.id)).map((item) => item.title);
+        if (missing.length > 0) {
+          self.onLog?.("warn", "planning.feature.delivers_open", { role: request.role, featureId, missing });
+          self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: `Open point: no task says it delivers ${missing.join(", ")}.` });
+        }
+        return accepted;
       };
       const note = (problems: readonly string[]): void =>
         self.modelGateway?.noteAnswerChecked?.({ projectId: self.stateDb.projectId, stage: "planning", label: featureId, problems });
@@ -371,6 +389,7 @@ export function guardFeatureModel(
           });
           assertPlannerCandidate(normalized, context?.featureId ?? featureId, context, {
             requireLeafRequirements: self.requireLeafRequirements,
+            checkDelivers: !deliversOpen,
           });
           return normalized;
         }
@@ -474,8 +493,14 @@ export function guardFeatureModel(
           }
         }
         if (lastValidationError !== undefined) {
+          deliversOpen = true;
+          try {
+            return openDelivers(accept(base));
+          } catch (error) {
+            lastValidationError = error;
+          }
           const recovered = recoverVisibleChecks(base, lastValidationError, accept);
-          if (recovered !== undefined) return recovered;
+          if (recovered !== undefined) return openDelivers(recovered);
         }
         note([message]);
         return recordFallback(message);
@@ -522,10 +547,15 @@ export function guardFeatureModel(
             if (repairedParsed) {
               try {
                 return accept(repairedParsed);
-              } catch (error) {
-                const recovered = recoverVisibleChecks(repairedParsed, error, accept);
-                if (recovered !== undefined) return recovered;
-                throw error;
+              } catch {
+                deliversOpen = true;
+                try {
+                  return openDelivers(accept(repairedParsed));
+                } catch (error) {
+                  const recovered = recoverVisibleChecks(repairedParsed, error, accept);
+                  if (recovered !== undefined) return openDelivers(recovered);
+                  throw error;
+                }
               }
             }
           }
