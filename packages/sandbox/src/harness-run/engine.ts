@@ -297,8 +297,11 @@ export class HarnessRunEngine {
         } else if (resolved.direct === true) {
           // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
           // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
+          const env = buildScrubbedEnv(process.env, attemptTemp);
+          env.NoDefaultCurrentDirectoryInExePath = "1";
           const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
             cwd,
+            env,
             timeoutMs: limits.timeoutMs,
             ...signalPart,
           });

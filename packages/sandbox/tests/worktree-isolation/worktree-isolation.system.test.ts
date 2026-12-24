@@ -278,6 +278,38 @@ describe("HarnessRunEngine with worktree isolation (real host execution)", () =>
     expect(fs.realpathSync(fs.readFileSync(path.join(worktree, "where.txt"), "utf8"))).toBe(fs.realpathSync(worktree));
   });
 
+  it("does not pass the daemon environment into a direct worktree command", async () => {
+    const key = "EF_HARNESS_RELEASE_PROOF_SENTINEL";
+    const previous = process.env[key];
+    const root = makeRoot("efh-env-proof-");
+    const worktree = path.join(root, "worktree");
+    const temp = path.join(root, "attempt-temp");
+    fs.mkdirSync(path.join(worktree, "node_modules"), { recursive: true });
+    fs.mkdirSync(temp, { recursive: true });
+    process.env[key] = "synthetic-secret-sentinel";
+    const script = path.join(worktree, "read-env.js");
+    fs.writeFileSync(
+      script,
+      `require('node:fs').writeFileSync('env.txt', process.env.${key} ?? '<absent>');\n`,
+    );
+    const engine = openEngine(root, new WorktreeIsolationSelector());
+
+    try {
+      const result = await engine.executeSandboxedCommand({
+        attemptId: "attempt-env-proof",
+        worktreePath: worktree,
+        attemptTempDir: temp,
+        command: [process.execPath, script],
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(fs.readFileSync(path.join(worktree, "env.txt"), "utf8")).toBe("<absent>");
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  });
+
   it("runs through the guard when the worktree is sealed, and does not run the guard for an unsealed one", async () => {
     const root = makeRoot();
     const guard = namedGuardDouble();
