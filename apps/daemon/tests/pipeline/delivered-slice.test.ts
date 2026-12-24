@@ -10,7 +10,8 @@ describe.each([
   ["bakery", "CAP-manage-products", "CAP-browse-products"],
 ])("the brief of a task: %s", (_shape, own, other) => {
   const ids = [own, other, "LIFE-thing"];
-  const base = { nodes: ids.map(item), edges: ids.flatMap((id) => [implementsEdge("t1", id), implementsEdge("t2", id)]) };
+  const task = { ...item("t1"), kind: "task", text: "Build it.", fields: {} };
+  const base = { nodes: [task, ...ids.map(item)], edges: ids.flatMap((id) => [implementsEdge("t1", id), implementsEdge("t2", id)]) };
   const seen = (graph: typeof base, task: string) => graph.edges.filter((edge) => edge.src === task).map((edge) => edge.dst);
 
   it("holds what the task delivers and the states of things, and leaves other tasks and the stored edges alone", () => {
@@ -18,6 +19,8 @@ describe.each([
     expect(seen(cut, "t1")).toEqual([own, "LIFE-thing"]);
     expect(seen(cut, "t2")).toEqual(ids);
     expect(seen(base, "t1")).toEqual(ids);
+    expect(cut.nodes.find((node) => node.id === "t1")!.text).toBe(`Build it.\nAlso in this feature: ${other}.`);
+    expect(base.nodes[0]!.text).toBe("Build it.");
   });
 
   it("is the whole group for a task from before this change", () => {

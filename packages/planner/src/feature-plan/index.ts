@@ -93,6 +93,7 @@ export {
   stampRequirementGroups,
   focusRequirements,
   alsoCoveredLine,
+  alsoInFeatureLine,
   withoutGroupIds,
 } from "./requirement-groups.js";
 export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";

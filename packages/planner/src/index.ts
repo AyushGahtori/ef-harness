@@ -624,6 +624,7 @@ export {
   assertTaskBounds,
   routeMatches,
   withoutGroupIds,
+  alsoInFeatureLine,
 } from "./feature-plan/index.js";
 export type {
   ArchitectureContext,
