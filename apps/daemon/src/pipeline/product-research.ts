@@ -12,6 +12,7 @@ type Outline = Pick<DomainExpansionOutline, "projectTitle" | "productKind" | "ro
 
 const MAX_SEARCHES = 3;
 const MAX_FACTS = 8;
+const FIRST_TIME_LINE = "Looking up apps like yours on the web through your AI provider. Only the kind of product is sent, never your own text. You can turn this off in Settings.";
 
 /** Web and model text, kept to one short line that cannot open a tag or a link of its own. */
 const oneLine = (value: unknown, limit: number): string =>
@@ -41,12 +42,14 @@ export async function researchProduct(input: {
   readonly outline: Outline | null | undefined;
   readonly signal: AbortSignal;
   readonly network?: "enabled" | "denied";
+  readonly onNote?: (line: string) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }): Promise<ResearchFact[]> {
   const query = researchQuery(input.outline);
   if (input.network === "denied" || !query) return [];
   try {
     if ((await input.modelGateway.webSearchAvailable?.("architect")) !== true) return [];
+    if (input.modelGateway.takeFirstWebLookUp?.()) input.onNote?.(FIRST_TIME_LINE);
     const response = await input.modelGateway.adapterForRole("architect").completeJson({
       signal: input.signal,
       systemPrompt: PRODUCT_RESEARCH_PROMPT.text,

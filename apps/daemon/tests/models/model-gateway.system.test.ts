@@ -361,6 +361,10 @@ describe("ModelGateway", () => {
     });
     await expect(capped.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "look" }], webSearch: 3 })).rejects.toThrow("Spending cap reached");
     expect(bodies).toHaveLength(1);
+    // Switched off: no search is offered, so no look-up call is made.
+    const off = createModelGateway({ providerOverride: { provider: "anthropic", apiKey: testApiKey("anthropic-search") }, webLookUpSetting: () => false });
+    expect(await off.webSearchAvailable("architect")).toBe(false);
+    expect([gateway.takeFirstWebLookUp(), gateway.takeFirstWebLookUp()]).toEqual([true, false]);
     expect(await createModelGateway({ providerOverride: { provider: "openai", apiKey: testApiKey("no-search") } }).webSearchAvailable("architect")).toBe(false);
   });
 

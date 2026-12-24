@@ -261,6 +261,10 @@ function createThinkingStore(ctx: Context) {
       const answer = await rpc(ctx).setPlanningEffort({ stage, effort }, directory ? at(directory) : undefined);
       setView(readPlanningEffort(answer) ?? view());
     },
+    async setWebLookUp(on: boolean, directory?: string): Promise<void> {
+      const answer = await rpc(ctx).setWebLookUp({ on }, directory ? at(directory) : undefined);
+      setView(readPlanningEffort(answer) ?? view());
+    },
   };
 }
 
@@ -466,6 +470,7 @@ function PermissionCardStrip(props: {
 function SettingsView(props: {
   ctx: Context;
   roles: ReturnType<typeof createRoleStore>;
+  thinking: ReturnType<typeof createThinkingStore>;
   directory: () => string | undefined;
   refreshStatus: (directory: string) => void;
 }): JSX.Element {
@@ -579,6 +584,24 @@ function SettingsView(props: {
             </ctx.ui.SettingsRow>
           )}
         </For>
+      </ctx.ui.SettingsSection>
+      <ctx.ui.SettingsSection title="Planning">
+        <ctx.ui.SettingsRow
+          id="ef-web-lookup"
+          title="Look things up on the web while planning"
+          description="Your AI provider's search gets only the kind of product and common words for it, never your own text. 1 cent per search, at most 3 each time, plus the model's tokens."
+        >
+          <ctx.ui.Select
+            label="Look things up on the web while planning"
+            options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]}
+            value={props.thinking.view(props.directory())?.webLookUp === false ? "off" : "on"}
+            onChange={(value) =>
+              void props.thinking
+                .setWebLookUp(value === "on", props.directory())
+                .catch((cause: unknown) => ctx.toast.show({ title: "Setting not saved", description: errorText(cause), variant: "error" }))
+            }
+          />
+        </ctx.ui.SettingsRow>
       </ctx.ui.SettingsSection>
       <ctx.ui.SettingsSection title="API key" footer={<span>The key goes straight into the EF vault on this computer. It is never shown again.</span>}>
         <ctx.ui.SettingsRow id="ef-key-provider" title="Provider">
@@ -1169,10 +1192,11 @@ export function setup(ctx: Context): void {
     entries: [
       { id: SETTINGS_PAGE, title: "EF Harness", description: "Models per role and the API key", keywords: "ef models roles key deepseek" },
       ...ROLE_LABELS.map((row) => ({ id: `ef-role-${row.role}`, title: `EF ${row.label} model`, description: row.hint })),
+      { id: "ef-web-lookup", title: "EF web look-up", keywords: "web search planning privacy" },
       { id: "ef-key", title: "EF API key", keywords: "key vault provider" },
     ],
     render: () => (
-      <SettingsView ctx={ctx} roles={roles} directory={() => current()?.directory} refreshStatus={(directory) => void statuses.refresh(directory)} />
+      <SettingsView ctx={ctx} roles={roles} thinking={thinking} directory={() => current()?.directory} refreshStatus={(directory) => void statuses.refresh(directory)} />
     ),
   });
 

@@ -161,6 +161,25 @@ export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: Models
         ))}
         {effortNote ? <div className={`ef-action-note ${effortNote.status}`} role="status">{effortNote.message}</div> : null}
       </div>
+
+      <div className="ef-card">
+        <h3 className="ef-section-title">Web look-up</h3>
+        <div className="ef-setting">
+          <label>
+            <span>Look things up on the web while planning</span>
+            <input
+              type="checkbox"
+              checked={effort?.webLookUp !== false}
+              disabled={offline || effort === null}
+              onChange={(event) => onCommand(control("planning.web.set", { on: event.target.checked }))}
+            />
+          </label>
+        </div>
+        <p className="ef-muted-line">
+          Your AI provider's search gets only the kind of product and common words for it, never your own text. 1 cent per search, at most 3 each time,
+          plus the model's tokens.
+        </p>
+      </div>
     </div>
   );
 });

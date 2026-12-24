@@ -51,6 +51,8 @@ export const EfRpc = {
     planningEffort: { input: anything, output: anything },
     /** harnessd `planning.effort.set {stage, effort}`: `effort: null` goes back to the stage's default. */
     setPlanningEffort: { input: object, output: anything },
+    /** harnessd `planning.web.set {on}`: the web look-up switch. */
+    setWebLookUp: { input: object, output: anything },
     /** Phase A key hand-off: harnessd `connections.saveKey` into its vault. The key never comes back out. */
     saveKey: { input: object, output: anything },
     /** The explicit Start build click: `plan.approveStart` then `build.start`. */

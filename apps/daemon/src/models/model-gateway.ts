@@ -77,6 +77,7 @@ import {
   substituteModel,
   WEB_SEARCH_MICRO_USD,
 } from "./model-catalog.js";
+import { WEB_LOOKUP_TOLD_SETTING } from "./web-lookup-settings.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
 import {
   THINKING_DELTA_CHAR_FLUSH,
@@ -398,6 +399,8 @@ export interface ModelGatewayOptions {
   readonly roleModelSettings?: () => Partial<Record<GatewayRole, string>> | undefined;
   /** The thinking level chosen per planning stage on the EF composer (read on every call). */
   readonly planningEffortSettings?: () => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined;
+  /** The person's web look-up switch, read on every call. Left out means on. */
+  readonly webLookUpSetting?: () => boolean;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly onUsageRecorded?: (projectId: string) => void;
@@ -682,6 +685,8 @@ export class ModelGateway {
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
   private readonly planningEffortSettings: (() => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined) | undefined;
+  private readonly webLookUpSetting: (() => boolean) | undefined;
+  private webLookUpTold = false;
   private readonly now: () => number;
   private readonly resolveProjectSnapshot: (() => unknown) | undefined;
   private turnPictures: readonly TurnPicture[] = [];
@@ -731,6 +736,7 @@ export class ModelGateway {
     this.roleModelsOverride = options.roleModels ?? {};
     this.roleModelSettings = options.roleModelSettings;
     this.planningEffortSettings = options.planningEffortSettings;
+    this.webLookUpSetting = options.webLookUpSetting;
     this.now = options.now ?? Date.now;
     this.resolveProjectSnapshot = options.resolveProjectSnapshot;
     this.onActivity = options.onActivity;
@@ -794,7 +800,7 @@ export class ModelGateway {
    * path here that sends the search and reads the pages it returned.
    */
   async webSearchAvailable(role: GatewayRole): Promise<boolean> {
-    if (this.overrideAdapters[role]) return false;
+    if (this.overrideAdapters[role] || this.webLookUpSetting?.() === false) return false;
     const route = this.resolveConfiguredRouteForRole(role);
     if (route ? route.kind !== "api" : parseOpenCodeHostModel(this.roleModelsOverride[role] ?? this.settingsRoleModel(role)) !== null) return false;
     try {
@@ -802,6 +808,15 @@ export class ModelGateway {
     } catch {
       return false;
     }
+  }
+
+  /** True only for the first look-up ever, so the activity feed can say once that it happens. */
+  takeFirstWebLookUp(): boolean {
+    const broker = this.connectionsCtx?.broker;
+    if (this.webLookUpTold || broker?.getSetting(WEB_LOOKUP_TOLD_SETTING) === "true") return false;
+    this.webLookUpTold = true;
+    broker?.setSetting(WEB_LOOKUP_TOLD_SETTING, "true");
+    return true;
   }
 
   adapterForRole(role: GatewayRole): GatewayRoleAdapter {

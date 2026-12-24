@@ -164,7 +164,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   // Looked up once; a changed plan of the same project uses the same facts.
   const research = stored?.research?.length
     ? stored.research
-    : await endOnStop(stop, researchProduct({ modelGateway: input.modelGateway, outline: input.expandedSpec.domainOutline, signal: stop, ...(input.network ? { network: input.network } : {}), ...(input.onLog ? { onLog: input.onLog } : {}) }));
+    : await endOnStop(stop, researchProduct({ modelGateway: input.modelGateway, outline: input.expandedSpec.domainOutline, signal: stop, ...(input.onNote ? { onNote: input.onNote } : {}), ...(input.network ? { network: input.network } : {}), ...(input.onLog ? { onLog: input.onLog } : {}) }));
   const request = {
     title: input.expandedSpec.title,
     owner_messages: messagesGiven.text,

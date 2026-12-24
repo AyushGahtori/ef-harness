@@ -19,6 +19,8 @@ export interface PlanningStageView {
 export interface PlanningEffortView {
   readonly levels: readonly string[];
   readonly stages: readonly PlanningStageView[];
+  /** "Look things up on the web while planning". */
+  readonly webLookUp: boolean;
 }
 
 const STAGES: Readonly<Record<PlanningStageId, { label: string; short: string; line: string }>> = {
@@ -48,7 +50,7 @@ export function readPlanningEffort(answer: unknown): PlanningEffortView | null {
     if ((stage !== "architecture" && stage !== "planning" && stage !== "task") || typeof effort !== "string") continue;
     stages.push({ stage, ...STAGES[stage], effort, default: typeof fallback === "string" ? fallback : effort });
   }
-  return stages.length === 3 && levels.length > 0 ? { levels, stages } : null;
+  return stages.length === 3 && levels.length > 0 ? { levels, stages, webLookUp: (answer as { webLookUp?: unknown }).webLookUp !== false } : null;
 }
 
 /** The chip's text, for example "Thinking: Arch Max · Plan Max · Task High". */

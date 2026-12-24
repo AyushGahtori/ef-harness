@@ -19,6 +19,8 @@ describe("thinking picker", () => {
   });
 
   it("gives null for an answer that is not the expected shape", () => {
+    expect(readPlanningEffort(answer)?.webLookUp).toBe(true);
+    expect(readPlanningEffort({ ...answer, webLookUp: false })?.webLookUp).toBe(false);
     expect(readPlanningEffort(null)).toBeNull();
     expect(readPlanningEffort({ levels: [], stages: [] })).toBeNull();
     expect(readPlanningEffort({ levels: ["low"], stages: [{ stage: "task", effort: "low" }] })).toBeNull();

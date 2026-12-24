@@ -167,6 +167,7 @@ import {
   REPRESENTATIVE_ROLE,
   writePlanningEffort,
 } from "../models/planning-effort-settings.js";
+import { readWebLookUp, writeWebLookUp } from "../models/web-lookup-settings.js";
 import { setVolatileTextSink } from "../models/prompt-layout.js";
 import {
   allowancePctFromTelemetry,
@@ -827,6 +828,7 @@ export class HarnessDaemon {
         // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
         roleModelSettings: () => readRoleModels(opened.broker),
         planningEffortSettings: () => readPlanningEffort(opened.broker),
+        webLookUpSetting: () => readWebLookUp(opened.broker),
         hostBridge: {
           hasHost: (capability?: string) => this.hostBridge.hasHost(capability),
           requestModel: (payload, options) =>
@@ -1507,6 +1509,14 @@ export class HarnessDaemon {
       return { crew: readBuildCrew(broker) };
     }
     if (method === "planning.effort.get") return this.planningEffortBody();
+    if (method === "planning.web.set") {
+      try {
+        writeWebLookUp(this.requireBundle().broker, record.on);
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid switch");
+      }
+      return this.planningEffortBody();
+    }
     if (method === "planning.effort.set") {
       try {
         writePlanningEffort(this.requireBundle().broker, withoutOperation(record));
@@ -2044,6 +2054,7 @@ export class HarnessDaemon {
     const chosen = readPlanningEffort(this.requireBundle().broker);
     return {
       levels: [...PLANNING_EFFORT_LEVELS],
+      webLookUp: readWebLookUp(this.requireBundle().broker),
       stages: PLANNING_EFFORT_STAGES.map((stage) => ({
         stage,
         effort: chosen[stage] ?? defaultEffortForRole(REPRESENTATIVE_ROLE[stage]),

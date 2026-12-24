@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { plansOfDesign } from "./planning-task-records.js";
 import {
   FeaturePlanDatabase,
   KnowledgeViewExporter,
@@ -184,9 +185,9 @@ export async function exportPlanViews(
     self.onPipelineActivity?.({ stage: "planning", kind: "file", status: "done", text: `Wrote ${String(viewFileCount)} plan view files` });
   }
 
-  const savedPlans = readFeaturePlanFiles(
-    path.join(args.plansExportDir, "features"),
-    (event, error) => self.warn(event, error),
+  const savedPlans = plansOfDesign(
+    self.stateDb,
+    readFeaturePlanFiles(path.join(args.plansExportDir, "features"), (event, error) => self.warn(event, error)),
   );
   fs.rmSync(args.plansExportDir, { recursive: true, force: true });
   await mkdir(args.plansExportDir, { recursive: true });
