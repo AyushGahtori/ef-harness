@@ -36,6 +36,9 @@ const SOFT_DELETE = /soft[_ -]?delete|can be restored|restorable/i;
 /** "No soft delete" and "not restorable" say the opposite. */
 const NO_SOFT_DELETE = /\b(?:no|not|without|never|cannot|can'?t|don'?t|do not)\b[^.;,]{0,20}?(?:soft[_ -]?delete\w*|be restored|restorable)/gi;
 
+/** True when an answer asks for deleted things to be kept and brought back. */
+export const saysSoftDelete = (text: string): boolean => SOFT_DELETE.test(text.replace(NO_SOFT_DELETE, ""));
+
 /** True when a settled payment/billing decision says there are no payments. */
 export function paymentsExcludedBySettledDecision(
   decisions: readonly ParsedDecisionInfo[],
@@ -188,7 +191,7 @@ export function buildSettledProjectGraph(
     privacyDecision?.status === "settled" &&
     /\bno_personal_data\b|\bno personal data\b/i.test(privacyDecision.value ?? privacyDecision.text);
 
-  const softDelete = decisions.some((d) => SOFT_DELETE.test((d.value ?? d.text).replace(NO_SOFT_DELETE, "")));
+  const softDelete = decisions.some((d) => saysSoftDelete(d.value ?? d.text));
   const said = `${developerTurnsText}\n${decisions.map((d) => d.value ?? d.text).join("\n")}`;
   // Operations on a record that the answers rule out, or that nobody asked for in a one-person app.
   const omitOps = [
