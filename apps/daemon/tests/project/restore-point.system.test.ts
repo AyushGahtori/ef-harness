@@ -246,6 +246,64 @@ describe("restore and the merged code", () => {
     });
   });
 
+  it.each([
+    ["merged, with no build at the copy", false, "ff"],
+    ["squashed, with no build at the copy", false, "squash"],
+    ["merged, with a build at the copy", true, "ff"],
+    ["squashed, with a build at the copy", true, "squash"],
+  ] as const)("says the work is still in the folder when it was %s", async (_what, started, how) => {
+    await built(async ({ work, save, merge, restore }) => {
+      if (started) git(work, "branch", "harness/integration");
+      const early = save();
+      git(work, "checkout", "-q", "-b", "tmp");
+      fs.writeFileSync(path.join(work, "app.js"), "built");
+      git(work, "commit", "-qam", "built");
+      git(work, "branch", "-f", "harness/integration", "HEAD");
+      git(work, "checkout", "-q", "main");
+      if (how === "ff") git(work, "merge", "-q", "--ff-only", "harness/integration");
+      else {
+        git(work, "merge", "-q", "--squash", "harness/integration");
+        git(work, "commit", "-qm", "landed");
+      }
+      void merge;
+
+      const done = await restore(early);
+
+      expect(fs.readFileSync(path.join(work, "app.js"), "utf8")).toBe("built");
+      expect(done.note).toContain("still there");
+      expect(done.note).not.toContain("The code is back to what it was then");
+    });
+  });
+
+  it("says it too when the copy and the build's branch are the same and only the folder moved", async () => {
+    await built(async ({ work, save, restore }) => {
+      git(work, "checkout", "-q", "-b", "harness/integration");
+      fs.writeFileSync(path.join(work, "app.js"), "built");
+      git(work, "commit", "-qam", "built");
+      git(work, "checkout", "-q", "main");
+      const early = save();
+      git(work, "merge", "-q", "--ff-only", "harness/integration");
+
+      expect((await restore(early)).note).toContain("still there");
+    });
+  });
+
+  it("says nothing of the folder when only the person's own work moved it", async () => {
+    await built(async ({ work, save, merge, restore }) => {
+      git(work, "branch", "harness/integration");
+      const early = save();
+      merge("menu");
+      fs.writeFileSync(path.join(work, "mine.txt"), "mine");
+      git(work, "add", "mine.txt");
+      git(work, "commit", "-qm", "mine");
+
+      const done = await restore(early);
+
+      expect(done.note).toContain("The code is back to what it was then");
+      expect(done.note).not.toContain("still there");
+    });
+  });
+
   it("says in one sentence that a copy from before this cannot turn the code back", async () => {
     await built(async ({ work, save, merge, restore }) => {
       git(work, "branch", "harness/integration");

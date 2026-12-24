@@ -11,12 +11,14 @@ export interface CodeRecord {
   /** Null when there was no build yet. */
   readonly integration: string | null;
   readonly features: Readonly<Record<string, string>>;
+  /** Where the folder itself was; absent in copies saved before this was noted. */
+  readonly head?: string | null;
 }
 
 /** Undefined when git could not be asked, so that no copy claims to know what it does not. */
 export function codeNow(workspaceDir: string): CodeRecord | undefined {
   // Without its own `.git`, git would answer for a repository around the folder.
-  if (!fs.existsSync(path.join(workspaceDir, ".git"))) return { integration: null, features: {} };
+  if (!fs.existsSync(path.join(workspaceDir, ".git"))) return { integration: null, features: {}, head: null };
   const listed = spawnSync("git", ["-C", workspaceDir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/harness/integration", "refs/heads/harness/f/"], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
   if (listed.status !== 0) return undefined;
   const features: Record<string, string> = {};
@@ -26,7 +28,8 @@ export function codeNow(workspaceDir: string): CodeRecord | undefined {
     if (ref === "refs/heads/harness/integration") integration = sha;
     else features[ref.slice("refs/heads/harness/f/".length)] = sha;
   }
-  return { integration, features };
+  const head = spawnSync("git", ["-C", workspaceDir, "rev-parse", "--verify", "-q", "HEAD"], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  return { integration, features, head: head.stdout?.trim() || null };
 }
 
 export function noteCode(backupFile: string, workspaceDir: string): void {

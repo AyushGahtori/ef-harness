@@ -101,6 +101,23 @@ function inside(dir: string, parent: string): boolean {
 }
 
 /**
+ * True when the folder moved since the copy and now holds work of the build (`build` is its branch before the restore):
+ * merged, squashed or copied over. A copy that did not note the folder cannot tell, so it counts as holding it.
+ */
+async function folderGotBuildWork(git: (...args: string[]) => ReturnType<typeof execGit>, recorded: CodeRecord, build: string): Promise<boolean> {
+  const then = recorded.head;
+  if (!then) return true;
+  if ((await git("rev-parse", "--verify", "-q", "HEAD")).stdout.trim() === then) return false;
+  const shared = (await git("merge-base", build, "HEAD")).stdout.trim();
+  if (shared !== "" && (await git("merge-base", "--is-ancestor", shared, then)).status !== 0) return true;
+  // Squashed: no commit of the build is in the folder, but files it changed read the same there.
+  const names = async (from: string, to: string): Promise<string[]> =>
+    (await git("diff", "--name-only", "--no-renames", from, to, "--", ".", ":(exclude).ef-harness")).stdout.split(/\r?\n/).filter(Boolean);
+  const differ = new Set(await names("HEAD", build));
+  return (await names(then, build)).some((file) => !differ.has(file));
+}
+
+/**
  * Moves `harness/integration` to the commit the restored copy noted, after setting the current one aside as
  * `harness/kept/<time>/integration`. Nothing moves when that could touch something of the person's.
  */
@@ -118,7 +135,8 @@ async function turnCodeBack(
     return current === null ? { turned: false } : { turned: false, note: `${NOT_TURNED}: this copy was saved before EF noted which code goes with it.` };
   }
   const target = recorded.integration;
-  if (current === target) return { turned: true };
+  const inFolder = current !== null && (await folderGotBuildWork(git, recorded, current));
+  if (current === target) return { turned: true, ...(inFolder ? { note: "What the build put into your folder since then is still there." } : {}) };
   const stay = (why: string) => ({ turned: false, note: `${NOT_TURNED}: ${why}` });
   if (target !== null && (await git("cat-file", "-e", `${target}^{commit}`)).status !== 0) {
     return stay("the commit this copy was saved with is no longer in the project's git.");
@@ -152,11 +170,11 @@ async function turnCodeBack(
     if (moved.status !== 0) return stay(moved.stderr.trim());
   }
   // Work already put into the person's folder stays there, and the next build starts from it.
-  const shared = (await git("merge-base", current, "HEAD")).stdout.trim();
-  const landed = shared !== "" && (target === null ? false : (await git("merge-base", "--is-ancestor", shared, target)).status !== 0);
   return {
     turned: true,
-    note: `The code is back to what it was then. The newer code is kept as ${kept}.${landed ? " What was already put into your folder is still there." : ""}`,
+    note: inFolder
+      ? `The build's own branch is back to what it was then, and the newer code is kept as ${kept}. Your folder was not changed: what the build put into it since then is still there.`
+      : `The code is back to what it was then. The newer code is kept as ${kept}.`,
   };
 }
 
