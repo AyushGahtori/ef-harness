@@ -9,6 +9,11 @@ import { processesOf } from "../../packages/test-kit/src/fused-app.ts";
 
 const FAKE_KEY = "fused-test-not-a-real-key";
 const STEP_MS = 4_000;
+/**
+ * The first key save starts the Windows vault's PowerShell bridge, which compiles C# before it answers. The product
+ * allows that start 45 s (BRIDGE_START_MS), so the page cannot be asked for an outcome sooner; the time is printed.
+ */
+const SAVE_MS = 50_000;
 /** Survives profile deletion so a BLOCKED step still has a dump path after the run. */
 const EVIDENCE_KEEP = path.join(os.tmpdir(), "efh-l1-evidence");
 
@@ -200,14 +205,18 @@ describe("fused app smoke journey", () => {
       note(2, "BLOCKED", `password field has no Save key button. ${await dump("step2", searched)}`);
       return;
     }
+    const clicked = Date.now();
     await save.click();
     const outcome = fused.window.getByText(/Last save:/);
-    const outcomeText = await outcome.waitFor({ state: "visible", timeout: STEP_MS }).then(
+    const outcomeText = await outcome.waitFor({ state: "visible", timeout: SAVE_MS }).then(
       () => outcome.innerText(),
       () => "",
     );
+    console.log(`step 2: the key save ${outcomeText ? "answered" : "had not answered"} after ${String(Date.now() - clicked)} ms`);
     if (!/Last save:/.test(outcomeText) || /not saved/i.test(outcomeText)) {
-      note(2, "BLOCKED", `the key page did not record a save. ${await dump("step2", searched)}`);
+      note(2, "BLOCKED", `the key page did not record a save (${outcomeText || "no outcome"}). ${await dump("step2", searched)}`);
+      // Leave the settings screen, so the later steps are judged on their own.
+      await fused.window.keyboard.press("Escape").catch(() => undefined);
       return;
     }
     expect(outcomeText).toMatch(/Last save:/);

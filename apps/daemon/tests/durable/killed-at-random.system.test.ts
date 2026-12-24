@@ -66,7 +66,13 @@ describe("a backend that is killed", () => {
         await busy;
 
         live = await start(profileDir, pipePath);
-        const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir })) as { project: { projectId: string } };
+        const asked = Date.now();
+        const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).catch((error: unknown) => {
+          // Say where the backend was when it did not answer: its log is in a profile the run deletes.
+          const log = path.join(profileDir, "logs", "harnessd.jsonl");
+          const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-40).join("\n") : "(no log)";
+          throw new Error(`after kill ${String(round + 1)}, ${String(Date.now() - asked)} ms, backend exit ${String(live.child.exitCode)}: ${String(error)}\n${tail}`);
+        })) as { project: { projectId: string } };
         expect(opened.project.projectId, `after kill ${String(round + 1)}`).toBe(created.project.projectId);
         await expect(live.channel.request("snapshot.get", {})).resolves.toMatchObject({ sections: expect.anything() });
       }
