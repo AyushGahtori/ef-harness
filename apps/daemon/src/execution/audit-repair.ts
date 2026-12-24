@@ -39,19 +39,18 @@ export async function repairAuditFindings(
     if (!audit.ran || (audit.blockingFindings?.length ?? 0) === 0 || self.paused || self.stopped) break;
     let changed: string | null = null;
     // One broken address shows up on every page and screen size: repaired once, then the check runs again.
-    const mended = new Set<string>();
+    const mended = new MendedErrors();
     for (const finding of audit.blockingFindings!.slice(0, MAX_FINDINGS_PER_ROUND)) {
       if (self.paused || self.stopped) break;
       if (!self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) {
         self.emit([{ type: "build.repair_skipped", payload: { round, reason: "spending_cap_reached" } }]);
         break;
       }
-      const address = brokenAddress(finding.detail);
-      if (address !== null && mended.has(address)) continue;
+      if (mended.covers(finding.detail)) continue;
       const commit = await repairOne(self, runtime, git, finding, round);
-      if (commit === null) continue;
-      changed = commit;
-      if (address !== null) mended.add(address);
+      // Refused after an earlier repair landed: most likely that one fixed it. The next check tells.
+      if (commit !== null || changed !== null) mended.add(finding.detail);
+      if (commit !== null) changed = commit;
     }
     if (changed === null) break;
     const last = Object.keys(input.integrationCommits).at(-1);
@@ -64,8 +63,32 @@ export async function repairAuditFindings(
   return audit;
 }
 
+/** "X is read in a.ts but missing from .env.example" is repaired in the file it is missing from, which no task owns. */
+export const fileToExtend = (detail: string): readonly string[] => /\bmissing from (\.env\.example)\b/.exec(detail)?.slice(1) ?? [];
+
 /** The address that answered with a server error, or null when the finding is about something else. */
 export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
+
+/**
+ * The server errors one round has already worked on. One cause makes every page that needs the server fail, and each
+ * repair is a paid call: what is left after the first one is judged by the next check, not repaired blind.
+ */
+export class MendedErrors {
+  private readonly addresses = new Set<string>();
+  private anyAddress = false;
+
+  add(detail: string): void {
+    const address = brokenAddress(detail);
+    if (address !== null) this.addresses.add(address);
+    // "The answer was 500" does not say where, so it may be behind any of the others.
+    else if (/\banswer was 5\d\d\b/.test(detail)) this.anyAddress = true;
+  }
+
+  covers(detail: string): boolean {
+    const address = brokenAddress(detail);
+    return address !== null && (this.anyAddress || this.addresses.has(address));
+  }
+}
 
 /** A server error is found in what the server printed. When it printed nothing, that is the first thing to repair. */
 export function serverSaid(output: string): string {
@@ -93,7 +116,7 @@ async function repairOne(
   if (owner === undefined) return null;
   const base = git.head(REF);
   const shared = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/).filter(isSharedRegistryFile);
-  const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...related.flatMap((task) => task.writeScope), ...shared])];
+  const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...fileToExtend(finding.detail), ...related.flatMap((task) => task.writeScope), ...shared])];
   const attemptId = `att-repair-${randomHex(4)}`;
   const slot = await git.checkout(base, `repair-${attemptId}`);
   const reject = (problem: string): null => {
