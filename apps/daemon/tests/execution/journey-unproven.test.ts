@@ -33,6 +33,15 @@ describe("what stays unproven", () => {
     expect(unprovenBehaviours(db, journeys, result("passed"))).toEqual(['that deleting works in "Reading list"']);
   });
 
+  it("names an example the planner wrote as prose, which nothing ran", () => {
+    const prose = { feature: "F-books", entry_point: "src/books.mjs", export: "addBook", kind: "unit", input: 'addBook("x") then list()', expected: "[{...}]" };
+    const prepare = (db as { writer: { prepare: (sql: string) => { all: () => unknown[] } } }).writer.prepare;
+    const withProse = {
+      writer: { prepare: (sql: string) => ({ all: () => [...prepare(sql).all(), ...(sql.includes("kind = 'check'") ? [{ id: "c-prose", fields: JSON.stringify(prose) }] : [])] }) },
+    } as never;
+    expect(unprovenBehaviours(withProse, journeys, result("passed"))).toContain('that addBook behaves as planned in "Reading list"');
+  });
+
   it("leaves a feature nobody tried to the list of untried ones", () => {
     expect(unprovenBehaviours(db, journeys, result("not_tested"))).toEqual([]);
   });

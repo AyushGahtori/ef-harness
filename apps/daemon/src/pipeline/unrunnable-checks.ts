@@ -24,3 +24,29 @@ export function unrunnableChecks(raw: Record<string, unknown>): string[] {
     })
     .map((check) => String(check.id));
 }
+
+export const unrunnableNote = (ids: readonly string[]): string =>
+  `These examples cannot be run: ${ids.join(", ")}. Give input as a JSON array of the arguments and expected as the returned value in JSON, or "throws CODE".`;
+
+/**
+ * A plan that passed but carries examples nothing can run is asked for again, once. The second answer is kept only when
+ * it passes too and has fewer of them; anything else keeps the first, and the user is told what stays unproven.
+ */
+export async function askAgainForUnrunnable<T>(input: {
+  readonly raw: Record<string, unknown>;
+  readonly accepted: T;
+  readonly ask: (note: string) => Promise<Record<string, unknown> | null>;
+  readonly validate: (raw: Record<string, unknown>) => T;
+  /** Throws what must stop the run, such as a cancel or a refused key. */
+  readonly rethrow: (error: unknown) => void;
+}): Promise<T> {
+  const before = unrunnableChecks(input.raw);
+  if (before.length === 0) return input.accepted;
+  try {
+    const next = await input.ask(unrunnableNote(before));
+    return next === null || unrunnableChecks(next).length >= before.length ? input.accepted : input.validate(next);
+  } catch (error) {
+    input.rethrow(error);
+    return input.accepted;
+  }
+}

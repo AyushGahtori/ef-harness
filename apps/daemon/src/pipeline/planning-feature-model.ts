@@ -34,7 +34,7 @@ import {
   sessionDbFromWriter,
 } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
-import { unrunnableChecks } from "./unrunnable-checks.js";
+import { askAgainForUnrunnable, unrunnableChecks, unrunnableNote } from "./unrunnable-checks.js";
 import { plannerPromptInput } from "./planner-prompt-input.js";
 import {
   assertOracleCandidate,
@@ -316,7 +316,19 @@ export function guardFeatureModel(
           }),
         );
       };
-      // Unproven behaviour is mentioned only in a repair call that is being made anyway: it never causes one.
+      const askedAgain = (raw: Record<string, unknown>, accepted: unknown, again: (note: string) => Promise<Record<string, unknown> | null>): Promise<unknown> =>
+        request.role !== "feature-planner@1"
+          ? Promise.resolve(accepted)
+          : askAgainForUnrunnable({
+              raw,
+              accepted,
+              ask: again,
+              validate: accept,
+              rethrow: (error) => {
+                if (mustRethrow(error, signal)) throw error;
+              },
+            });
+      // An unproven journey is mentioned only in a repair call that is being made anyway: it never causes one.
       const unproven = (raw: Record<string, unknown>): string => {
         if (context === null) return "";
         const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
@@ -324,7 +336,7 @@ export function guardFeatureModel(
         const prose = unrunnableChecks(raw);
         return [
           gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
-          prose.length === 0 ? "" : `These examples cannot be run: ${prose.join(", ")}. Give input as a JSON array of the arguments and expected as the returned value in JSON, or "throws CODE".`,
+          prose.length === 0 ? "" : unrunnableNote(prose),
         ].filter(Boolean).join(" ");
       };
       const note = (problems: readonly string[]): void =>
@@ -411,7 +423,13 @@ export function guardFeatureModel(
         let message = "";
         let lastValidationError: unknown;
         try {
-          return accept(base);
+          const accepted = accept(base);
+          const whole = base;
+          return await askedAgain(whole, accepted, async (note) => {
+            const repaired = await modelCall(() => session.repair({ violations: [note], schemaId: request.role, ...common }));
+            const next = applyPatchedOutput(repaired.parsed, whole);
+            return typeof next === "string" ? null : next;
+          });
         } catch (error) {
           lastValidationError = error;
           message = repairHint(error, base, routes);
@@ -440,6 +458,7 @@ export function guardFeatureModel(
           }
           base = next;
           try {
+            // This was the repair call that already named the unrunnable examples.
             return accept(base);
           } catch (error) {
             lastValidationError = error;
@@ -459,7 +478,11 @@ export function guardFeatureModel(
         const firstParsed = isJsonRecord(first.parsed) ? first.parsed : null;
         if (firstParsed) {
           try {
-            return accept(firstParsed);
+            const accepted = accept(firstParsed);
+            return await askedAgain(firstParsed, accepted, async (note) => {
+              const again = await ask(1, `The previous JSON passed, but one thing is missing. ${note} Return the whole JSON again.`);
+              return isJsonRecord(again.parsed) ? again.parsed : null;
+            });
           } catch (error) {
             const message = repairHint(error, firstParsed, routes);
             const failurePacketPath =
