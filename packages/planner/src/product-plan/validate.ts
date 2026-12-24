@@ -11,7 +11,7 @@ export interface ProductPlanFacts {
 const MATRIX_TEXT = /\bALL |\bM\d\d\b|\bea\//;
 const SIGN_IN = /\b(?:sign(?:s|ed|ing)?[ -]?(?:in|up)|log(?:s|ged|ging)?[ -]?in|login|password|register(?:s|ed|ing)?|create (?:an )?account)\b/i;
 /** A part of a sentence that says something is not needed or not done. */
-const DENIED = /\b(?:no|not|never|without|nobody|cannot)\b[^,.;:]*|\bkein[^,.;:]*|\bohne\b[^,.;:]*/gi;
+export const DENIED = /\b(?:no|not|never|without|nobody|cannot)\b[^,.;:]*|\bkein[^,.;:]*|\bohne\b[^,.;:]*/gi;
 export const PLATFORM_WORDS = /\b(?:platform|compliance|infrastructure)\b/i;
 export const EXCLUDED: Readonly<Record<string, RegExp>> = {
   no_payments: /\b(?:online payments?|pay(?:s|ing)? (?:online|by card|in the app)|card payments?|checkout with|billing|subscriptions?|stripe|paypal)\b/i,

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
-  addLaterItems,
+  addLaterItems, fitOwnerWords, keepReviewLater, lostLifecycles, lostRules,
   inVersionOne,
   isUsableProductPlan,
   keepBuilt,
@@ -79,14 +79,6 @@ function saveRecord(stateDb: ProjectStateDb, record: StoredProductPlan): void {
   stateDb.setMeta(META_PRODUCT_PLAN, JSON.stringify(record));
 }
 
-/** The newest messages; the newest change stays even when it is old. Says when something was left out. */
-function fitMessages(words: string): { readonly text: string; readonly cut: boolean } {
-  if (words.length <= MESSAGE_CHARS) return { text: words, cut: false };
-  const tail = words.slice(-MESSAGE_CHARS);
-  const change = words.split("\n").find((line) => line.startsWith("Newest change"));
-  return { text: change === undefined || tail.includes(change) ? tail : `${change.slice(0, 4_000)}\n${tail}`, cut: true };
-}
-
 /** Every document gets a share: the short ones whole, the longest ones cut. */
 function fitDocuments(sources: readonly OwnerSource[]): { readonly documents: OwnerSource[]; readonly cut: string[] } {
   let left = DOCUMENT_CHARS;
@@ -151,9 +143,10 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   // An answer changed back: the plan made from these inputs before is the plan again.
   const earlier = readHistory(input.stateDb)[inputHash];
   if (earlier !== undefined) {
-    storeItems(input.stateDb, earlier.plan, decisions, screens);
-    saveRecord(input.stateDb, earlier);
-    return earlier;
+    const again = stored ? { ...earlier, plan: keepReviewLater(stored.plan, earlier.plan) } : earlier;
+    storeItems(input.stateDb, again.plan, decisions, screens);
+    saveRecord(input.stateDb, again);
+    return again;
   }
   if (!input.modelGateway) return stored;
 
@@ -161,7 +154,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const short = new Map(decisions.map((item, index) => [item.id, `D${String(index + 1)}`]));
   const real = new Map([...short].map(([id, name]) => [name, id]));
   const asked = decisions.map((item) => ({ ...item, id: short.get(item.id)! }));
-  const messagesGiven = fitMessages(input.ownerWords);
+  const messagesGiven = fitOwnerWords(input.ownerWords, MESSAGE_CHARS);
   const documentsGiven = fitDocuments(sources);
   const cut = [...(messagesGiven.cut ? ["the oldest messages"] : []), ...documentsGiven.cut.map((from) => `the end of ${from}`)];
   const built = stored === null ? builtFeatures(input.stateDb) : [];
@@ -195,6 +188,13 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   // Every capability seen so far: the plan before, then each answer.
   const seen = new Map<string, ProductCapability>((before?.capabilities ?? []).filter((item) => inVersionOne(item.priority)).map((item) => [item.id.toLowerCase(), item]));
   const permitted = [...(before?.permissions ?? [])];
+  const seenRules = new Map((before?.rules ?? []).map((item) => [item.id.toLowerCase(), item]));
+  const seenLives = new Map((before?.lifecycles ?? []).map((item) => [item.thing.toLowerCase(), item]));
+  const lost = (plan: ProductPlan) => ({
+    capabilities: lostCapabilities([...seen.values()], plan, keptFacts),
+    rules: lostRules([...seenRules.values()], plan, keptFacts),
+    lifecycles: lostLifecycles([...seenLives.values()], plan, keptFacts),
+  });
 
   let best: { plan: ProductPlan; problems: string[] } | null = null;
   try {
@@ -223,13 +223,20 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
       let problems = ['The answer was not a usable plan. Return one JSON object with "actors" and at least one "must" capability with id, title, actor and story.'];
       if (isUsableProductPlan(plan)) {
         const settled = settleIds(plan, taken);
+        const faults = validateProductPlan(plan, facts);
+        const gone = lost(settled);
         problems = [
-          ...validateProductPlan(plan, facts),
-          ...lostCapabilities([...seen.values()], settled, keptFacts).map(lostMessage),
+          ...faults,
+          ...gone.capabilities.map(lostMessage),
+          ...gone.rules.map((item) => `rule ${item.id} ("${item.text.slice(0, 160)}") was in the plan before and is now gone. Keep it with the same id, unless a decision changed it.`),
+          ...gone.lifecycles.map((item) => `lifecycle ${item.thing} was in the plan before and is now gone. Keep it, unless the owner asked to remove the thing.`),
           ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),
         ];
         for (const item of settled.capabilities) if (inVersionOne(item.priority) && !seen.has(item.id.toLowerCase())) seen.set(item.id.toLowerCase(), item);
         permitted.push(...settled.permissions);
+        // A rule or lifecycle that is itself at fault is not one to hold on to.
+        for (const item of settled.rules) if (!seenRules.has(item.id.toLowerCase()) && !faults.some((fault) => fault.startsWith(`rule ${item.id}:`))) seenRules.set(item.id.toLowerCase(), item);
+        for (const item of settled.lifecycles) if (!seenLives.has(item.thing.toLowerCase()) && !faults.some((fault) => fault.startsWith(`lifecycle ${item.thing}:`))) seenLives.set(item.thing.toLowerCase(), item);
         if (best === null || problems.length < best.problems.length) best = { plan: settled, problems };
       }
       if (problems.length === 0) break;
@@ -258,8 +265,12 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   }
 
   // What is still missing after the repair is put back by code, and the open points are those of the plan kept.
-  const whole = keepBuilt(keepCapabilities(best.plan, lostCapabilities([...seen.values()], best.plan, keptFacts), permitted), built);
-  if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length });
+  const gone = lost(best.plan);
+  const back = keepCapabilities(best.plan, gone.capabilities, permitted);
+  const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: [...back.lifecycles, ...gone.lifecycles] };
+  const complete = keepBuilt(restored, built);
+  const whole = before ? keepReviewLater(before, complete) : complete;
+  if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   const open = [...validateProductPlan(whole, facts), ...putOffWishes(whole, asked)];
   // Back to the real ids, in the plan and in the messages about it.
   const problems = open.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
