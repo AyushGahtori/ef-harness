@@ -321,6 +321,41 @@ export function recordOpeningDelegations(
   return delegatedIds;
 }
 
+/**
+ * A message written in reply to the open question answers it, as the same words typed on the card do. Without this a
+ * reply the model called "partial" made EF ask the same question again, word for word. Returns how many it settled.
+ */
+function settleTypedAnswer(
+  runtime: ActiveProjectRuntime,
+  unsettled: readonly { readonly questionId: string; readonly criterionId: string; readonly status: string; readonly evidence: readonly { readonly turn: string; readonly quote: string }[] }[],
+  turns: readonly DiscoveryTurn[],
+  askedQuestionId: string | null,
+): number {
+  const last = turns.filter((turn) => turn.author === "developer").at(-1);
+  const found = unsettled.find((item) => item.questionId === askedQuestionId && item.status === "partial");
+  const span = found?.evidence.find((item) => item.turn === last?.id && item.quote.trim() !== "" && last.text.includes(item.quote));
+  const decision = found ? runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, found.criterionId) : null;
+  if (!last || !span || !decision || decision.fields.status === "settled") return 0;
+  const change = runtime.discovery.repo.allocateChangeSet({ origin: "chat", author: "developer", summary: `Answered in chat: ${decision.fields.criterion}` });
+  const start = last.text.indexOf(span.quote);
+  runtime.discovery.repo.updateDecision({
+    id: decision.id,
+    title: decision.title,
+    text: last.text,
+    fields: {
+      ...decision.fields,
+      status: "settled",
+      basis: "explicit",
+      value: last.text,
+      evidence: [...(decision.fields.evidence ?? []), { turnId: last.id, start, end: start + span.quote.length, quote: span.quote }],
+    },
+    changeSetId: change.id,
+    rev: change.rev,
+    expectedVersion: decision.version,
+  });
+  return 1;
+}
+
 export async function runSilentBatchLoop(
   self: DiscoveryController,
   runtime: ActiveProjectRuntime,
@@ -329,6 +364,8 @@ export async function runSilentBatchLoop(
   catalogData: CatalogPackData,
   transcript: string,
   threadId: string | null,
+  /** The question the person had in front of them when they wrote their last message. */
+  asked: { readonly questionId: string; readonly text: string } | null = null,
 ): Promise<void> {
   if (self.connectionDown) return;
   const attemptedQuestions = new Set<string>();
@@ -388,18 +425,26 @@ export async function runSilentBatchLoop(
         turns,
         criteria: batchCriteria,
         autoClarify: false,
+        // The model sees ids only: without the question itself, "I mark it on my page" answers nothing.
+        ...(asked && round === 0
+          ? { dataBlocks: [{ source: "open-question", text: JSON.stringify({ ...asked, note: "On the screen when the developer wrote the last message, which may answer it." }) }] }
+          : {}),
       });
     } catch (error) {
       self.onLog?.("error", "discovery.batch_resolve.failed", {
         round,
         errorMessage: error instanceof Error ? error.message : String(error),
       });
+      self.answersUnusable = true;
       break;
     }
 
-    if (!batchResult.ok) break;
+    if (!batchResult.ok) {
+      self.answersUnusable = true;
+      break;
+    }
 
-    let settledInRound = 0;
+    let settledInRound = round === 0 ? settleTypedAnswer(runtime, batchResult.unsettled, turns, asked?.questionId ?? null) : 0;
     for (const settled of batchResult.settled) {
       const decision = runtime.discovery.repo.findDecisionByCriterion(
         runtime.workItemId,

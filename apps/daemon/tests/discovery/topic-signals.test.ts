@@ -92,3 +92,15 @@ describe("the question about running costs", () => {
     }
   });
 });
+
+describe("paying", () => {
+  it("in the shop ends the card points; paying online raises them, and the last word counts", () => {
+    for (const no of ["They pay in the shop when they pick it up. No online payment.", "Customers pay at the counter", "payment in cash", "cash only please", "We don't take card payments", "People pay when they collect the bread"]) {
+      expect(extractNegativeConstraints(no), no).toContain("no_payments");
+      expect(resolveActivatedPackIds(no, [], null, extractNegativeConstraints(no)), no).not.toContain("payments");
+    }
+    for (const yes of ["Customers book and pay online", "They pay in the shop. But later I want online payments with Stripe", "customers order and pay"]) {
+      expect(extractNegativeConstraints(yes), yes).not.toContain("no_payments");
+    }
+  });
+});

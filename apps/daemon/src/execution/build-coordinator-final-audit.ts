@@ -352,7 +352,8 @@ export function readCanonicalCatalog(self: BuildCoordinator, db: ProjectStateDb)
     }
   })();
 
-  const requirementIds = reqRows
+  const askedInChat = sqlAll(db, "SELECT id FROM nodes WHERE kind = 'feature' AND status = 'active' AND fields LIKE '%mid_build_steering%'") as Array<{ id?: unknown }>;
+  const requirementIds = [...reqRows, ...askedInChat]
     .map((row) => row.id)
     .filter((id): id is string => typeof id === "string");
   const ruleIds = ruleRows
@@ -381,8 +382,8 @@ export async function buildShardInputs(
 ): Promise<ShardInputs> {
   const featureRows = sqlAll(
     db,
-    `SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' ORDER BY id ASC`,
-  ) as Array<{ id?: unknown; title?: unknown }>;
+    `SELECT id, title, text, fields FROM nodes WHERE kind = 'feature' AND status = 'active' ORDER BY id ASC`,
+  ) as Array<{ id?: unknown; title?: unknown; text?: unknown; fields?: unknown }>;
   const reqRows = sqlAll(
     db,
     `SELECT id, title, text, fields FROM nodes WHERE kind IN ('requirement','spec_item') AND status = 'active' ORDER BY id ASC`,
@@ -438,6 +439,10 @@ export async function buildShardInputs(
           (typeof reqRow.title === "string" ? reqRow.title : reqRow.id);
         requirements.push({ id: reqRow.id, text });
       }
+    }
+    // A feature asked for in chat has no requirement of its own: the person's words are it.
+    if (requirements.length === 0 && String(row.fields ?? "").includes("mid_build_steering")) {
+      requirements.push({ id: featureId, text: String(row.text || row.title || featureId) });
     }
     const diffPaths = featureFiles.map((file) => file.path);
     const diff = baseSha ? await self.gitDiffForPaths(slotPath, baseSha, integrationSha, diffPaths) : "";

@@ -41,6 +41,20 @@ export function messagingStance(text: string): TopicStance {
   return stance;
 }
 
+const NO_ONLINE_PAYMENT_RE =
+  /\b(?:no|without|not? (?:need|want|take|use)|don['’]?t (?:need|want|take|use)|do not (?:need|want|take|use)) (?:any )?(?:online |card |digital |in-app )?(?:payments?|checkout|billing)\b|\b(?:pay(?:s|ing|ment)?|paid)\b[^.!?;]{0,30}\b(?:in (?:the|our|my) (?:shop|store|bakery|caf[eé]|restaurant|salon)|at the (?:counter|till|shop|door)|in cash|in person|on (?:pick-?up|collection|delivery)|when (?:they|you|i|we|he|she|people|customers) (?:pick|collect|come))\b|\bcash only\b/i;
+const ONLINE_PAYMENT_RE = /\b(?:pay(?:s|ing|ments?)? online|online payments?|card payments?|credit cards?|stripe|paypal|subscriptions?|buy now)\b/i;
+
+/** Paying inside the app: "they pay in the shop" and "no online payment" end every point about cards and refunds. */
+export function onlinePaymentStance(text: string): TopicStance {
+  let stance: TopicStance = "none";
+  for (const clause of ownWords(text).split(/[.!?;\n]+|\bbut\b/i)) {
+    if (NO_ONLINE_PAYMENT_RE.test(clause)) stance = "denied";
+    else if (ONLINE_PAYMENT_RE.test(clause)) stance = "raised";
+  }
+  return stance;
+}
+
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 

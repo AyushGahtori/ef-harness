@@ -2,7 +2,7 @@
 
 The working note of the cloud session. A session that starts again after a usage limit continues from here.
 Owner's rule for usage: the AI that plays the model in test runs is Haiku at low or medium effort only; helper agents
-are Sonnet at medium effort, three at most.
+are Sonnet at medium effort, two at most.
 
 ## Owner's rule for helpers
 The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium. At most two run at the
@@ -80,6 +80,22 @@ edited by hand; the build was restarted several times to load fixes to EF, and t
 30. A worker blocked on a file the short plan missed was blocked again. The next try may now write that file.
 31. "Forget about the due dates" was not understood, and a request taken back kept the build waiting for ever.
 32. Solved questions of workers stayed open after the app was finished.
+33. A new app's `.gitignore` missed `dist/` and the database file, so a worker's own build output was held against it.
+34. Two requests that were taken back kept the finished app "paused".
+35. The final code review of a feature asked for in chat had nothing to review it against. It gets the person's words now.
+36. A reply typed in chat that the model called "partial" led to the same question again, word for word.
+37. When the model's answers are empty, EF now says so. Before, it only repeated its question.
+
+**24 December, about 09:33 UTC: EF said "completed" again** with the button "Save" and the due dates in the app. Final
+check: passed, 0 blocking. Used in a real browser on a database made before due dates existed: old tasks kept, date
+saved, kept after a reload, and an impossible date refused. Run total: 383 calls, 1,700,243 tokens in, 99,773 out,
+$10.63 by EF's own estimate (no bill, the model was played). Known small fault in the app: deleting two tasks very quickly
+can show the first one again until a reload.
+
+38. "They pay in the shop. No online payment." still brought four questions about card payments.
+39. The model never saw the question that a reply answered, so a clear answer could not be matched to it.
+
+A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
 A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between
 journeys, stale "known failing" list, a used helper counted as an opened page, "no soft delete" read as soft delete, a

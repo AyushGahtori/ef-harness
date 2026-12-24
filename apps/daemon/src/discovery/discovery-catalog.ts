@@ -26,6 +26,7 @@ import {
   isUpkeepPointNotRaised,
   messagingStance,
   ownWords,
+  onlinePaymentStance,
 } from "./topic-signals.js";
 import { SHOP_WORDING } from "./shop-wording.js";
 
@@ -304,6 +305,8 @@ export function extractNegativeConstraints(transcript: string): string[] {
     )
   ) {
     out.push("no_payments", "no_paid_services");
+  } else if (onlinePaymentStance(transcript) === "denied") {
+    out.push("no_payments");
   }
   if (/\blocal only|local browser|runs locally\b/i.test(transcript)) {
     out.push("local_only");

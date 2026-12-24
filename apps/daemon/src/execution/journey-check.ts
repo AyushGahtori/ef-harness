@@ -20,6 +20,7 @@ import {
   type CheckPage,
   type UiLocator,
 } from "./browser-check.js";
+import { leftOutScope } from "./held-tasks.js";
 import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
 import { collectAcceptancePlan, unrunExamples } from "./acceptance-checks.js";
 import { sqlAll, type PlannedTaskRow } from "./build-coordinator-support.js";
@@ -93,7 +94,10 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
     const parsed = parseJourneySteps(fields.journey_steps);
     if (parsed.length > 0) steps.set(fields.feature, parsed);
   }
-  return sqlAll(db, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' AND id <> 'phase0-foundation' ORDER BY id").map((row) => ({
+  // A feature the person took back is not in the app, so nobody tries it.
+  const gone = leftOutScope(db).featureIds;
+  const rows = sqlAll(db, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' AND id <> 'phase0-foundation' ORDER BY id");
+  return rows.filter((row) => !gone.has(String(row.id))).map((row) => ({
     featureId: String(row.id),
     title: typeof row.title === "string" && row.title !== "" ? row.title : String(row.id),
     steps: steps.get(String(row.id)) ?? [],

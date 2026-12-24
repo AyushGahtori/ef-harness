@@ -197,15 +197,16 @@ export function formatDiscoveryReply(
   readiness: DiscoveryReadiness,
   /** The plain name of a criterion: the reply never shows its id. */
   nameOf: (criterionId: string) => string,
+  /** The message answered now: what an earlier one said is not listed again in every reply. */
+  turnId: string | null = null,
 ): string {
   const parts: string[] = [];
-  if (openingReview && openingReview.credits.length > 0) {
-    const coveredNames = openingReview.credits
-      .map((c) => `${nameOf(c.criterionId)}: ${c.value ?? ""}`)
-      .slice(0, 4);
-    parts.push(`Understood from your prompt: ${coveredNames.join("; ")}.`);
+  const credits = (openingReview?.credits ?? []).filter((c) => turnId === null || c.evidence.some((span) => span.turn === turnId));
+  if (credits.length > 0) {
+    const coveredNames = credits.map((c) => `${nameOf(c.criterionId)}: ${(c.value ?? "").trim().replace(/\.+$/, "")}`).slice(0, 4);
+    parts.push(`Understood from your message: ${coveredNames.join("; ")}.`);
   } else {
-    parts.push("Saved your description.");
+    parts.push(openingReview && openingReview.credits.length > 0 ? "Noted." : "Saved your description.");
   }
   if (delegatedIds.length > MAX_NAMED_CHOICES) {
     parts.push(`I chose plain defaults for ${String(delegatedIds.length)} smaller points. They are listed under "Chosen for you", where you can change them.`);

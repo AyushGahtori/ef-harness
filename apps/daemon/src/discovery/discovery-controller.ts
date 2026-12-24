@@ -273,6 +273,8 @@ export class DiscoveryController {
     // A guess is waiting for its answer: "yes" or a number means one of its choices, anything else is their own words.
     const guessed = readGuess(runtime.stateDb);
     const words = guessed ? chosenWords(guessed, text) : text;
+    const lead = guessed ? undefined : this.readActiveCard()?.questions[0];
+    const asked = lead ? { questionId: lead.questionId, text: lead.text } : null;
     const purposeBefore = guessed ? null : settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
@@ -342,6 +344,7 @@ export class DiscoveryController {
         startedAt,
       });
       this.connectionDown = false;
+      this.answersUnusable = false;
       const openingReview = await this.runOpeningStep(
         runtime,
         orchestrator,
@@ -368,7 +371,7 @@ export class DiscoveryController {
         detail: "Reading your words for answers",
         startedAt,
       });
-      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId);
+      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId, asked);
       this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
       this.emitActivity(runtime.workItemId, {
@@ -416,7 +419,9 @@ export class DiscoveryController {
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
       const snapshot = this.snapshotSectionSync();
       const names = new Map(enrichedCatalog.depthCatalog.map((entry) => [entry.criterionId, entry.label]));
-      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id);
+      // Only what was really saved is called understood: an answer that is already settled is kept as it was.
+      const saved = openingReview && { ...openingReview, credits: openingReview.credits.filter((c) => runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, c.criterionId)?.fields.value === c.value) };
+      const base = formatDiscoveryReply(saved, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id, sendResult.turnId);
       // WP11: a replaced purpose is named once, and an instruction with no product asks which product to plan, once per thread.
       const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
       const askWhichProduct = shouldAskWhichProduct({
@@ -435,7 +440,9 @@ export class DiscoveryController {
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
       const offlineLine = this.connectionDown
         ? "I could not reach your AI connection, so I have not reviewed this yet. Check your internet or the connection, then send it again."
-        : null;
+        : this.answersUnusable && openingReview?.ok !== true
+          ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model in Settings."
+          : null;
       const reply = [offlineLine, folderAnswer.line, textLine(read, snapshot.takenFromText ?? []), planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)
         .join(" ");
@@ -672,6 +679,9 @@ export class DiscoveryController {
   /** The last message's first model call could not connect: its later steps are not tried either. */
   connectionDown = false;
 
+  /** The step that reads the last message for answers got nothing it could use from the model. */
+  answersUnusable = false;
+
   private runOpeningStep(
     runtime: ActiveProjectRuntime,
     orchestrator: DiscoveryPromptOrchestrator,
@@ -710,8 +720,9 @@ export class DiscoveryController {
     catalogData: CatalogPackData,
     transcript: string,
     threadId: string | null,
+    asked: { readonly questionId: string; readonly text: string } | null = null,
   ): Promise<void> {
-    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId);
+    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId, asked);
   }
 
   verifyThroughEntailmentGate(
