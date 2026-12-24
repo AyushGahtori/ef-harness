@@ -259,3 +259,32 @@ export function strengthenJourney(requirements: readonly CoverageRequirement[], 
   }
   return out;
 }
+
+/** A made-up id in a request body, such as "productId":"p-1". */
+const WRITTEN_ID = /"\w*(?:Id|_id)"\s*:\s*"([a-z]+[-_]\d+)"/gi;
+
+/**
+ * Journey steps that no correct app can pass: an id asked for before any request answered with one, a placeholder
+ * nothing fills, or an id written in advance that nothing earlier sent. Each message says what to write instead.
+ */
+export function impossibleSteps(steps: readonly JourneyStep[]): string[] {
+  const out: string[] = [];
+  const sent: string[] = [];
+  let answered = false;
+  steps.forEach((step, index) => {
+    if (step.do !== "request") return;
+    const at = `Step ${String(index + 1)} (${step.method} ${step.path})`;
+    const said = `${step.path} ${step.body ?? ""}`;
+    const other = /\{(?!id\})\w+\}|\/:\w+/.exec(step.path)?.[0];
+    if (other !== undefined) out.push(`${at}: nothing fills ${other.replace("/", "")}; only {id} is filled.`);
+    else if (said.includes("{id}") && !answered) out.push(`${at} uses {id} before any request answered with one. First add the request that creates the thing.`);
+    const next = steps[index + 1];
+    const refused = next?.do === "expectStatus" && next.status >= 400;
+    for (const match of refused ? [] : (step.body ?? "").matchAll(WRITTEN_ID)) {
+      if (!sent.some((earlier) => earlier.includes(match[1]!))) out.push(`${at} sends the id ${match[1]!}, which nothing in this journey created. First add the request that creates that thing and write {id} here.`);
+    }
+    sent.push(said);
+    answered = true;
+  });
+  return out;
+}

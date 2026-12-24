@@ -356,7 +356,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
             if (isBlank) throw new Error("the page rendered blank after reload");
           }
         } else if (step.do === "request") {
-          if (step.path.includes("{id}") && lastId === null) throw new Error("no earlier answer had an id");
+          if ((step.path.includes("{id}") || step.body?.includes("{id}")) && lastId === null) throw new Error("no earlier answer had an id");
           const url = new URL(step.path.replaceAll("{id}", encodeURIComponent(lastId ?? "")), baseUrl);
           // The daemon sends this itself, outside any sandbox: only ever to the app being tried.
           if (url.origin !== new URL(baseUrl).origin) throw new Error("the step points outside the app");
@@ -367,7 +367,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
           const response = await fetch(url, {
             method: step.method,
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
-            ...(step.body === undefined || step.method === "GET" ? {} : { body: step.body }),
+            ...(step.body === undefined || step.method === "GET" ? {} : { body: step.body.replaceAll("{id}", lastId ?? "") }),
             signal: AbortSignal.timeout(30_000),
           });
           // Trying an old cookie must not change what the journey is signed in with.

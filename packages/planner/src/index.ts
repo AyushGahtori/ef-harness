@@ -602,6 +602,7 @@ export {
   renderFeatureJourneyScript,
   splitModuleExport,
   parseJourneySteps,
+  impossibleSteps,
   journeyGaps,
   requiredBehaviours,
   strengthenJourney,
