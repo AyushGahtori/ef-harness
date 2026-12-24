@@ -1,6 +1,6 @@
 // covers: AREA-APP — the fused app opens on an isolated profile; each smoke step is PASS or BLOCKED against the real DOM
 // One launch for steps 1–6, one relaunch for step 7. A missing surface is BLOCKED with a DOM dump, and later steps still run.
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -43,6 +43,21 @@ function note(step: number, status: "PASS" | "BLOCKED", evidence: string): void 
   console.log(line);
 }
 
+/** The end of every log this run's app, service and daemon wrote: they say why a step found nothing. Secrets are cut out. */
+function logTails(dir: string): string {
+  const parts: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || !/\.(log|jsonl)$/.test(entry.name)) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const tail = readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).slice(-15);
+    const clean = tail.map((line) =>
+      line.slice(0, 300).replace(/(token|password|authorization|secret|api.?key)([^A-Za-z0-9]{1,6})[^\s"',\\]+/gi, "$1$2<cut>").replace(/[A-Za-z0-9_-]{40,}/g, "<cut>"),
+    );
+    parts.push(`--- ${path.relative(dir, file)}\n${clean.join("\n")}`);
+  }
+  return parts.join("\n");
+}
+
 /** Main-window text plus every webContents document (embeds are not in the window DOM). */
 async function dump(name: string, searched: string): Promise<string> {
   const dir = path.join(fused.profileDir, "evidence");
@@ -71,7 +86,7 @@ async function dump(name: string, searched: string): Promise<string> {
     .catch((error: Error) => error.message);
   writeFileSync(
     file,
-    `searched=${searched}\ntitle=${title}\nwindow-testids=${windowIds.join(",")}\n\n${windowText.slice(0, 2500)}\n\nEMBEDS\n${embeds}\n`,
+    `searched=${searched}\ntitle=${title}\nwindow-testids=${windowIds.join(",")}\n\n${windowText.slice(0, 2500)}\n\nEMBEDS\n${embeds}\n\nLOGS\n${logTails(fused.profileDir)}\n`,
   );
   await fused.window.screenshot({ path: path.join(dir, `${name}.png`) }).catch(() => undefined);
   return file;
