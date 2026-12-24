@@ -6,6 +6,7 @@
  * checks of the finished tasks that share those files pass. The merge commit then moves the feature branch, so the merge
  * queue afterwards merges cleanly. Two failed tries raise a question for the developer.
  */
+import { noteCheck } from "./known-failing.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -42,7 +43,9 @@ const moduleKey = (file: string): string => file.replace(/\.[cm]?[jt]sx?$/, "").
 
 /** Whether `text` imports something from one of `files` and uses it, whatever name it gives it. */
 function usesModule(text: string, files: readonly string[]): boolean {
-  const keys = files.map((file) => `/${moduleKey(file)}`);
+  // Using a feature's helper does not show its page: when it has page files, only those count.
+  const pages = files.filter((file) => /\.[jt]sx$|(?:page|screen|view|route)/i.test(file.split("/").at(-1)!));
+  const keys = (pages.length > 0 ? pages : files).map((file) => `/${moduleKey(file)}`);
   const from = (specifier: string): boolean => {
     const wanted = moduleKey(specifier.replace(/^(?:\.{1,2}\/|[@~]\/)+/, ""));
     return /^[.@~]+\//.test(specifier) && wanted !== "" && keys.some((key) => key.endsWith(`/${wanted}`));
@@ -383,8 +386,10 @@ export async function failingCheck(
         // Pages and API addresses need the running app, which only the final check starts: here they could never pass.
         if (spec.surface === "browser" || spec.surface === "api") continue;
         const run = await sandbox.runner.run({ attemptId: `merge-${featureId}`, checkoutPath: slot, spec });
-        if (run.status !== "pass" && before !== undefined && (await failsAt(self, runtime, git, sandbox, before, spec))) {
-          self.knownFailing.set(spec.checkId, spec.exportName ?? spec.entryPoint);
+        const name = spec.exportName ?? spec.entryPoint;
+        if (run.status === "pass") noteCheck(runtime.stateDb, spec.checkId, name, false);
+        if (run.status !== "pass" && before !== undefined && (await failsAt(self, runtime, git, sandbox, before, spec, run.status))) {
+          noteCheck(runtime.stateDb, spec.checkId, name, true);
           continue;
         }
         if (run.status !== "pass") return `check ${spec.checkId} of ${task.title} fails after the merge`;

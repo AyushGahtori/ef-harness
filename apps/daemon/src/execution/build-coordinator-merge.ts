@@ -1,5 +1,6 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
+import { noteCheck } from "./known-failing.js";
 import { markFeatureLanded } from "./build-coordinator-records.js";
 import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
 import { composeAttemptBase, git as harnessGit, landingOrder } from "./attempt-base.js";
@@ -137,10 +138,12 @@ export async function failsAt(
   sandbox: Awaited<ReturnType<BuildCoordinator["createCheckSandbox"]>>,
   ref: string,
   spec: AcceptanceCheckSpec,
+  /** How it failed now: a check that could not run back then proves nothing about it. */
+  as: string,
 ): Promise<boolean> {
   const slot = await checkoutForChecks(self, runtime, git, ref, `before-${randomHex(4)}`);
   try {
-    return (await sandbox.runner.run({ attemptId: "before", checkoutPath: slot, spec })).status !== "pass";
+    return (await sandbox.runner.run({ attemptId: "before", checkoutPath: slot, spec })).status === as;
   } finally {
     git.removeSlot(slot);
   }
@@ -176,10 +179,13 @@ async function earlierFeaturesStillPass(
         // skipping `api` matches `buildMergeRequest` so non-Next apps do not fail looking for Next route files.
         if (!isDirectLandingCheck(spec)) continue;
         const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
-        if (run.status === "pass") continue;
-        if (await failsAt(self, runtime, git, sandbox, git.head("harness/integration"), spec)) {
+        if (run.status === "pass") {
+          noteCheck(runtime.stateDb, spec.checkId, "", false);
+          continue;
+        }
+        if (await failsAt(self, runtime, git, sandbox, git.head("harness/integration"), spec, run.status)) {
           // It did not hold before this feature either, so this feature broke nothing. The final report names it.
-          self.knownFailing.set(spec.checkId, spec.exportName ?? spec.entryPoint);
+          noteCheck(runtime.stateDb, spec.checkId, spec.exportName ?? spec.entryPoint, true);
           continue;
         }
         self.emit([

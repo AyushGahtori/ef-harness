@@ -7,6 +7,7 @@ import { GitWorkspace } from "@ef-harness/planner";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { BuildCoordinator, type BuildTaskExecutor } from "../../src/execution/build-coordinator.js";
+import { knownFailing } from "../../src/execution/known-failing.js";
 import { missingWiring, wireSharedFiles, type WiringEntry } from "../../src/execution/merge-agent.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
@@ -99,7 +100,7 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
     coordinator.runOptions = { taskExecutor };
     const workspace = new GitWorkspace(root, path.join(profileDir, "slots"));
     const sha = await wireSharedFiles(coordinator, runtime, workspace, needs, ["feat-books", "feat-lists"]);
-    return { sha, calls, events, knownFailing: [...coordinator.knownFailing.values()], landed: git("show", "harness/integration:src/nav.ts").stdout };
+    return { sha, calls, events, knownFailing: knownFailing(runtime.stateDb), landed: git("show", "harness/integration:src/nav.ts").stdout };
   } finally {
     manager.close();
     opened.broker.close();

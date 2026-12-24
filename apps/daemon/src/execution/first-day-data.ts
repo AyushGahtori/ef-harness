@@ -12,6 +12,8 @@ const MAX_KEPT_BYTES = 8 * 1024 * 1024;
 export interface FirstDayData {
   /** Only while the app is stopped: an open database cannot be replaced. */
   restore(): void;
+  /** What is new right after the app was built is build output, whatever its folder is called: it stays. */
+  adopt(): void;
 }
 
 function filesIn(root: string): string[] {
@@ -31,8 +33,13 @@ function filesIn(root: string): string[] {
 
 export function firstDayData(checkoutPath: string): FirstDayData {
   const before = new Map<string, Buffer | null>();
-  for (const file of filesIn(checkoutPath)) before.set(file, fs.statSync(file).size <= MAX_KEPT_BYTES ? fs.readFileSync(file) : null);
+  const adopt = (): void => {
+    for (const file of filesIn(checkoutPath)) if (!before.has(file)) keep(file);
+  };
+  const keep = (file: string): void => void before.set(file, fs.statSync(file).size <= MAX_KEPT_BYTES ? fs.readFileSync(file) : null);
+  adopt();
   return {
+    adopt,
     restore() {
       for (const file of filesIn(checkoutPath)) if (!before.has(file)) fs.rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 });
       for (const [file, content] of before) {

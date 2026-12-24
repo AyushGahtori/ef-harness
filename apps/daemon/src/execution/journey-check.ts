@@ -640,6 +640,7 @@ export async function runJourneys(input: {
   }
 
   let boot = input.ports?.boot;
+  let firstDay: FirstDayData | null = null;
   if (boot === undefined) {
     if (packagesMissing(input.checkoutPath)) {
       return planned.length === 0 ? results : all("not_tested", "the app's packages are not installed, so it could not be started").map((row) => (planned.some((journey) => journey.featureId === row.featureId) ? { ...row, couldNotRun: true } : row));
@@ -655,7 +656,9 @@ export async function runJourneys(input: {
       return planned.length === 0 ? results : all("not_tested", "the project has nothing that can be started");
     }
     if (planned.length === 0) return results;
-    boot = createProjectAppBootPort({ worktreePath: input.checkoutPath, stateDir: input.stateDir });
+    const day = input.firstDay ?? firstDayData(input.checkoutPath);
+    firstDay = day;
+    boot = createProjectAppBootPort({ worktreePath: input.checkoutPath, stateDir: input.stateDir, onBuilt: () => day.adopt() });
   } else if (planned.length === 0) {
     return results;
   }
@@ -663,7 +666,6 @@ export async function runJourneys(input: {
   let browser: AuditBrowser | null = null;
   let app: BootedApp | null = null;
   // An app started from outside keeps its own data; ours starts every journey as on its first day.
-  const firstDay = input.ports?.boot === undefined ? (input.firstDay ?? firstDayData(input.checkoutPath)) : null;
   let used = false;
   try {
     try {

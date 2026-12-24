@@ -1168,9 +1168,6 @@ export class BuildCoordinator {
   /** What the app printed during the last final check. */
   auditServerOutput = "";
 
-  /** Planned examples that do not hold on landed code, by check id, with the name of what they call. */
-  readonly knownFailing = new Map<string, string>();
-
   /** When the build last reported anything. */
   lastEmitAt = Date.now();
 

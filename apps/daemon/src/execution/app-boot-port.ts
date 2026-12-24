@@ -124,6 +124,8 @@ export function createProjectAppBootPort(input: {
   readonly timeoutMs?: number;
   /** How long the server must stay alive and keep answering after first response (catches crash-on-boot timers). */
   readonly stabilityMs?: number;
+  /** Called after the app was built, before it is started. */
+  readonly onBuilt?: () => void;
 }): AppBootPort {
   // Started again for the same files, the app is not built again.
   let built = false;
@@ -148,6 +150,7 @@ export function createProjectAppBootPort(input: {
         if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
         if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
         built = true;
+        input.onBuilt?.();
       }
       // The project's own port when it is free: many apps listen there whatever PORT says.
       const port = await freeLoopbackPort(wantedPort ?? scripts.port);

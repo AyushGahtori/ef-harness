@@ -33,6 +33,8 @@ const NO_LOGIN =
   /\b(?:no|without(?:\s+(?:a|an|any))?|(?:don'?t|do not|does not|doesn'?t)\s+(?:need|want)(?:\s+to)?(?:\s+(?:a|an|any))?)\s+(?:user\s+)?(?:log[\s-]?ins?|logging[\s-]?in|sign[\s-]?(?:in|up)s?|signing[\s-]?(?:in|up)|accounts?|passwords?|authentication)(?:\s+(?:wall|needed|required|page|screen))?\b/gi;
 const AUTH_PATH = /^\/api(?:\/private)?\/(?:(?:auth|login|logout|signin|sign-in|signup|sign-up|register)(?:\/|$)|session(?:\/|$))/i;
 const SOFT_DELETE = /soft[_ -]?delete|can be restored|restorable/i;
+/** "No soft delete" and "not restorable" say the opposite. */
+const NO_SOFT_DELETE = /\b(?:no|not|without|never|cannot|can'?t|don'?t|do not)\b[^.;,]{0,20}?(?:soft[_ -]?delete\w*|be restored|restorable)/gi;
 
 /** True when a settled payment/billing decision says there are no payments. */
 export function paymentsExcludedBySettledDecision(
@@ -186,7 +188,7 @@ export function buildSettledProjectGraph(
     privacyDecision?.status === "settled" &&
     /\bno_personal_data\b|\bno personal data\b/i.test(privacyDecision.value ?? privacyDecision.text);
 
-  const softDelete = decisions.some((d) => SOFT_DELETE.test(d.value ?? d.text));
+  const softDelete = decisions.some((d) => SOFT_DELETE.test((d.value ?? d.text).replace(NO_SOFT_DELETE, "")));
   const said = `${developerTurnsText}\n${decisions.map((d) => d.value ?? d.text).join("\n")}`;
   // Operations on a record that the answers rule out, or that nobody asked for in a one-person app.
   const omitOps = [

@@ -41,6 +41,7 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { META_PACKAGE_INSTALL, typeErrors } from "./project-setup.js";
+import { knownFailing } from "./known-failing.js";
 import { firstDayData } from "./first-day-data.js";
 import { FINAL_AUDIT_REVIEW_PROMPT } from "../prompts/final-audit.js";
 import { createFinalAuditRunner } from "./audit-blocking.js";
@@ -152,7 +153,7 @@ export async function completionAudit(
 
     // What the app was never seen to do is said, so "it passed" is not read as "all of it works".
     const unproven = [
-      ...[...new Set(self.knownFailing.values())].map((name) => `that ${name} behaves as planned (one of its hidden examples fails)`),
+      ...knownFailing(runtime.stateDb).map((name) => `that ${name} behaves as planned (one of its hidden examples fails)`),
       ...unprovenBehaviours(runtime.stateDb, journeys, journeyResults),
     ];
 

@@ -4,6 +4,7 @@
  * and no task starts once a spending cap is reached.
  */
 import { isSharedRegistryFile, type GitWorkspace } from "@ef-harness/planner";
+import { redactChatText } from "../chat/send-chat.js";
 import { git as runGit } from "./attempt-base.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
@@ -69,7 +70,7 @@ export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?
 /** A server error is found in what the server printed. When it printed nothing, that is the first thing to repair. */
 export function serverSaid(output: string): string {
   return /error|exception|cannot|failed/i.test(output)
-    ? `The app's server printed this while it was checked:\n${output}`
+    ? `The app's server printed this while it was checked:\n${redactChatText(output)}`
     : "The app's server printed no error, so some code catches it and hides it. Find where, and make it print the error with console.error as well.";
 }
 
@@ -118,7 +119,7 @@ async function repairOne(
     if (self.paused || self.stopped) return reject("paused");
     const resolved = await snapshot(slot);
     const touched = (await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out.split(/\r?\n/).filter((file) => file !== "");
-    if (touched.length === 0 && said !== null && stuck === null) {
+    if (touched.length === 0 && said !== null && stuck === null && self.checkProjectSpendCap(runtime).allowed && self.checkGlobalDailySpendCap(self.now()).allowed) {
       reject(`trying again with the whole app: ${said}`);
       return await repairOne(self, runtime, git, finding, round, said);
     }
