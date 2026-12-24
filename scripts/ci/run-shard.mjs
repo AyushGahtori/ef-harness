@@ -122,18 +122,22 @@ const SHARDS = {
     "packages/sim/tests/m0/m0.release.test.ts",
     "packages/integrator/tests/merge-queue/merge-queue.release.test.ts",
     "packages/integrator/tests/undo/undo-engine.release.test.ts",
-    "tests/e2e/perf-scale/perf-scale-certification.release.test.ts",
     "tests/e2e/perf-scale/slo-16gb-laptop-ui.release.test.ts",
     "tests/e2e/perf-scale/slo-200mb-db-migration.release.test.ts",
-    "tests/e2e/perf-scale/slo-300-entity-export.release.test.ts",
     "tests/e2e/perf-scale/slo-50-workers-db.release.test.ts",
     "tests/e2e/perf-scale/slo-board-500-tasks.release.test.ts",
-    "tests/e2e/perf-scale/slo-startup-ipc.release.test.ts",
     "tests/e2e/packaging/packaging.release.test.mjs",
     // Their Windows-sandbox tests are marked it.runIf(win32), so only this machine runs them.
     "packages/planner/tests/phase0/controller.release.test.ts",
     "packages/planner/tests/phase0/gate0-verifier.release.test.ts",
     "packages/planner/tests/sequential-runner/barrel-rollback.release.test.ts",
+  ],
+  // Time budgets this runner misses (cold start, incremental export). They stay as they are and this group stays red while
+  // missed, so that a red release-proof always means a fault.
+  speed: [
+    "tests/e2e/perf-scale/perf-scale-certification.release.test.ts",
+    "tests/e2e/perf-scale/slo-300-entity-export.release.test.ts",
+    "tests/e2e/perf-scale/slo-startup-ipc.release.test.ts",
   ],
   // These hold a time limit that they miss only while other test processes share the four cores, so here they run one
   // at a time, with the same limits. The two whole tiers leave them out (vitest.config.ts reads EF_LEFT_OUT).

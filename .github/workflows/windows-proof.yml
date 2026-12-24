@@ -5,6 +5,11 @@ name: windows-proof
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run one group only (empty runs all)
+        required: false
+        default: ""
   push:
     branches: [feat/backend-plan]
     paths:
@@ -19,30 +24,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which groups this run has: all of them, or the one named by a line "only: <group>" in the trigger file (or by hand).
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      only: ${{ steps.pick.outputs.only }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          ASKED: ${{ inputs.only }}
+        run: node scripts/ci/pick-groups.mjs "$ASKED" >> "$GITHUB_OUTPUT"
+
   tests:
     name: ${{ matrix.shard }} ${{ matrix.part }}
+    needs: plan
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { shard: sandbox-guard }
-          - { shard: key-storage }
-          - { shard: launchers }
-          - { shard: installer }
-          - { shard: windows-other }
-          - { shard: whole-path }
-          - { shard: whole-path-web }
-          - { shard: bad-model }
-          - { shard: release-proof }
-          - { shard: desktop-smoke }
-          - { shard: fast }
-          - { shard: one-at-a-time }
-          - { shard: system, part: 1/4 }
-          - { shard: system, part: 2/4 }
-          - { shard: system, part: 3/4 }
-          - { shard: system, part: 4/4 }
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       # Measured on this runner (the "How fast" step): writing and flushing 200 files takes 1 to 2 s on C:, where the
       # runner's account lives, and 0.1 s on D:. Database tests ran out of time on C: alone. So the account's folders are
@@ -186,6 +188,8 @@ jobs:
           if-no-files-found: warn
 
   installer:
+    needs: plan
+    if: needs.plan.outputs.only == '' || needs.plan.outputs.only == 'installer'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
