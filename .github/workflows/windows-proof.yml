@@ -43,6 +43,13 @@ jobs:
     steps:
       - name: Enable long paths
         run: git config --global core.longpaths true
+      # The runner gives TEMP by its short name (RUNNER~1). A person's own account normally has the long one.
+      - name: A temp folder spelled in full
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -94,6 +101,13 @@ jobs:
     steps:
       - name: Enable long paths
         run: git config --global core.longpaths true
+      # The runner gives TEMP by its short name (RUNNER~1). A person's own account normally has the long one.
+      - name: A temp folder spelled in full
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

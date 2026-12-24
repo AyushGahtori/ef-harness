@@ -1,5 +1,6 @@
 import { deleteOwnedFolderAsync } from "@ef-harness/db";
 import fs from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { GitCommandFailedError, PathBusyError, SlotBusyError } from "./errors.js";
 import type { GitExecResult, GitRunOptions, GitRunner } from "./git-runner.js";
@@ -81,7 +82,18 @@ export async function pathExists(target: string): Promise<boolean> {
 }
 
 export function samePath(left: string, right: string): boolean {
-  return path.resolve(left).replaceAll("\\", "/").toLowerCase() === path.resolve(right).replaceAll("\\", "/").toLowerCase();
+  return onDisk(left).replaceAll("\\", "/").toLowerCase() === onDisk(right).replaceAll("\\", "/").toLowerCase();
+}
+
+/** A folder as it is on disk: git reports real paths, a caller may pass a short Windows name or a junction. */
+function onDisk(folder: string): string {
+  const full = path.resolve(folder);
+  try {
+    return realpathSync.native(full);
+  } catch {
+    const parent = path.dirname(full);
+    return parent === full ? full : path.join(onDisk(parent), path.basename(full));
+  }
 }
 
 export function attemptBranchName(taskId: string, attempt: string): string {

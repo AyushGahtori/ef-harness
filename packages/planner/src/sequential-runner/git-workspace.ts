@@ -30,6 +30,20 @@ interface GitResult {
 const ATTEMPT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const ATTEMPT_SIBLING_SUFFIXES = [ATTEMPT_TEMP_SUFFIX, ATTEMPT_MARKER_SUFFIX, ATTEMPT_LOCK_SUFFIX] as const;
 
+/**
+ * A folder as it is on disk. Git lists worktrees by their real paths, so a short Windows name (RUNNER~1) or a junction
+ * in our own spelling would otherwise never match. A part that no longer exists is kept as written.
+ */
+export function onDisk(folder: string): string {
+  const full = path.resolve(folder);
+  try {
+    return fs.realpathSync.native(full);
+  } catch {
+    const parent = path.dirname(full);
+    return parent === full ? full : path.join(onDisk(parent), path.basename(full));
+  }
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -451,7 +465,7 @@ export class GitWorkspace implements WorkspacePort {
       .split(/\r?\n/)
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length).trim())
-      .filter((item) => path.resolve(item) !== path.resolve(this.repo));
+      .filter((item) => onDisk(item) !== onDisk(this.repo));
     for (const item of paths) this.removeSlot(item);
     // Attempt folders this instance created but git no longer lists (for example after a crash) are removed too.
     const attemptsDir = path.join(this.slotRoot, "attempts");

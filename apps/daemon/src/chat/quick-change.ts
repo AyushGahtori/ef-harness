@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { attemptSiblingPaths } from "@ef-harness/sandbox";
-import { GitWorkspace } from "@ef-harness/planner";
+import { GitWorkspace, onDisk } from "@ef-harness/planner";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../execution/app-boot-port.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/build-coordinator-support.js";
@@ -511,12 +511,14 @@ export async function runQuickChange(input: QuickChangeInput): Promise<string> {
  * on them and only one quick fix runs at a time, so they are taken away before the next one.
  */
 export function sweepQuickLeftovers(repo: string, slots: GitWorkspace, slotRoot: string): void {
-  const own = `${path.resolve(slotRoot).replaceAll("\\", "/").toLowerCase()}/attempts/quick-`;
+  const spelled = (folder: string) => onDisk(folder).replaceAll("\\", "/").toLowerCase();
+  const own = `${spelled(slotRoot)}/attempts/quick-`;
   for (const line of git(repo, ["worktree", "list", "--porcelain"]).out.split("\n")) {
     const folder = line.startsWith("worktree ") ? line.slice("worktree ".length).trim() : "";
-    if (!folder || !path.resolve(folder).replaceAll("\\", "/").toLowerCase().startsWith(own)) continue;
+    if (!folder || !spelled(folder).startsWith(own)) continue;
     try {
-      slots.removeSlot(folder);
+      // Named under the slot root as we spell it, which is how the workspace knows its own attempt folders.
+      slots.removeSlot(path.join(slotRoot, "attempts", path.basename(folder)));
     } catch {
       // Windows can hold the folder for a moment; the next quick fix tries again.
     }

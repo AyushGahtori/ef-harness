@@ -28,6 +28,12 @@ const PAYMENT_CRITERION =
 const PAYMENTS_EXCLUDED_VALUE =
   /^\s*(?:none|no|n\/a|not applicable|disabled|off|false)\s*$|\b(?:no payments?|no billing|no subscriptions?|without payments?|payments? (?:are |is )?(?:out of scope|excluded|not needed|disabled))\b/i;
 
+/** "No login", "without accounts", "don't need to sign in" and the like. */
+const NO_LOGIN =
+  /\b(?:no|without(?:\s+(?:a|an|any))?|(?:don'?t|do not|does not|doesn'?t)\s+(?:need|want)(?:\s+to)?(?:\s+(?:a|an|any))?)\s+(?:user\s+)?(?:log[\s-]?ins?|logging[\s-]?in|sign[\s-]?(?:in|up)s?|signing[\s-]?(?:in|up)|accounts?|passwords?|authentication)(?:\s+(?:wall|needed|required|page|screen))?\b/gi;
+const AUTH_PATH = /^\/api(?:\/private)?\/(?:(?:auth|login|logout|signin|sign-in|signup|sign-up|register)(?:\/|$)|session(?:\/|$))/i;
+const SOFT_DELETE = /soft[_ -]?delete|can be restored|restorable/i;
+
 /** True when a settled payment/billing decision says there are no payments. */
 export function paymentsExcludedBySettledDecision(
   decisions: readonly ParsedDecisionInfo[],
@@ -166,19 +172,29 @@ export function buildSettledProjectGraph(
   const privacyDecision = decisions.find((d) => d.criterionId === "privacy.class");
   const authText = `${rolesDecision?.value ?? ""} ${audienceDecision?.value ?? ""} ${developerTurnsText}`;
   const multiRole = /\b(admin|owner_and_admin|multiple|separate)\b/i.test(authText);
-  const hasAccounts = /\b(signup|signups|login|account|owner_and_admin|member|profile)\b/i.test(
-    authText.replace(/\b(?:no\s+login(?:\s+wall)?|no\s+sign[\s-]?ups?|without\s+login|single_role)\b/gi, ""),
+  const hasAccounts = /\b(signups?|sign[\s-]?(?:up|in)|log[\s-]?in|accounts?|passwords?|owner_and_admin|member|profile)\b/i.test(
+    authText.replace(NO_LOGIN, "").replace(/\bsingle_role\b/gi, ""),
   );
   const singleUserNoLogin =
     !multiRole &&
     !hasAccounts &&
-    /\b(single_operator|just me|no login|single_role)\b/i.test(authText);
+    (/\b(single_operator|just me|single_role)\b/i.test(authText) || authText.match(NO_LOGIN) !== null);
   const noExternalIntegrations =
     integrationsDecision?.status === "settled" &&
     /^\s*(?:none|no|local_only)\s*$/i.test(integrationsDecision.value ?? integrationsDecision.text);
   const noPersonalData =
     privacyDecision?.status === "settled" &&
     /\bno_personal_data\b|\bno personal data\b/i.test(privacyDecision.value ?? privacyDecision.text);
+
+  const softDelete = decisions.some((d) => SOFT_DELETE.test(d.value ?? d.text));
+  const said = `${developerTurnsText}\n${decisions.map((d) => d.value ?? d.text).join("\n")}`;
+  // Operations on a record that the answers rule out, or that nobody asked for in a one-person app.
+  const omitOps = [
+    ...(softDelete ? ["hard_delete"] : []),
+    ...(singleUserNoLogin
+      ? ["ownership_transfer", ...(/\barchiv/i.test(said) ? [] : ["archive"]), ...(softDelete || /\b(?:restore|undo|trash)/i.test(said) ? [] : ["restore"])]
+      : []),
+  ];
 
   const touchesSet = new Set<TouchesTag>();
   if (profile !== "headless_cli") {
@@ -237,6 +253,9 @@ export function buildSettledProjectGraph(
     touchesSet.add("migration");
   }
   for (const tag of outline?.extraTouches ?? []) {
+    // The model's outline cannot bring back what the person's answers ruled out.
+    if (noPersonalData && tag === "personal_data") continue;
+    if (singleUserNoLogin && (tag === "authn" || tag === "authz")) continue;
     touchesSet.add(tag);
   }
 
@@ -266,8 +285,10 @@ export function buildSettledProjectGraph(
     });
   }
 
-  if (outline && outline.roles.length > 0) {
-    const hasUnauth = outline.roles.some((r) => r.unauthenticated);
+  // Without a way to sign in there is no visitor to tell apart from the owner.
+  const outlineRoles = (outline?.roles ?? []).filter((r) => !(singleUserNoLogin && r.unauthenticated));
+  if (outline && outlineRoles.length > 0) {
+    const hasUnauth = outlineRoles.some((r) => r.unauthenticated);
     if (!hasUnauth && !singleUserNoLogin) {
       nodes.push({
         nodeId: "role.visitor",
@@ -278,7 +299,7 @@ export function buildSettledProjectGraph(
         attrs: { unauthenticated: true, anonymous: true },
       });
     }
-    for (const role of outline.roles) {
+    for (const role of outlineRoles) {
       nodes.push({
         nodeId: `role.${role.slug}`,
         kind: "role",
@@ -333,9 +354,15 @@ export function buildSettledProjectGraph(
       nodeId: `entity.${entity.slug}`,
       kind: "entity",
       title: entity.title,
-      touches: entity.personalData ? ["personal_data"] : ["user_content"],
+      touches: entity.personalData && !noPersonalData ? ["personal_data"] : ["user_content"],
       featureId: fid,
-      attrs: { shared: true, persisted: true, ...(isLocalFile ? { fileLock: true } : {}) },
+      attrs: {
+        shared: true,
+        persisted: true,
+        ...(isLocalFile ? { fileLock: true } : {}),
+        ...(noPersonalData ? { noPersonalData: true } : {}),
+        ...Object.fromEntries(omitOps.map((op) => [`omit_${op}`, true])),
+      },
     });
   }
 
@@ -349,7 +376,7 @@ export function buildSettledProjectGraph(
           title: screen.title,
           touches: screen.formInput ? ["interactive_ui", "form_input"] : ["interactive_ui"],
           featureId: fid,
-          attrs: {},
+          attrs: singleUserNoLogin ? { noAccounts: true } : {},
         });
       }
       if (outline.screens.some((s) => s.formInput) || touchesSet.has("form_input")) {
@@ -370,7 +397,7 @@ export function buildSettledProjectGraph(
           title: "Primary Browse Screen",
           touches: ["interactive_ui"],
           featureId: fid,
-          attrs: {},
+          attrs: singleUserNoLogin ? { noAccounts: true } : {},
         },
         {
           nodeId: "screen.collection",
@@ -514,10 +541,13 @@ export function buildSettledProjectGraph(
   }
 
   if (profile !== "headless_cli") {
-    const endpointsToAdd: DomainEndpointSpec[] =
+    const proposed =
       outline && outline.endpoints.length > 0
-        ? [...outline.endpoints]
-        : inferFallbackEndpoints(combinedText, entitiesToAdd, touchesSet);
+        ? outline.endpoints
+        : inferFallbackEndpoints(said, entitiesToAdd, touchesSet);
+    // A sign-in route has no place in an app without login. A stored thing called "session" keeps its route.
+    const sessionIsData = entitiesToAdd.some((entity) => entity.slug === "session");
+    const endpointsToAdd = proposed.filter((ep) => !singleUserNoLogin || sessionIsData || !AUTH_PATH.test(ep.path));
     for (const ep of endpointsToAdd) {
       const epTouches: TouchesTag[] = ["route"];
       if (!singleUserNoLogin) epTouches.push("authz");
@@ -528,7 +558,7 @@ export function buildSettledProjectGraph(
         title: `${ep.method} ${ep.path} — ${ep.title}`,
         touches: epTouches,
         featureId: fid,
-        attrs: { method: ep.method, path: ep.path },
+        attrs: { method: ep.method, path: ep.path, ...(singleUserNoLogin ? { public: true, noAccounts: true } : {}) },
       });
     }
   }

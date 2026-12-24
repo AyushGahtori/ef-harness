@@ -117,6 +117,8 @@ export function buildArchitectureRequirements(
     string,
     {
       readonly firstCell: ExpandedSpecArtifact["cells"][number];
+      readonly subject: string | null;
+      readonly cases: string[];
       readonly titles: string[];
       readonly sampleStatements: string[];
     }
@@ -132,9 +134,11 @@ export function buildArchitectureRequirements(
     ) {
       continue;
     }
-    const groupKey = `${cell.matrixId}:${cell.title.split(":")[0]?.trim() || cell.matrixId}`;
+    const part = cellSubject(cell.matrixId, cell.title);
+    const groupKey = `${cell.matrixId}:${part?.subject ?? (cell.title.split(":")[0]?.trim() || cell.matrixId)}`;
     const existing = groupedCells.get(groupKey);
     if (existing) {
+      if (part !== null && !existing.cases.includes(part.name)) existing.cases.push(part.name);
       if (!existing.titles.includes(cell.title) && existing.titles.length < 4) {
         existing.titles.push(cell.title);
       }
@@ -148,6 +152,8 @@ export function buildArchitectureRequirements(
     }
     groupedCells.set(groupKey, {
       firstCell: cell,
+      subject: part?.subject ?? null,
+      cases: part === null ? [] : [part.name],
       titles: [cell.title],
       sampleStatements: [cell.earsText],
     });
@@ -184,20 +190,43 @@ export function buildArchitectureRequirements(
     if (seen.has(id)) continue;
     seen.add(id);
     groupedCount += 1;
-    const text =
-      group.titles.length > 1
-        ? `${group.sampleStatements.join(" ")} [Grouped matrix ${cell.matrixId} cases: ${group.titles.join(", ")}]`
-        : cell.earsText!;
+    const text = groupedText(cell.matrixId, group);
     out.push({
       id,
       kind: "spec_item",
-      title: cell.title,
+      title: group.titles.length > 1 && group.subject !== null ? `${cell.matrixId} ${group.subject}` : cell.title,
       text,
       basis: cell.basis!,
     });
   }
 
   return out;
+}
+
+/** What a matrix cell is about (a route, a record, a screen) and which case of it, from its title `M04 <a> <b>`. */
+function cellSubject(matrixId: string, title: string): { readonly subject: string; readonly name: string } | null {
+  const [matrix, a, b, ...rest] = title.split(" ");
+  if (matrix !== matrixId || a === undefined || b === undefined || rest.length > 0) return null;
+  const nested = /^(?:ui|st|ea|ep)\/([^/]+)\//.exec(b);
+  if (matrixId === "M06") return { subject: "states", name: `${a} to ${b}` };
+  if (nested === null) return { subject: a, name: b };
+  // Who may do what stays one requirement for each role.
+  return { subject: matrixId === "M01" ? `${a} ${nested[1]!}` : nested[1]!, name: b.slice(nested[0].length) };
+}
+
+/** One requirement for all the cases of one subject: nothing is dropped, the cases are listed. */
+function groupedText(
+  matrixId: string,
+  group: { readonly subject: string | null; readonly cases: readonly string[]; readonly titles: readonly string[]; readonly sampleStatements: readonly string[] },
+): string {
+  if (group.titles.length < 2) return group.sampleStatements[0]!;
+  if (matrixId === "M04" && group.subject !== null) {
+    const errors = group.cases.filter((code) => !code.startsWith("2"));
+    const failure = errors.length === 0 ? "" : ` It shall answer with the shared error envelope for HTTP ${errors.join(", ")}.`;
+    return `When a caller requests ${group.subject}, the API shall answer a success with HTTP 200 or 201.${failure}`;
+  }
+  if (group.subject === null) return `${group.sampleStatements.join(" ")} [Grouped matrix ${matrixId} cases: ${group.titles.join(", ")}]`;
+  return `${group.sampleStatements.join(" ")} Cases for ${group.subject}: ${group.cases.join(", ")}.`;
 }
 
 const PLAN_NODE_ID_MAX_CHARS = 56;

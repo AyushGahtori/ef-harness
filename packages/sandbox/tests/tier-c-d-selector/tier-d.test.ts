@@ -115,6 +115,17 @@ describe("Tier D containers", () => {
     });
   });
 
+  it("does not use Docker when it is switched to Windows containers", async () => {
+    const runner: CommandRunner = {
+      run: (_command, args) => Promise.resolve(output(args[0] === "info" ? { stdout: "windows\n" } : { notFound: true, code: 1 })),
+    };
+    await expect(new TierDContainerProvider({ runner }).probe()).resolves.toMatchObject({
+      available: false,
+      installed: true,
+      reason: "windows_containers",
+    });
+  });
+
   it("bounds a hung docker info probe to 3 seconds", async () => {
     vi.useFakeTimers();
     const runner: CommandRunner = {

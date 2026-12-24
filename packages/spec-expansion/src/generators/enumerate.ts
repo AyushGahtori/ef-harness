@@ -238,6 +238,7 @@ function actorOutcome(actor: string): { readonly outcome: string; readonly signa
 }
 
 function m02Outcome(entity: AxisNode, op: M02Op) {
+  if (attrFlag(entity, `omit_${op}`)) return blocked("ruled_out_or_not_asked_for");
   if (entityClass(entity) !== "immutable_audit") return open("open_lifecycle");
   if (M02_MUTATIONS.has(op)) return blocked("immutable_audit_no_mutation");
   if (op === "create") return open("allow_append");
@@ -270,6 +271,7 @@ function generateM03(settled: readonly AxisNode[]): RawMatrixCell[] {
       const states: string[] = [...M03_UI_STATES];
       if (attrFlag(screen, "print")) states.push(M03_PRINT_STATE);
       for (const uiState of states) {
+        if (uiState === "unauthorized" && attrFlag(screen, "noAccounts")) continue;
         cells.push(sealCell({
           matrixId: "M03",
           axisA: role.nodeId,
@@ -287,6 +289,11 @@ function generateM03(settled: readonly AxisNode[]): RawMatrixCell[] {
 function m04Outcome(role: AxisNode, endpoint: AxisNode, status: M04Status) {
   const actor = httpActorClass(role);
   const visibility = attrFlag(endpoint, "public") ? "public" : "private";
+  // An app with no way to sign in has nobody to refuse, and nobody else's records.
+  if (attrFlag(endpoint, "noAccounts")) {
+    if (status === "401" || status === "403" || status === "429") return blocked("no_accounts_in_this_app");
+    if (status === "404") return open("404_not_found");
+  }
   if (actor === "unauthenticated" && visibility === "private" && status === "401") {
     return {
       outcome: "return_401",
