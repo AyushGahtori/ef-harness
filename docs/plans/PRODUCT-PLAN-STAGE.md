@@ -53,9 +53,17 @@ What still fails after one repair is recorded and shown as degraded, never hidde
 
 A change to the plan by the owner makes the product plan again, with the earlier one as input, and unchanged ids stay.
 
-## 5. The architecture review (second part)
+## 5. The walk-through reviews (second part)
 
-After the architecture passes its checks, one review call reads it against the product plan with a closed list: a capability no feature owns, a contract that breaks a permission, data that is needed and stored nowhere (a sign-in needs a place for its sessions), an open question that a task depends on, a repeated request that loses the person's result, a method or route that differs between two places, a feature nobody uses. Findings go through the existing repair by section, once. What is left is shown in the preview.
+Counting finds missing pieces. It does not find that "Save" overwrites the only product, or that nobody can tell whose order is whose. Those are found by walking through the app on paper. A reviewer who did not write the plan does that, twice.
+
+**After the architecture (one call).** For every `must` and `should` capability, go through each acceptance and failure case step by step: which screen, which control, which contract, which columns are read and written, what the person sees. Then for every kind of thing the app keeps: the first one, the second one, changing it, hiding it and getting it back, removing it, finding it again, telling two of them apart. Then for every actor: how they get in, where that is stored, what checks it on each protected route, how they get out. Then what happens when a request is sent twice or its answer is lost. A finding names the case, the step that breaks, the section at fault and the change that repairs it. It is `blocks` (the case cannot work) or `weak`.
+
+**After the task details (one call for each feature).** The same walk, over the task texts: does every step have a task that does it, do the names, routes, methods and shapes agree between the tasks, can the journey steps pass with the data they use.
+
+`blocks` findings go through the existing repair of that section or task, once, and the walk is checked again for those cases only. What is left is shown to the person in the plan preview in plain words. The review never adds features: a repair that needs something outside version 1 becomes an assumption or a `later` item.
+
+**Checked by code, without a model**, in the existing gates, with a repair message: a sign-in with no place for its sessions and no check on protected routes; the same path with different methods or status sets in two places; a task that uses another feature's route without depending on it; a journey step that uses an id nothing created; setup work that fits no decision, such as tenants in an app for one shop.
 
 ## 6. How we know it is better
 
