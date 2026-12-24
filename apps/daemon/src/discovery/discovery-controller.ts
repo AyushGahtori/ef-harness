@@ -273,7 +273,8 @@ export class DiscoveryController {
     // A guess is waiting for its answer: "yes" or a number means one of its choices, anything else is their own words.
     const guessed = readGuess(runtime.stateDb);
     const words = guessed ? chosenWords(guessed, text) : text;
-    const askedQuestionId = guessed ? null : (this.readActiveCard()?.questions[0]?.questionId ?? null);
+    const lead = guessed ? undefined : this.readActiveCard()?.questions[0];
+    const asked = lead ? { questionId: lead.questionId, text: lead.text } : null;
     const purposeBefore = guessed ? null : settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
@@ -370,7 +371,7 @@ export class DiscoveryController {
         detail: "Reading your words for answers",
         startedAt,
       });
-      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId, askedQuestionId);
+      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId, asked);
       this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
       this.emitActivity(runtime.workItemId, {
@@ -418,7 +419,7 @@ export class DiscoveryController {
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
       const snapshot = this.snapshotSectionSync();
       const names = new Map(enrichedCatalog.depthCatalog.map((entry) => [entry.criterionId, entry.label]));
-      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id);
+      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id, sendResult.turnId);
       // WP11: a replaced purpose is named once, and an instruction with no product asks which product to plan, once per thread.
       const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
       const askWhichProduct = shouldAskWhichProduct({
@@ -717,9 +718,9 @@ export class DiscoveryController {
     catalogData: CatalogPackData,
     transcript: string,
     threadId: string | null,
-    askedQuestionId: string | null = null,
+    asked: { readonly questionId: string; readonly text: string } | null = null,
   ): Promise<void> {
-    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId, askedQuestionId);
+    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId, asked);
   }
 
   verifyThroughEntailmentGate(

@@ -365,7 +365,7 @@ export async function runSilentBatchLoop(
   transcript: string,
   threadId: string | null,
   /** The question the person had in front of them when they wrote their last message. */
-  askedQuestionId: string | null = null,
+  asked: { readonly questionId: string; readonly text: string } | null = null,
 ): Promise<void> {
   if (self.connectionDown) return;
   const attemptedQuestions = new Set<string>();
@@ -425,6 +425,10 @@ export async function runSilentBatchLoop(
         turns,
         criteria: batchCriteria,
         autoClarify: false,
+        // The model sees ids only: without the question itself, "I mark it on my page" answers nothing.
+        ...(asked && round === 0
+          ? { dataBlocks: [{ source: "open-question", text: JSON.stringify({ ...asked, note: "On the screen when the developer wrote the last message, which may answer it." }) }] }
+          : {}),
       });
     } catch (error) {
       self.onLog?.("error", "discovery.batch_resolve.failed", {
@@ -440,7 +444,7 @@ export async function runSilentBatchLoop(
       break;
     }
 
-    let settledInRound = round === 0 ? settleTypedAnswer(runtime, batchResult.unsettled, turns, askedQuestionId) : 0;
+    let settledInRound = round === 0 ? settleTypedAnswer(runtime, batchResult.unsettled, turns, asked?.questionId ?? null) : 0;
     for (const settled of batchResult.settled) {
       const decision = runtime.discovery.repo.findDecisionByCriterion(
         runtime.workItemId,

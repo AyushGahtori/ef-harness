@@ -23,12 +23,14 @@ function applyFastGitEnv(gitConfigFile: string): void {
   process.env.GIT_CONFIG_VALUE_3 = "true";
 }
 
+let questionShown = "";
 const TYPED = "People in my street who own a horse";
 
 /** A model that calls the typed reply only a part of the answer. */
 function halfAnswered(prompt: string, answer: string): string {
   const turn = /"id":"([^"]+)","author":"developer","text":"People in my street/.exec(prompt)?.[1];
   if (!prompt.includes("prompt_id: batch-resolve@1") || turn === undefined) return answer;
+  questionShown = /data source="open-question">\s*(.*)/.exec(prompt)?.[1] ?? "";
   const reply = JSON.parse(answer) as { proposals: Record<string, unknown>[] };
   reply.proposals = reply.proposals.map((item) => (item.status === "missing" ? { ...item, status: "partial", evidence: [{ turn, quote: TYPED }] } : item));
   return JSON.stringify(reply);
@@ -150,6 +152,7 @@ describe("discovery system core", () => {
     const start = await read();
     await roundDaemon!.call("chat.send", { project: roundProjectId, target: null, text: TYPED, clauses: [] });
     const after = await read();
+    expect(questionShown).toContain(start.currentCard!.questions[0]!.questionId);
     expect(after.currentCard?.questions[0]?.questionId).not.toBe(start.currentCard!.questions[0]!.questionId);
     expect(after.readiness.known.explicitCount).toBe(start.readiness.known.explicitCount + 1);
   });

@@ -13,4 +13,12 @@ describe("the discovery reply", () => {
     expect(reply).not.toContain("Q-CORE");
     expect(reply.match(/2 of 18|2\/18/g)).toHaveLength(1);
   });
+
+  it("lists what this message told, not again what an earlier one told", () => {
+    const readiness = { known: { settledTotal: 2, activeDenominator: 18 }, canStart: { ready: false, headline: "" } };
+    const review = { credits: [{ criterionId: "product.purpose", value: "A bakery app.", evidence: [{ turn: "turn-1" }] }] };
+    const say = (turn: string) => formatDiscoveryReply(review as never, [], null, readiness as never, () => "Goal", turn);
+    expect(say("turn-1")).toContain("Understood from your message: Goal: A bakery app. ");
+    expect(say("turn-2")).toBe("Noted. 2 of 18 points are settled.");
+  });
 });

@@ -30,7 +30,7 @@ import {
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
 import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
-import { NEVER_DEFAULTED, ownWords } from "./topic-signals.js";
+import { NEVER_DEFAULTED, onlinePaymentStance, ownWords } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -337,7 +337,7 @@ export function applyAskValueDelegation(
   const mentionsPayments =
     /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(
       heard,
-    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(heard);
+    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(heard) && onlinePaymentStance(heard) !== "denied";
   const protectedFromAutoDefault = new Set<string>([
     "product.purpose",
     "product.audience",
