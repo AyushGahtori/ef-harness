@@ -176,6 +176,34 @@ export function literalValue(raw: string): unknown {
 
 const THROWS = /^(?:throws|rejects)\b/i;
 
+const ASSERTED =
+  /^expect\(\s*(Object\.keys\(\s*)?(?:result|res|value|output)((?:\.[A-Za-z_$][\w$]*(?![\w$(])|\[(?:'[^']*'|"[^"]*"|\d+)\])*)(?:\.map\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(\w+)\.(\w+)\s*\))?\s*(\))?\s*\)\.(not\.)?(toBe|toEqual|toStrictEqual|toContain|toHaveLength)\(([\s\S]*)\);?$/;
+
+interface AssertedPart {
+  readonly path: readonly string[];
+  readonly keys: boolean;
+  readonly each: string | null;
+  readonly not: boolean;
+  readonly how: string;
+  readonly value: unknown;
+}
+
+/**
+ * The part of the answer an assertion looks at: `expect(result['stage']).toBe('mvp')`, `expect(result.map((r) => r.id))`,
+ * `expect(Object.keys(result)).not.toContain('x')`. Read as data and never run. Null when it looks at the whole answer,
+ * or is written in a way that is not certain.
+ */
+export function assertedPart(assertion: string): AssertedPart | null {
+  const match = ASSERTED.exec(assertion.trim());
+  if (match === null || (match[1] === undefined) !== (match[6] === undefined) || match[3] !== match[4]) return null;
+  const value = literalValue(match[9]!);
+  if (value === undefined || JSON.stringify(value).includes('"$type"')) return null;
+  const path = [...match[2]!.matchAll(/\.([\w$]+)|\['([^']*)'\]|\["([^"]*)"\]|\[(\d+)\]/g)].map((step) => step[1] ?? step[2] ?? step[3] ?? step[4]!);
+  const part = { path, keys: match[1] !== undefined, each: match[5] ?? null, not: match[7] !== undefined, how: match[8]!, value };
+  const whole = path.length === 0 && !part.keys && part.each === null && !part.not && /^to(?:Be|Equal|StrictEqual)$/.test(part.how);
+  return whole ? null : part;
+}
+
 /** The arguments as JSON, or null when the input is a call, steps or a sentence. */
 function jsonInput(input: string): string | null {
   const text = input.trim();
@@ -744,6 +772,19 @@ const DRIVER_PREFIX = [
   "  if (Array.isArray(b) && a.length !== b.length) return false;",
   "  return Object.keys(b).every((k) => Object.prototype.hasOwnProperty.call(a, k) && matchesShape(a[k], b[k]));",
   "}",
+  // The part of the answer the planned assertion looks at holds, and nothing the example spells out is contradicted.
+  "function partHolds(whole, part) {",
+  "  let seen = whole;",
+  "  for (const step of part.path) { if (seen === null || seen === undefined) return false; seen = seen[step]; }",
+  "  if (part.each !== null) { if (!Array.isArray(seen)) return false; seen = seen.map((item) => (item === null || item === undefined ? undefined : item[part.each])); }",
+  '  if (part.keys) { if (seen === null || typeof seen !== "object") return false; seen = Object.keys(seen); }',
+  "  let holds;",
+  '  if (part.how === "toHaveLength") holds = seen !== null && seen !== undefined && seen.length === part.value;',
+  '  else if (part.how === "toContain") { if (typeof seen !== "string" && !Array.isArray(seen)) return false; holds = seen.includes(part.value); }',
+  "  else holds = deepEqual(seen, part.value);",
+  "  if (holds === part.not) return false;",
+  '  return SPEC.expected === null || typeof SPEC.expected !== "object" || matchesShape(whole, SPEC.expected) || deepEqual(seen, SPEC.expected);',
+  "}",
   "async function importEntryModule(entry) {",
   "  try {",
   "    return await import(url.pathToFileURL(entry).href);",
@@ -816,7 +857,8 @@ const DRIVER_PREFIX = [
   '    const names = Object.keys(mod).filter((k) => k !== "default" && typeof mod[k] === "function");',
   "    if (names.length === 1) { fn = mod[names[0]]; name = names[0]; }",
   "  }",
-  '  if (typeof fn !== "function") emit("fail", "ambiguous_export", null, name ? "export " + name + " is not a function" : "no single callable export");',
+  '  const plain = name !== "" && fn !== undefined && fn !== null && typeof fn !== "function";',
+  '  if (!plain && typeof fn !== "function") emit("fail", "ambiguous_export", null, name ? "export " + name + " is missing" : "no single callable export");',
   "  let args = [];",
   "  if (Array.isArray(SPEC.args)) args = SPEC.args;",
   '  else if (typeof SPEC.input === "string" && SPEC.input.length > 0) {',
@@ -826,7 +868,9 @@ const DRIVER_PREFIX = [
   "  }",
   "  let observed;",
   '  const throwsSpec = typeof SPEC.expected === "string" ? /^(?:throws|rejects)\\b\\s*([\\s\\S]*)$/i.exec(SPEC.expected.trim()) : null;',
-  "  try { observed = await fn.apply(null, args); }",
+  // A fixed value is its own answer.
+  '  if (plain && args.length > 0) emit("fail", "assertion", null, "export " + name + " is not a function");',
+  "  try { observed = plain ? fn : await fn.apply(null, args); }",
   "  catch (error) {",
   '    const message = error && error.message ? String(error.message) : String(error);',
   '    if (message.includes(MARKER)) emit("fail", "stub_marker", null, message);',
@@ -843,6 +887,7 @@ const DRIVER_PREFIX = [
   "    observed = observed.status;",
   "  }",
   '  if ((JSON.stringify(SPEC.expected) || "").includes(\'"$type"\') ? matchesShape(observed, SPEC.expected) : deepEqual(observed, SPEC.expected)) emit("pass", null, observed);',
+  "  if (SPEC.part && partHolds(observed, SPEC.part)) emit(\"pass\", null, SPEC.expected);",
   '  emit("fail", "assertion", observed, "observed did not equal expected");',
   "})().catch((error) => emit(\"fail\", \"import_error\", null, error && error.message ? error.message : error));",
 ].join("\n");
@@ -869,6 +914,8 @@ export function buildDriverSource(spec: AcceptanceCheckSpec, checkoutPath?: stri
     assertion: spec.assertion,
     input: spec.input ?? "",
   };
+  const part = spec.surface === "unit" ? assertedPart(spec.assertion) : null;
+  if (part !== null) payload.part = part;
   if (httpMethodMatch?.[1]) payload.httpMethod = httpMethodMatch[1].toUpperCase();
   if (spec.exportName !== undefined) payload.exportName = spec.exportName;
   if (spec.args !== undefined) payload.args = spec.args;
