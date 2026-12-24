@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–141 completed; file 142 is running.
+Last update: files 1–150 completed; file 151 is running.
 
 ## Done
 
@@ -145,6 +145,15 @@ Last update: files 1–141 completed; file 142 is running.
 139. PASS — tests/e2e/review-trials/trial-4.release.test.ts (5.4s)
 140. PASS — tests/e2e/review-trials/trial-5.release.test.ts (9.2s)
 141. PASS — tests/e2e/review-trials/trial-6.release.test.ts (9.1s)
+142. PASS — tests/e2e/security-audit/audit-dpapi-secret-purge.release.test.ts (39.7s)
+143. PASS — tests/e2e/security-audit/audit-privacy-deploy-hygiene.release.test.ts (3.5s)
+144. PASS — tests/e2e/security-audit/audit-prompt-injection-zero-leak.release.test.ts (25.0s)
+145. FAIL — tests/e2e/security-audit/audit-provider-terms-compliance.release.test.ts (11.4s; found 2 withdrawn-vendor string hits)
+146. PASS — tests/e2e/security-audit/audit-supply-chain.release.test.ts (3.9s)
+147. FAIL — tests/e2e/security-audit/certification.release.test.ts (94.5s; certification audit returned 1)
+148. FAIL — tests/e2e/tests/m1-exit-gate.release.test.ts (34.5s; PowerShell Security/Get-Acl failed to load)
+149. FAIL — tests/e2e/tests/m2-exit-gate.release.test.ts (199.4s; 2 timeouts and duplicate work item ID)
+150. FAIL — tests/e2e/tests/m3-exit-gate.release.test.ts (198.8s; zombie PID missing and Windows EPERM during cleanup)
 
 ## Failure groups so far
 
@@ -153,12 +162,12 @@ Last update: files 1–141 completed; file 142 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
-- Counts through 141: 115 pass, 26 fail, 0 not run so far.
-- Not run: 11 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 150: 119 pass, 31 fail, 0 not run so far.
+- Not run: 2 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 142, `tests/e2e/security-audit/audit-dpapi-secret-purge.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 151, `tests/e2e/tests/m4-exit-gate.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
