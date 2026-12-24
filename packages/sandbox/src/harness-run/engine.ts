@@ -22,7 +22,7 @@ import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
-import { isBuildTool, guardBlockReason, missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
+import { isBuildTool, guardBlockReason, missingPnpmNote, packageScriptLaunch, projectToolLaunch } from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -250,6 +250,8 @@ export class HarnessRunEngine {
             firstSegment = { ...firstSegment, argv: [process.execPath, ...args] };
           }
         }
+        const ownTool = useShell ? null : projectToolLaunch(decision.segments[0]?.argv ?? [], request.worktreePath);
+        if (ownTool !== null && firstSegment !== undefined) firstSegment = { ...firstSegment, argv: ownTool };
         const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
         const commandSpec: CommandSpec = useShell
           ? {
@@ -281,7 +283,7 @@ export class HarnessRunEngine {
         const runWithoutGuard = async (reason: string): Promise<typeof providerResult> => {
           unguarded = reason;
           console.warn(`[harness] ran without the sandbox, which had blocked it: attempt ${safeId(request.attemptId)}, ${safeCommand.slice(0, 200)} (${reason})`);
-          const direct = segments[0];
+          const direct = ownTool === null ? segments[0] : { argv: ownTool };
           const env = buildScrubbedEnv(process.env, path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId)));
           env.NoDefaultCurrentDirectoryInExePath = "1";
           const output = await createProcessRunner().run(

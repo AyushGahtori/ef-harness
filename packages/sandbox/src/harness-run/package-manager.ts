@@ -71,6 +71,32 @@ export function missingPnpmNote(output: string): string | null {
 
 const BUILD_TOOLS = /^(?:vitest|vite|jest|mocha|playwright|tsc|vue-tsc|eslint|biome|prettier|next|nuxt|astro|svelte-kit|webpack|rollup|esbuild|turbo|tsx?-node)$/;
 
+/** Tools whose package has another name. */
+const TOOL_PACKAGE: Readonly<Record<string, string>> = { tsc: "typescript", biome: "@biomejs/biome", "svelte-kit": "@sveltejs/kit" };
+
+/**
+ * `tsc --noEmit` means the version the project installed. Without this it is the one on the computer: another version
+ * that finds other faults, or none at all. Started as `node <the tool's own script>`, so it also works where a `.cmd`
+ * cannot be started. Null when the project has no such tool, or when it is not a Node script.
+ *
+ * The caller checks the command policy on the command as written, before asking for this.
+ */
+export function projectToolLaunch(argv: readonly string[], worktreePath: string): readonly string[] | null {
+  const tool = argv[0] ?? "";
+  if (!BUILD_TOOLS.test(tool)) return null;
+  const home = path.join(worktreePath, "node_modules", TOOL_PACKAGE[tool] ?? tool);
+  try {
+    const { bin } = JSON.parse(fs.readFileSync(path.join(home, "package.json"), "utf8")) as { bin?: string | Record<string, string> };
+    const named = typeof bin === "string" ? bin : bin?.[tool];
+    if (named === undefined) return null;
+    const file = path.resolve(home, named);
+    const start = fs.readFileSync(file).subarray(0, 100).toString("latin1");
+    return /^#!.*\bnode\b/.test(start) ? [process.execPath, file, ...argv.slice(1)] : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A named test, build or check tool, or a package script; not a loose file of the project (`node x.js`). */
 export function isBuildTool(command: string | readonly string[]): boolean {
   const text = (typeof command === "string" ? command : command.join(" ")).trim();
