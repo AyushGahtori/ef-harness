@@ -1,14 +1,22 @@
 import type { NarrativeFacts, NarrativeParagraph, NarrativeSectionDoc, NarrativeSectionKind } from "../../system-arch/narrative-writer.js";
-import { deriveNarrative } from "../../system-arch/narrative-writer.js";
+import { deriveNarrative, PAYMENT_WORDS } from "../../system-arch/narrative-writer.js";
 import type { AssembledPlan } from "./assemble.js";
 import type { GoldPlanInput } from "./types.js";
 
 type FactsSource = Pick<AssembledPlan, "features" | "stack" | "conventions" | "decisions" | "adrs" | "flows" | "entities" | "contracts" | "world">;
 
 /** The facts the narrative writer may state, from an assembled plan. */
-export function narrativeFactsOf(plan: FactsSource, nodeIds: readonly string[] = []): NarrativeFacts {
+export function narrativeFactsOf(plan: FactsSource, nodes: GoldPlanInput["nodes"] = []): NarrativeFacts {
+  const nodeIds = nodes.map((node) => node.id);
+  // The items of the product plan's first version, when there is one.
+  const items = nodes.filter((node) => node.fields.record_type === "product_plan_item" && node.status === "active");
+  const topics = {
+    payments: items.some((node) => String(node.text ?? "").includes("[Capability of the first version") && PAYMENT_WORDS.test(node.title)),
+    signIn: items.some((node) => node.id.startsWith("ACTOR-") && /\bSigns in\./.test(String(node.text ?? ""))),
+  };
   const has = (id: string): boolean => nodeIds.includes(id);
   return {
+    ...(items.length > 0 ? { topics } : {}),
     features: plan.features.map((item) => ({ id: item.id, title: item.title })),
     stack: plan.stack,
     conventions: plan.conventions,
@@ -71,5 +79,5 @@ export function storedNarrative(nodes: GoldPlanInput["nodes"]): NarrativeSection
 /** The stored narrative when there is one, otherwise the offline one derived from the facts. */
 export function narrativeOf(plan: FactsSource, nodes: GoldPlanInput["nodes"]): NarrativeSectionDoc[] {
   const stored = storedNarrative(nodes);
-  return stored.length > 0 ? stored : deriveNarrative(narrativeFactsOf(plan, nodes.map((node) => node.id)));
+  return stored.length > 0 ? stored : deriveNarrative(narrativeFactsOf(plan, nodes));
 }

@@ -16,8 +16,8 @@
     "sha256": "7a283f2ebd6ec93b1bdc9a9cb6501fb1181e54b882432460da75a5e6f47ae0a0"
   },
   "plan.architecture-walk": {
-    "version": "1.0.0",
-    "sha256": "dfcf025d5d43fcbf7aca21863a8df02f48a9bf5b59ea2b317310f69768f2de10"
+    "version": "1.1.0",
+    "sha256": "5896bef754f8c38550a309898d6b7e9698caf7e24fdba6802e0628358ac5dad1"
   },
   "plan.task-walk": {
     "version": "1.0.0",
