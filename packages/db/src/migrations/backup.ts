@@ -112,9 +112,55 @@ export function listDailyBackups(backupsDir: string, targetDb?: TargetDb): strin
 /** How many "before a risky step" copies are kept. */
 export const BEFORE_BACKUP_RETENTION = 5;
 
+/** Which finished plan and which code a copy holds; null when it has no plan yet or cannot be read. */
+function contentOf(backupFile: string): { readonly plan: string; readonly code: string } | null {
+  try {
+    const conn = createNodeSqliteConnectionFactory().open(backupFile, { readOnly: true, targetDb: "state" });
+    try {
+      const row = conn.prepare("SELECT value FROM meta WHERE key = 'pipeline_plan_snapshot'").get();
+      const tasks = (JSON.parse(String(row?.value)) as { tasks?: readonly { taskId?: string; title?: string }[] }).tasks ?? [];
+      if (tasks.length === 0) return null;
+      const code = codeFileOf(backupFile);
+      return { plan: JSON.stringify(tasks.map((task) => [task.taskId, task.title])), code: fs.existsSync(code) ? fs.readFileSync(code, "utf8") : "" };
+    } finally {
+      conn.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 /**
- * D2: a checked copy of a project's database before a risky step (a build, a redesign). Keeps the newest five, and
- * removes copies that stopped halfway.
+ * The copies over the limit. A near duplicate (same plan and code as an earlier copy) goes first, then a copy that is
+ * not the first of its plan, then the oldest. The newest is never one of them.
+ */
+function surplus(backupsDir: string, names: readonly string[]): string[] {
+  if (names.length <= BEFORE_BACKUP_RETENTION) return [];
+  const content = new Map(names.map((name) => [name, contentOf(path.join(backupsDir, name))] as const));
+  const left = [...names];
+  const gone: string[] = [];
+  while (left.length > BEFORE_BACKUP_RETENTION) {
+    const older = left.slice(0, -1);
+    const seenEarlier = (name: string, same: (a: { plan: string; code: string }, b: { plan: string; code: string }) => boolean): boolean => {
+      const mine = content.get(name);
+      return left.slice(0, left.indexOf(name)).some((other) => {
+        const theirs = content.get(other);
+        return mine && theirs ? same(mine, theirs) : false;
+      });
+    };
+    const next =
+      older.find((name) => seenEarlier(name, (a, b) => a.plan === b.plan && a.code === b.code)) ??
+      older.find((name) => seenEarlier(name, (a, b) => a.plan === b.plan)) ??
+      older[0]!;
+    left.splice(left.indexOf(next), 1);
+    gone.push(next);
+  }
+  return gone;
+}
+
+/**
+ * D2: a checked copy of a project's database before a risky step (a build, a redesign). Keeps five, the first of each
+ * finished plan before others, and removes copies that stopped halfway.
  */
 export function runBackupBefore(options: {
   readonly dbPath: string;
@@ -123,6 +169,8 @@ export function runBackupBefore(options: {
   readonly now?: number;
   /** The exported plan files; copied beside the database copy. */
   readonly planDir?: string;
+  /** Which code goes with the records; saved beside the copy. */
+  readonly code?: string;
 }): string {
   const now = options.now ?? Date.now();
   fs.mkdirSync(options.backupsDir, { recursive: true });
@@ -142,15 +190,16 @@ export function runBackupBefore(options: {
     conn.close();
   }
   fs.renameSync(temp, destination);
+  if (options.code !== undefined) fs.writeFileSync(codeFileOf(destination), options.code, "utf8");
   if (options.planDir !== undefined && fs.existsSync(options.planDir)) fs.cpSync(options.planDir, planCopyOf(destination), { recursive: true });
   const all = fs.readdirSync(options.backupsDir).filter((name) => name.startsWith("before-") && name.endsWith(".db")).sort();
   // Restoring saves a copy too. They are counted apart, or a few restores would push out the copies worth going back to.
   const restores = all.filter((name) => name.endsWith("-restore.db"));
   const others = all.filter((name) => !name.endsWith("-restore.db"));
-  const excess = (names: readonly string[]): readonly string[] => names.slice(0, Math.max(0, names.length - BEFORE_BACKUP_RETENTION));
-  for (const old of [...excess(others), ...excess(restores)]) {
+  for (const old of [...surplus(options.backupsDir, others), ...surplus(options.backupsDir, restores)]) {
     const gone = path.join(options.backupsDir, old);
     fs.rmSync(gone, { force: true });
+    fs.rmSync(codeFileOf(gone), { force: true });
     deleteOwnedFolder(planCopyOf(gone), options.backupsDir);
   }
   return destination;
@@ -159,6 +208,11 @@ export function runBackupBefore(options: {
 /** Where the plan files of a "before" copy are kept. */
 export function planCopyOf(backupFile: string): string {
   return backupFile.replace(/\.db$/, ".plans");
+}
+
+/** Where a copy notes which code goes with it. */
+export function codeFileOf(backupFile: string): string {
+  return backupFile.replace(/\.db$/, ".code");
 }
 
 export interface DailyRollingBackupOptions {
@@ -192,6 +246,7 @@ export function runDailyRollingBackup(options: DailyRollingBackupOptions): Daily
       const oldest = existing.shift();
       if (!oldest) break;
       fs.rmSync(oldest, { force: true });
+      fs.rmSync(codeFileOf(oldest), { force: true });
       pruned.push(oldest);
     }
     return pruned;

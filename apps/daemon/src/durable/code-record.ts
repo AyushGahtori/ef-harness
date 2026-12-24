@@ -1,0 +1,49 @@
+/**
+ * Which code goes with a saved copy of the records: the commit of `harness/integration` and of each feature branch at
+ * that moment, noted beside the copy so a restore can bring the code back with the records.
+ */
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { codeFileOf, runBackupBefore } from "@ef-harness/db";
+
+export interface CodeRecord {
+  /** Null when there was no build yet. */
+  readonly integration: string | null;
+  readonly features: Readonly<Record<string, string>>;
+}
+
+/** Undefined when git could not be asked, so that no copy claims to know what it does not. */
+export function codeNow(workspaceDir: string): CodeRecord | undefined {
+  // Without its own `.git`, git would answer for a repository around the folder.
+  if (!fs.existsSync(path.join(workspaceDir, ".git"))) return { integration: null, features: {} };
+  const listed = spawnSync("git", ["-C", workspaceDir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/harness/integration", "refs/heads/harness/f/"], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  if (listed.status !== 0) return undefined;
+  const features: Record<string, string> = {};
+  let integration: string | null = null;
+  for (const line of listed.stdout.split(/\r?\n/).filter(Boolean)) {
+    const [ref = "", sha = ""] = line.split(" ");
+    if (ref === "refs/heads/harness/integration") integration = sha;
+    else features[ref.slice("refs/heads/harness/f/".length)] = sha;
+  }
+  return { integration, features };
+}
+
+export function noteCode(backupFile: string, workspaceDir: string): void {
+  const code = codeNow(workspaceDir);
+  if (code !== undefined) fs.writeFileSync(codeFileOf(backupFile), JSON.stringify(code), "utf8");
+}
+
+export function readCode(backupFile: string): CodeRecord | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(codeFileOf(backupFile), "utf8")) as CodeRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `runBackupBefore`, noting the code of the folder too. */
+export function backupWithCode(options: Parameters<typeof runBackupBefore>[0] & { readonly workspaceDir?: string }): string {
+  const code = options.workspaceDir === undefined ? undefined : codeNow(options.workspaceDir);
+  return runBackupBefore({ ...options, ...(code ? { code: JSON.stringify(code) } : {}) });
+}

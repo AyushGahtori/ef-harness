@@ -290,7 +290,8 @@ describe("nothing is lost on the way", () => {
     expect(second.asked[0]![0]).toContain("Three days");
     expect(second.asked[0]![0]).toContain("cut_for_length");
     expect(second.asked[0]![0]).toContain("add soup");
-    expect(second.asked[0]![0]).not.toContain("OLDEST");
+    expect(second.asked[0]![0]).toContain("OLDEST");
+    expect(second.asked[0]![0]).toContain("the middle of the messages");
   });
 
   it("keeps a capability that a repair answer or a later plan leaves out, unless the owner asked", async () => {
@@ -361,5 +362,19 @@ describe("nothing is lost on the way", () => {
     expect(made!.plan.rules.map((item) => item.id)).toEqual(first!.plan.rules.map((item) => item.id));
     expect(made!.plan.lifecycles.map((item) => item.thing)).toEqual(first!.plan.lifecycles.map((item) => item.thing));
     expect(made!.plan.capabilities.map((item) => item.title)).toContain("No reminder is sent");
+  });
+
+  it("keeps a lost state and names a rule that says something else as an open point", async () => {
+    const stateDb = project();
+    const first = await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    const other = bakeryPlan();
+    other.rules[0]!.text = "Orders are paid by card when they are made.";
+    const dropped = other.lifecycles[0]!.states.pop()!;
+    other.lifecycles[0]!.moves = other.lifecycles[0]!.moves.filter((move) => move.to !== dropped && move.from !== dropped);
+    const model = scripted(other, structuredClone(other));
+    const made = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "change-1", text: "Show the opening hours" }] }));
+    expect(made!.plan.lifecycles[0]!.states).toEqual(expect.arrayContaining([...first!.plan.lifecycles[0]!.states]));
+    expect(model.asked[1]!.join(" ")).toContain(dropped);
+    expect(made!.problems.join(" ")).toContain("now says");
   });
 });
