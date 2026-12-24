@@ -336,6 +336,7 @@ export function filesForTask(
         "db/schema.sql": "CREATE TABLE phase0_skeleton (id TEXT PRIMARY KEY, owner TEXT NOT NULL);\n",
         "db/migrations/0001_up.sql": "CREATE TABLE phase0_skeleton (id TEXT PRIMARY KEY, owner TEXT NOT NULL);\n",
         "db/migrations/0001_down.sql": "DROP TABLE IF EXISTS phase0_skeleton;\n",
+        "db/.gitignore": "*.sqlite\n*.sqlite-*\n",
         "db/template/README.md": "Template database is cloned from this migration. Do not edit the clone in place.\n",
         "tests/phase0/template-clone-smoke.mjs": script(`
           import { existsSync } from "node:fs";

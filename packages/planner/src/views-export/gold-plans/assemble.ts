@@ -99,7 +99,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     };
   });
   const flows = mergeFlows(active);
-  const assembled = resolveTaskExports(assembleTasks(input, flows));
+  const assembled = resolveTaskExports(assembleTasks(input, flows, entities.length > 0));
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
@@ -143,11 +143,18 @@ function resolveTaskExports(assembled: { tasks: GoldTask[]; unresolved: Assemble
   return { tasks, unresolved: assembled.unresolved };
 }
 
+/** Without this the finished app has code for its data, but no file and no tables: every request answers 500. */
+const DATA_STORE =
+  "The tables are in db/schema.sql: run that file on the opened database at start, every statement can run again safely. When no setting names a database file, keep the data in db/app.sqlite; the app must work with no settings at all.";
+
 function assembleTasks(
   input: GoldPlanInput,
   flows: readonly AssembledPlan["flows"][number][] = [],
+  hasEntities = false,
 ): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
   const master = input.masterPlan;
+  // Only a new project gets its tables from Phase 0 (see phase0/worker.ts).
+  const hasTables = hasEntities && (master?.phase0.some((recipe) => recipe.id === "P0.2") ?? false);
   const fromPlans = tasksFromPlans(input.featurePlans);
   const body: GoldTask[] =
     fromPlans.length > 0
@@ -211,8 +218,8 @@ function assembleTasks(
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
     goal: servesApi
-      ? "Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request. The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server."
-      : "Wire every feature route into the app entry, apply schema.sql, seed fixtures, and run the end-to-end journey.",
+      ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
+      : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,
     checks: [
       {
         id: "CHK-E2E",
