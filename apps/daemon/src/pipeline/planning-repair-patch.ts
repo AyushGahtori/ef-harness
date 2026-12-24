@@ -23,7 +23,7 @@ export const REPAIR_PATCH_GUIDE = [
   "You are repairing a finished feature plan. Change as little as possible.",
   "Return one JSON object and nothing else: { \"addTasks\": [], \"changeTasks\": [], \"removeTaskIds\": [], \"reasons\": [] }.",
   "Never return the whole plan and never return a JSON patch.",
-  "A task is { id, goal, files, writeScope, touches, requirementIds, dependsOn, level, behaviors, exports, checks }.",
+  "A task is { id, goal, files, writeScope, touches, requirementIds, delivers, dependsOn, level, behaviors, exports, checks }.",
   "Use a descriptive task id, goal and file path. Never put LEAFGROUP, a requirement id or a slice label in them; a requirement id belongs only in requirementIds.",
   "The feature_integration id is globally unique (for example <feature-slug>-feature-integration); never reuse the shared id feature-integration.",
   "A changeTasks entry carries the task id and only the fields that change.",
@@ -100,6 +100,7 @@ export function materializeTask(raw: Record<string, unknown>, previous: PlannedT
   ) {
     return `task ${id} has a field that is not a list of strings`;
   }
+  const delivers = strings(raw.delivers ?? previous?.delivers ?? []) ?? [];
   if (!touches.every((tag) => isTouchTag(tag))) return `task ${id} has an unknown touch tag`;
   const level = raw.level ?? previous?.level ?? "Junior";
   if (typeof level !== "string" || !LEVELS.has(level)) return `task ${id} has an unknown level`;
@@ -118,6 +119,7 @@ export function materializeTask(raw: Record<string, unknown>, previous: PlannedT
     files,
     touches: touches as PlannedTask["touches"],
     requirementIds,
+    ...(delivers.length > 0 ? { delivers } : {}),
     dependsOn,
     level: level as PlannedTask["level"],
     behaviors,

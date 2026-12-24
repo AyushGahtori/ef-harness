@@ -100,8 +100,29 @@ function renderIndex(context: Context): string {
       `| ${pad(task.number ?? 0)} | ${cell(task.title)} | ${String(task.wave)} | ${task.level} | ${indexDependsOn(context, task)} | [${file}](tasks/${file}) |`,
     );
   }
-  lines.push("");
+  lines.push("", ...askedSection(context));
   return lines.join("\n");
+}
+
+/** The person's own words for what they get, and the tasks that build each. */
+function askedSection(context: Context): string[] {
+  const asked = context.plan.asked ?? [];
+  if (asked.length === 0) return [];
+  const link = (id: string): string => {
+    const number = padOf(context)(context.numberOf.get(id) ?? 0);
+    return `[${number}](tasks/${context.fileOf.get(id) ?? ""})`;
+  };
+  return [
+    "## What you asked for and which tasks build it",
+    "",
+    "| What you asked for | Built by task | Cases the journey shows |",
+    "| --- | --- | --- |",
+    ...asked.map((item) => {
+      const built = item.taskIds.length === 0 ? "no task yet (open point)" : item.taskIds.map(link).join(", ");
+      return `| ${cell(item.title)} | ${built} | ${item.journey ? `${String(item.journey.shown)} of ${String(item.journey.of)}` : ""} |`;
+    }),
+    "",
+  ];
 }
 
 /** Numbers only, for the index table; an unknown dependency is named, never hidden. */
@@ -145,6 +166,11 @@ function hasRealCheck(task: GoldTask): boolean {
   });
 }
 
+function deliversLine(context: Context, task: GoldTask): string[] {
+  const titles = (task.delivers ?? []).flatMap((id) => context.plan.asked?.find((item) => item.id === id)?.title ?? []);
+  return titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`];
+}
+
 function renderTaskFile(context: Context, task: GoldTask): string {
   const { plan } = context;
   const pad = padOf(context);
@@ -174,6 +200,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     `- Task ID & Wave: ${label} / wave ${String(task.wave)} (${task.id})`,
     `- Level: ${task.level}`,
     `- Depends On: ${dependsOnLinks(context, task)}`,
+    ...deliversLine(context, task),
     `- Git Branch: ${branch}`,
     `- Owned Write Scope: ${task.writeScope.length === 0 ? "see feature root" : task.writeScope.map(tick).join(", ")}`,
     contractsLine,

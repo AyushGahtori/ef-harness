@@ -32,6 +32,7 @@ export function compileWorkerBrief(input: {
     {
       featureId: input.plan.featureId,
       requirementIds: task.requirementIds,
+      ...(task.delivers ? { delivers: task.delivers } : {}),
       entityIds: task.entityIds,
       touches: task.touches,
       exports: task.exports ?? [],

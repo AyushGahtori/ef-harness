@@ -25,6 +25,8 @@ export interface FeaturePlanValidationOptions {
    * behaviour the daemon's repairRequirementLinks safety net relies on.
    */
   readonly requireLeafRequirements?: boolean;
+  /** Ask that every capability and rule of this feature has a task that says it delivers it. */
+  readonly checkDelivers?: boolean;
 }
 
 export function validateFeaturePlan(
@@ -51,6 +53,7 @@ export function validateFeaturePlan(
     () => assertArchitectureRules(all, document, context),
     () => assertCheckIds(all, document),
     () => assertRequirementsCovered(document, context),
+    ...(options.checkDelivers === true ? [() => assertDelivers(all, document, context)] : []),
   ]);
 }
 
@@ -149,6 +152,28 @@ function assertCheckIds(all: readonly PlannedTask[], document: FeaturePlanDocume
       seenChecks.add(check.id);
     }
   }
+}
+
+/**
+ * With a product plan: every capability and rule of the feature is delivered by some task, and nothing unknown is
+ * claimed. All of it is one fault, so one repair round can put it right.
+ */
+function assertDelivers(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext): void {
+  const product = context.architectureContext?.product;
+  const items = product?.items ?? [];
+  if (items.length === 0) return;
+  const allowed = new Set(items.map((item) => item.id));
+  const cases = new Set(product!.capabilities.flatMap((item) => item.acceptance.map((_, index) => `${item.id}#${String(index + 1)}`)));
+  const unknown = all.flatMap((task) => (task.delivers ?? []).filter((id) => !allowed.has(id)).map((id) => `task ${task.id} delivers ${id}`));
+  const claimed = (document.proves ?? []).filter((ref) => !cases.has(ref));
+  const delivered = new Set(all.flatMap((task) => task.delivers ?? []));
+  const missing = items.filter((item) => item.required && !delivered.has(item.id));
+  const faults = [
+    ...(unknown.length > 0 ? [`Unknown ids in delivers (${unknown.join("; ")}). Allowed ids: ${[...allowed].join(", ")}.`] : []),
+    ...(missing.length > 0 ? [`Nothing delivers ${missing.map((item) => `${item.id} (${item.title})`).join(", ")}. Add each id to "delivers" of the task that builds it.`] : []),
+    ...(claimed.length > 0 ? [`proves names unknown cases ${claimed.join(", ")}. Allowed: ${[...cases].join(", ")}.`] : []),
+  ];
+  if (faults.length > 0) throw new FeaturePlanError("uncovered_requirement", faults.join(" "), { missing: missing.map((item) => item.id) });
 }
 
 function assertRequirementsCovered(document: FeaturePlanDocument, context: PlanContext): void {

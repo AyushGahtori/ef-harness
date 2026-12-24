@@ -605,6 +605,7 @@ export {
   splitModuleExport,
   parseJourneySteps,
   ACCOUNT_ROUTE, impossibleSteps,
+  acceptanceProof,
   journeyGaps,
   requiredBehaviours,
   strengthenJourney,

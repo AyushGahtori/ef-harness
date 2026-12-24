@@ -1,4 +1,6 @@
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
+import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
+import { inVersionOne } from "../../product-plan/parse.js";
 import {
   authorAllDeterministic,
   buildTaskContextPacket,
@@ -53,6 +55,16 @@ export interface AssembledPlan {
   readonly narrative: readonly NarrativeSectionDoc[];
   /** WP14 content the architect was asked for; each list is empty and `product`/`operations` absent when not given. */
   readonly architect: ArchitectKeys;
+  /** Capabilities and rules of the product plan with the tasks that deliver them. Empty without one, and for older plans. */
+  readonly asked?: readonly AskedFor[];
+}
+
+export interface AskedFor {
+  readonly id: string;
+  readonly title: string;
+  readonly taskIds: readonly string[];
+  /** Acceptance cases the journeys show, of how many. Absent for a rule. */
+  readonly journey?: { readonly shown: number; readonly of: number };
 }
 
 export interface ArchitectKeys {
@@ -119,7 +131,25 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const tasks = withDetails(assembled.tasks, world, active);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
-  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  const asked = askedFor(input, tasks);
+  return { asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+}
+
+function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
+  const plan = input.product?.plan;
+  if (!plan || !tasks.some((task) => task.delivers !== undefined)) return [];
+  const capabilities = plan.capabilities.filter((item) => inVersionOne(item.priority));
+  const proven = new Set(
+    input.featurePlans.filter(isRecord).flatMap((feature) => acceptanceProof(capabilities, stringList(feature.proves), parseJourneySteps(feature.journey)).proven),
+  );
+  const row = (id: string, title: string): AskedFor => ({ id, title, taskIds: tasks.filter((task) => task.delivers?.includes(id) === true).map((task) => task.id) });
+  return [
+    ...capabilities.map((item) => ({
+      ...row(item.id, item.title),
+      journey: { shown: item.acceptance.filter((_, index) => proven.has(`${item.id}#${String(index + 1)}`)).length, of: item.acceptance.length },
+    })),
+    ...plan.rules.map((item) => row(item.id, item.text)),
+  ];
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {
@@ -335,6 +365,7 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
         contractIds: stringList(row.contractIds),
         entityIds: stringList(row.entityIds),
         requirementIds: stringList(row.requirementIds),
+        ...(stringList(row.delivers).length > 0 ? { delivers: stringList(row.delivers) } : {}),
         touches: stringList(row.touches),
         exports: stringList(row.exports),
       });
@@ -734,6 +765,7 @@ function authorWorld(input: {
     contractIds: task.contractIds ?? [],
     entityIds: task.entityIds ?? [],
     requirementIds: task.requirementIds ?? [],
+    ...(task.delivers ? { delivers: task.delivers } : {}),
     touches: task.touches ?? [],
     exports: task.exports ?? [],
     seedSteps: task.steps ?? [],

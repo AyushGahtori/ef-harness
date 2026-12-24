@@ -346,3 +346,28 @@ export function impossibleSteps(steps: readonly JourneyStep[], contracts: readon
   });
   return out;
 }
+
+export interface ProvableCapability {
+  readonly id: string;
+  readonly title: string;
+  readonly story: string;
+  readonly acceptance: readonly { readonly when: string; readonly then: string }[];
+}
+
+/**
+ * Which acceptance cases ("CAP-id#2") the journey shows. A case counts when the plan names it and the steps show
+ * every behaviour the capability promises; the rest are open.
+ */
+export function acceptanceProof(capabilities: readonly ProvableCapability[], proves: readonly string[], steps: readonly JourneyStep[]): { proven: string[]; open: string[] } {
+  const proven: string[] = [];
+  const open: string[] = [];
+  for (const capability of capabilities) {
+    const text = [capability.story, ...capability.acceptance.map((one) => `${one.when}, then ${one.then}.`)].join(" ");
+    const borne = steps.length > 0 && journeyGaps([{ id: capability.id, title: capability.title, text }], steps).every((gap) => gap.behaviour === "control");
+    capability.acceptance.forEach((_, index) => {
+      const ref = `${capability.id}#${String(index + 1)}`;
+      (borne && proves.includes(ref) ? proven : open).push(ref);
+    });
+  }
+  return { proven, open };
+}

@@ -36,7 +36,7 @@ const DIVERSITY = new Set<Diversity>(["happy", "boundary", "negative", "adversar
 const LEVELS = new Set<TaskLevel>(["Junior", "Mid", "Senior"]);
 const TASK_TYPES = new Set<TaskType>(["leaf", "wiring", "feature_integration"]);
 
-const PLAN_KEYS = ["schema", "tasks", "wiring_tasks", "journey_check", "journey", "feature_integration"] as const;
+const PLAN_KEYS = ["schema", "tasks", "wiring_tasks", "journey_check", "journey", "feature_integration", "proves"] as const;
 const TASK_KEYS = [
   "id",
   "goal",
@@ -44,6 +44,7 @@ const TASK_KEYS = [
   "files",
   "touches",
   "requirements",
+  "delivers",
   "depends_on",
   "level",
   "behaviors",
@@ -99,6 +100,7 @@ export const FeaturePlannerV1Schema = {
     }
     const allTasks = [...tasks, ...wiring];
     const steps = parseJourneySteps(record.journey);
+    const proves = record.proves === undefined ? [] : requireStringArray(record.proves, "proves");
     // The model no longer writes depends_on for the integration slot; code adds every leaf.
     const integration = integrationDropsDependsOn
       ? { ...parsedIntegration, dependsOn: allTasks.filter((task) => task.taskType === "leaf").map((task) => task.id) }
@@ -110,6 +112,7 @@ export const FeaturePlannerV1Schema = {
       integration,
       journeyCheck: journey,
       ...(steps.length === 0 ? {} : { journey: steps }),
+      ...(proves.length === 0 ? {} : { proves }),
     };
   },
 };
@@ -210,6 +213,7 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
       ? []
       : requireStringArray(record.depends_on, `${label}.depends_on`).map((id) => assertId(id, id));
   const wiringNeeds = parseWiringNeeds(record.wiring_needs, `${label}.wiring_needs`);
+  const delivers = record.delivers === undefined ? [] : requireStringArray(record.delivers, `${label}.delivers`);
   // A shared file is wired once, after the features are merged; a task that also lists it may not write it.
   const own = writeScope.filter((file) => !isSharedRegistryFile(file));
   return {
@@ -220,6 +224,7 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
     files,
     touches: parseTouches(record.touches, `${label}.touches`),
     requirementIds: requireStringArray(record.requirements, `${label}.requirements`).map((id) => assertId(id, id)),
+    ...(delivers.length === 0 ? {} : { delivers }),
     dependsOn,
     level: parseEnum(record.level, LEVELS, `${label}.level`) as TaskLevel,
     behaviors,
