@@ -142,9 +142,15 @@ async function existing(answers: Answer[], sorted: Record<string, unknown>, plan
   return { say, run, commits, page, folder, runtime, build, modelCalls: () => asked.length + coder.calls.length };
 }
 
+/** Only Windows has the guard that runs an app's tests without asking. Elsewhere the person says yes first. */
+const allowWhereNoGuard = (app: Awaited<ReturnType<typeof existing>>): void => {
+  if (process.platform !== "win32") app.runtime.stateDb.setMeta("package_install", "allowed");
+};
+
 describe("a small change to an existing project (B14)", () => {
   it("changes it on a copy, checks it, shows it, and lands one commit only after yes", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
+    allowWhereNoGuard(app);
 
     const shown = await app.say("change the button text to Store");
     expect(shown).toContain("Small fix is ready on a separate copy. Changed: src/button.js.");
@@ -166,6 +172,7 @@ describe("a small change to an existing project (B14)", () => {
 
   it("checks a project whose packages are junctions, as pnpm installs them, and leaves them alone", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
+    allowWhereNoGuard(app);
     const store = path.join(app.folder, "node_modules", ".pnpm", "dep@1");
     fs.mkdirSync(store, { recursive: true });
     fs.writeFileSync(path.join(store, "package.json"), JSON.stringify({ name: "dep", type: "module", main: "index.js" }));
@@ -330,12 +337,14 @@ describe("a small change to an existing project (B14)", () => {
 
   it("says when the change broke the tests", async () => {
     const app = await existing([editButton("")], { kind: "change", small: true });
+    allowWhereNoGuard(app);
     expect(await app.say("change the button text to nothing")).toContain("Tests: FAILED after this change.");
     expect(app.page()).toBe(PAGE);
   });
 
   it("looks for a named fault on the unchanged copy and says whether it is gone", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
+    allowWhereNoGuard(app);
     fs.writeFileSync(path.join(app.folder, "test.js"), 'import { button } from "./src/button.js";\nif (button.label !== "Store") process.exit(1);\n');
     app.run("commit", "-am", "a failing test");
     const shown = await app.say("fix the button label, it is broken");

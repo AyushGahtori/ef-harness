@@ -107,7 +107,8 @@ export function readLog(file: string): string {
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    // A process that ended but was not collected by its parent (a Linux "zombie") still answers the signal.
+    return process.platform !== "linux" || !/\) Z /.test(readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? error.code : "";
     return code !== "ESRCH" && code !== "EINVAL";

@@ -29,6 +29,9 @@ import {
   startHarnessd,
 } from "./ef.mjs";
 
+// These read Windows paths and a Windows PATH with the real path module, so they only mean something on Windows.
+const onWindows = it.skipIf(process.platform !== "win32");
+
 let root;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-dev-runtime-"));
@@ -374,7 +377,7 @@ describe("prepareDevRun", () => {
     expect(readPrebuiltState(s.paths.state).fingerprint).not.toBe("stale");
   });
 
-  it("builds when the source hash changed, and points the window at the fixed version", async () => {
+  onWindows("builds when the source hash changed, and points the window at the fixed version", async () => {
     const s = setup({ withExe: true, storedHash: "OLD", storedFingerprint: "stale" });
     let built;
     const result = await run(s, {
@@ -387,7 +390,7 @@ describe("prepareDevRun", () => {
     expect(result.phases.map((p) => p.name)).toContain("cli-build");
   });
 
-  it("starts the window from source when the CLI build is stopped by its time limit, and says the next run builds it again", async () => {
+  onWindows("starts the window from source when the CLI build is stopped by its time limit, and says the next run builds it again", async () => {
     const s = setup({ withExe: false });
     const messages = [];
     const result = await run(s, {
@@ -402,7 +405,7 @@ describe("prepareDevRun", () => {
     expect(messages.join("\n")).toMatch(/starting the window with the CLI from source instead \(slower\)\. The next run builds it again\./);
   });
 
-  it("starts the window from source (no prebuilt flag) when the build fails, and says why", async () => {
+  onWindows("starts the window from source (no prebuilt flag) when the build fails, and says why", async () => {
     const s = setup({ withExe: false });
     const messages = [];
     const result = await run(s, {
@@ -438,7 +441,7 @@ describe("main with --prepare-only and --timing", () => {
     expect(splitLauncherFlags(["--timing", "proj", "--prepare-only"])).toEqual({ launcher: { prepareOnly: true, timing: true }, rest: ["proj"] });
   });
 
-  it("prepares the dev runtime and returns without opening the window", async () => {
+  onWindows("prepares the dev runtime and returns without opening the window", async () => {
     const fork = makeFork(path.join(root, "ef-harness-app"));
     const repo = path.join(root, "ef-harness");
     write(path.join(root, "ef-harness-app", "packages", "desktop", "package.json"), "{}");
@@ -474,7 +477,7 @@ describe("main with --prepare-only and --timing", () => {
     void fork;
   });
 
-  it("keeps the old launch when EF_HARNESS_NO_PREBUILT=1 (no daemon pre-start, no CLI build)", async () => {
+  onWindows("keeps the old launch when EF_HARNESS_NO_PREBUILT=1 (no daemon pre-start, no CLI build)", async () => {
     const repo = path.join(root, "ef-harness");
     write(path.join(root, "ef-harness-app", "packages", "desktop", "package.json"), "{}");
     writeBuiltOutputs(path.join(root, "ef-harness-app"), repo);

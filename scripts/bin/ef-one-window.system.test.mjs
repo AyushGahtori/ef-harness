@@ -19,6 +19,9 @@ import {
   watchStartupPhases,
 } from "./ef.mjs";
 
+// These read Windows paths and a Windows PATH with the real path module, so they only mean something on Windows.
+const onWindows = it.skipIf(process.platform !== "win32");
+
 let root;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-one-window-"));
@@ -78,7 +81,7 @@ function baseDeps(l, extra = {}) {
 const env = (extra = {}) => ({ PATH: path.join(root, "bin"), LOCALAPPDATA: path.join(root, "local"), APPDATA: path.join(root, "roaming"), ...extra });
 
 describe("one profile, one pipe", () => {
-  it("keeps the default dev pipe for the default profile and gives any other profile its own pipe", () => {
+  onWindows("keeps the default dev pipe for the default profile and gives any other profile its own pipe", () => {
     const base = { platform: "win32", username: "Ayush", homedir: "C:\\Users\\Ayush" };
     const normal = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L" } });
     const same = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L", EF_HARNESS_PROFILE: "c:\\l\\efharness-dev\\" } });
@@ -99,7 +102,7 @@ describe("one profile, one pipe", () => {
     expect(samePath("C:\\A\\B\\", "c:\\a\\b")).toBe(true);
   });
 
-  it("says loudly that an overridden profile is in use, and hands the window the same profile and pipe", async () => {
+  onWindows("says loudly that an overridden profile is in use, and hands the window the same profile and pipe", async () => {
     const l = layout();
     const { deps, err } = baseDeps(l, { spawnImpl: () => Object.assign(new EventEmitter(), { pid: 5, unref() {} }) });
     const profile = path.join(root, "scratch-profile");
@@ -112,7 +115,7 @@ describe("one profile, one pipe", () => {
 });
 
 describe("the window gets no frozen daemon stamp", () => {
-  it("passes profile, pipe and a plugin log path, and no EF_HARNESS_DAEMON_VERSION", async () => {
+  onWindows("passes profile, pipe and a plugin log path, and no EF_HARNESS_DAEMON_VERSION", async () => {
     const l = layout();
     const { deps } = baseDeps(l, { spawnImpl: () => Object.assign(new EventEmitter(), { pid: 5, unref() {} }) });
     const result = await prepareDevRun({ env: env(), platform: "win32", repoRoot: l.repo, forkDir: l.fork, homedir: root, username: "tester", deps });
@@ -121,7 +124,7 @@ describe("the window gets no frozen daemon stamp", () => {
     expect(result.env.EF_PLUGIN_LOG).toBe(path.join(root, "local", "EFHarness-dev", "logs", "plugin.jsonl"));
   });
 
-  it("removes a stamp inherited from the shell before the window starts", async () => {
+  onWindows("removes a stamp inherited from the shell before the window starts", async () => {
     const l = layout();
     const spawned = [];
     const { deps } = baseDeps(l, {
@@ -143,7 +146,7 @@ describe("the window gets no frozen daemon stamp", () => {
 });
 
 describe("a pipe held by a daemon of another profile", () => {
-  it("stops ef with the reason and opens no window, instead of a window that can never connect", async () => {
+  onWindows("stops ef with the reason and opens no window, instead of a window that can never connect", async () => {
     const l = layout();
     const spawned = [];
     const { deps, err } = baseDeps(l, {
@@ -186,7 +189,7 @@ describe("a second ef while the window runs", () => {
     expect(isDevWindowRunning({ userData: undefined, platform: "win32" })).toBe(false);
   });
 
-  it("hands the folder to the running window and starts no second dev run", async () => {
+  onWindows("hands the folder to the running window and starts no second dev run", async () => {
     const l = layout();
     const folder = path.join(root, "project one");
     fs.mkdirSync(folder);
@@ -214,7 +217,7 @@ describe("a second ef while the window runs", () => {
     expect(out.join("\n")).toMatch(/No second window was opened/);
   });
 
-  it("says what to do when the running window's Electron cannot be found", async () => {
+  onWindows("says what to do when the running window's Electron cannot be found", async () => {
     const l = layout();
     const { deps, err } = baseDeps(l, { isRunning: () => true, electron: undefined, spawnImpl: () => Object.assign(new EventEmitter(), { pid: 7, unref() {} }) });
     const code = await main([], { ...deps, env: env() });
