@@ -170,6 +170,36 @@ describe("a small change to an existing project (B14)", () => {
     expect(app.run("branch", "--list", "harness/quick/*")).toBe("");
   });
 
+  it("lets the plan's checks follow the new words, and back again on undo", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    allowWhereNoGuard(app);
+    const fields = (words: string) => ({ kind: "ui", feature: "F", visibility: "visible", entry_point: `/ role=button[name=${words}]`, assertion: `expect(page.getByText('${words}')).toBeVisible()`, journey_steps: [{ do: "click", target: `role=button[name=${words}]` }, { do: "expectText", text: "Save the date" }] });
+    app.runtime.stateDb.writer.run("INSERT INTO change_sets(id, rev, origin, author, created_at, summary) VALUES ('c', 900, 'chat', 'steering', 1, 's')");
+    app.runtime.stateDb.writer.run("INSERT INTO nodes (id, kind, title, text, fields, status, version, content_hash, created_rev, updated_rev, change_set) VALUES ('chk', 'check', 'c', '', ?, 'active', 1, 'h', 1, 1, 'c')", [JSON.stringify(fields("Save"))]);
+    const stored = () => JSON.parse(String((app.runtime.stateDb.writer.get("SELECT fields FROM nodes WHERE id = 'chk'") as { fields: string }).fields)) as unknown;
+    await app.say("change the button text to Store");
+    expect(stored()).toEqual(fields("Save"));
+    await app.say("yes");
+    expect(stored()).toEqual(fields("Store"));
+    expect(undoKept(app.runtime).undone).toBe(true);
+    expect(stored()).toEqual(fields("Save"));
+  });
+
+  it("uses the packages EF installed for the build when the folder has none", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    app.runtime.stateDb.setMeta("package_install", "allowed");
+    fs.mkdirSync(path.join(app.folder, "dep"));
+    fs.writeFileSync(path.join(app.folder, "dep", "package.json"), JSON.stringify({ name: "dep", version: "1.0.0", type: "module", main: "index.js" }));
+    fs.writeFileSync(path.join(app.folder, "dep", "index.js"), "export default 1;\n");
+    fs.writeFileSync(path.join(app.folder, "package.json"), JSON.stringify({ name: "app", version: "1.0.0", type: "module", scripts: { test: "node test.js" }, dependencies: { dep: "file:dep" } }));
+    fs.writeFileSync(path.join(app.folder, "package-lock.json"), JSON.stringify({ name: "app", version: "1.0.0", lockfileVersion: 3, requires: true, packages: { "": { name: "app", version: "1.0.0", dependencies: { dep: "file:dep" } }, dep: { version: "1.0.0" }, "node_modules/dep": { resolved: "dep", link: true } } }));
+    fs.writeFileSync(path.join(app.folder, ".gitignore"), "node_modules/\n");
+    fs.writeFileSync(path.join(app.folder, "test.js"), 'import dep from "dep";\nif (dep !== 1) process.exit(1);\n');
+    app.run("add", "-A");
+    app.run("commit", "-m", "use a package");
+    expect(await app.say("change the button text to Store")).toContain("Tests: passed.");
+  });
+
   it("checks a project whose packages are junctions, as pnpm installs them, and leaves them alone", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
     allowWhereNoGuard(app);

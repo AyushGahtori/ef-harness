@@ -1,4 +1,7 @@
 // covers: AREA-STEER — B6: a feature added during a build gets a brief and real checks
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeOpenProjectStateDbs, openProjectStateDb } from "@ef-harness/db";
 import { tempDir } from "@ef-harness/test-kit";
@@ -37,6 +40,34 @@ describe("a feature added during a build", () => {
     expect(String(fields().compiled_brief_text)).toContain("include the date in the title");
     const acceptance = collectAcceptancePlan({ stateDb, taskId: "t", featureId: "f", requirementIds: [], writeScope: ["src/title.ts"], taskType: "leaf" });
     expect(acceptance.checks).toHaveLength(1);
+    stateDb.close();
+  });
+
+  it("is planned against the code on the build's branch, never against settings or tests", async () => {
+    const { stateDb } = project();
+    const folder = tempDir("add-feature-code");
+    const git = (...args: string[]) => spawnSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", windowsHide: true });
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      fs.writeFileSync(path.join(folder, file), text);
+    };
+    git("init", "-b", "main");
+    git("commit", "--allow-empty", "-m", "start");
+    git("checkout", "-q", "-b", "harness/integration");
+    write("src/form.tsx", "export const Form = () => <button>Keep it</button>; // h\u00e9\n");
+    write("src/zlist.ts", "export const list = 1;\n");
+    write("src/form.test.ts", "HIDDEN_TEST\n");
+    write(".env.local", "HIDDEN_ENV=1\n");
+    git("add", "-A");
+    git("commit", "-m", "app");
+    git("checkout", "-q", "main");
+    let asked = "";
+    const listening = { adapterForRole: () => ({ completeJson: async (input: { messages: { text: string }[] }) => ((asked = input.messages[0]!.text), { parsed: {} }) }) } as never;
+    expect(await planAddedFeature({ db: stateDb, modelGateway: listening, featureId: "f", taskId: "t", words: "a due date in the form", folder })).toBeNull();
+    expect(asked).toContain("<button>Keep it</button>; // h\u00e9");
+    expect(asked).toContain("export const list = 1;");
+    expect(asked.indexOf("src/form.tsx")).toBeLessThan(asked.indexOf("src/zlist.ts"));
+    expect(asked).not.toContain("HIDDEN");
     stateDb.close();
   });
 

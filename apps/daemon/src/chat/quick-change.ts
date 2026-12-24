@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { openProjectStateDb, type ProjectStateDb, removeSync } from "@ef-harness/db";
 import { attemptSiblingPaths } from "@ef-harness/sandbox";
-import { GitWorkspace, onDisk } from "@ef-harness/planner";
+import { dependencyStoreRootOf, GitWorkspace, onDisk } from "@ef-harness/planner";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../execution/app-boot-port.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/build-coordinator-support.js";
@@ -21,6 +21,7 @@ import { META_PACKAGE_INSTALL, typeErrors } from "../execution/project-setup.js"
 import { rankFiles, codeFiles } from "../lanes/look.js";
 import { shellLine } from "../preview/dev-process.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { followWords } from "./follow-words.js";
 
 export const META_PENDING_CHANGE = "quick_change_pending";
 /** A feature plan that waits for a yes (front-desk.ts). */
@@ -113,7 +114,14 @@ export function discardChange(runtime: ActiveProjectRuntime): string {
   return "Thrown away. Your project is as it was.";
 }
 
+/** The plan's checks follow the words a kept (or undone) change put on the screen. */
+function checksFollow(runtime: ActiveProjectRuntime, from: string, to: string): void {
+  const repo = runtime.workspaceDir;
+  followWords(runtime.stateDb, git(repo, ["diff", "-U0", from, to]).out, (words) => git(repo, ["grep", "-q", "-F", "-e", words, to, "--", ".", ":!tests", ":!e2e", ":!*.test.*", ":!*.spec.*", ":!*.md", ":!.ef*"]).ok);
+}
+
 function rememberKept(runtime: ActiveProjectRuntime, pending: PendingChange): void {
+  checksFollow(runtime, pending.base, pending.sha);
   runtime.stateDb.setMeta(META_KEPT_CHANGE, JSON.stringify(pending));
 }
 
@@ -157,6 +165,7 @@ export function undoKept(runtime: ActiveProjectRuntime): { readonly undone: bool
   const repo = runtime.workspaceDir;
   const done = (reply: string) => {
     runtime.stateDb.setMeta(META_KEPT_CHANGE, "");
+    checksFollow(runtime, kept.sha, kept.base);
     return { undone: true, reply };
   };
   if (!isAncestor(repo, kept.sha, "HEAD")) {
@@ -550,7 +559,9 @@ async function change(input: QuickChangeInput): Promise<string> {
   const branch = `harness/quick/${id}`;
   const title = plan?.title ?? words.replace(/\s+/g, " ").slice(0, 70);
   const dataDir = projectDataDirOf(runtime);
-  const slots = new GitWorkspace(repo, path.join(dataDir, "slots"));
+  // An app EF built has its packages in EF's own store, not in the person's folder.
+  const fromStore = runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed" && !fs.existsSync(path.join(repo, "node_modules"));
+  const slots = new GitWorkspace(repo, path.join(dataDir, "slots"), fromStore ? { storeRoot: dependencyStoreRootOf(dataDir), capacity: () => 1 } : undefined);
   sweepQuickLeftovers(repo, slots, path.join(dataDir, "slots"));
   const brief = `${words}\n\n${plan?.brief ?? "Make only this change, as small as it can be. Keep the project's style. Do not add features."}\n\nThe files found for it: ${files.join(", ")}. Write only these files.`;
   const task: PlannedTaskRow = {
