@@ -14,7 +14,7 @@ import {
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
-import { makeProductPlan, readProductPlan } from "./product-plan-stage.js";
+import { makeProductPlan, readProductPlan, retireMatrixRecords } from "./product-plan-stage.js";
 import { architectProductLines } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
@@ -252,6 +252,7 @@ export async function executePipeline(
       return { status: "rejected", stage: "spec_expansion", reason: "daemon_stopped", errors: ["Daemon stopped during spec expansion."] };
     }
   }
+  if (productRecord) retireMatrixRecords(stateDb);
   const { productPlan: _earlier, ...expanded } = specResult.expandedSpec;
   specResult = { ...specResult, expandedSpec: { ...expanded, ...(productRecord ? { productPlan: productRecord.plan } : {}) } };
   const specElapsedMs = Math.max(0, self.now() - startedAt);

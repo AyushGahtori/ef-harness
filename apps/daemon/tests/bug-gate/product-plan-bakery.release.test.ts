@@ -2,6 +2,7 @@
 // PRODUCT.md and the preview
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { bakeryPlan, BAKERY_WORDS } from "../../../../packages/planner/tests/product-plan/bakery.js";
 import { answerQuestions, planEnd, planNow, projectDir, sendIdea, snapshot } from "./gate-steps.js";
@@ -45,6 +46,18 @@ describe("planning with a product plan", () => {
       const plans = path.join(projectDir(run), ".ef-harness", "plans");
       expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("Order for pickup");
       for (const file of ["ARCHITECTURE.md", "master-plan.md"]) expect(fs.readFileSync(path.join(plans, file), "utf8")).toContain("(PRODUCT.md)");
+
+      // The audit counts the plan's items; no generated matrix record is an active requirement or rule.
+      const profile = path.join(path.dirname(run.workspaceDir), "profile");
+      const found = fs.readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((name) => path.basename(name) === "state.db");
+      const active = found.flatMap((name) => {
+        const db = new DatabaseSync(path.join(profile, name), { readOnly: true });
+        const rows = db.prepare("SELECT id, text FROM nodes WHERE kind IN ('spec_item', 'rule') AND status = 'active'").all() as { id: string; text: string }[];
+        db.close();
+        return rows;
+      });
+      expect(active.map((row) => row.id)).toContain("CAP-place-order");
+      expect(active.filter((row) => /^(?:cell|expanded|spec):|^rule:M\d|^ALL /.test(row.id) || /^ALL /.test(row.text))).toEqual([]);
 
       const preview = (await snapshot(run)).planPreview;
       expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });

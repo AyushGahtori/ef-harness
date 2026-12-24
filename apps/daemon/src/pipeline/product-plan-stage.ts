@@ -190,3 +190,25 @@ function storeItems(stateDb: ProjectStateDb, plan: ProductPlan, decisions: reado
     ],
   });
 }
+
+/**
+ * With a product plan the generated matrix records are no longer requirements or rules. They are retired: kept for
+ * tracing and the matrix view, and left out by everything that reads active nodes (audit, plan gates, views).
+ * Spec expansion may bring one back when it runs again, so this runs after it every time.
+ */
+export function retireMatrixRecords(stateDb: ProjectStateDb): void {
+  const rows = stateDb.writer.all(
+    `SELECT id FROM nodes
+      WHERE status = 'active' AND kind IN ('spec_item', 'rule')
+        AND (json_extract(fields, '$.record_type') IN ('matrix_cell', 'expanded_matrix_cell', 'materialized_requirement', 'universal_rule', 'matrix_exception')
+          OR id LIKE 'rule:M0%')`,
+  ) as readonly Record<string, unknown>[];
+  if (rows.length === 0) return;
+  bindKnowledgeGraph(stateDb).commitChangeSet({
+    origin: "planner",
+    author: "product-plan@1",
+    summary: "the product plan replaces the matrix requirements",
+    nodes: rows.map((row) => ({ op: "retire" as const, id: String(row.id) })),
+    edges: [],
+  });
+}

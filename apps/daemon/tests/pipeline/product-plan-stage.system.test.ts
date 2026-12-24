@@ -5,9 +5,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindKnowledgeGraph } from "@ef-harness/db";
 import { bakeryPlan, BAKERY_WORDS } from "../../../../packages/planner/tests/product-plan/bakery.js";
+import { readCanonicalCatalog } from "../../src/execution/build-coordinator-final-audit.js";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
-import { makeProductPlan, readProductPlan, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
+import { makeProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -134,5 +135,36 @@ describe("the product plan step", () => {
     // It comes back when the owner wants it again.
     await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
     expect(items(stateDb, "active")).toContain("CAP-mark-ready");
+  });
+
+  it("leaves the matrix records out of the audit and keeps them for tracing", async () => {
+    const stateDb = project();
+    const record = (id: string, kind: string, recordType: string) => ({
+      op: "create" as const,
+      id,
+      kind,
+      title: id,
+      text: "ALL ea|admin => allow",
+      fields: { basis: "derived", record_type: recordType },
+    });
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "kernel",
+      author: "spec-expansion",
+      summary: "matrix records",
+      nodes: [
+        record("expanded:w:cell-1", "spec_item", "expanded_matrix_cell"),
+        record("cell:M01:a:b", "spec_item", "matrix_cell"),
+        record("spec:w:product.purpose", "spec_item", "materialized_requirement"),
+        record("rule:M01:ea", "rule", "universal_rule"),
+      ],
+    });
+    await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    retireMatrixRecords(stateDb);
+    retireMatrixRecords(stateDb);
+    const catalog = readCanonicalCatalog(undefined as never, stateDb);
+    expect([...catalog.requirementIds].sort()).toEqual(items(stateDb, "active"));
+    expect(catalog.requirementIds).toContain("CAP-place-order");
+    expect(catalog.ruleIds).toEqual([]);
+    expect(items(stateDb, "retired")).toEqual(["cell:M01:a:b", "expanded:w:cell-1", "spec:w:product.purpose"]);
   });
 });
