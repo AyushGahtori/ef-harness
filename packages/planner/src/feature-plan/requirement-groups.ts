@@ -106,6 +106,8 @@ export function withoutGroupIds(text: string): string {
 export interface FocusedTaskFacts {
   readonly featureId?: string;
   readonly requirementIds: readonly string[];
+  /** What the task says it delivers: then only that is shown, not its whole group. */
+  readonly delivers?: readonly string[];
   readonly entityIds: readonly string[];
   readonly touches: readonly string[];
   readonly exports: readonly string[];
@@ -166,7 +168,9 @@ export function focusRequirements(
   if (!grouped) {
     return { ids: task.requirementIds, must: [], other: null, grouped: false };
   }
-  const expanded = expandRequirementIds(task.requirementIds, memberIdsByGroupId).filter((id) => !isRequirementGroupId(id));
+  const group = expandRequirementIds(task.requirementIds, memberIdsByGroupId).filter((id) => !isRequirementGroupId(id));
+  const delivered = group.filter((id) => task.delivers?.includes(id) === true);
+  const expanded = delivered.length > 0 ? delivered : group;
   const ranked = expanded.map((id, index) => {
     const member = catalog.get(id) ?? { id, text: "" };
     return { member, index, score: memberScore(member, task) };

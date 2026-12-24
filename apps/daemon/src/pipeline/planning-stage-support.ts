@@ -320,7 +320,7 @@ export function applySemanticRepair(
     // keeping its identity, taskType and integrationSlot immutable; applyValidatedPatch rebuilds dependsOn.
     if (integrationId.length > 0 && change.id === integrationId && isJsonRecord(integration)) {
       const safePatch: Record<string, unknown> = {};
-      for (const key of ["goal", "behaviors", "checks", "contractIds", "entityIds", "exports", "consumes", "files", "writeScope", "touches", "requirementIds", "level"] as const) {
+      for (const key of ["goal", "behaviors", "checks", "contractIds", "entityIds", "exports", "consumes", "files", "writeScope", "touches", "requirementIds", "delivers", "level"] as const) {
         if (key in change) safePatch[key] = change[key];
       }
       integration = { ...integration, ...safePatch };

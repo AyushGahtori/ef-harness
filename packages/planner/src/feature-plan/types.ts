@@ -212,6 +212,8 @@ export interface PlannedTask {
   readonly files: readonly string[];
   readonly touches: readonly TouchTag[];
   readonly requirementIds: readonly string[];
+  /** The capabilities, rules and other product plan items this task delivers. Absent in older plans. */
+  readonly delivers?: readonly string[];
   readonly dependsOn: readonly string[];
   readonly level: TaskLevel;
   /** One to six verifiable behaviors. Older cached plans carry exactly one. */
@@ -251,6 +253,8 @@ export interface FeaturePlanDocument {
       readonly title?: string;
     }[];
   }[];
+  /** The acceptance cases the journey says it shows, as "CAP-id#2". */
+  readonly proves?: readonly string[];
 }
 
 export interface HeldBackCase {

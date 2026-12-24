@@ -221,6 +221,8 @@ export interface FeatureProductView {
     readonly failure_cases: ProductPlan["capabilities"][number]["failure_cases"];
   }[];
   readonly permissions: readonly { readonly actor: string; readonly may: boolean; readonly what: string }[];
+  /** Everything this feature was given: what a task may name in "delivers", and what must be delivered. */
+  readonly items?: readonly { readonly id: string; readonly title: string; readonly required: boolean }[];
 }
 
 /** What one feature's planner is told: the brief, its own capabilities, and the permissions that touch them. */
@@ -229,8 +231,12 @@ export function featureProductView(plan: ProductPlan, requirementIds: ReadonlySe
   const actors = new Set(own.map((item) => item.actor.toLowerCase()));
   const objects = new Set(plan.permissions.filter((item) => actors.has(item.actor.toLowerCase())).map((item) => item.object.toLowerCase()));
   const linked = (item: ProductPermission): boolean => item.capability.some((id) => own.some((one) => one.id === id));
+  const required = new Set([...own.map((item) => item.id), ...plan.rules.map((item) => item.id)]);
   return {
     owner_brief: fitOwnerWords(ownerBrief).text,
+    items: productRequirements(plan, [], { screens: true })
+      .filter((item) => requirementIds.has(item.id))
+      .map((item) => ({ id: item.id, title: item.title, required: required.has(item.id) })),
     capabilities: own.map(({ id, title, actor, story, acceptance, failure_cases }) => ({ id, title, actor, story, acceptance, failure_cases })),
     permissions: plan.permissions
       .filter((item) => linked(item) || actors.has(item.actor.toLowerCase()) || objects.has(item.object.toLowerCase()))

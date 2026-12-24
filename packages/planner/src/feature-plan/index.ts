@@ -14,6 +14,7 @@ export { featureJourneyTestPath, renderFeatureJourneyScript, splitModuleExport }
 export { parseJourneySteps, type JourneyStep } from "./journey-steps.js";
 export {
   ACCOUNT_ROUTE, impossibleSteps,
+  acceptanceProof,
   journeyGaps,
   requiredBehaviours,
   strengthenJourney,

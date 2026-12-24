@@ -90,6 +90,8 @@ export interface GoldTask {
   readonly contractIds?: readonly string[];
   readonly entityIds?: readonly string[];
   readonly requirementIds?: readonly string[];
+  /** What the task says it delivers. */
+  readonly delivers?: readonly string[];
   readonly touches?: readonly string[];
   readonly exports?: readonly string[];
   /** The six authored sections. Stored in `task.fields.detail`, or derived offline by the renderer. */
