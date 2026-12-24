@@ -35,6 +35,7 @@ jobs:
           - { shard: whole-path }
           - { shard: whole-path-web }
           - { shard: bad-model }
+          - { shard: release-proof }
           - { shard: fast }
           - { shard: system, part: 1/4 }
           - { shard: system, part: 2/4 }
