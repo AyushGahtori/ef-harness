@@ -12,7 +12,8 @@ are Sonnet at medium effort, three at most.
       Runs so far failed; a helper agent works on it. The unsigned installer does build there.
 - [x] Journey agent's last three points; `whole-path-web` passes 3 of 3 on Linux.
 - [x] `feat/release-proof` checked and merged. Its secret leak fix is real. Open from it: ten on-disk crash runs of
-      `packages/sim/tests/m0` fail on Windows only; four Bun suites (`brand`, `cli`, `core`, `desktop`) never ran.
+      `packages/sim/tests/m0` fail on Windows only; the four Bun suites now pass on Linux (brand 11,
+      cli 497, core 8262, desktop 635).
 - [ ] Real run: to-do list app until EF says "completed", then "Change the button text to Save", then "Add due dates to
       the tasks", then "An app for my shop" (a small bakery). See the blockers below.
 - [ ] Read-only review of the large changes by a fresh agent
@@ -27,6 +28,16 @@ are Sonnet at medium effort, three at most.
 5. A feature's own check was "not supported" when the plan named an export twice, so the feature never landed.
 6. Correct page wiring was refused when the page had another name or a `#/` address.
 7. Page and API checks ran with no app running, and sealed checks ran in no file: both looked like a broken feature.
+8. The final code review was never told what to look for or how to answer, so every review was thrown away.
+9. A journey found the new item's id only in `{ id }` or `{ data: { id } }`, not in `{ task: { id } }`.
+10. Screen checks and journeys shared one database, so "the list is empty" failed after an earlier journey added to it.
+11. Two features worded one message differently. Every task now sees how the finished app will be checked.
+12. A stuck repair worker's reason was lost. It is now shown, and a second worker may edit the whole app.
+13. A repair of a server error saw only "HTTP 500". It now gets what the server printed.
+14. New web apps had no styling, and small problems the review confirmed were never told to the person.
+
+On 24 December EF said "completed" for this first run (189 model calls, about 663,000 tokens in and 60,000 out), and
+every feature worked in a real browser.
 
 The first run was planned and partly built on older code, and its starter files were patched by hand. It finds blockers,
 it is not the proof. The proof is a new run on the final code without any patch.
