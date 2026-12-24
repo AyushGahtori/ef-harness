@@ -73,12 +73,15 @@ async function repairOne(
   git: GitWorkspace,
   finding: Finding,
   round: number,
+  /** What the first worker said when it could not do it inside one feature: the next one may edit the whole app. */
+  stuck: string | null = null,
 ): Promise<string | null> {
   const done = self.loadWaveTasks(runtime.stateDb).filter((task) => DONE.has(task.state));
   const byFeature = finding.featureId === undefined ? [] : done.filter((task) => task.featureId === finding.featureId);
   const byFile = finding.filePath === null ? [] : done.filter((task) => inScope(finding.filePath!, task.writeScope));
-  const related: readonly PlannedTaskRow[] = byFeature.length > 0 ? byFeature : byFile.length > 0 ? byFile : done;
-  const owner = related[0];
+  const near: readonly PlannedTaskRow[] = byFeature.length > 0 ? byFeature : byFile.length > 0 ? byFile : done;
+  const owner = near[0];
+  const related = stuck === null ? near : done;
   if (owner === undefined) return null;
   const base = git.head(REF);
   const shared = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/).filter(isSharedRegistryFile);
@@ -97,15 +100,21 @@ async function repairOne(
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
       finding.detail,
       `You may edit: ${scope.join(", ")}`,
+      ...(finding.detail.startsWith("Using ") ? ["What was checked is what the owner agreed to. When a text or rule in the code or in an older note says otherwise, the check above is right: change the code to match it."] : []),
+      ...(stuck === null ? [] : [`Another worker could not do it with fewer files and said: ${stuck.slice(0, 1200)}`, "You may edit all the files above, so decide and fix it where the cause is."]),
       "An earlier repair may have fixed it already. Then change nothing and submit.",
       "When it is fixed, submit.",
     ].join("\n");
     recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
-    await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
+    const said = await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
     if (self.paused || self.stopped) return reject("paused");
     const resolved = await snapshot(slot);
     const touched = (await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out.split(/\r?\n/).filter((file) => file !== "");
-    if (touched.length === 0) return reject("nothing was changed");
+    if (touched.length === 0 && said !== null && stuck === null) {
+      reject(`trying again with the whole app: ${said}`);
+      return await repairOne(self, runtime, git, finding, round, said);
+    }
+    if (touched.length === 0) return reject(said === null ? "nothing was changed" : `nothing was changed: ${said}`);
     const outside = touched.filter((file) => !inScope(file, scope));
     if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
     const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);

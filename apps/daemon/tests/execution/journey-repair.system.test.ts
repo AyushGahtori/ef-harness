@@ -163,7 +163,7 @@ describe("feature journeys", () => {
     expect((await run(true, [journey(STEPS)]))[0]).toMatchObject({ status: "passed" });
   }, 180_000);
 
-  it("a dead button fails the build with the step named; with repair on it is fixed and the second check passes", async () => {
+  it("a dead button fails the build with the step named; with repair on it is fixed, by a second worker when the first is stuck, and the second check passes", async () => {
     const profileDir = tempProfile("ef-repair-prof-");
     const workspaceDir = tempProfile("ef-repair-ws-");
     cleanup.push(profileDir, workspaceDir);
@@ -192,6 +192,8 @@ describe("feature journeys", () => {
         handoffs.push(taskId);
         if (taskId.startsWith("repair:")) {
           expect(brief).toContain(FAILED_STEP);
+          // The first one says it cannot, so a second one gets the whole app and the reason.
+          if (!brief.includes("the cause is in another part")) return "the cause is in another part";
           fs.writeFileSync(path.join(worktreePath, "server.js"), server(true));
           return;
         }
@@ -221,7 +223,7 @@ describe("feature journeys", () => {
       expect(events.find((event) => event.type === "build.journey")?.payload).toMatchObject({ status: "not_tested", pending: true, detail: expect.stringContaining("not tried yet") });
 
       const second = await coordinator.startBuild(runtime, options);
-      expect(handoffs.filter((id) => id === "repair:feat-books")).toHaveLength(1);
+      expect(handoffs.filter((id) => id === "repair:feat-books")).toHaveLength(2);
       expect(second.status, `${second.message} ${JSON.stringify(second.finalAudit)}`).toBe("completed");
       expect(second.behaviour).toMatchObject({ tested: [{ featureId: "feat-books" }], failed: [], notTested: [] });
     } finally {

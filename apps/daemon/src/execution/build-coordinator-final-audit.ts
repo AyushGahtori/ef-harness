@@ -41,6 +41,7 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { META_PACKAGE_INSTALL, typeErrors } from "./project-setup.js";
+import { firstDayData } from "./first-day-data.js";
 import { FINAL_AUDIT_REVIEW_PROMPT } from "../prompts/final-audit.js";
 import { createFinalAuditRunner } from "./audit-blocking.js";
 import { staticRuleViolations } from "./rule-static-checks.js";
@@ -99,6 +100,7 @@ export async function completionAudit(
     // part of the check failed.
     const seen = unchanged === null ? null : self.parseJsonValue<PassedInBrowser | null>(runtime.stateDb.getMeta(META_PASSED_BROWSER), null);
     const browsed = seen !== null && seen.key === unchanged ? seen : null;
+    const firstDay = browsed === null ? firstDayData(slotPath) : undefined;
     const layerBResult = browsed !== null
       ? { summary: browsed.layerB, findings: [] }
       : await self.runLayerBAudit(store, runId, rawProjectKind, options, {
@@ -124,6 +126,7 @@ export async function completionAudit(
       checkoutPath: slotPath,
       stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
       ports: options.finalAuditPorts,
+      firstDay,
     }));
     const journeyFeature = new Map<string, string>();
     const journeyFindings: ConfirmedFinding[] = [];
@@ -765,10 +768,12 @@ function plannedUiChecks(db: ProjectStateDb): UiCheckSpec[] {
     }
     const entryPoint = typeof fields.entry_point === "string" ? fields.entry_point : "";
     if (fields.kind !== "ui" || fields.sealed === true || fields.visibility === "held_back" || classifyEntryPoint(entryPoint, "browser") !== "ui_selector" || entryPoint === "") continue;
+    // What appears only after typing and clicking is tried by the feature's journey; here the page is only opened.
+    const tried = Array.isArray(fields.journey_steps) && fields.journey_steps.length > 0;
     checks.push({
       entryPoint,
-      assertion: typeof fields.assertion === "string" ? fields.assertion : "",
-      ...(typeof fields.expected === "string" ? { expected: fields.expected } : {}),
+      assertion: !tried && typeof fields.assertion === "string" ? fields.assertion : "",
+      ...(!tried && typeof fields.expected === "string" ? { expected: fields.expected } : {}),
     });
   }
   return checks;

@@ -1,3 +1,4 @@
+import type { JourneyStep } from "../feature-plan/journey-steps.js";
 import {
   catalogFrom,
   focusRequirements,
@@ -101,6 +102,8 @@ export interface AuthorWorld {
   readonly flows: readonly AuthorFlow[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
+  /** What is done on the finished app to check it, for every feature: a message one shows may come from another. */
+  readonly finalChecks?: readonly { readonly feature: string; readonly steps: readonly JourneyStep[] }[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
   readonly featureRootOf: (featureId: string) => string;
   /**
@@ -117,6 +120,7 @@ export interface TaskContextPacket {
     readonly stack: AuthorWorld["stack"];
     readonly conventions: readonly string[];
     readonly errorEnvelope: string;
+    readonly final_checks?: NonNullable<AuthorWorld["finalChecks"]>;
   };
   /** Same for every task of one feature. */
   readonly feature: {
@@ -237,7 +241,7 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
     ...task.requirementIds,
   ];
   return {
-    shared: { stack: world.stack, conventions: world.conventions, errorEnvelope: world.errorEnvelope },
+    shared: { stack: world.stack, conventions: world.conventions, errorEnvelope: world.errorEnvelope, ...(world.finalChecks === undefined || world.finalChecks.length === 0 ? {} : { final_checks: world.finalChecks }) },
     feature: {
       featureId: task.featureId,
       featureRoot,

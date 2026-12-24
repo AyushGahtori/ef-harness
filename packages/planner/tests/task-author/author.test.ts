@@ -151,6 +151,15 @@ describe("Q05 validator", () => {
     expect(packet.task.task.behaviors).toEqual(["Encode the 21 decisions for the feature rules"]);
   });
 
+  it("shows every task how the finished app is checked, so a message is worded once", () => {
+    const input = swipeFixture();
+    const steps = [{ do: "goto", path: "/" }, { do: "expectText", text: "Enter a task title" }];
+    const check = { id: "web-journey", kind: "check", status: "active", title: "Journey", text: "", fields: { kind: "ui", gate: "feature_journey", feature: "F-Deck", journey_steps: steps } };
+    const plan = assembleGoldPlan({ ...input, nodes: [...input.nodes, check] });
+    expect(buildTaskContextPacket(plan.world, TASK).shared.final_checks).toEqual([{ feature: "F-Deck", steps }]);
+    expect(buildTaskContextPacket(assembleGoldPlan(input).world, TASK).shared).not.toHaveProperty("final_checks");
+  });
+
   it("leaves the rows that say what does not apply out of the author's rules", () => {
     const input = swipeFixture();
     const rule = (id: string, text: string) => ({ id, kind: "rule", status: "active", title: id, text, fields: { system_rule: true } });
