@@ -32,11 +32,32 @@ function extrasOf(column: unknown): ColumnExtras {
       out.references = {
         table: r.table,
         ...(typeof r.column === "string" ? { column: r.column } : {}),
-        ...(typeof r.on_delete === "string" ? { on_delete: r.on_delete } : {}),
+        ...onDeleteOf(r.on_delete ?? r.onDelete),
       };
     }
   }
   return out;
+}
+
+/** Only the actions SQLite knows; anything else would make the whole file fail to load. */
+function onDeleteOf(value: unknown): { on_delete?: string } {
+  const action = typeof value === "string" ? value.trim().toLowerCase().replace(/_/g, " ") : "";
+  return ["cascade", "restrict", "set null", "set default", "no action"].includes(action) ? { on_delete: action } : {};
+}
+
+/**
+ * A default the database can fill in. An architect also writes notes there ("now", "server-generated: 6 letters"),
+ * and as a literal such a note would be stored in real rows, so the app has to set those values itself.
+ */
+function literalDefault(type: string, extras: ColumnExtras): unknown {
+  const value = extras.default;
+  if (typeof value !== "string") return value;
+  const text = value.trim();
+  if (extras.enum) return extras.enum.includes(text) ? text : undefined;
+  if (isBooleanType(type)) return text === "true" || text === "1" ? 1 : text === "false" || text === "0" ? 0 : undefined;
+  if (sqlType(type) !== "TEXT") return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : undefined;
+  if (/date|time/i.test(type) || /^(now|null|none|uuid.*|random.*|auto.*|generated.*|current_.*)$/i.test(text)) return undefined;
+  return /[\s():]/.test(text) ? undefined : text;
 }
 
 function isBooleanType(raw: string): boolean {
@@ -99,10 +120,11 @@ export function renderSchemaSqlWithReport(entities: readonly GoldEntity[]): Sche
     lines.push(`-- ${entity.id} owned by ${entity.owner}`);
     const cols = entity.columns.map((column) => {
       const extras = extrasOf(column);
+      const fallback = literalDefault(column.type, extras);
       const nullSql = column.nullable ? "" : " NOT NULL";
       const pk = column.name === "id" ? " PRIMARY KEY" : "";
       const unique = extras.unique && column.name !== "id" ? " UNIQUE" : "";
-      const def = extras.default !== undefined ? ` DEFAULT ${defaultSql(extras.default)}` : "";
+      const def = fallback !== undefined ? ` DEFAULT ${defaultSql(fallback)}` : "";
       let ref = "";
       if (column.name !== "id") {
         if (extras.references && tableNames.has(extras.references.table)) {

@@ -774,7 +774,8 @@ export function planningEntityFromNode(
         if (!column || typeof column !== "object") return [];
         const record = column as Record<string, unknown>;
         if (typeof record.name !== "string" || typeof record.type !== "string") return [];
-        return [{ name: record.name, type: record.type, nullable: record.nullable !== false }];
+        // The rest (unique, default, enum, references) stays: this copy is saved over the architect's own.
+        return [{ ...record, name: record.name, type: record.type, nullable: record.nullable !== false }];
       })
     : [];
   return {

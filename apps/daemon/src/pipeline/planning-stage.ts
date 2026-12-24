@@ -16,6 +16,7 @@ import {
   type CurrencyKind,
   type FeatureArchitecturePersistResult,
   type FeatureInput as FeatureArchFeatureInput,
+  type EntityColumnInput,
   type FeaturePlanDocument,
   type MasterPlan,
   type MustBandOversizeRefusal,
@@ -162,7 +163,7 @@ export interface PlanningEntitySpec {
   readonly title: string;
   readonly touches?: readonly string[];
   readonly table?: string;
-  readonly columns?: readonly { readonly name: string; readonly type: string; readonly nullable: boolean }[];
+  readonly columns?: readonly EntityColumnInput[];
   readonly relations?: readonly unknown[];
 }
 

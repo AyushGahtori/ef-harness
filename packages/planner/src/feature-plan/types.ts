@@ -154,6 +154,10 @@ export interface EntityColumnInput {
   readonly name: string;
   readonly type: string;
   readonly nullable: boolean;
+  readonly unique?: boolean;
+  readonly default?: string;
+  readonly enum?: readonly string[];
+  readonly references?: { readonly table: string; readonly column?: string; readonly on_delete?: string };
 }
 
 export interface EntityInput {

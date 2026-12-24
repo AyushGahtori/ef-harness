@@ -96,4 +96,4 @@ export {
 } from "./requirement-groups.js";
 export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";
 export { isSharedRegistryFile } from "./types.js";
-export type { WiringNeed } from "./types.js";
+export type { EntityColumnInput, WiringNeed } from "./types.js";

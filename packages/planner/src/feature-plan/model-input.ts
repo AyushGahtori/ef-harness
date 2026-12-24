@@ -109,7 +109,14 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
     entities: byId(context.entities).map((entity) => ({
       id: entity.id,
       table: entity.table ?? null,
-      columns: (entity.columns ?? []).map((column) => ({ name: column.name, type: column.type, nullable: column.nullable })),
+      columns: (entity.columns ?? []).map((column) => ({
+        name: column.name,
+        type: column.type,
+        nullable: column.nullable,
+        ...(column.unique === true ? { unique: true } : {}),
+        ...(column.enum?.length ? { enum: column.enum } : {}),
+        ...(column.references ? { references: column.references } : {}),
+      })),
     })),
     contracts: byId(context.contracts).map((contract) => ({
       id: contract.id,
