@@ -88,6 +88,8 @@ try {
   const client = new ipc.NamedPipeClient({ pipePath: pipe, tokenPath: path.join(profile, "session.token"), clientName: "install-check", clientVersion: "0.0.0", requestTimeoutMs: 120_000, maxRetries: 2 });
   await client.start();
   await client.request("project.create", { workspaceDir: fixture, title: "Install check", inPlace: true, op_id: crypto.randomUUID() });
+  // Creating a project reads nothing of the person's files: the read is asked for.
+  await client.request("workspace.scan", { path: fixture, op_id: crypto.randomUUID() });
   let xray = null;
   for (let i = 0; i < 40 && !xray; i += 1) {
     await sleep(3000);
@@ -95,7 +97,7 @@ try {
   }
   report("it reads a folder of code", xray !== null);
   report("it runs that code's tests", JSON.stringify(xray).includes('"broken_test"'));
-  if (failed) console.log(`last snapshot: ${JSON.stringify(await client.request("snapshot.get", {})).slice(0, 4000)}`);
+  if (failed) console.log(`what was read: ${JSON.stringify(xray).slice(0, 4000)}`);
   await client.close?.();
 } catch (error) {
   report("the service answers", false, String(error.message).split("\n")[0]);

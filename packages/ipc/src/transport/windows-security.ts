@@ -118,6 +118,9 @@ class WindowsSecurityHost {
         new Promise<string>((resolve, reject) => {
           const timer = setTimeout(() => {
             this.pending = undefined;
+            // Its late answer would be taken for the next command's. Start a new host for that one.
+            hostPromise = undefined;
+            this.child.kill();
             reject(new Error(`Windows pipe ACL host timed out on ${command.split(" ")[0] ?? "command"}`));
           }, 10_000);
           this.pending = (line) => {

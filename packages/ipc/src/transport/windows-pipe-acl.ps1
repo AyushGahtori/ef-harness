@@ -48,6 +48,19 @@ public static class EfPipeSecurity {
     }
   }
 
+  // Asking the name of a synchronous pipe that has a read waiting on it blocks until that read ends: the backend's own
+  // standard input, when a parent holds it open. So the question goes on its own thread, and a handle that does not
+  // answer is passed over. It is left open: closing it would block the same way.
+  static bool TryName(IntPtr handle, out string name) {
+    string found = null;
+    var thread = new System.Threading.Thread(() => { found = QueryString(handle, ObjectNameInformation); });
+    thread.IsBackground = true;
+    thread.Start();
+    bool answered = thread.Join(200);
+    name = answered ? found : null;
+    return answered;
+  }
+
   static string SddlOf(IntPtr handle) {
     IntPtr owner, group, dacl, sacl, sd;
     uint err = GetSecurityInfo(handle, 6, 4, out owner, out group, out dacl, out sacl, out sd);
@@ -118,7 +131,8 @@ public static class EfPipeSecurity {
       if (!DuplicateHandle(proc, handleValue, GetCurrentProcess(), out dup, 0, false, DUPLICATE_SAME_ACCESS)) continue;
       string type = QueryString(dup, ObjectTypeInformation);
       if (type != "File") { CloseHandle(dup); continue; }
-      string name = QueryString(dup, ObjectNameInformation);
+      string name;
+      if (!TryName(dup, out name)) continue;
       if (name != null && name.EndsWith(needle, StringComparison.OrdinalIgnoreCase)) {
         matched++;
         if (apply) {

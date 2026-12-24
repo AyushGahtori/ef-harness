@@ -788,6 +788,8 @@ function windowsAccount(folder?: string): string {
     encoding: "utf8",
     windowsHide: true,
     timeout: 15_000,
+    // Under PowerShell 7's PSModulePath, Windows PowerShell cannot load Get-Acl.
+    env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath")),
   }).trim();
 }
 
