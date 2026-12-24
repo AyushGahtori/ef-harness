@@ -18,6 +18,7 @@ import {
   deterministicOracle,
   deterministicOracleRepair,
   impossibleSteps,
+  ACCOUNT_ROUTE,
   journeyGaps,
   parseJourneySteps,
   type StoredTaskDetail,
@@ -49,7 +50,7 @@ import {
 } from "./feature-plan-guard.js";
 import type { PlanningStage } from "./planning-stage.js";
 import { draftFiles, type DraftTaskDetail } from "./draft-files.js";
-import {
+import { readScreensByFeature,
   applyPatchedOutput,
   type ArchitectureFacts,
   FEATURE_PLANNER_SCHEMA_GUIDE,
@@ -238,6 +239,8 @@ export function guardFeatureModel(
       const featureId = featureIdFromModelInput(request.input);
       const originalInput = request.input;
       const context = request.role === "feature-planner@1" ? planContextFromModelInput(originalInput, featureId) : null;
+      // Where the design lets an account be made: a journey that signs in goes there first.
+      const accountRoutes = context === null || !self.stateDb.writer ? [] : [...readScreensByFeature(self.stateDb).values()].flat().map((screen) => screen.route).filter((route) => ACCOUNT_ROUTE.test(route));
       // Repair hints from the completeness gate, for this feature only. Set on a repair run.
       const gateNotes = request.role === "feature-planner@1" ? (self.gateRepairNotes[featureId] ?? []) : [];
       const routes = (context?.contracts ?? []).flatMap((contract) =>
@@ -326,6 +329,7 @@ export function guardFeatureModel(
               ask: again,
               validate: accept,
               contracts: context?.contracts ?? [],
+              accountRoutes,
               rethrow: (error) => {
                 if (mustRethrow(error, signal)) throw error;
               },
@@ -336,7 +340,7 @@ export function guardFeatureModel(
         const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
         const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
         const prose = unrunnableChecks(raw);
-        const never = impossibleSteps(parseJourneySteps(raw.journey), context.contracts);
+        const never = impossibleSteps(parseJourneySteps(raw.journey), context.contracts, accountRoutes);
         return [
           gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
           prose.length === 0 ? "" : unrunnableNote(prose),

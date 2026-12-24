@@ -30,9 +30,9 @@ export const unrunnableNote = (ids: readonly string[]): string =>
   `These examples cannot be run: ${ids.join(", ")}. Give input as a JSON array of the arguments and expected as the returned value in JSON, or "throws CODE".`;
 
 /** What a plan carries that can never pass: examples nothing can run, and journey steps that use what nothing made. */
-function unprovable(raw: Record<string, unknown>, contracts: readonly ContractInput[] = []): { readonly count: number; readonly note: string } {
+function unprovable(raw: Record<string, unknown>, contracts: readonly ContractInput[] = [], accountRoutes: readonly string[] = []): { readonly count: number; readonly note: string } {
   const checks = unrunnableChecks(raw);
-  const steps = impossibleSteps(parseJourneySteps(raw.journey), contracts);
+  const steps = impossibleSteps(parseJourneySteps(raw.journey), contracts, accountRoutes);
   return {
     count: checks.length + steps.length,
     note: [
@@ -53,14 +53,16 @@ export async function askAgainForUnrunnable<T>(input: {
   readonly validate: (raw: Record<string, unknown>) => T;
   /** The contracts the journey's requests are held against. */
   readonly contracts?: readonly ContractInput[];
+  /** Pages and routes where an account is made. */
+  readonly accountRoutes?: readonly string[];
   /** Throws what must stop the run, such as a cancel or a refused key. */
   readonly rethrow: (error: unknown) => void;
 }): Promise<T> {
-  const before = unprovable(input.raw, input.contracts);
+  const before = unprovable(input.raw, input.contracts, input.accountRoutes);
   if (before.count === 0) return input.accepted;
   try {
     const next = await input.ask(before.note);
-    return next === null || unprovable(next, input.contracts).count >= before.count ? input.accepted : input.validate(next);
+    return next === null || unprovable(next, input.contracts, input.accountRoutes).count >= before.count ? input.accepted : input.validate(next);
   } catch (error) {
     input.rethrow(error);
     return input.accepted;

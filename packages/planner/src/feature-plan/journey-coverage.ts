@@ -267,6 +267,42 @@ export function strengthenJourney(requirements: readonly CoverageRequirement[], 
   return out;
 }
 
+const SIGN_IN = /\/(?:[\w-]+\/)?(?:log-?in|sign-?in|sessions?)$/i;
+export const ACCOUNT_ROUTE = /set-?up|sign-?up|register/i;
+
+/**
+ * Every journey runs alone on an app as on its first day, so what it uses it must make itself: a thing named in a
+ * control ("Quantity for Sourdough") is typed or sent earlier, and an account is set up before it is signed in to.
+ */
+function unmadeData(steps: readonly JourneyStep[], accountRoutes: readonly string[]): string[] {
+  const out: string[] = [];
+  const made: string[] = [];
+  const seen = new Set<string>();
+  let account = false;
+  steps.forEach((step, index) => {
+    const at = `Step ${String(index + 1)}`;
+    const path = step.do === "goto" || step.do === "request" ? step.path : "";
+    if (ACCOUNT_ROUTE.test(path)) account = true;
+    const signsIn = (step.do === "goto" || (step.do === "request" && step.method === "POST")) && SIGN_IN.test(path);
+    const refused = steps[index + 1]?.do === "expectStatus" && (steps[index + 1] as { status: number }).status >= 400;
+    if (signsIn && !refused && !account && accountRoutes.length > 0 && !seen.has("account")) {
+      seen.add("account");
+      out.push(`${at} signs in, but this journey never set the account up, and it starts on an empty app. First go to ${accountRoutes[0]!} and make the account.`);
+    }
+    if (step.do === "fill" || step.do === "click") {
+      // "for Sourdough" names a thing that must already be there; "for notifications" does not.
+      const thing = /\bfor ([A-Z0-9][\w'-]*)/.exec(step.target)?.[1];
+      if (thing !== undefined && !seen.has(thing) && !made.some((value) => value.toLowerCase().includes(thing.toLowerCase()))) {
+        seen.add(thing);
+        out.push(`${at} uses "${thing}", which nothing in this journey made, and it starts on an empty app: no other journey's data is there. First add the steps that create it.`);
+      }
+    }
+    if (step.do === "fill") made.push(step.value);
+    if (step.do === "request") made.push(step.body ?? "");
+  });
+  return out;
+}
+
 /** A step's path against a contract's route: `{id}`, `:id` and the value in their place are the same. */
 function samePath(route: string, path: string): boolean {
   const want = route.split("/");
@@ -281,10 +317,11 @@ const WRITTEN_ID = /"\w*(?:Id|_id)"\s*:\s*"([a-z]+[-_]\d+)"/gi;
  * Journey steps that no correct app can pass: an id asked for before any request answered with one, a placeholder
  * nothing fills, or an id written in advance that nothing earlier sent. Each message says what to write instead.
  */
-export function impossibleSteps(steps: readonly JourneyStep[], contracts: readonly ContractInput[] = []): string[] {
+export function impossibleSteps(steps: readonly JourneyStep[], contracts: readonly ContractInput[] = [], accountRoutes: readonly string[] = []): string[] {
   const out: string[] = [];
   const sent: string[] = [];
   let answered = false;
+  out.push(...unmadeData(steps, accountRoutes));
   steps.forEach((step, index) => {
     if (step.do !== "request") return;
     const at = `Step ${String(index + 1)} (${step.method} ${step.path})`;

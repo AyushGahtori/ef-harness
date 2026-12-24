@@ -30,7 +30,7 @@ import {
   buildPlanningInputs,
   existingFeaturesNote,
   hasScreens,
-  workerRuleLines,
+  sharedRuleLines, workerRuleLines,
   readLeftOutFeatures,
   readNegativeConstraints,
   toProjectKind,
@@ -864,6 +864,7 @@ export async function executePipeline(
           specResult.expandedSpec,
           archResult.nodes.filter((node) => node.kind === "rule" && node.status === "active"),
         ),
+        ...sharedRuleLines(planningInputs.entities, repairContracts),
         ...planChanges.map((change) => `Change the user asked for: ${change.text}`),
         // Situation 39/40 and other languages: what the person reads in the plan is in their language.
         ...(writtenInAnotherLanguage(self.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n")) ? ["Write every title and summary the person reads in the language of their description. Code, file names and ids stay English."] : []),
