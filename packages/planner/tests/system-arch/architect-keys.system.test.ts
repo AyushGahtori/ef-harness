@@ -6,6 +6,7 @@ import {
   openArchitectureStore,
   type ArchitectureStore,
 } from "../../src/system-arch/index.js";
+import { skeletonKeyViolations } from "../../src/system-arch/skeleton-keys.js";
 import { parseArchitectOutput } from "../../src/system-arch/architect-schema.js";
 import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
 import { renderArchitectureMd } from "../../src/views-export/gold-plans/render-architecture-md.js";
@@ -130,5 +131,26 @@ describe("architect WP14 keys", () => {
 
     expect(result.accepted).toBe(false);
     expect(result.diagnostic?.violations.map((item) => item.code)).toContain("screen_call_unresolved");
+  });
+});
+
+describe("a password page needs a way to make the first account", () => {
+  const codes = (purpose: string, extra: object[] = []): string[] => {
+    const raw = JSON.parse(kitchenJson()) as { screens: object[]; auth: object };
+    const screen = { route: "/login", purpose, states: ["ready"], calls: [], owner: "F-Menu" };
+    raw.screens = [...raw.screens, screen, ...extra];
+    const parsed = parseArchitectOutput(JSON.stringify(raw));
+    if (parsed.kind !== "skeleton") throw new Error("the draft did not parse");
+    return skeletonKeyViolations(parsed.skeleton).map((item) => item.code);
+  };
+
+  it("asks for one when nothing creates it", () => {
+    expect(codes("Owner signs in with email and password")).toContain("account_never_created");
+  });
+
+  it("is satisfied by a set-up screen, and is silent for a sign-in without a password", () => {
+    const setup = { route: "/setup", purpose: "Owner sets the password on the first visit", states: ["ready"], calls: [], owner: "F-Menu" };
+    expect(codes("Owner signs in with email and password", [setup])).not.toContain("account_never_created");
+    expect(codes("Owner signs in with Google")).not.toContain("account_never_created");
   });
 });
