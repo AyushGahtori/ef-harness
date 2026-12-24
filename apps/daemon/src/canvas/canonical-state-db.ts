@@ -328,7 +328,7 @@ export class CanonicalStateDb {
   readMatrixCollapsed(): MatrixRow[] {
     return this.all(
       `SELECT id, title, text, fields FROM nodes
-        WHERE kind = 'spec_item' AND status = 'active'
+        WHERE kind = 'spec_item' AND status IN ('active', 'retired')
           AND json_extract(fields, '$.record_type') IN ('universal_rule', 'matrix_exception')
         ORDER BY json_extract(fields, '$.matrix_id'), id`,
     ).map(mapMatrixRow);
@@ -338,14 +338,14 @@ export class CanonicalStateDb {
     if (this.matrixCellTotal === undefined) {
       const totalRow = this.one(
         `SELECT COUNT(*) AS n FROM nodes
-          WHERE kind = 'spec_item' AND status = 'active'
+          WHERE kind = 'spec_item' AND status IN ('active', 'retired')
             AND json_extract(fields, '$.record_type') = 'matrix_cell'`,
       );
       this.matrixCellTotal = totalRow ? numberOf(totalRow, "n") : 0;
     }
     const rows = this.all(
       `SELECT id, title, text, fields FROM nodes
-        WHERE kind = 'spec_item' AND status = 'active'
+        WHERE kind = 'spec_item' AND status IN ('active', 'retired')
           AND json_extract(fields, '$.record_type') = 'matrix_cell'
         ORDER BY id
         LIMIT :limit OFFSET :offset`,
@@ -537,7 +537,7 @@ export class CanonicalStateDb {
              AND json_extract(fields, '$.risk') = 'medium'
              AND json_extract(fields, '$.review_status') = 'proposed') AS pending,
          (SELECT COUNT(*) FROM nodes
-           WHERE kind = 'spec_item' AND status = 'active' AND basis = 'explicit'
+           WHERE kind = 'spec_item' AND status IN ('active', 'retired') AND basis = 'explicit'
              AND json_extract(fields, '$.review_status') = 'settled') AS settled,
          (SELECT COUNT(*) FROM inbox_items WHERE kind = 'conflict' AND status = 'open') AS inbox_conflicts,
          (SELECT COUNT(*) FROM edges WHERE type = 'contradicts' AND valid_to_rev IS NULL) AS edge_conflicts,
