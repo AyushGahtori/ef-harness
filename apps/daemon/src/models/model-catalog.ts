@@ -202,6 +202,8 @@ export interface PricedCall {
 /**
  * Anthropic's web search costs 10 USD per 1,000 searches, on top of the tokens. A failed search is not billed
  * and not counted. Source: platform.claude.com/docs/en/about-claude/pricing, "Web search tool" (read December 2026).
+ * OpenAI's "web_search" is 10 USD per 1,000 calls too, its search content billed as input tokens
+ * (developers.openai.com/api/docs/pricing, read December 2026 through a search tool's summary).
  */
 export const WEB_SEARCH_MICRO_USD = 10_000;
 

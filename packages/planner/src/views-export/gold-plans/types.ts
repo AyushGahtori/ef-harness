@@ -9,6 +9,7 @@ export interface GoldColumn {
   readonly unique?: boolean;
   readonly default?: string;
   readonly enum?: readonly string[];
+  readonly max_length?: number;
   readonly references?: { readonly table: string; readonly column: string; readonly onDelete?: string };
 }
 

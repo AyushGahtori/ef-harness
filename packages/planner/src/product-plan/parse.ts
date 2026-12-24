@@ -43,6 +43,7 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       priority: text(item["priority"]).toLowerCase() as CapabilityPriority,
       reason: text(item["reason"]),
       basis: texts(item["basis"]),
+      ...(fetchedSources.has(text(item["source"])) ? { source: text(item["source"]) } : {}),
       acceptance: records(item["acceptance"]).map((one) => ({ given: text(one["given"]), when: text(one["when"]), then: text(one["then"]) })),
       failure_cases: records(item["failure_cases"]).map((one) => ({ goes_wrong: text(one["goes_wrong"]), sees: text(one["sees"]) })),
     })),

@@ -25,6 +25,7 @@ import {
 } from "@ef-harness/shared-contracts";
 import {
   AnthropicMessagesAdapter,
+  OpenAIResponsesAdapter,
   GeminiApiAdapter,
   OpenAICompatibleChatAdapter,
   createLocalSecretRedactor,
@@ -796,18 +797,24 @@ export class ModelGateway {
   }
 
   /**
-   * Whether a call for this role can use the provider's own web search: only with an Anthropic API key, the one
-   * path here that sends the search and reads the pages it returned.
+   * Whether a call for this role can use the provider's own web search: with an Anthropic or OpenAI API key, the
+   * two paths here that send the search and read the pages it returned. Gemini is left out: its terms allow no
+   * stored links (docs/plans/PRODUCT-PLAN-STAGE.md section 7).
    */
   async webSearchAvailable(role: GatewayRole): Promise<boolean> {
-    if (this.overrideAdapters[role] || this.webLookUpSetting?.() === false) return false;
+    if (this.overrideAdapters[role] || this.webLookUpSwitchedOff()) return false;
     const route = this.resolveConfiguredRouteForRole(role);
     if (route ? route.kind !== "api" : parseOpenCodeHostModel(this.roleModelsOverride[role] ?? this.settingsRoleModel(role)) !== null) return false;
     try {
-      return (await this.resolveCredentials(route ? (route.id as ApiKeyProviderId) : undefined)).provider === "anthropic";
+      const { provider } = await this.resolveCredentials(route ? (route.id as ApiKeyProviderId) : undefined);
+      return provider === "anthropic" || provider === "openai";
     } catch {
       return false;
     }
+  }
+
+  webLookUpSwitchedOff(): boolean {
+    return this.webLookUpSetting?.() === false;
   }
 
   /** True only for the first look-up ever, so the activity feed can say once that it happens. */
@@ -1379,7 +1386,8 @@ export class ModelGateway {
       const redactor = createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
 
-      const protocolFamily = protocolForProvider(creds.provider);
+      // The look-up is the one call that needs OpenAI's Responses API: Chat Completions takes no search tool.
+      const protocolFamily: ProtocolFamily = input.webSearch && creds.provider === "openai" ? "openai_responses" : protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
       const resolvedPolicy =
         input.taskProfile && creds.provider === "deepseek"
@@ -3017,6 +3025,7 @@ function routeForProvider(provider: ApiKeyProviderId): ModelRoute {
 function createWorkerAdapter(protocol: ProtocolFamily): WorkerModelProtocolAdapter {
   if (protocol === "anthropic_messages") return new AnthropicMessagesAdapter();
   if (protocol === "gemini_api") return new GeminiApiAdapter();
+  if (protocol === "openai_responses") return new OpenAIResponsesAdapter();
   return new OpenAICompatibleChatAdapter();
 }
 

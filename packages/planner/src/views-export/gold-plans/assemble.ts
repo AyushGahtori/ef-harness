@@ -546,6 +546,7 @@ function columnFrom(value: unknown): GoldColumn[] {
     ...(typeof value.default === "string" ? { default: value.default } : {}),
     ...(enumValues.length > 0 ? { enum: enumValues } : {}),
     ...(references !== undefined ? { references } : {}),
+    ...(Number.isInteger(value.max_length) && (value.max_length as number) > 0 ? { max_length: value.max_length as number } : {}),
   }];
 }
 

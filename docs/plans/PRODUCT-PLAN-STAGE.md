@@ -76,18 +76,33 @@ A scorecard run by code on the finished plan files of the same project, before a
 ### What EF had before
 
 - **Research stage** (`research-stage.ts`, `packages/research-engine`): runs only when a technical risk fires (a library, a database, an outside service). It fetches a documentation page whose address is already known, through its own fetcher with an allow list, and checks the quote against the page. It cannot search, and the allow list holds documentation sites, so it cannot find out how apps of a kind work.
-- **Provider search**: the Anthropic and Gemini APIs can search by themselves; EF's adapters sent function tools only. The OpenAI-compatible adapter talks to Chat Completions, which has no search tool. The ChatGPT sign-in, the subscription CLIs (their web tools are switched off on purpose) and the OpenCode host return text only.
+- **Provider search**: the Anthropic and Gemini APIs can search by themselves; EF's adapters sent function tools only. The OpenAI-compatible adapter talks to Chat Completions, which has no search tool. The ChatGPT sign-in, the subscription CLIs (EF asks them for text and turns no web tool on) and the OpenCode host return text only.
 - **Settings and offline**: there is no setting or consent for web research. `researchNetwork: "denied"` keeps the research stage off the network.
 
 ### What is built
 
-One call before the product plan, only with an **Anthropic API key**, the one path that could be extended without a new service or key. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address. A fact is kept only when its address was among the pages the search returned. Its quote is kept only when the provider cited those words from that page; otherwise the fact stands without a quote. EF does not fetch the page itself. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. The product plan may name a kept address as the source of a pattern, and PRODUCT.md lists the facts. Without a search, offline or after a failed call, the plan is made as before and PRODUCT.md says that no source was looked up.
+One call before the product plan, with an **Anthropic or OpenAI API key**. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address. A fact is kept only when its address is http(s) and was among the pages the provider returned. Its quote is kept only when the provider cited those words from that page; OpenAI's citations mark words of the model's answer, not of the page, so its facts carry no quote. EF does not fetch the page itself. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. It asks what users of such an app expect, the usual mistakes, and what comparable apps put in their first version.
 
-**Cost.** The number of searches comes from the provider's usage in the reply. Each adds 0.01 USD to the call's cost (10 USD per 1,000 searches, Anthropic's pricing page, read December 2026; the constant is `WEB_SEARCH_MICRO_USD` in `model-catalog.ts`), and so counts against the spending cap. The call does not start when the cap is reached or the fee of three searches would not fit under it. A call whose stream breaks off is not recorded, neither its tokens nor its searches.
+The product plan names a fact where it shapes something: the capability takes the address as its source and says in its reason what changed. PRODUCT.md lists only the facts the plan uses. When there is none, it says why in one sentence: switched off, a service without search, planned offline, the kind of app not yet clear, the look-up failed, or no usable page. The plan is then made as before.
+
+The OpenAI look-up is the one call that goes to the Responses API; every other OpenAI call stays on Chat Completions.
+
+| Planner connection | Look-up | Why |
+| --- | --- | --- |
+| Anthropic API key | yes | search in the Messages API |
+| OpenAI API key | yes | `web_search` in the Responses API |
+| Gemini API key | no | its terms (below) |
+| OpenRouter, DeepSeek, custom address | no | no search of their own in the Chat Completions protocol EF speaks; OpenRouter's search add-on uses a further search service |
+| ChatGPT sign-in | no | that route takes no hosted tool in EF's rules, and it cannot be tried without an account |
+| GitHub Copilot sign-in, local models, OpenCode host | no | text only, no search |
+| Command-line tools (Codex, Claude Code, Gemini, Copilot, Cursor, OpenCode) | no | see below |
+
+**Gemini is left out.** Its terms for Grounding with Google Search forbid to "cache, frame, syndicate, resell, analyze, train on, or otherwise learn from Grounded Results or Search Suggestions", allow storing the answer's text but not its links, and require the results to be shown with Google's search suggestions to the person who asked (ai.google.dev/gemini-api/terms, read December 2026 through a search tool's summary of the page). EF keeps the links in a file and hands the facts to the planner, so it cannot keep to them.
+
+**Command-line sign-ins** (not built):
+- *Codex with a ChatGPT plan.* The CLI has web search, the plan covers `codex exec`, and the search runs on OpenAI's side, so the read-only sandbox does not stop it (developers.openai.com/codex, read December 2026 through search summaries). Missing: a way to get the list of pages the search returned. Without it EF cannot tell a real source from an invented one. It needs a test with a real account.
+- *Claude Code.* EF connects it with a Console API key only, because Anthropic bars other products from using a consumer plan's sign-in (code.claude.com/docs/en/legal-and-compliance, read December 2026 through a search summary). A person with such a key can connect it as an API key and gets the look-up.
+
+**Cost.** The number of searches comes from the provider's reply. Each adds 0.01 USD to the call's cost (`WEB_SEARCH_MICRO_USD` in `model-catalog.ts`), and so counts against the spending cap. For OpenAI every search call in the reply is counted, opened pages too, so never less than the bill. The call does not start when the cap is reached or the fee of three searches would not fit under it. A call whose stream breaks off is not recorded, neither its tokens nor its searches.
 
 **Switch.** "Look things up on the web while planning", on the EF settings page and under Models & Budget. On by default, because the search goes to the same provider that already gets the whole plan. Off means no call. The first time a look-up runs, the activity feed says so.
-
-### Later
-
-- **Gemini.** It can search too, but returns redirect addresses instead of page addresses, so the check that a source was really among the results does not work. It needs a way to resolve those addresses first.
-- **ChatGPT sign-in.** It might offer search, but that can only be tested with a real account, and nothing here could verify it.

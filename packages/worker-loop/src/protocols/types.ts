@@ -166,7 +166,7 @@ export interface ModelTurnRequest {
   readonly prefix: StablePrefix;
   readonly messages: readonly ConversationMessage[];
   readonly tools: readonly ToolDefinition[];
-  /** The provider's own web search, run on its side; only the Anthropic adapter sends it. */
+  /** The provider's own web search, run on its side; the Anthropic and OpenAI Responses adapters send it. */
   readonly webSearch?: { readonly maxUses: number };
   readonly replayItems: readonly OpaqueReplayItem[];
   readonly reservedOutputTokens: number;

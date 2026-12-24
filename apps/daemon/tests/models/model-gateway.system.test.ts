@@ -365,7 +365,44 @@ describe("ModelGateway", () => {
     const off = createModelGateway({ providerOverride: { provider: "anthropic", apiKey: testApiKey("anthropic-search") }, webLookUpSetting: () => false });
     expect(await off.webSearchAvailable("architect")).toBe(false);
     expect([gateway.takeFirstWebLookUp(), gateway.takeFirstWebLookUp()]).toEqual([true, false]);
-    expect(await createModelGateway({ providerOverride: { provider: "openai", apiKey: testApiKey("no-search") } }).webSearchAvailable("architect")).toBe(false);
+    expect(await createModelGateway({ providerOverride: { provider: "gemini", apiKey: testApiKey("no-search") } }).webSearchAvailable("architect")).toBe(false);
+  });
+
+  it("uses OpenAI's search through the Responses API for the look-up only, and counts its fee", async () => {
+    const urls: string[] = [];
+    const event = (type: string, data: unknown): string => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const gateway = createModelGateway({
+      projectId: "proj-search-openai",
+      providerOverride: { provider: "openai", apiKey: testApiKey("openai-search") },
+      transport: {
+        post: async (request) => {
+          urls.push(request.url);
+          return {
+            status: 200,
+            body: request.url.endsWith("/responses")
+              ? event("response.completed", {
+                  type: "response.completed",
+                  response: {
+                    output: [
+                      { id: "ws_1", type: "web_search_call", action: { type: "search", sources: [{ type: "url", url: "https://example.org/a" }] } },
+                      { id: "msg_1", type: "message", content: [{ type: "output_text", text: '{"facts":[]}', annotations: [] }] },
+                    ],
+                    usage: { input_tokens: 5, output_tokens: 3 },
+                  },
+                }) + event("response.output_text.delta", { type: "response.output_text.delta", delta: '{"facts":[]}' })
+              : JSON.stringify({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 3 } }),
+          };
+        },
+      },
+    });
+    expect(await gateway.webSearchAvailable("architect")).toBe(true);
+    const reply = await gateway.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "look" }], webSearch: 3 });
+    expect(reply.searchResults).toEqual([{ url: "https://example.org/a", title: "" }]);
+    expect(reply.costMicroUsd).toBeGreaterThan(10_000);
+    expect(reply.costMicroUsd).toBeLessThan(11_000);
+    await gateway.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "plan" }] });
+    expect(urls[0]).toMatch(/\/responses$/);
+    expect(urls[1]).toMatch(/\/chat\/completions$/);
   });
 
   it("enforces $10 default cap and custom project budget caps before transport dispatch", async () => {
