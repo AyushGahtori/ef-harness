@@ -4,6 +4,10 @@ The working note of the cloud session. A session that starts again after a usage
 Owner's rule for usage: the AI that plays the model in test runs is Haiku at low or medium effort only; helper agents
 are Sonnet at medium effort, three at most.
 
+## Owner's rule for helpers
+The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium. At most two run at the
+same time, the test AI included.
+
 ## Steps
 - [x] Linux set up: Node 24, install, build, fast tests. Chromium needs a link for the version Playwright asks for:
       in `/opt/pw-browsers`, `chromium-1255 -> chromium-1243` and the same for `chromium_headless_shell`.
