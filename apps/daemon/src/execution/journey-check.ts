@@ -220,11 +220,13 @@ function cookieHeader(jar: ReadonlyMap<string, string>): string {
   return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
-/** The id of the thing an answer is about: `{ id }` or `{ data: { id } }`. */
-function idIn(body: string): string | null {
+/** The id of the thing an answer is about: `{ id }`, `{ data: { id } }`, or under its own name, as in `{ task: { id } }`. */
+export function idIn(body: string): string | null {
   const found = fieldsOf(body);
-  const data = found.data !== null && typeof found.data === "object" ? (found.data as Record<string, unknown>) : {};
-  const id = found.id ?? data.id;
+  const inside = (value: unknown): unknown => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>).id : undefined);
+  const named = Object.values(found).map(inside).filter((id) => id !== undefined);
+  // Two things with an id each: which one is meant is not known, so none is guessed.
+  const id = found.id ?? inside(found.data) ?? (named.length === 1 ? named[0] : undefined);
   return typeof id === "number" || typeof id === "string" ? String(id) : null;
 }
 
