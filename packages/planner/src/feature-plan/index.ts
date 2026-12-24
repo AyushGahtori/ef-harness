@@ -62,7 +62,6 @@ export type {
   ScreenInput,
   CheckKind,
   ContractInput,
-  ContractInput,
   ContractStatusInput,
   EndpointInput,
   UpstreamExportInput,
