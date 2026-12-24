@@ -99,7 +99,7 @@ export function workerRuleLines(
   return [
     ...universalRuleLines(other(expandedSpec.rules), other(archRules)),
     ...permissionLines(plan),
-    ...workerQualityLines(plan, { screens: hasScreens(expandedSpec.profile) }),
+    ...workerQualityLines(plan, { screens: hasScreens(expandedSpec.profile), answers: expandedSpec.decisions.map((item) => item.value) }),
   ];
 }
 

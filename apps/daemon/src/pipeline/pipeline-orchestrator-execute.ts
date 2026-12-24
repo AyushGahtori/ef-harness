@@ -608,7 +608,7 @@ export async function executePipeline(
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
-        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan, { screens: hasScreens(specResult.expandedSpec.profile) }) } : {}),
+        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan, { screens: hasScreens(specResult.expandedSpec.profile), answers: specResult.expandedSpec.decisions.map((item) => item.value) }) } : {}),
         keepExistingFeatures: dev.bundleText.length > 0,
         ...(dev.useDraftRepair &&
         cachedArchitecture?.lastDraftRaw &&

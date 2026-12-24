@@ -17,7 +17,15 @@ export interface ProductRequirement {
 const sentence = (value: string): string => (/[.!?]$/.test(value) ? value : `${value}.`);
 const slug = (value: string, fallback: string): string =>
   value.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || fallback;
-const what = (item: ProductPermission): string => `${item.action} ${item.object}`;
+const singular = (value: string): string[] => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "").map((word) => word.replace(/s$/, ""));
+
+/** What a permission is about, in words. An action that already names the object ("hide and show products") is not given it twice. */
+export function permissionWords(item: Pick<ProductPermission, "action" | "object">): string {
+  const action = singular(item.action);
+  const thing = singular(item.object).at(-1);
+  return action.length > 1 && thing !== undefined && action.includes(thing) ? item.action : `${item.action} ${item.object}`;
+}
+const what = permissionWords;
 
 /** The fixed quality requirements. A command line app has no screens. */
 function quality(screens: boolean): readonly (readonly [string, string, string])[] {
@@ -93,7 +101,11 @@ export function productRequirements(
 }
 
 /** What holds in every part, said plainly. Each line stands for one kind of generated matrix line it replaces. */
-function alwaysLines(plan: ProductPlan, screens: boolean): [string, string][] {
+function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly string[] = []): [string, string][] {
+  // A fixed line never says the opposite of what was settled for this app.
+  const settled = [...answers, ...plan.rules.map((rule) => rule.text)].join("\n");
+  const lastSaveWins = /last[ _-](?:save|write|change)[ _-]wins|last (?:save|change) is kept/i.test(settled);
+  const hiddenNotRemoved = /soft[ _-]delete|(?:deleted|removed)[^.\n]*(?:is hidden|are hidden|stays?\b|kept)|(?:is|are) hidden, (?:not|never) (?:deleted|removed)/i.test(settled);
   const signIn = plan.actors.some((actor) => actor.signs_in);
   return [
     ...(signIn
@@ -104,8 +116,13 @@ function alwaysLines(plan: ProductPlan, screens: boolean): [string, string][] {
       : []),
     ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
     ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),
-    ["QUAL-two-at-once", "When two people change or take the same thing at once, one of them is told; nothing is overwritten without a word or given out twice."],
-    ["QUAL-personal-details", "Personal details are kept only where they are needed, are never written to logs, and are removed when their record is deleted."],
+    [
+      "QUAL-two-at-once",
+      lastSaveWins
+        ? "When two people take the same thing at once, it is not given out twice."
+        : "When two people change or take the same thing at once, one of them is told; nothing is overwritten without a word or given out twice.",
+    ],
+    ["QUAL-personal-details", `Personal details are kept only where they are needed${hiddenNotRemoved ? " and are never written to logs." : ", are never written to logs, and are removed when their record is deleted."}`],
     ["QUAL-keeps-data", "A new version of the app never loses what people saved."],
     ["QUAL-outside-failure", "When another service fails or is slow, the person is told and nothing is left half done."],
     ...(screens ? ([["QUAL-small-screens", "Every screen can be used on a narrow phone screen."]] as [string, string][]) : []),
@@ -113,8 +130,8 @@ function alwaysLines(plan: ProductPlan, screens: boolean): [string, string][] {
 }
 
 /** The quality lines every worker is told when there is a product plan: the fixed requirements and what holds everywhere. */
-export function workerQualityLines(plan: ProductPlan, options: { readonly screens: boolean }): string[] {
-  return [...quality(options.screens).map(([id, , body]) => [id, body] as const), ...alwaysLines(plan, options.screens)].map(
+export function workerQualityLines(plan: ProductPlan, options: { readonly screens: boolean; readonly answers?: readonly string[] }): string[] {
+  return [...quality(options.screens).map(([id, , body]) => [id, body] as const), ...alwaysLines(plan, options.screens, options.answers)].map(
     ([id, body]) => `${id}: ${body}`,
   );
 }
@@ -125,7 +142,7 @@ export function permissionLines(plan: ProductPlan): string[] {
 }
 
 /** The `product:` section of the architect's input. Capabilities are not repeated: they are requirements. */
-export function architectProductLines(plan: ProductPlan, options: { readonly screens: boolean } = { screens: true }): string[] {
+export function architectProductLines(plan: ProductPlan, options: { readonly screens: boolean; readonly answers?: readonly string[] } = { screens: true }): string[] {
   const list = (title: string, lines: readonly string[]): string[] => {
     const said = lines.filter((line) => line.trim() !== "");
     return said.length === 0 ? [] : [`${title}:`, ...said.map((line) => `- ${line}`)];
@@ -144,7 +161,7 @@ export function architectProductLines(plan: ProductPlan, options: { readonly scr
     ),
     ...list("assumptions", plan.assumptions.map((item) => `${item.text} (if wrong: ${item.if_wrong})`)),
     ...list("settled conflicts", plan.settled_conflicts.map((item) => item.reason)),
-    ...list("true in every part (design contracts and statuses for it)", alwaysLines(plan, options.screens).map(([, body]) => body)),
+    ...list("true in every part (design contracts and statuses for it)", alwaysLines(plan, options.screens, options.answers).map(([, body]) => body)),
   ];
 }
 

@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest";
 import {
   architectProductLines,
+  permissionWords,
+  workerQualityLines,
   featureProductView,
   isUsableProductPlan,
   parseProductPlan,
@@ -136,6 +138,27 @@ describe("what the first real run showed", () => {
     raw.capabilities[0]!.story = "A customer opens the shop page and sees every bread, without making an account.";
     raw.permissions.push({ actor: "customer", action: "make", object: "an account", allowed: false, basis: ["D1"] });
     expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([]);
+  });
+});
+
+describe("fixed lines and permission sentences", () => {
+  const plan = parseProductPlan(bakeryPlan())!;
+
+  it("say nothing against what was settled", () => {
+    const usual = workerQualityLines(plan, { screens: true }).join("\n");
+    expect(usual).toContain("nothing is overwritten without a word");
+    expect(usual).toContain("removed when their record is deleted");
+    const settled = workerQualityLines(plan, { screens: true, answers: ["last_save_wins", "owner_soft_delete"] }).join("\n");
+    expect(settled).toContain("QUAL-two-at-once: When two people take the same thing at once, it is not given out twice.");
+    expect(settled).not.toMatch(/overwritten|removed when/);
+    expect(architectProductLines(plan, { screens: true, answers: ["last_save_wins"] }).join("\n")).not.toContain("overwritten");
+  });
+
+  it("name the object once", () => {
+    expect(permissionWords({ action: "hide and show products", object: "products" })).toBe("hide and show products");
+    expect(permissionWords({ action: "open the order board or the product management page", object: "owner pages" })).toBe("open the order board or the product management page");
+    expect(permissionWords({ action: "place", object: "an order" })).toBe("place an order");
+    expect(permissionWords({ action: "sign in with a password to", object: "the orders page" })).toBe("sign in with a password to the orders page");
   });
 });
 
