@@ -68,7 +68,8 @@ export class LocalPortBroker {
 function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    // An ended process nobody has collected yet (a Linux "zombie") still answers the signal.
+    return process.platform !== "linux" || !/\) Z /.test(fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
     return code === "EPERM";
@@ -76,6 +77,17 @@ function processAlive(pid: number): boolean {
 }
 
 function killTree(pid: number): Promise<void> {
+  if (process.platform !== "win32") {
+    // Never through the `kill` program: procps 4.0.4 reads `kill -KILL -1234` as "-1" and ends every process there is.
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        /* not a group leader, or already gone */
+      }
+    }
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       try {
@@ -85,9 +97,7 @@ function killTree(pid: number): Promise<void> {
       }
       resolve();
     }, 500);
-    const command = process.platform === "win32" ? "taskkill.exe" : "kill";
-    const args = process.platform === "win32" ? ["/PID", String(pid), "/T", "/F"] : ["-KILL", `-${pid}`];
-    const child = spawn(command, args, { windowsHide: true, stdio: "ignore" });
+    const child = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     const done = () => {
       clearTimeout(timer);
       resolve();

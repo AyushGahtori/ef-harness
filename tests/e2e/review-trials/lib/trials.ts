@@ -118,7 +118,8 @@ async function killPid(pid: number): Promise<void> {
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    // An ended process nobody has collected yet (a Linux "zombie") still answers the signal.
+    return process.platform !== "linux" || !/\) Z /.test(fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
     return code === "EPERM";
