@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–80 completed; file 81 is running.
+Last update: files 1–90 completed; file 91 is running.
 
 ## Done
 
@@ -84,6 +84,16 @@ Last update: files 1–80 completed; file 81 is running.
 78. PASS — packages/integrator/tests/feature-branches/branch-lifecycle.release.test.ts (52.5s)
 79. PASS — packages/integrator/tests/feature-branches/dependency-freshness.release.test.ts (66.6s)
 80. PASS — packages/integrator/tests/feature-branches/parallel-wave.release.test.ts (50.0s)
+81. PASS — packages/integrator/tests/feature-integrator/engine.release.test.ts (53.2s)
+82. PASS — packages/integrator/tests/landing/landing-matrix.release.test.ts (56.4s)
+83. FAIL — packages/integrator/tests/merge-queue/merge-queue.release.test.ts (539.7s, 14 passed/1 failed; Windows EPERM during temp cleanup)
+84. PASS — packages/integrator/tests/stage0/tier0-queue.release.test.ts (200.0s)
+85. PASS — packages/integrator/tests/ui-checks/adversarial.release.test.ts (17.3s)
+86. PASS — packages/integrator/tests/ui-checks/cli-and-flake.release.test.ts (18.8s)
+87. PASS — packages/integrator/tests/ui-checks/pipeline.release.test.ts (16.8s)
+88. FAIL — packages/integrator/tests/undo/undo-engine.release.test.ts (156.2s, 2 failed: one 30s test timeout, one 2.09s vs 2s limit)
+89. PASS — packages/meta-lab/tests/fault-sim/chaos-sweep.release.test.ts (65.7s)
+90. PASS — packages/planner/tests/design-system/design-system.release.test.ts (15.8s)
 
 ## Failure groups so far
 
@@ -91,13 +101,13 @@ Last update: files 1–80 completed; file 81 is running.
 - B out of date: 0 confirmed
 - C missing service, tool, or account: 0
 - D time limit only: 0
-- Pending solo reruns: 10 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold; solo rerun will determine whether this is repeatable. Rerun each file alone after the sequential sweep before classification.
-- Counts through 80: 70 pass, 10 fail, 0 not run so far.
-- Not run: 72 of 152 included files (3 of 155 source files excluded as requested)
+- Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
+- Counts through 90: 78 pass, 12 fail, 0 not run so far.
+- Not run: 62 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 81, `packages/integrator/tests/feature-integrator/engine.release.test.ts`, is running. The 484.8-second brownfield pass, 270.4-second build-flow pass, and 126.4-second preview pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 91, `packages/planner/tests/graph-compiler/stress.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 270.4-second build-flow pass, and 126.4-second preview pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
