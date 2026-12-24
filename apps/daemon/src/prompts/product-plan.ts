@@ -10,6 +10,8 @@ How to judge version 1:
 - The smallest version that is really useful to the people named. "must": without it one of them cannot do what they came for. "should": clearly better with it, little work. "later": useful, but version 1 works without it. "no": the owner ruled it out.
 - Say what waits and why. A capability is something a person does. Settings that only hold constants, "platform" and "compliance" are not capabilities.
 - Do not invent accounts, payments, messages, exports or admin screens nobody needs.
+- For every thing the app keeps, think it through as its users: adding the first and then a second one, changing it, hiding it and getting it back, finding it again, telling two of them apart. What version 1 needs of that is part of an acceptance case.
+- When one person acts on what another entered, ask what they must know to do it: whose is it, by when, how to reach them. If the owner did not say, decide the smallest answer and write it in "assumptions".
 
 Feature research ("patterns"): for this kind of product, what good apps do, the usual mistake, whether to use it now, later or not at all, and why. This is your general knowledge. It is not a source: write "source": "general_knowledge" unless the input lists a fetched source.
 
@@ -42,4 +44,4 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
  "settled_conflicts": []
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.0.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.1.0", text: PRODUCT_PLAN_PROMPT_TEXT });

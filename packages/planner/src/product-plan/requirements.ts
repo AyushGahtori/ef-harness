@@ -8,6 +8,8 @@ export interface ProductRequirement {
   readonly title: string;
   readonly text: string;
   readonly basis: "explicit" | "derived";
+  /** The decisions this item rests on. */
+  readonly cites: readonly string[];
   /** What a check of it looks at. */
   readonly sketch: string;
 }
@@ -40,7 +42,7 @@ export function productRequirements(
   const basisOf = (ids: readonly string[]): "explicit" | "derived" => (ids.some((id) => explicit.has(id)) ? "explicit" : "derived");
   const out: ProductRequirement[] = [];
   const add = (id: string, title: string, body: string, basis: readonly string[], sketch: string): void => {
-    if (!out.some((item) => item.id === id)) out.push({ id, title: title.slice(0, 80), text: body, basis: basisOf(basis), sketch });
+    if (!out.some((item) => item.id === id)) out.push({ id, title: title.slice(0, 80), text: body, basis: basisOf(basis), cites: [...new Set(basis.filter((one) => one !== "proposed"))], sketch });
   };
   for (const item of plan.capabilities.filter((one) => inVersionOne(one.priority))) {
     const cases = item.acceptance.map((one, i) => `(${String(i + 1)}) ${one.given === "" ? "" : `given ${one.given}, `}when ${one.when}, then ${one.then}`);

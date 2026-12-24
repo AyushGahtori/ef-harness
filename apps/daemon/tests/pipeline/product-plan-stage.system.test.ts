@@ -85,6 +85,11 @@ describe("the product plan step", () => {
     expect(items(stateDb, "active")).toContain("CAP-place-order");
     expect(stateDb.writer.all("SELECT dst FROM edges WHERE src = 'CAP-place-order' AND type = 'cites'")).toEqual([{ dst: "dec-accounts" }]);
 
+    // Actors and lifecycles trace back to their answers too.
+    for (const id of ["ACTOR-customer", "LIFE-order"]) {
+      expect(stateDb.writer.all("SELECT dst FROM edges WHERE src = ? AND type = 'cites'", [id])).toEqual([{ dst: "dec-accounts" }]);
+    }
+
     const again = scripted();
     expect((await makeProductPlan(input(stateDb, again.gateway)))!.plan).toEqual(made!.plan);
     expect(again.asked).toHaveLength(0);

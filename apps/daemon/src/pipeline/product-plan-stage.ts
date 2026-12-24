@@ -168,9 +168,6 @@ function storeItems(stateDb: ProjectStateDb, plan: ProductPlan, decisions: reado
   const existing = new Map(rows.map((row) => [String(row.id), row]));
   const items = productRequirements(plan, decisions, { screens });
   const wanted = new Set(items.map((item) => item.id));
-  const cited = new Map(
-    [...plan.capabilities, ...plan.rules].map((item) => [item.id, item.basis.filter((id) => existing.has(id))] as const),
-  );
   const edges = stateDb.writer.all("SELECT src, dst FROM edges WHERE type = 'cites' AND valid_to_rev IS NULL") as readonly Record<string, unknown>[];
   const linked = new Set(edges.map((edge) => `${String(edge.src)} ${String(edge.dst)}`));
   const gone = rows.filter((row) => row.record === NODE_RECORD && row.status === "active" && !wanted.has(String(row.id))).map((row) => String(row.id));
@@ -188,7 +185,7 @@ function storeItems(stateDb: ProjectStateDb, plan: ProductPlan, decisions: reado
     edges: [
       ...edges.filter((edge) => gone.includes(String(edge.src))).map((edge) => ({ op: "retire" as const, src: String(edge.src), type: "cites", dst: String(edge.dst) })),
       ...items.flatMap((item) =>
-        (cited.get(item.id) ?? []).filter((dst) => !linked.has(`${item.id} ${dst}`)).map((dst) => ({ op: "create" as const, src: item.id, type: "cites", dst })),
+        item.cites.filter((dst) => existing.has(dst) && !linked.has(`${item.id} ${dst}`)).map((dst) => ({ op: "create" as const, src: item.id, type: "cites", dst })),
       ),
     ],
   });
