@@ -103,6 +103,7 @@ export async function synthesizeSingleWaveArchitecture(
   if (waveSpecs.length === 0) return null;
   const synth = new FeatureArchitectureSynthesizer(self.stateDb);
   const waveIds = new Set(waveSpecs.map((f) => f.id));
+  const savedIds = savedContractIds(self);
   const features: FeatureArchFeatureInput[] = waveSpecs.map((feature) => {
     const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
     // A requirement id is a graph node id, so a repeated id would be emitted as a duplicate node.
@@ -122,16 +123,12 @@ export async function synthesizeSingleWaveArchitecture(
     const surface = feature.surface ?? "web";
     const endpoints: FeatureArchFeatureInput["endpoints"] =
       feature.endpoints && feature.endpoints.length > 0
-        ? [...feature.endpoints]
+        ? feature.endpoints.map((endpoint) => {
+            const contract = httpContracts.find((c) => c.route.trim() === endpoint.path && toEndpointMethod(c.method) === endpoint.method);
+            return contract ? declaredEndpoint(contract, savedIds.has(contract.id)) : endpoint;
+          })
         : httpContracts.length > 0
-          ? httpContracts.map((c) => ({
-              id: c.id,
-              method: toEndpointMethod(c.method),
-              path: c.route.trim(),
-              request: `${c.schemaName}Request`,
-              response: `${c.schemaName}Response`,
-              errors: ["400", "422"],
-            }))
+          ? httpContracts.map((contract) => declaredEndpoint(contract, savedIds.has(contract.id)))
           : [
               {
                 id: `EP-${slug}`,
@@ -299,6 +296,20 @@ export async function synthesizeSingleWaveArchitecture(
 
 type EndpointMethod = FeatureArchFeatureInput["endpoints"][number]["method"];
 
+/** The architect's own contract as an endpoint. One that is already saved is only linked, so a thinner copy never replaces it. */
+function declaredEndpoint(contract: PlanningContractSpec, saved: boolean): FeatureArchFeatureInput["endpoints"][number] {
+  const errors = (contract.statuses ?? []).filter((status) => status.code >= 400).map((status) => String(status.code));
+  return {
+    id: contract.id,
+    method: toEndpointMethod(contract.method),
+    path: contract.route.trim(),
+    request: contract.requestType ?? `${contract.schemaName}Request`,
+    response: contract.responseType ?? `${contract.schemaName}Response`,
+    errors: errors.length > 0 ? [...new Set(errors)] : ["400", "422"],
+    ...(saved ? { declared: true as const } : {}),
+  };
+}
+
 /** The HTTP method a contract declares, when it is one the endpoint spec accepts; otherwise POST. */
 function toEndpointMethod(method: string | undefined): EndpointMethod {
   const upper = method?.trim().toUpperCase();
@@ -306,6 +317,11 @@ function toEndpointMethod(method: string | undefined): EndpointMethod {
     return upper;
   }
   return "POST";
+}
+
+function savedContractIds(self: PlanningStage): ReadonlySet<string> {
+  const rows = self.stateDb.writer.all("SELECT id FROM nodes WHERE kind = 'contract' AND status = 'active'") as readonly { readonly id: string }[];
+  return new Set(rows.map((row) => row.id));
 }
 
 export function snapshotFeatureEdges(

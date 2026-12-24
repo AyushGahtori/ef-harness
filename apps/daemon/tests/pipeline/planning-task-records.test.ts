@@ -107,4 +107,26 @@ describe("recordPlannedTasks", () => {
       state.close();
     }
   });
+
+  it("takes out an endpoint EF once guessed when the architect has a contract for the path, and keeps the only record of a path", () => {
+    const { state, records } = seeded();
+    try {
+      const contract = (id: string, fields: Record<string, unknown>) => ({ op: "create" as const, id, kind: "contract" as const, title: id, text: id, status: "active" as const, fields });
+      bindKnowledgeGraph(state).commitChangeSet({
+        origin: "planner",
+        author: "seed",
+        summary: "contracts",
+        nodes: [
+          contract("contract:place-order", { route: "/api/orders", method: "POST", basis: "derived" }),
+          contract("EP-shell-1", { path: "/api/orders", method: "GET", basis: "derived" }),
+          contract("EP-shell-2", { path: "/api/other", method: "GET", basis: "derived" }),
+        ],
+        edges: [{ op: "add", src: "F-Shell", type: "produces_contract", dst: "EP-shell-1" }],
+      });
+      expect(recordPlannedTasks(state, records, [plan([task("shell-nav")], [])], []).replaced).toEqual(["EP-shell-1"]);
+      expect(rows(state, "SELECT id AS value FROM nodes WHERE kind = 'contract' AND status = 'active'")).toEqual(["EP-shell-2", "contract:place-order"]);
+    } finally {
+      state.close();
+    }
+  });
 });

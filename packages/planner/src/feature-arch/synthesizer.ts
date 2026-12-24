@@ -131,7 +131,10 @@ export class JitFeatureArchitectureSynthesizer {
         edges: built.edges,
         skeleton: request.skeleton,
         existingNames: request.existingNames ?? [],
-        ...(request.priorFeatureIds ? { priorNodeIds: request.priorFeatureIds } : {}),
+        priorNodeIds: [
+          ...(request.priorFeatureIds ?? []),
+          ...request.features.flatMap((feature) => feature.endpoints.filter((endpoint) => endpoint.declared).map((endpoint) => endpoint.id)),
+        ],
       }).issues,
     );
     const shardSet = this.sharder.shard(built.nodes);
@@ -501,6 +504,7 @@ export class JitFeatureArchitectureSynthesizer {
         link(id, "belongs_to", feature.id);
       }
       for (const endpoint of feature.endpoints) {
+        if (endpoint.declared) continue;
         add(
           makeNode({
             id: endpoint.id,

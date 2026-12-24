@@ -396,6 +396,16 @@ export function buildPlanningInputs(
 
   const topologyDirs = readTopologyDirectories(arch);
   const routesByFeature = collectRoutesByFeature(arch, expandedSpec);
+  // The route list names a path only; the contract knows whether it is a GET, a POST or both.
+  const methodsOf = (route: string): string[] => {
+    if (!route.startsWith("/")) return [route];
+    const declared = arch.nodes.flatMap((node) =>
+      node.kind === "contract" && node.status === "active" && typeof node.fields.method === "string" && realHttpRoute(node.fields, node.text) === route
+        ? [`${node.fields.method.toUpperCase()} ${route}`]
+        : [],
+    );
+    return declared.length > 0 ? [...new Set(declared)] : [route];
+  };
   // When a web project's architecture explicitly assigns page routes to specific features, an
   // endpoint-only helper/service feature with no screen routes of its own should stay an "api"
   // surface instead of getting a synthetic /<slug> page fabricated during wave architecture.
@@ -412,7 +422,7 @@ export function buildPlanningInputs(
               .toLowerCase()
               .replace(/[^a-z0-9-]+/g, "-") || `feat-${index + 1}`;
           const featureRoutes = routesByFeature.get(node.id);
-          const endpoints = (featureRoutes?.endpoints ?? []).map((route, epIdx) =>
+          const endpoints = [...new Set((featureRoutes?.endpoints ?? []).flatMap(methodsOf))].map((route, epIdx) =>
             buildPlannedEndpoint(slug, route, epIdx),
           );
           const screenPaths = featureRoutes?.screens ?? [];

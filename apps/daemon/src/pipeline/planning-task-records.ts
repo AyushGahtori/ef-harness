@@ -32,7 +32,7 @@ export function recordPlannedTasks(
 ): RecordedTasks {
   const tasks = plans.flatMap((plan) => [...plan.tasks, plan.integration]);
   const planned = new Set(tasks.map((task) => task.id));
-  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...recordsOfDroppedFeatures(state)].filter((id) => !planned.has(id)));
+  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...recordsOfDroppedFeatures(state), ...guessedEndpoints(state)].filter((id) => !planned.has(id)));
   const added: string[] = [];
   let dependencies = 0;
 
@@ -95,6 +95,17 @@ export function plansOfDesign(state: ProjectStateDb, saved: readonly unknown[]):
 function droppedFeatures(state: ProjectStateDb): ReadonlySet<string> {
   const rows = state.writer.all("SELECT id FROM nodes WHERE kind = 'feature' AND status IN ('superseded', 'retired')") as readonly { readonly id: string }[];
   return new Set(rows.map((row) => row.id));
+}
+
+/** Endpoints EF once guessed (`EP-…`) for a path the architect has a contract for: the contract says what the path takes. */
+function guessedEndpoints(state: ProjectStateDb): string[] {
+  const rows = state.writer.all(
+    `SELECT e.id AS id FROM nodes e
+      WHERE e.kind = 'contract' AND e.status = 'active' AND e.id LIKE 'EP-%' AND json_extract(e.fields, '$.basis') = 'derived'
+        AND EXISTS (SELECT 1 FROM nodes c WHERE c.kind = 'contract' AND c.status = 'active' AND c.id LIKE 'contract:%'
+          AND json_extract(c.fields, '$.route') = json_extract(e.fields, '$.path'))`,
+  ) as readonly { readonly id: string }[];
+  return rows.map((row) => row.id);
 }
 
 /** Tasks nobody started, of a dropped feature, and the checks of a dropped feature of which nothing was started. */

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { bindKnowledgeGraph } from "@ef-harness/db";
 import {
   PlanningStage,
   type PlanningContractSpec,
@@ -165,5 +166,36 @@ describe("synthesizeSingleWaveArchitecture", () => {
       expect(endpoint.path).toBe("/api/items");
       expect(endpoint.method).toBe("GET");
     }
+  });
+
+  it("links the architect's contract for a path and neither invents a GET nor writes over the contract", async () => {
+    const { stateDb, rootDir } = stateDbPool.open();
+    const stage = new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace", "declared"), now: () => 1_700_000_000_000 });
+    const fields = { route: "/api/orders", method: "POST", feature: "F-Orders", response_type: "{ orderNumber: string }" };
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "seed",
+      summary: "design",
+      nodes: [
+        { op: "create", id: "F-Orders", kind: "feature", title: "Orders", text: "Orders", status: "active", fields: {} },
+        { op: "create", id: "contract:place-order", kind: "contract", title: "Place order", text: "POST /api/orders places an order", status: "active", fields },
+      ],
+      edges: [{ op: "add", src: "F-Orders", type: "produces_contract", dst: "contract:place-order" }],
+    });
+    const result = await synthesizeSingleWaveArchitecture(
+      stage,
+      1,
+      [{ id: "F-Orders", slug: "orders", title: "Orders", surface: "web", endpoints: [{ id: "EP-orders-1", method: "POST", path: "/api/orders", request: "{ }", response: "OrdersResponse", errors: ["400"] }] }],
+      [],
+      [{ id: "REQ-1", featureId: "F-Orders", title: "Order", ears: "When a customer orders, the system shall save the order.", oracleSketch: "An order number shows." }],
+      [{ id: "contract:place-order", featureId: "F-Orders", title: "Place order", entryPoint: "src/orders/contracts/place-order.ts", schemaName: "PlaceOrder", route: "/api/orders", method: "POST" }],
+      undefined,
+      200_000,
+    );
+    expect(result?.drafted.issues).toEqual([]);
+    expect(result?.persisted).toBe(true);
+    const contracts = stateDb.writer.all("SELECT id, title, json_extract(fields, '$.response_type') AS answer FROM nodes WHERE kind = 'contract' AND status = 'active'");
+    expect(contracts).toEqual([{ id: "contract:place-order", title: "Place order", answer: "{ orderNumber: string }" }]);
+    expect(result?.drafted.screenSpecs.flatMap((screen) => screen.endpoints).map((endpoint) => `${endpoint.method} ${endpoint.path}`)).toContain("POST /api/orders");
   });
 });
