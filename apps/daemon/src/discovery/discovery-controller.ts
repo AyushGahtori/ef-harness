@@ -273,6 +273,7 @@ export class DiscoveryController {
     // A guess is waiting for its answer: "yes" or a number means one of its choices, anything else is their own words.
     const guessed = readGuess(runtime.stateDb);
     const words = guessed ? chosenWords(guessed, text) : text;
+    const askedQuestionId = guessed ? null : (this.readActiveCard()?.questions[0]?.questionId ?? null);
     const purposeBefore = guessed ? null : settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
@@ -368,7 +369,7 @@ export class DiscoveryController {
         detail: "Reading your words for answers",
         startedAt,
       });
-      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId);
+      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId, askedQuestionId);
       this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
       this.emitActivity(runtime.workItemId, {
@@ -710,8 +711,9 @@ export class DiscoveryController {
     catalogData: CatalogPackData,
     transcript: string,
     threadId: string | null,
+    askedQuestionId: string | null = null,
   ): Promise<void> {
-    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId);
+    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId, askedQuestionId);
   }
 
   verifyThroughEntailmentGate(

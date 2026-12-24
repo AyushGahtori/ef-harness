@@ -23,6 +23,17 @@ function applyFastGitEnv(gitConfigFile: string): void {
   process.env.GIT_CONFIG_VALUE_3 = "true";
 }
 
+const TYPED = "People in my street who own a horse";
+
+/** A model that calls the typed reply only a part of the answer. */
+function halfAnswered(prompt: string, answer: string): string {
+  const turn = /"id":"([^"]+)","author":"developer","text":"People in my street/.exec(prompt)?.[1];
+  if (!prompt.includes("prompt_id: batch-resolve@1") || turn === undefined) return answer;
+  const reply = JSON.parse(answer) as { proposals: Record<string, unknown>[] };
+  reply.proposals = reply.proposals.map((item) => (item.status === "missing" ? { ...item, status: "partial", evidence: [{ turn, quote: TYPED }] } : item));
+  return JSON.stringify(reply);
+}
+
 const daemonFast = {
   probeOnStartup: false,
   simTask: false,
@@ -80,13 +91,13 @@ describe("discovery system core", () => {
           discoveryPrimary: {
             async complete(request) {
               promptIds.push(request.promptId);
-              return { text: buildDiscoveryCompletion(request.prompt) };
+              return { text: halfAnswered(request.prompt, buildDiscoveryCompletion(request.prompt)) };
             },
           },
           discoveryStrongerReviewer: {
             async complete(request) {
               promptIds.push(request.promptId);
-              return { text: buildDiscoveryCompletion(request.prompt) };
+              return { text: halfAnswered(request.prompt, buildDiscoveryCompletion(request.prompt)) };
             },
           },
         },
@@ -131,5 +142,15 @@ describe("discovery system core", () => {
     expect(promptIds).toContain("opening-review@1");
     expect(promptIds).toContain("batch-resolve@1");
     expect(promptIds).toContain("clarify@1");
+  });
+
+  it("takes a reply typed in chat as the answer to the open question, and to that one only", async () => {
+    type Card = { discovery: { currentCard: { questions: { questionId: string }[] } | null; readiness: { known: { explicitCount: number } } } };
+    const read = async () => ((await roundDaemon!.call("snapshot.get", { project: roundProjectId })) as { sections: Card }).sections.discovery;
+    const start = await read();
+    await roundDaemon!.call("chat.send", { project: roundProjectId, target: null, text: TYPED, clauses: [] });
+    const after = await read();
+    expect(after.currentCard?.questions[0]?.questionId).not.toBe(start.currentCard!.questions[0]!.questionId);
+    expect(after.readiness.known.explicitCount).toBe(start.readiness.known.explicitCount + 1);
   });
 });
