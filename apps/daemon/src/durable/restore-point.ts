@@ -1,7 +1,7 @@
 /**
  * D2 "Restore an earlier version": the saved copies of a project's records, in plain words, and putting one back.
  * Nothing is deleted from the project folder: restored plan files are written over the current ones, and the state as it
- * was just before the restore is saved first.
+ * was just before the restore is saved first. Build branches the restored records do not know are renamed, never deleted.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,7 @@ import {
   restoreVacuumBackup,
   runBackupBefore,
 } from "@ef-harness/db";
+import { execGit } from "../execution/git-exec.js";
 
 export interface RestorePoint {
   readonly id: string;
@@ -66,6 +67,56 @@ function planLine(file: string): string {
   }
 }
 
+export interface KeptBranches {
+  readonly keptBranches: readonly { readonly from: string; readonly to: string }[];
+  readonly notKept: readonly { readonly branch: string; readonly why: string }[];
+  /** For the person, only when a branch could not be set aside. */
+  readonly note?: string;
+}
+
+/** Features with finished work in the records; none when the copy holds no build. */
+function featuresWithWork(dbPath: string): Set<string> {
+  try {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT DISTINCT feature FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE')").all();
+      return new Set(rows.map((row) => String(row.feature)));
+    } finally {
+      db.close();
+    }
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * The next build would silently go on from a `harness/f/<feature>` branch of the build the records have just forgotten.
+ * Such a branch moves to `harness/kept/<time>/<feature>`; a folder that has it open follows the new name.
+ */
+async function keepUnknownFeatureBranches(dbPath: string, workspaceDir: string): Promise<KeptBranches> {
+  const keptBranches: { from: string; to: string }[] = [];
+  const notKept: { branch: string; why: string }[] = [];
+  // Without its own `.git`, git would answer for a repository around the folder.
+  if (!fs.existsSync(path.join(workspaceDir, ".git"))) return { keptBranches, notKept };
+  const git = (...args: string[]) => execGit(["-C", workspaceDir, ...args]);
+  const listed = await git("for-each-ref", "--format=%(refname:short)", "refs/heads/harness/f/");
+  if (listed.status !== 0) return { keptBranches, notKept };
+  const known = featuresWithWork(dbPath);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  for (const branch of listed.stdout.split(/\r?\n/).filter(Boolean)) {
+    const feature = branch.slice("harness/f/".length);
+    if (known.has(feature)) continue;
+    if ((await git("merge-base", "--is-ancestor", `refs/heads/${branch}`, "refs/heads/harness/integration")).status === 0) continue;
+    const to = `harness/kept/${stamp}/${feature}`;
+    const moved = await git("branch", "-m", branch, to);
+    if (moved.status === 0) keptBranches.push({ from: branch, to });
+    else notKept.push({ branch, why: moved.stderr.trim() });
+  }
+  if (notKept.length === 0) return { keptBranches, notKept };
+  const names = notKept.map((item) => item.branch).join(", ");
+  return { keptBranches, notKept, note: `These branches of the earlier build could not be renamed, so the next build would go on from them: ${names}.` };
+}
+
 /**
  * Puts a copy back. `close` must release the database before it is replaced. The chosen copy is set aside first, because
  * saving the current state can push the oldest copy out.
@@ -75,7 +126,7 @@ export async function restorePoint(input: {
   readonly workspaceDir: string;
   readonly id: string;
   readonly close: () => Promise<void> | void;
-}): Promise<{ readonly restored: string; readonly planFiles: boolean }> {
+}): Promise<{ readonly restored: string; readonly planFiles: boolean } & KeptBranches> {
   const backupsDir = path.join(path.dirname(input.dbPath), "backups");
   if (!NAME.test(input.id) || !fs.existsSync(path.join(backupsDir, input.id))) throw new Error("That earlier version does not exist.");
   const source = path.join(backupsDir, input.id);
@@ -91,7 +142,7 @@ export async function restorePoint(input: {
     await input.close();
     await restoreVacuumBackup(input.dbPath, aside);
     if (hadPlans) fs.cpSync(asidePlans, planDir, { recursive: true, force: true });
-    return { restored: input.id, planFiles: hadPlans };
+    return { restored: input.id, planFiles: hadPlans, ...(await keepUnknownFeatureBranches(input.dbPath, input.workspaceDir)) };
   } finally {
     fs.rmSync(aside, { force: true });
     fs.rmSync(asidePlans, { recursive: true, force: true });
@@ -144,7 +195,7 @@ export async function restoreOverNewerData(input: {
   readonly workspaceDir: string;
   readonly id: string;
   readonly now?: number;
-}): Promise<{ readonly restored: string; readonly planFiles: boolean; readonly keptIn: string }> {
+}): Promise<{ readonly restored: string; readonly planFiles: boolean; readonly keptIn: string } & KeptBranches> {
   const backupsDir = path.join(path.dirname(input.dbPath), "backups");
   const source = path.join(backupsDir, input.id);
   if (!OLDER_NAME.test(input.id) || !fs.existsSync(source) || !readableHere(source)) {
@@ -166,5 +217,5 @@ export async function restoreOverNewerData(input: {
   if (fs.existsSync(planDir)) fs.cpSync(planDir, path.join(keptIn, "plans"), { recursive: true });
   await restoreVacuumBackup(input.dbPath, source);
   if (hadPlans) fs.cpSync(planCopyOf(source), planDir, { recursive: true, force: true });
-  return { restored: input.id, planFiles: hadPlans, keptIn };
+  return { restored: input.id, planFiles: hadPlans, keptIn, ...(await keepUnknownFeatureBranches(input.dbPath, input.workspaceDir)) };
 }

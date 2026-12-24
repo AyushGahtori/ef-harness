@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { runBackupBefore } from "@ef-harness/db";
 import { listRestorePoints, restorePoint } from "../../src/durable/restore-point.js";
@@ -46,5 +47,97 @@ describe("restore an earlier version", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+}
+
+/** A branch one commit ahead of where HEAD is, made without checking it out. */
+function branch(cwd: string, name: string): string {
+  const sha = git(cwd, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", name);
+  git(cwd, "branch", name, sha);
+  return sha;
+}
+
+describe("restore and the build's feature branches", () => {
+  async function project(run: (input: { root: string; work: string; dbPath: string; restore: () => ReturnType<typeof restorePoint> }) => Promise<void>): Promise<void> {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-restore-git-"));
+    try {
+      const work = path.join(root, "work");
+      const dbPath = path.join(root, "state.db");
+      fs.mkdirSync(work);
+      write(dbPath, "old", 3);
+      const db = new DatabaseSync(dbPath);
+      db.exec("CREATE TABLE task_runtime(task TEXT PRIMARY KEY, feature TEXT, state TEXT)");
+      db.exec("INSERT INTO task_runtime VALUES ('a', 'kept-by-records', 'ACCEPTED'), ('b', 'only-ready', 'READY'), ('c', 'merged', 'MERGED_TO_FEATURE')");
+      db.close();
+      runBackupBefore({ dbPath, backupsDir: path.join(root, "backups"), step: "build" });
+      const id = listRestorePoints(path.join(root, "backups"))[0]!.id;
+      await run({ root, work, dbPath, restore: () => restorePoint({ dbPath, workspaceDir: work, id, close: () => undefined }) });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("sets aside the branches of work the restored records do not know, and deletes nothing", async () => {
+    await project(async ({ root, work, restore }) => {
+      git(work, "init", "-b", "main");
+      git(work, "commit", "--allow-empty", "-m", "start");
+      git(work, "branch", "harness/integration");
+      git(work, "branch", "harness/f/landed");
+      const abandoned = branch(work, "harness/f/abandoned");
+      const ready = branch(work, "harness/f/only-ready");
+      const accepted = branch(work, "harness/f/kept-by-records");
+      const merged = branch(work, "harness/f/merged");
+      const held = path.join(root, "held");
+      git(work, "worktree", "add", held, "harness/f/abandoned");
+
+      const done = await restore();
+
+      const refs = git(work, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/harness/").split("\n");
+      const names = refs.map((line) => line.split(" ")[0]);
+      expect(names).not.toContain("harness/f/abandoned");
+      expect(names).not.toContain("harness/f/only-ready");
+      expect(names).toContain("harness/f/landed");
+      expect(refs).toContain(`harness/f/kept-by-records ${accepted}`);
+      expect(refs).toContain(`harness/f/merged ${merged}`);
+      expect(done.keptBranches.map((item) => item.from)).toEqual(["harness/f/abandoned", "harness/f/only-ready"]);
+      for (const [index, sha] of [abandoned, ready].entries()) {
+        expect(done.keptBranches[index]!.to).toMatch(/^harness\/kept\/\d{4}-[0-9TZ-]+\//);
+        expect(git(work, "rev-parse", done.keptBranches[index]!.to)).toBe(sha);
+      }
+      expect(done.notKept).toEqual([]);
+      // The folder that had it open now holds the kept name, so the next build can make the branch again.
+      expect(git(held, "symbolic-ref", "--short", "HEAD")).toBe(done.keptBranches[0]!.to);
+      git(work, "branch", "harness/f/abandoned", "harness/integration");
+    });
+  });
+
+  it("names a branch it could not set aside", async () => {
+    await project(async ({ work, restore }) => {
+      git(work, "init", "-b", "main");
+      git(work, "commit", "--allow-empty", "-m", "start");
+      branch(work, "harness/f/stuck");
+      branch(work, "harness/f/free");
+      fs.writeFileSync(path.join(work, ".git", "refs", "heads", "harness", "f", "stuck.lock"), "");
+
+      const done = await restore();
+
+      expect(done.keptBranches.map((item) => item.from)).toEqual(["harness/f/free"]);
+      expect(done.notKept.map((item) => item.branch)).toEqual(["harness/f/stuck"]);
+      expect(done.note).toContain("harness/f/stuck");
+    });
+  });
+
+  it("still restores when there is no git repository or no folder", async () => {
+    await project(async ({ work, restore }) => {
+      expect((await restore()).keptBranches).toEqual([]);
+      fs.rmSync(work, { recursive: true, force: true });
+      const done = await restore();
+      expect(done.keptBranches).toEqual([]);
+      expect(done.notKept).toEqual([]);
+    });
   });
 });
