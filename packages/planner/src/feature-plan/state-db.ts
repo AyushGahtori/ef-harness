@@ -152,7 +152,9 @@ export class FeaturePlanDatabase implements KnowledgeGraphRepoPort, NameRegistry
     this.touch(() => {
       const current = this.nodes.get(node.id);
       const base = current ?? this.pendingFromPersisted(node.id);
-      const preserved = base?.fields ? { ...base.fields } : {};
+      // A task or check that left with an earlier plan and is planned again starts clean.
+      const returned = base?.status === "superseded" && (node.kind === "task" || node.kind === "check");
+      const preserved = base?.fields && !returned ? { ...base.fields } : {};
       const incoming = node.fields as Record<string, unknown>;
       const mergedFields: Record<string, unknown> = { ...preserved, ...incoming };
       if (Array.isArray(preserved.columns) && preserved.columns.length > 0 && !Array.isArray(incoming.columns)) {
@@ -179,11 +181,48 @@ export class FeaturePlanDatabase implements KnowledgeGraphRepoPort, NameRegistry
         title: node.title,
         text: preserveText ? base.text : node.text,
         fields,
-        status: node.status ?? base?.status ?? "active",
+        status: node.status ?? (returned ? "active" : base?.status) ?? "active",
         featureId: node.featureId,
         persisted: current?.persisted ?? base?.persisted ?? false,
       });
     });
+  }
+
+  /**
+   * A feature planned again before anything of it was built: the tasks and checks of the earlier plan leave, with their
+   * links. Left active, a build ran both plans, and an old check judged a new task by rules the person had changed.
+   */
+  retireEarlierPlan(featureId: string, keep: ReadonlySet<string>): readonly string[] {
+    const planned = this.readNodes().filter(
+      (node) =>
+        node.status === "active" &&
+        node.featureId === featureId &&
+        !keep.has(node.id) &&
+        // Phase 0 tasks have no task type; a check of the planner always names its feature and an entry point.
+        ((node.kind === "task" && typeof node.fields.task_type === "string") || (node.kind === "check" && (node.fields.sealed === true || typeof node.fields.entry_point === "string"))),
+    );
+    if (planned.length === 0 || this.workStarted(featureId)) return [];
+    const gone = new Set(planned.map((node) => node.id));
+    this.touch(() => {
+      for (const node of planned) {
+        const pending = this.pendingFromPersisted(node.id);
+        if (pending) this.nodes.set(node.id, { ...pending, status: "superseded" });
+      }
+      for (const edge of this.readEdges()) {
+        if (gone.has(edge.src) || gone.has(edge.dst)) this.retiredEdges.add(edgeKey(edge));
+      }
+    });
+    return [...gone];
+  }
+
+  private workStarted(featureId: string): boolean {
+    return (
+      this.state.writer.get(
+        `SELECT 1 AS found FROM task_runtime tr JOIN nodes n ON n.id = tr.task
+          WHERE tr.feature = ? AND json_extract(n.fields, '$.task_type') IS NOT NULL AND tr.state NOT IN ('DRAFTED', 'READY') LIMIT 1`,
+        [featureId],
+      ) !== undefined
+    );
   }
 
   getNode(id: string): StoredNode | null {
@@ -307,6 +346,7 @@ export class FeaturePlanDatabase implements KnowledgeGraphRepoPort, NameRegistry
   listHidden(featureId?: string): StoredHiddenCheck[] {
     const merged = new Map<string, StoredHiddenCheck>();
     for (const node of this.readNodes()) {
+      if (node.status !== "active") continue;
       const row = hiddenFromNode(node, this.readCasBytes(node));
       if (row) merged.set(row.id, row);
     }

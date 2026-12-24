@@ -97,6 +97,8 @@ can show the first one again until a reload.
 40. The feature planner was never told which pages its feature has, and a plan with no page and nothing that saves data was accepted. The bakery plan had 31 tasks and not one page. The planner now gets its pages, and a plan that misses a page, never opens it in the journey, or never saves a table is refused with all three named at once.
 41. The bakery design had a password page and no way to create the first account, so nobody could ever sign in. The design is now sent back for repair when that happens.
 42. When planning used up the spending cap, EF said the model had failed twice and told the person to add another one. It now names the cap and says to raise it and press Retry.
+43. After a change to the plan, the tasks and checks of the earlier plan stayed active. The build ran both plans, and an old check still demanded a login to place an order. A feature that is planned again now drops its earlier, unstarted tasks, checks and links first.
+44. The message `password: "Password is required"` was taken for a leaked secret, so a correct sign-in task was refused. Plain words are no longer read as a key.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

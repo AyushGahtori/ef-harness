@@ -50,6 +50,9 @@ export function maskSecretValue(value: string): string {
   return `${value.slice(0, 2)}****${value.slice(-2)}`;
 }
 
+/** Only words, such as `password: "Password is required"` or `token: "SESSION_TOKEN_EXPIRED"`: a message or a code, not a key. */
+const PLAIN_WORDS = /^[A-Za-z]+(?:[ _.,:;!?()-]+[A-Za-z]+)+[ .!?)]*$/;
+
 function detectSecret(line: string, vaultSecrets: readonly string[]): { ruleId: string; raw: string } | null {
   for (const secret of vaultSecrets) {
     if (secret.length < 8) continue;
@@ -65,7 +68,7 @@ function detectSecret(line: string, vaultSecrets: readonly string[]): { ruleId: 
     line,
   );
   const assignedValue = assigned?.[2];
-  if (assignedValue && shannon(assignedValue) >= 3.4) {
+  if (assignedValue && !PLAIN_WORDS.test(assignedValue) && shannon(assignedValue) >= 3.4) {
     return { ruleId: "assigned-secret", raw: assignedValue };
   }
   return null;

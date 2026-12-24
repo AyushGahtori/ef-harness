@@ -388,6 +388,14 @@ describe("static audit checks 6-11", () => {
     expect(report.receipt.secretHitCount).toBeGreaterThan(0);
   });
 
+  it("does not take a sign-in form's message or an error code for a secret, and still finds a password", () => {
+    const audit = (line: string) =>
+      ruleIds(auditLeaf({ files: [added("src/auth/sign-in.ts", `export const x = ${line};\n`)], entryPoints: ["src/auth/sign-in.ts"] }));
+    expect(audit('{ password: "Password is required" }')).not.toContain("check11.secret");
+    expect(audit('{ token: "SESSION_TOKEN_EXPIRED" }')).not.toContain("check11.secret");
+    expect(audit(`{ password: "${["hunter2", "Zq8", "vLw3pTnX5r"].join("-")}" }`)).toContain("check11.secret");
+  });
+
   it("hard-fails edits outside write scope", () => {
     const report = auditLeaf({
       files: [added("src/menu/api.ts", `export const api = 1;\n`)],
