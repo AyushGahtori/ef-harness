@@ -372,7 +372,9 @@ setInterval(() => {});`,
 
   it("keeps the native handle count flat across 200 spawn and close cycles", async () => {
     await withManager(async (manager, db) => {
-      await cycle(manager);
+      // The helper's .NET runtime opens a few handles of its own in its first cycles (thread pool, events). Counting
+      // after those, a leak of even one handle in a hundred cycles still shows.
+      for (let index = 0; index < 20; index += 1) await cycle(manager);
       const before = await manager.nativeHandleCount();
       for (let index = 0; index < 200; index += 1) await cycle(manager);
       const after = await manager.nativeHandleCount();
