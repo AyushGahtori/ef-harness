@@ -365,7 +365,8 @@ function entityBrief(node: SliceNode): string {
     const ref = record.references as { table?: unknown; column?: unknown } | undefined;
     const parent = typeof ref?.table === "string" ? ` references ${ref.table}(${typeof ref.column === "string" ? ref.column : "id"})` : "";
     const longest = typeof record.max_length === "number" ? ` max ${String(record.max_length)} characters` : "";
-    return name.length > 0 ? `${name} ${type}${nullable}${unique}${allowed}${parent}${longest}` : "";
+    const fallback = typeof record.default === "string" && record.default.trim() !== "" ? ` default ${record.default.trim()}` : "";
+    return name.length > 0 ? `${name} ${type}${nullable}${unique}${allowed}${parent}${longest}${fallback}` : "";
   }).filter((line) => line.length > 0);
   const relations = Array.isArray(node.fields.relations) ? JSON.stringify(node.fields.relations) : "";
   return [`table ${table}`, ...lines, relations.length > 2 ? `relations ${relations}` : ""].filter((line) => line.length > 0).join("\n");

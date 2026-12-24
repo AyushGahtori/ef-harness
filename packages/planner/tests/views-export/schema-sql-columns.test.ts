@@ -24,7 +24,8 @@ describe("schema.sql columns", () => {
       { ...base, id: "entity:Order", table: "orders", columns } as unknown as GoldEntity,
       { ...base, id: "entity:Product", table: "product", columns: [{ name: "id", type: "text", nullable: false }] },
     ]);
-    expect(sql).not.toMatch(/server-generated|DEFAULT 'now'/);
+    expect(sql).not.toMatch(/DEFAULT '(?:server-generated|now)/);
+    expect(sql).toContain("-- the app sets orders.order_number: server-generated: 6 random letters");
     expect(sql).toContain("REFERENCES product(id) ON DELETE RESTRICT");
     const db = new DatabaseSync(":memory:");
     db.exec(sql);
@@ -61,5 +62,37 @@ describe("schema.sql columns", () => {
     expect(() => add("o3", "123456")).toThrow(/CHECK/);
     db.close();
   });
-});
 
+  it("real default texts, dates and times reach the table, and notes do not", () => {
+    const column = (name: string, type: string, value: string, nullable = false) => ({ name, type, nullable, default: value });
+    const sql = renderSchemaSql([
+      {
+        id: "entity:Settings",
+        table: "settings",
+        owner: "F-Shop",
+        relations: [],
+        columns: [
+          { name: "id", type: "text", nullable: false },
+          column("shop_name", "text", "My Bakery"),
+          column("title", "text", "Untitled list"),
+          column("opens_at", "text", "09:00"),
+          column("closes_at", "time", "18:00"),
+          column("first_day", "date", "2026-01-01"),
+          column("currency", "text", "EUR"),
+          column("saved_at", "timestamp", "now", true),
+          column("share_code", "text", "uuid()", true),
+          column("made_on", "date", "today", true),
+          column("total", "integer", "computed from the items", true),
+        ],
+      } as unknown as GoldEntity,
+    ]);
+    const db = new DatabaseSync(":memory:");
+    db.exec(sql);
+    db.exec("INSERT INTO settings (id) VALUES ('1')");
+    expect({ ...db.prepare("SELECT * FROM settings").get() }).toEqual({
+      id: "1", shop_name: "My Bakery", title: "Untitled list", opens_at: "09:00", closes_at: "18:00", first_day: "2026-01-01", currency: "EUR",
+      saved_at: null, share_code: null, made_on: null, total: null,
+    });
+    db.close();
+  });
+});
