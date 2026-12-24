@@ -22,6 +22,7 @@ function project() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-product-plan-"));
   const opened = openHarnessDatabases(globalDatabasePath(root), stateDatabasePath(root), "0.1.0-test");
   cleanup.push(() => {
+    opened.readers.closeAll();
     opened.broker.close();
     opened.project.close();
     opened.telemetry.close();

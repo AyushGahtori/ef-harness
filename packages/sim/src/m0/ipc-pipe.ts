@@ -42,7 +42,8 @@ export async function exerciseNamedPipe(
   try {
     await runNamedPipeExercise(pipePath, payload, directory);
   } finally {
-    await fs.promises.rm(directory, { recursive: true, force: true });
+    // Windows can hold the folder for a moment: the async form retries, with these set.
+    await fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 }
 

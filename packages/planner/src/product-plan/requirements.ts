@@ -15,8 +15,15 @@ export interface ProductRequirement {
 }
 
 const sentence = (value: string): string => (/[.!?]$/.test(value) ? value : `${value}.`);
-const slug = (value: string, fallback: string): string =>
-  value.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || fallback;
+/** The id part of a name. A name that loses anything on the way gets a mark of its own, so order never decides an id. */
+const slug = (value: string): string => {
+  const name = value.trim().toLowerCase();
+  const plain = name.normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  if (/^[a-z0-9]+(?: +[a-z0-9]+)*$/.test(name) && name.length <= 40) return plain;
+  let mark = 0x811c9dc5;
+  for (let i = 0; i < name.length; i += 1) mark = Math.imul(mark ^ name.charCodeAt(i), 0x01000193) >>> 0;
+  return `${plain}${plain === "" ? "" : "-"}${mark.toString(36)}`;
+};
 const singular = (value: string): string[] => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "").map((word) => word.replace(/s$/, ""));
 
 /** What a permission is about, in words. An action that already names the object ("hide and show products") is not given it twice. */
@@ -69,22 +76,22 @@ export function productRequirements(
     );
   }
   for (const item of plan.rules) add(item.id, item.text, sentence(item.text), item.basis, `Verify: ${item.text}`);
-  plan.lifecycles.forEach((life, index) => {
+  plan.lifecycles.forEach((life) => {
     const moves = life.moves.map((move) => `${move.from} to ${move.to} (by ${move.actor})`).join("; ");
     add(
-      `LIFE-${slug(life.thing, String(index + 1))}`,
+      `LIFE-${slug(life.thing)}`,
       `The states of ${life.thing}`,
       `The states of ${life.thing}: ${life.states.join(", ")}. A new one is ${life.states[0] ?? ""}. ${moves === "" ? "It does not move." : `Allowed moves: ${moves}. Any other move is refused and the person is told why.`}`,
       life.basis,
       `Verify each allowed move of ${life.thing} and that another move is refused.`,
     );
   });
-  plan.actors.forEach((actor, index) => {
+  plan.actors.forEach((actor) => {
     const own = plan.permissions.filter((item) => sameName(item.actor, actor.name));
     const may = own.filter((item) => item.allowed).map(what);
     const mayNot = own.filter((item) => !item.allowed).map(what);
     add(
-      `ACTOR-${slug(actor.name, String(index + 1))}`,
+      `ACTOR-${slug(actor.name)}`,
       `What the ${actor.name} may do`,
       [
         `The ${actor.name} wants: ${sentence(actor.wants)}`,
@@ -165,6 +172,11 @@ export function workerQualityLines(plan: ProductPlan, options: { readonly screen
   return [...quality(options.screens).map(([id, , body]) => [id, body] as const), ...alwaysLines(plan, options.screens, options.answers)].map(
     ([id, body]) => `${id}: ${body}`,
   );
+}
+
+/** The rules of the plan. They hold for the whole app, so every worker is told them, not only the owner of the rule. */
+export function productRuleLines(plan: ProductPlan): string[] {
+  return plan.rules.map((rule) => `${rule.id}: ${sentence(rule.text)}`);
 }
 
 /** Who may do what, one line each: what every worker is told in place of the generated matrix. */

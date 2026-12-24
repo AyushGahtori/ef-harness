@@ -1,3 +1,4 @@
+import { removeSync } from "@ef-harness/db";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -306,7 +307,8 @@ export async function runSimulation(options: SimRunOptions): Promise<SimRunResul
     return result([message], trace.hash(), 0);
   } finally {
     session.close();
-    if (!(mode === "disk" && options.keepDisk)) fs.rmSync(diskRoot, { recursive: true, force: true });
+    // Windows can hold the folder for a moment after the run; removeSync waits, where rmSync gave up and failed the chunk.
+    if (!(mode === "disk" && options.keepDisk)) removeSync(diskRoot);
   }
 
   function result(violations: string[], traceHash: string, eventsRun: number): SimRunResult {
