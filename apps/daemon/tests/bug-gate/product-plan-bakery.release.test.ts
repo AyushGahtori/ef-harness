@@ -1,0 +1,57 @@
+// covers: AREA-PLAN — the whole path to a plan with a product plan: what the architect and the feature planner read,
+// PRODUCT.md and the preview
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { bakeryPlan, BAKERY_WORDS } from "../../../../packages/planner/tests/product-plan/bakery.js";
+import { answerQuestions, planEnd, planNow, projectDir, sendIdea, snapshot } from "./gate-steps.js";
+import { bootRun, type ModelRequest } from "./scripted-host.js";
+
+vi.setConfig({ testTimeout: 600_000, hookTimeout: 120_000 });
+
+/** The stand-in writes the bakery's product plan and cites every explicit decision it is given. */
+function answer(request: ModelRequest) {
+  if (!request.text.includes("You are product-plan@1")) return undefined;
+  const data = /<data source="product">\n([\s\S]*?)\n<\/data>/.exec(request.text)?.[1] ?? "{}";
+  const input = JSON.parse(data.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")) as { decisions: { id: string; basis: string }[] };
+  const explicit = input.decisions.filter((item) => item.basis === "explicit").map((item) => item.id);
+  return { text: JSON.stringify(bakeryPlan(explicit.length > 0 ? explicit : ["proposed"])) };
+}
+
+describe("planning with a product plan", () => {
+  it("gives the architect the owner's product in plain words and no matrix lines", async () => {
+    const run = { ...(await bootRun({ answer })), idea: BAKERY_WORDS };
+    try {
+      expect((await sendIdea(run)).error).toBeUndefined();
+      await answerQuestions(run);
+      const planned = await planEnd(run, 240_000);
+      expect(planned, planned.error ?? "").toMatchObject({ available: true });
+
+      const architect = run.requests.find((item) => item.role === "architect" && item.text.includes("contract: system-architect@1"))!.text;
+      expect(architect).toContain("Customers see breads and cakes with their prices.");
+      expect(architect).toContain("Needs no account and is never asked to sign in.");
+      expect(architect).toContain("product:\nproblem: ");
+      expect(architect).not.toContain("ALL ea|");
+      expect(architect).not.toContain("M01");
+      expect(architect).not.toMatch(/(?:visitor|customer)[^.\n]{0,80}(?:may not|401|deny)[^.\n]{0,40}order/i);
+
+      const planner = run.requests.find((item) => item.text.includes("executing feature-planner@1"))!.text;
+      expect(planner).toContain('"owner_brief"');
+      expect(planner).toContain("Customers do not need an account");
+      expect(planner).toContain('"failure_cases"');
+      expect(planner).toContain('"permissions"');
+      expect(planner).not.toContain("ALL ea|");
+
+      const plans = path.join(projectDir(run), ".ef-harness", "plans");
+      expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("Order for pickup");
+      for (const file of ["ARCHITECTURE.md", "master-plan.md"]) expect(fs.readFileSync(path.join(plans, file), "utf8")).toContain("(PRODUCT.md)");
+
+      const preview = (await snapshot(run)).planPreview;
+      expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });
+      expect(preview.product.assumptions).toHaveLength(1);
+      expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);
+    } finally {
+      await run.close();
+    }
+  });
+});
