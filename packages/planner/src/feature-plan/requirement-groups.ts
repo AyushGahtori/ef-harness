@@ -14,6 +14,10 @@ export interface RequirementGroupMember {
   readonly title?: string;
 }
 
+/** The rest of the feature, named so a task knows what is built next to it. */
+export const alsoInFeatureLine = (titles: readonly string[]): string =>
+  `Also in this feature: ${titles.map((title) => title.replace(/[.\s]+$/, "")).join("; ")}.`;
+
 /** The members of this task's groups that did not fit: they are still this task's to build. */
 export const alsoCoveredLine = (ids: readonly string[]): string =>
   `Also covered by this task (see kb.get for details): ${ids.join(", ")}.`;
@@ -172,13 +176,16 @@ export function focusRequirements(
   const delivered = group.filter((id) => task.delivers?.includes(id) === true);
   // The states a thing moves through hold for every task that touches it: no rule line repeats them.
   const expanded = delivered.length > 0 ? group.filter((id) => delivered.includes(id) || id.startsWith("LIFE-")) : group;
+  const beside = group.filter((id) => !expanded.includes(id)).map((id) => catalog.get(id)?.title ?? catalog.get(id)?.text ?? "").filter((title) => title !== "");
   const ranked = expanded.map((id, index) => {
     const member = catalog.get(id) ?? { id, text: "" };
     return { member, index, score: memberScore(member, task) };
   });
   ranked.sort((left, right) => right.score - left.score || left.index - right.index);
-  const kept = ranked.slice(0, MAX_FOCUSED_REQUIREMENTS);
-  const dropped = ranked.slice(MAX_FOCUSED_REQUIREMENTS).map((row) => row.member.id);
+  // What a task says it delivers is never cut.
+  const limit = delivered.length > 0 ? ranked.length : MAX_FOCUSED_REQUIREMENTS;
+  const kept = ranked.slice(0, limit);
+  const dropped = ranked.slice(limit).map((row) => row.member.id);
   const must = kept
     .filter((row) => row.member.text.length > 0)
     .map((row) => ({ id: row.member.id, text: row.member.text }));
@@ -186,7 +193,7 @@ export function focusRequirements(
   return {
     ids,
     must,
-    other: dropped.length > 0 ? alsoCoveredLine(dropped) : null,
+    other: beside.length > 0 ? alsoInFeatureLine(beside) : dropped.length > 0 ? alsoCoveredLine(dropped) : null,
     grouped: true,
   };
 }

@@ -3,6 +3,7 @@
 import { bindKnowledgeGraph } from "@ef-harness/db";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import {
+  alsoInFeatureLine,
   FeaturePlanDatabase,
   MasterPlanStore,
   PHASE0_FOUNDATION,
@@ -469,7 +470,8 @@ export async function workspaceHead(self: PlanningStage): Promise<string> {
 
 /**
  * The graph a task's brief is cut from: of the product plan items the task's group holds, only what it says it
- * delivers, and the states of things. The stored edges, which tracing reads, stay as they are.
+ * delivers and the states of things; the rest is named in one line. The stored edges, which tracing reads, stay as
+ * they are.
  */
 export function deliveredSlice(
   base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
@@ -482,7 +484,10 @@ export function deliveredSlice(
   const edges = base.edges.filter(
     (edge) => !(edge.src === taskId && edge.type === "implements" && items.has(edge.dst) && !kept.has(edge.dst) && !edge.dst.startsWith("LIFE-")),
   );
-  return { nodes: base.nodes, edges };
+  const left = new Set(base.edges.filter((edge) => !edges.includes(edge)).map((edge) => edge.dst));
+  if (left.size === 0) return { nodes: base.nodes, edges };
+  const line = alsoInFeatureLine(base.nodes.filter((node) => left.has(node.id)).map((node) => node.title));
+  return { nodes: base.nodes.map((node) => (node.id === taskId ? { ...node, text: `${node.text}\n${line}` } : node)), edges };
 }
 
 export async function compileBriefSafe(

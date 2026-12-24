@@ -47,6 +47,9 @@ function onDeleteOf(value: unknown): { on_delete?: string } {
   return ["cascade", "restrict", "set null", "set default", "no action"].includes(action) ? { on_delete: action } : {};
 }
 
+/** Words that say how a value is made, not what it is. */
+const MADE_BY_APP = /^(?:now|null|none|today|current|server|auto|generated?|random|uuid|ulid|nanoid|computed|calculated|derived|copied|same as|set (?:by|to|from|on|when)|time of|date of)(?![a-z])|\w\(.*\)$|\b(?:generated|computed) (?:by|from|on)\b/i;
+
 /**
  * A default the database can fill in. An architect also writes notes there ("now", "server-generated: 6 letters"),
  * and as a literal such a note would be stored in real rows, so the app has to set those values itself.
@@ -58,8 +61,8 @@ function literalDefault(type: string, extras: ColumnExtras): unknown {
   if (extras.enum) return extras.enum.includes(text) ? text : undefined;
   if (isBooleanType(type)) return text === "true" || text === "1" ? 1 : text === "false" || text === "0" ? 0 : undefined;
   if (sqlType(type) !== "TEXT") return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : undefined;
-  if (/date|time/i.test(type) || /^(now|null|none|uuid.*|random.*|auto.*|generated.*|current_.*)$/i.test(text)) return undefined;
-  return /[\s():]/.test(text) ? undefined : text;
+  if (/date|time/i.test(type) && !/^\d[\d:.\-TZ+ ]*$/.test(text)) return undefined;
+  return MADE_BY_APP.test(text) ? undefined : text;
 }
 
 function isBooleanType(raw: string): boolean {
@@ -123,6 +126,9 @@ export function renderSchemaSqlWithReport(entities: readonly GoldEntity[]): Sche
     const cols = entity.columns.map((column) => {
       const extras = extrasOf(column);
       const fallback = literalDefault(column.type, extras);
+      if (fallback === undefined && extras.default !== undefined) {
+        lines.push(`-- the app sets ${entity.table}.${column.name}: ${String(extras.default).replace(/\s+/g, " ").trim()}`);
+      }
       const nullSql = column.nullable ? "" : " NOT NULL";
       const pk = column.name === "id" ? " PRIMARY KEY" : "";
       const unique = extras.unique && column.name !== "id" ? " UNIQUE" : "";
