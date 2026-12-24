@@ -43,7 +43,8 @@ const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
   ["create", byPerson("save")],
   ["change", /\b(?:edit(?:s|ed|ing)?|renam(?:e|es|ed|ing))\b/gi],
   ["change", byPerson("update|change|modify")],
-  ["delete", /\b(?:delet(?:e|es|ed|ing)|discard(?:s|ed|ing)?|clear completed)\b/gi],
+  // "Deleted" alone says what has happened to a record, not that the app offers to delete one.
+  ["delete", /\b(?:delet(?:e|es|ing)|(?:can|may) be deleted|discard(?:s|ed|ing)?|clear completed)\b/gi],
   ["delete", byPerson("remove")],
   [
     "tick",
@@ -79,7 +80,10 @@ const PHRASES: Readonly<Record<Exclude<Behaviour, "option" | "control">, string>
   signOut: "that signing out ends the session",
 };
 
-const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`;
+/** A sentence part about what is not offered: there is nothing in it to try. */
+const NOT_OFFERED = /\b(?:(?:may|can|must|shall|should|will|could|do|does|is|are)(?: not| never|n't)|cannot|can't|nobody|no one|never)\b\s*:?[^.\n]*/gi;
+
+const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`.replace(NOT_OFFERED, "");
 
 function says(text: string, pattern: RegExp): boolean {
   return [...text.matchAll(pattern)].some(
@@ -101,6 +105,8 @@ export function requiredBehaviours(requirements: readonly CoverageRequirement[])
     if (!wanted.has(key)) wanted.set(key, { behaviour, requirementId, ...(subject === undefined ? {} : { subject }) });
   };
   for (const requirement of requirements) {
+    // Who may do what, and what holds everywhere, belong to the whole app: no one feature can be asked to show them.
+    if (/^(?:ACTOR|QUAL)-/.test(requirement.id)) continue;
     const text = textOf(requirement);
     for (const [behaviour, pattern] of VERBS) if (says(text, pattern)) want(behaviour, requirement.id);
     for (const match of text.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) {

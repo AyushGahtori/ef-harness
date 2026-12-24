@@ -12,14 +12,14 @@ const MATRIX_TEXT = /\bALL |\bM\d\d\b|\bea\//;
 const SIGN_IN = /\b(?:sign(?:s|ed|ing)?[ -]?(?:in|up)|log(?:s|ged|ging)?[ -]?in|login|password|register(?:s|ed|ing)?|create (?:an )?account)\b/i;
 /** A part of a sentence that says something is not needed or not done. */
 const DENIED = /\b(?:no|not|never|without|nobody|cannot)\b[^,.;:]*|\bkein[^,.;:]*|\bohne\b[^,.;:]*/gi;
-const PLATFORM_WORDS = /\b(?:platform|compliance|infrastructure)\b/i;
-const EXCLUDED: Readonly<Record<string, RegExp>> = {
+export const PLATFORM_WORDS = /\b(?:platform|compliance|infrastructure)\b/i;
+export const EXCLUDED: Readonly<Record<string, RegExp>> = {
   no_payments: /\b(?:online payments?|pay(?:s|ing)? (?:online|by card|in the app)|card payments?|checkout with|billing|subscriptions?|stripe|paypal)\b/i,
   no_paid_services: /\b(?:stripe|paypal|twilio|paid service)\b/i,
   no_messaging: /\b(?:e-?mails? (?:notifications?|confirmations?|reminders?)|(?:send|sends|receives?|gets?) (?:an? )?(?:e-?mail|sms|text message)|sms|push notifications?)\b/i,
 };
-const CAPABILITY_ID = /^CAP-[A-Za-z0-9-]{1,40}$/;
-const RULE_ID = /^RULE-[A-Za-z0-9-]{1,40}$/;
+export const CAPABILITY_ID = /^CAP-[A-Za-z0-9-]{1,40}$/;
+export const RULE_ID = /^RULE-[A-Za-z0-9-]{1,40}$/;
 
 export const sameName = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
 const asksToSignIn = (value: string): boolean => SIGN_IN.test(value.replace(DENIED, " "));

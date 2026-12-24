@@ -5,6 +5,7 @@ export {
   architectProductLines,
   featureProductView,
   permissionLines,
+  productRuleLines,
   productRequirements,
   workerQualityLines,
   permissionWords,
@@ -12,3 +13,4 @@ export {
   type ProductRequirement,
 } from "./requirements.js";
 export { PRODUCT_DOC, linkProductDoc, renderProductMd } from "./render.js";
+export { addLaterItems, keepBuilt, keepCapabilities, lostCapabilities, lostMessage, putOffWishes, settleIds, type KeptFacts } from "./keep.js";

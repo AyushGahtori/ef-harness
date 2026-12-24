@@ -2,7 +2,7 @@
 
 import crypto from "node:crypto";
 import type { ProjectStateDb } from "@ef-harness/db";
-import { PHASE0_FOUNDATION, permissionLines, productRequirements, workerQualityLines, type ProjectKind } from "@ef-harness/planner";
+import { PHASE0_FOUNDATION, permissionLines, productRequirements, productRuleLines, workerQualityLines, type ProjectKind } from "@ef-harness/planner";
 import { type ArchitectureStageAccepted } from "./architecture-stage.js";
 import {
   type PlanningContractSpec,
@@ -98,6 +98,7 @@ export function workerRuleLines(
   const other = (rules: readonly { readonly id: string; readonly text: string }[]) => rules.filter((rule) => !/^rule:M\d/.test(rule.id));
   return [
     ...universalRuleLines(other(expandedSpec.rules), other(archRules)),
+    ...productRuleLines(plan),
     ...permissionLines(plan),
     ...workerQualityLines(plan, { screens: hasScreens(expandedSpec.profile), answers: expandedSpec.decisions.map((item) => item.value) }),
   ];
