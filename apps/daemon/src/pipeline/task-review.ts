@@ -122,7 +122,11 @@ async function patchFeature(
 export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStageSuccess> {
   const ask = walkAsk(input.gateway, TASK_WALK_PROMPT, "planning", input.signal);
   const features = Object.entries(input.completedFeatures);
-  if (features.length === 0) return input.result;
+  if (features.length === 0) {
+    // Said, so that the notes of an earlier plan do not stand for this one.
+    savePlanReview(input.stateDb, "tasks", { ran: false, reason: "no feature has a saved plan", repaired: 0, open: [], later: [] });
+    return input.result;
+  }
   input.say?.("Walking through each feature's tasks");
   const details = detailsOf(input.stateDb);
   const walks = await inBatches(features, async ([featureId, feature]) => ({
