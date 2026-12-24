@@ -20,8 +20,11 @@ afterEach(async () => {
 
 const active = ["P0.1", "P0.2", "P0.3", "P0.4", "P0.5", "P0.6", "P0.7", "P0.8"];
 
+// Runs commands in the Windows sandbox. Other systems have none, so there EF holds the task instead of running it.
+const onWindows = it.runIf(process.platform === "win32");
+
 describe("FoundationGate0Verifier", () => {
-  it("passes a real integration repo and unlocks Wave 1 only for that sha", async () => {
+  onWindows("passes a real integration repo and unlocks Wave 1 only for that sha", async () => {
     const root = await track();
     const { repo, lockfileHash } = await seedWebRepo(root);
     const { verifier, testEnv, cas } = verifierFor(repo);
@@ -49,7 +52,7 @@ describe("FoundationGate0Verifier", () => {
     expect(evaluation.exposedExportsMap["src/domain/index.ts"]).toContain("domainReady");
   });
 
-  it("hard-blocks Wave 1 on typecheck, smoke, secrets, a dirty tree, a leaked process, and a bad migration", async () => {
+  onWindows("hard-blocks Wave 1 on typecheck, smoke, secrets, a dirty tree, a leaked process, and a bad migration", async () => {
     await expectFailure("typecheck", async (repo) => {
       const { verifier, testEnv } = verifierFor(repo, { exits: new Map([["typecheck", 1]]) });
       disposers.push(() => testEnv.dispose());
@@ -95,7 +98,7 @@ describe("FoundationGate0Verifier", () => {
     }, "migration_failed", "P0.2");
   });
 
-  it("fails styleguide token and page errors and skips them when P0.4 is absent", async () => {
+  onWindows("fails styleguide token and page errors and skips them when P0.4 is absent", async () => {
     const root = await track();
     const { repo } = await seedWebRepo(root);
     await writeTree(repo.root, { "design/tokens.json": "{}\n" });

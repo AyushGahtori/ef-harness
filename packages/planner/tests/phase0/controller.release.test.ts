@@ -21,8 +21,11 @@ afterEach(async () => {
 
 const generator = new LocalPhase0RecipeGenerator();
 
+// Runs commands in the Windows sandbox. Other systems have none, so there EF holds the task instead of running it.
+const onWindows = it.runIf(process.platform === "win32");
+
 describe("Phase0ExecutionController", () => {
-  it("runs P0.1 before parallel P0.2-P0.8 and unlocks Wave 1 on Gate 0 PASS", async () => {
+  onWindows("runs P0.1 before parallel P0.2-P0.8 and unlocks Wave 1 on Gate 0 PASS", async () => {
     const counted = countingWorker();
     const openedStack = await use("web", { worker: counted.worker });
     const request: Phase0RunRequest = { projectId: "web", projectKind: "web_saas" };
@@ -95,7 +98,7 @@ describe("Phase0ExecutionController", () => {
     expect(offlineResult.schedule.some((event) => event.stage === "0B")).toBe(false);
   });
 
-  it("stops after two Gate 0 repairs and escalates a missing Playwright browser without another coding worker", async () => {
+  onWindows("stops after two Gate 0 repairs and escalates a missing Playwright browser without another coding worker", async () => {
     const typecheck = countingWorker();
     const plan = subset(generator.generate({ projectKind: "api" }), ["P0.1", "P0.5"]);
     const failed = await use("typecheck", { worker: typecheck.worker, commandExits: new Map([["typecheck", 1]]) });
@@ -123,7 +126,7 @@ describe("Phase0ExecutionController", () => {
     expect(browser.calls.every((call) => call.mode === "initial")).toBe(true);
   });
 
-  it("fails Gate 0 while a test-env child is still alive", async () => {
+  onWindows("fails Gate 0 while a test-env child is still alive", async () => {
     const plan = subset(generator.generate({ projectKind: "api" }), ["P0.1", "P0.6"]);
     const openedStack = await use("leak", { leakTeardowns: 5 });
     const result = await openedStack.stack.controller.run({ projectId: "leak", projectKind: "api", plan });
@@ -134,7 +137,7 @@ describe("Phase0ExecutionController", () => {
     expect(result.wave1Unlocked).toBe(false);
   });
 
-  it("routes hoisted package.json edits through the serial kernel installer", async () => {
+  onWindows("routes hoisted package.json edits through the serial kernel installer", async () => {
     const plan = withIntents(subset(generator.generate({ projectKind: "web_saas" }), ["P0.1", "P0.2", "P0.4"]));
     const openedStack = await use("hoist");
     const result = await openedStack.stack.controller.run({ projectId: "hoist", projectKind: "web_saas", plan });
@@ -166,7 +169,7 @@ describe("Phase0ExecutionController", () => {
     expect(result.completedTaskIds).not.toContain("P0.5");
   });
 
-  it("resumes after P0.3 and does not redo merged tasks", async () => {
+  onWindows("resumes after P0.3 and does not redo merged tasks", async () => {
     const counted = countingWorker();
     const first = await use("resume", { worker: counted.worker });
     const request: Phase0RunRequest = {
@@ -208,7 +211,7 @@ describe("Phase0ExecutionController", () => {
     expect((await second.repo.porcelain()).trim()).toBe("");
   });
 
-  it("skips P0.1 for brownfield repos and keeps pre-existing passing code green", async () => {
+  onWindows("skips P0.1 for brownfield repos and keeps pre-existing passing code green", async () => {
     const counted = countingWorker();
     const openedStack = await use("brown", { worker: counted.worker, knownBaselineFailures: ["known-fail-1", "known-fail-2", "known-fail-3", "known-fail-4"] });
     const legacy = "export const legacy = 1;\nprocess.stdout.write('legacy_ok\\n');\n";
@@ -229,7 +232,7 @@ describe("Phase0ExecutionController", () => {
     await expect(fs.access(path.join(openedStack.root, "package.json"))).rejects.toThrow();
   });
 
-  it("skips UI steps for cli_tool and backend_api and runs web_fullstack inside the harness", async () => {
+  onWindows("skips UI steps for cli_tool and backend_api and runs web_fullstack inside the harness", async () => {
     const cli = generator.generate({ projectKind: "cli_tool" });
     expect(cli.projectKind).toBe("headless_cli");
     expect(cli.recipes.map((recipe) => recipe.id)).toEqual(["P0.1", "P0.2", "P0.5", "P0.6", "P0.7"]);
