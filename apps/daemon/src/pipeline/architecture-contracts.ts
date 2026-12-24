@@ -77,6 +77,16 @@ function matchesExisting(
   return false;
 }
 
+/** The path with every parameter spelled the same: `/tasks/:id` and `/tasks/{taskId}` are one path. */
+function samePath(path: string): string {
+  return path.replace(/:[A-Za-z_]\w*|\{[^}/]+\}|\[[^\]/]+\]/g, ":");
+}
+
+/** True when the name says no method. The GET it is given is then a guess, not something the architecture asked for. */
+function methodIsGuessed(name: RouteName): boolean {
+  return !METHOD_PATH.test(name.value.trim()) && !(typeof name.method === "string" && name.method.trim().length > 0);
+}
+
 /**
  * One stub per active feature http_route that no contract already covers.
  * `matches` is `routeMatches` from the planner. Page routes are ignored.
@@ -97,6 +107,8 @@ export function derivedHttpContracts(args: {
       if (split === null) continue;
       const id = derivedContractId(feature.id, split.method, split.path);
       if (seen.has(id) || matchesExisting(covered, split.method, split.path, matches)) continue;
+      // `/tasks/:id/restore` with a POST contract is that contract, not a GET nobody planned.
+      if (methodIsGuessed(name) && covered.some((contract) => samePath(splitExisting(contract)?.path ?? "") === samePath(split.path))) continue;
       const contract: DerivedContract = {
         id,
         featureId: feature.id,
