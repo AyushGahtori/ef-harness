@@ -159,7 +159,10 @@ function edgeCases(packet: TaskContextPacket): EdgeCaseItem[] {
   const firstRoute = packet.task.contracts.find((contract) => contract.route !== "");
   const target = firstRoute === undefined ? (packet.task.entities[0]?.table ?? task.id) : route(firstRoute);
   const padding: EdgeCaseItem[] = [
-    { case: `The caller has no valid session when ${target} runs in \`${task.id}\``, handling: `Answer 401 through the shared error envelope (${packet.shared.errorEnvelope === "" ? "code, message, details" : packet.shared.errorEnvelope}) and change nothing.` },
+    // A task without a route has no caller to sign in, so it gets a first-run case in its place.
+    firstRoute === undefined
+      ? { case: `${target} runs on an empty project or a second time in \`${task.id}\``, handling: `It succeeds both times and leaves the same files and rows; nothing is created twice.` }
+      : { case: `The caller has no valid session when ${target} runs in \`${task.id}\``, handling: `Answer 401 through the shared error envelope (${packet.shared.errorEnvelope === "" ? "code, message, details" : packet.shared.errorEnvelope}) and change nothing.` },
     { case: `The request or input to ${target} is malformed or missing a required field in \`${task.id}\``, handling: `Answer 400 with the field name in the envelope details; no partial write reaches \`${packet.task.entities[0]?.table ?? "storage"}\`.` },
     { case: `${target} is retried after a timeout and runs twice in \`${task.id}\``, handling: `The second run must give the same result as the first: use the natural key or an idempotency key so no duplicate row appears.` },
     { case: `${task.id} receives an id that does not exist`, handling: `Answer 404 with a stable error code; never create the missing record as a side effect.` },

@@ -137,6 +137,7 @@ export async function run(
     ...(existingRepo ? { brownfield: true } : {}),
     database: input.architecture?.database ?? true,
     auth: input.architecture?.auth ?? false,
+    ...input.access,
   });
   const phase0Recipes = phase0Plan.recipes;
 
@@ -225,6 +226,7 @@ export async function run(
       featureIds: input.features.filter((f) => f.active !== false).map((f) => f.id),
       database: input.architecture?.database ?? true,
       auth: input.architecture?.auth ?? false,
+      ...input.access,
       ...(input.architecture?.stack ? { stack: [...input.architecture.stack] } : {}),
       ...(existingRepo ? { brownfield: true } : {}),
     },

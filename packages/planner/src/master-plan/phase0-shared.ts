@@ -13,6 +13,9 @@ export interface Phase0SelectionInput {
   readonly capabilityGaps?: readonly string[];
   /** Stack names from the architecture (for example "Next.js"). Next.js changes the greenfield scaffold (WP15). */
   readonly stack?: readonly string[];
+  /** Settled answers: one space means no tenants anywhere; no sign-in means no sessions or roles. */
+  readonly oneSpace?: boolean;
+  readonly noSignIn?: boolean;
 }
 
 export interface PlanningProfile {
