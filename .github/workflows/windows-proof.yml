@@ -36,6 +36,7 @@ jobs:
           - { shard: whole-path-web }
           - { shard: bad-model }
           - { shard: release-proof }
+          - { shard: desktop-smoke }
           - { shard: fast }
           - { shard: system, part: 1/4 }
           - { shard: system, part: 2/4 }
@@ -92,10 +93,38 @@ jobs:
       - name: gitleaks, for the packaging release test
         if: matrix.shard == 'release-proof'
         run: choco install gitleaks --yes --no-progress
+      # The desktop app's own packages and its CLI and window code, built as FUSED_BUILD_COMMAND in test-kit says.
+      - name: Keep bun's downloads between runs
+        if: matrix.shard == 'desktop-smoke'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('opencode/bun.lock') }}
+      - name: Build the desktop app
+        if: matrix.shard == 'desktop-smoke'
+        shell: pwsh
+        run: |
+          Set-Location opencode
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location packages\cli
+          bun run script/build.ts --single --skip-install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location ..\desktop
+          bun run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: How fast this runner is
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
         run: node scripts/ci/run-shard.mjs ${{ matrix.shard }} ${{ matrix.part }}
+      # What the smoke test saw at each step it could not pass (page text and a screenshot).
+      - name: Keep the desktop smoke evidence
+        if: ${{ !cancelled() && matrix.shard == 'desktop-smoke' }}
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:TEMP 'efh-l1-evidence'
+          if (Test-Path $evidence) { Copy-Item $evidence test-results\desktop-smoke-evidence -Recurse }
+          else { Write-Output 'the smoke test wrote no evidence: no step was blocked, or the app never started' }
       - name: The tooling self-tests
         if: ${{ !cancelled() && matrix.shard == 'fast' }}
         shell: bash

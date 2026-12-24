@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { assertNotProtectedRef, gitOrThrow, refExists, runGit } from "./git-repo.js";
 import { CheckpointDiscardError, type AttemptCheckpoint, type CheckpointWrite, type FilePayload } from "./types.js";
+import { removeSync } from "@ef-harness/db";
 
 export interface CheckpointStore {
   write(input: CheckpointWrite): AttemptCheckpoint;
@@ -117,6 +118,6 @@ function commitDetached(repo: string, parent: string, files: readonly FilePayloa
     if (removal.status !== 0) {
       runGit(repo, ["worktree", "prune"]);
     }
-    fs.rmSync(parentDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeSync(parentDir);
   }
 }

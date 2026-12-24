@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +9,7 @@ import { commitMessage, commitParents, gitOk, revParse, runGit } from "../../src
 import { ProjectMergeQueue, type MergeQueueHooks } from "../../src/merge-queue/queue.js";
 import { parseEfTrailers } from "../../src/merge-queue/trailers.js";
 import type { DoneSnapshot, MergeFeatureRequest, ProjectIntegratorModel } from "../../src/merge-queue/types.js";
+import { removeTree } from "@ef-harness/test-kit";
 
 export const roots: string[] = [];
 export const repoRef: { repo: string } = { repo: "" };
@@ -40,7 +41,7 @@ export function addFeature(repo: string, id: string, files: Record<string, strin
     gitOk(slot, ["commit", "-m", `feature ${id}`]);
   } finally {
     runGit(repo, ["worktree", "remove", "--force", slot]);
-    rmSync(slot, { recursive: true, force: true });
+    removeTree(slot);
   }
 }
 
@@ -172,7 +173,7 @@ export function cleanupRoots(): void {
   while (roots.length > 0) {
     const root = roots.pop();
     if (!root) continue;
-    rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   }
 }
 

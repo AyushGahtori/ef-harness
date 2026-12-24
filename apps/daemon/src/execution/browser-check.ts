@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
+import { removeSync } from "@ef-harness/db";
 
 export interface UiLocator {
   readonly by: "role" | "label" | "testid" | "text" | "css";
@@ -233,6 +234,6 @@ export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promi
     }
   } finally {
     await browser?.close().catch(() => undefined);
-    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeSync(stateDir);
   }
 }

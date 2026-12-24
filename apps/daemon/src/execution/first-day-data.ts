@@ -4,6 +4,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { removeSync } from "@ef-harness/db";
 
 /** Packages and build output are not data, and making them again is slow. */
 const LEFT_ALONE = new Set(["node_modules", ".git", "dist", "build", "out", ".next", ".vite", ".turbo", ".cache", "coverage"]);
@@ -41,7 +42,7 @@ export function firstDayData(checkoutPath: string): FirstDayData {
   return {
     adopt,
     restore() {
-      for (const file of filesIn(checkoutPath)) if (!before.has(file)) fs.rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 });
+      for (const file of filesIn(checkoutPath)) if (!before.has(file)) removeSync(file);
       for (const [file, content] of before) {
         if (content === null || (fs.existsSync(file) && fs.readFileSync(file).equals(content))) continue;
         fs.mkdirSync(path.dirname(file), { recursive: true });

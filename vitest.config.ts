@@ -65,7 +65,8 @@ export default defineConfig({
         test: {
           name: "system",
           include: SYSTEM,
-          exclude: NOT_TESTS,
+          // The Windows proof runs the desktop app smoke test in its own job, which builds the app first.
+          exclude: process.env.EF_NO_DESKTOP_SMOKE ? [...NOT_TESTS, "tests/system/fused-app.smoke.system.test.ts"] : NOT_TESTS,
           pool: "forks",
           maxWorkers: 4,
           sequence: { groupOrder: 2 },

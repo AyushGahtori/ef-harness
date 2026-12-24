@@ -60,9 +60,28 @@ export function assertOwnedFolder(target: string, ownedRoot: string): void {
 
 const RETRY = { recursive: true, force: true, maxRetries: 8, retryDelay: 120 } as const;
 
+const IN_USE = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+
+/**
+ * `fs.rmSync` for a file or folder that another process may still hold for a moment, as Windows does after a child is
+ * stopped. Node 24's own `maxRetries` does nothing there: it fails at once with EPERM, so the retries are made here.
+ */
+export function removeSync(target: string, waitMs = 5_000): void {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!IN_USE.has((error as NodeJS.ErrnoException).code ?? "") || Date.now() >= until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
 export function deleteOwnedFolder(target: string, ownedRoot: string): void {
   assertOwnedFolder(target, ownedRoot);
-  fs.rmSync(target, RETRY);
+  removeSync(target);
 }
 
 export async function deleteOwnedFolderAsync(target: string, ownedRoot: string): Promise<void> {

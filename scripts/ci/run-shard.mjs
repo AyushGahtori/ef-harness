@@ -104,10 +104,14 @@ const SHARDS = {
     "packages/intake/tests/seam/document-contract.system.test.ts",
     "packages/investigations/tests/sweeps/sweep-wire.system.test.ts",
     "packages/planner/tests/sequential-runner/git-workspace-cleanup.system.test.ts",
+    "apps/daemon/tests/project/crash-integrity.system.test.ts",
+    "packages/planner/tests/sequential-runner/journey.system.test.ts",
   ],
   "whole-path": ["apps/daemon/tests/bug-gate/whole-path.release.test.ts"],
   "whole-path-web": ["apps/daemon/tests/bug-gate/whole-path-web.release.test.ts"],
   "bad-model": ["apps/daemon/tests/bug-gate/bad-model.release.test.ts"],
+  // Needs the desktop app and its CLI built first; its own job does that, so the system shards leave it out.
+  "desktop-smoke": ["tests/system/fused-app.smoke.system.test.ts"],
   // Release files that failed on the owner's old PC and pass on Linux (docs/handoff/release-proof-report.md).
   "release-proof": [
     "tests/e2e/tests/m1-exit-gate.release.test.ts",
@@ -169,7 +173,9 @@ const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "
 const args = [vitest, "run", "--reporter=default", "--reporter=json", "--reporter=junit", `--outputFile.json=${json}`, `--outputFile.junit=${path.join(out, `${label}.junit.xml`)}`];
 if (SHARDS[name] === null) args.push("--project", name);
 if (part) args.push(`--shard=${part}`);
-const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, stdio: "inherit" });
+// The system shards leave the desktop smoke test to the job that builds the app (vitest.config.ts reads this).
+const env = name === "system" ? { ...process.env, EF_NO_DESKTOP_SMOKE: "1" } : process.env;
+const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, env, stdio: "inherit" });
 if (!fs.existsSync(json)) fail(`vitest wrote no result (exit ${run.status ?? run.signal})`);
 
 const report = JSON.parse(fs.readFileSync(json, "utf8"));
