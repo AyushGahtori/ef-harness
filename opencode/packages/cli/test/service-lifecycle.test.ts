@@ -164,9 +164,12 @@ serviceTest(
 
     await expect(cli(home, "service", "start")).rejects.toThrow("Background service failed to start")
 
-    // A slow first boot can let a second startup attempt begin; it loses the port and exits.
-    const info = await until(() => snapshot(home).then((state) => state.info))
-    await observe(home, (state) => state.servers.length === 1 && state.servers[0] === info.pid)
+    // A failed start stops the attempts it started, so by now no server or registration is left.
+    expect(await servers(home)).toEqual([])
+    expect(await Bun.file(home.registration).exists()).toBe(false)
+    // One boot only: a slow first boot can let a second attempt begin, but it never gets as far as booting.
+    const log = await Bun.file(path.join(home.root, "data", "ef-harness", "log", "ef-harness-local.log")).text()
+    expect(log.split('message="background service boot failed"').length - 1).toBe(1)
     await stopped(home)
   },
   120_000,
