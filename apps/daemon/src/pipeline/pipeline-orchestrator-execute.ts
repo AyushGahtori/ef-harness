@@ -1,4 +1,3 @@
-import { flushCheckpointWrites } from "../resume/checkpoint-store.js";
 import path from "node:path";
 import { CLI_COMMAND_CATALOG, claudeBillsPerToken } from "../connections/cli-command-catalog.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -58,7 +57,7 @@ import { gapsFromPlanResult, joinRepairLabels, readPlanningSpend, repairPlanning
 import { buildRepairHooks, leftGapsPayload, repairSpendReader } from "./planning-repair-hooks.js";
 import { frameworkFromStack, incompleteMessage, readCapabilities, readFeatureRoutes } from "./planning-plan-gate.js";
 import type { FeaturePlanDocument } from "@ef-harness/planner";
-import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
+import { flushCheckpointWrites, type DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { activityText, type PipelineActivity } from "./pipeline-activity.js";
 import { isTaskInstruction } from "@ef-harness/discovery";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
