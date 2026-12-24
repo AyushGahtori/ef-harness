@@ -1,0 +1,160 @@
+# The only proof on Windows: the Windows-only tests, the whole path, and the unsigned installer built, installed and
+# started on GitHub's Windows machine. It publishes nothing and uses no secrets.
+# Run it again by changing .github/windows-proof-trigger.
+name: windows-proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/workflows/windows-proof.yml
+      - .github/windows-proof-trigger
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.shard }} ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: sandbox-guard }
+          - { shard: key-storage }
+          - { shard: launchers }
+          - { shard: installer }
+          - { shard: windows-other }
+          - { shard: whole-path }
+          - { shard: whole-path-web }
+          - { shard: bad-model }
+          - { shard: fast }
+          - { shard: system, part: 1/4 }
+          - { shard: system, part: 2/4 }
+          - { shard: system, part: 3/4 }
+          - { shard: system, part: 4/4 }
+    steps:
+      - name: Enable long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opencode/package.json
+      - name: Install and build
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm --filter @ef-harness/opencode-plugin build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec playwright install chromium
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      # Some installer tests patch the real upstream files: the commit scripts/opencode-fork/patches.mjs names.
+      - name: Fetch upstream OpenCode beside the checkout
+        if: matrix.shard == 'installer'
+        shell: bash
+        run: |
+          git init -q ../ef-harness-app
+          git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
+          git -C ../ef-harness-app checkout -q FETCH_HEAD
+      - name: Tests (${{ matrix.shard }})
+        run: node scripts/ci/run-shard.mjs ${{ matrix.shard }} ${{ matrix.part }}
+      - name: The tooling self-tests
+        if: ${{ !cancelled() && matrix.shard == 'fast' }}
+        shell: bash
+        run: node --test scripts/test-kit/*.test.mjs scripts/harmony.test.mjs
+      - name: No secrets in what is uploaded
+        id: secrets
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-artifacts.mjs test-results
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.secrets.outcome != 'skipped' }}
+        with:
+          name: tests-${{ matrix.shard }}-${{ strategy.job-index }}
+          path: test-results/
+          if-no-files-found: warn
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Enable long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # The same version as the Node zip in scripts/packaging/release-tools.json.
+          node-version: 24.16.0
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opencode/package.json
+      - name: Install EF Harness
+        run: pnpm install --frozen-lockfile
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Build EF Harness
+        shell: bash
+        run: |
+          npx tsc -b
+          pnpm --filter @ef-harness/renderer build
+          pnpm --filter @ef-harness/opencode-plugin build
+      - name: Install the desktop app
+        run: bun install --frozen-lockfile
+        working-directory: opencode
+      - name: Fetch the shipped Git, npm and pnpm (pinned, SHA-256 checked)
+        run: node scripts/packaging/fetch-release-tools.mjs "${{ runner.temp }}/ef-tools"
+      - name: Build the UNSIGNED installer
+        shell: bash
+        run: |
+          mkdir -p proof
+          bun scripts/packaging/build-win-installer.ts --app opencode --release --tools-dir "$RUNNER_TEMP/ef-tools" 2>&1 | tee proof/build.log
+      - name: The packaged EF service and its tools must work
+        shell: bash
+        run: node scripts/packaging/check-installed-service.mjs dist/win-installer/build/win-unpacked/resources/harnessd --require-tools 2>&1 | tee proof/service-check.log
+      - name: Install, check and uninstall (verify-win-install.ps1)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\packaging\verify-win-install.ps1 -Installer dist\win-installer\EF-Harness-Setup.exe -Scratch "$env:RUNNER_TEMP\efh-verify" *>&1 | Tee-Object proof\verify-install.log
+          $code = $LASTEXITCODE
+          if (Test-Path "$env:RUNNER_TEMP\efh-verify\verify-summary.json") { Copy-Item "$env:RUNNER_TEMP\efh-verify\verify-summary.json" proof\ }
+          exit $code
+      - name: Install again, start it once, look, stop it
+        if: ${{ !cancelled() && hashFiles('dist/win-installer/EF-Harness-Setup.exe') != '' }}
+        shell: pwsh
+        run: ./scripts/ci/first-start.ps1 -Installer dist\win-installer\EF-Harness-Setup.exe -Out proof\first-start -SecretsFile "$env:RUNNER_TEMP\efh-secrets.txt"
+      - name: No secrets in what is uploaded
+        id: secrets
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-artifacts.mjs --secrets "${{ runner.temp }}/efh-secrets.txt" proof
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.secrets.outcome != 'skipped' }}
+        with:
+          name: windows-proof-logs-and-screenshots
+          path: proof/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-installer-unsigned
+          path: |
+            dist/win-installer/EF-Harness-Setup.exe
+            dist/win-installer/EF-Harness-Setup.exe.blockmap
+            dist/win-installer/latest.yml
+            dist/win-installer/size-report.json
+          if-no-files-found: warn
