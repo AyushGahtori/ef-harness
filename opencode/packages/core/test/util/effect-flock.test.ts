@@ -63,6 +63,8 @@ const testLayer = LayerNode.compile(EffectFlock.node, { replacements: [Global.no
 
 describe("util.effect-flock", () => {
   const it = testEffect(testLayer)
+  // Windows ignores the folder mode, and root may write to a read-only folder.
+  const itWithPermissions = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live
 
   it.live(
     "acquire and release via scoped Effect",
@@ -244,10 +246,9 @@ describe("util.effect-flock", () => {
     }),
   )
 
-  it.live(
+  itWithPermissions(
     "fails on unwritable lock roots",
     Effect.gen(function* () {
-      if (process.platform === "win32") return
       const flock = yield* EffectFlock.Service
       const tmp = (yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("eflock-test-")))).path
       const dir = path.join(tmp, "locks")

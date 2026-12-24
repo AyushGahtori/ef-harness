@@ -36,6 +36,9 @@ async function readJson<T>(p: string): Promise<T> {
   return JSON.parse(await fs.readFile(p, "utf8"))
 }
 
+// Windows ignores the folder mode, and root may write to a read-only folder.
+const testWithPermissions = process.platform === "win32" || process.getuid?.() === 0 ? test.skip : test
+
 describe("util.flock", () => {
   test("enforces mutual exclusion under process contention", async () => {
     await using tmp = await tmpdir("flock-test-")
@@ -298,9 +301,7 @@ describe("util.flock", () => {
     expect(hit).toBe(true)
   })
 
-  test("fails clearly on unwritable lock roots", async () => {
-    if (process.platform === "win32") return
-
+  testWithPermissions("fails clearly on unwritable lock roots", async () => {
     await using tmp = await tmpdir("flock-test-")
     const dir = path.join(tmp.path, "locks")
     const key = "flock:perm"
