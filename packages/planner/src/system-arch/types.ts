@@ -36,6 +36,8 @@ export const VIOLATION_CODES = [
   "protected_routes_unchecked",
   "route_method_disagrees",
   "route_status_disagrees",
+  "idempotency_not_stored",
+  "field_limit_missing",
   "walk_blocked",
 ] as const;
 
@@ -76,6 +78,8 @@ export const REPAIRABLE_CODES = [
   "protected_routes_unchecked",
   "route_method_disagrees",
   "route_status_disagrees",
+  "idempotency_not_stored",
+  "field_limit_missing",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];
@@ -179,6 +183,8 @@ export interface EntityFieldSpec {
   /** Allowed values of a status or kind column. */
   readonly enum?: readonly string[];
   readonly references?: ColumnReference;
+  /** The longest text a person may put here. */
+  readonly max_length?: number;
 }
 
 export interface EntityIndexSpec {

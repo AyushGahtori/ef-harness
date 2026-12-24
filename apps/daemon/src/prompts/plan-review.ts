@@ -21,7 +21,9 @@ Walk:
    - what a person does who forgot the password;
    - the format of every date and time that crosses a contract, with or without a time zone;
    - what is written to logs, and what never;
-   - the first setup, and who may do it.
+   - the first setup, and who may do it;
+   - what must still hold after a restart and is only kept in memory, such as a sign-in lock-out;
+   - a list that is cut at a number without telling the person.
 
 Example from a tool library. The design has a table "tools" with the unique column "kind" and POST /api/tools that writes by kind. Walk "a second tool": the library adds a second drill; the row for "drill" is written again and the first drill is gone. Finding: case "adding a tool", step "add the second drill", section "entities", problem "Adding a second drill replaces the first one.", change "Give each tool its own id as the key and drop the unique mark on kind.", severity "blocks".
 
@@ -40,5 +42,5 @@ Example from a tool library. Task "loan-form" sends {"tool": id} to POST /api/lo
 "section" is the id of the task to change. For a step that no task does, give the id of the task closest to it.
 ${ANSWER}`;
 
-export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.1.0", text: ARCHITECTURE_WALK_TEXT });
+export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.2.0", text: ARCHITECTURE_WALK_TEXT });
 export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.0.0", text: TASK_WALK_TEXT });

@@ -16,6 +16,8 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
   "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
   "Required top-level keys: product, quality_targets, screens, operations, open_questions, components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites (plus optional flows).",
+  "An env_manifest entry is required only when the owner alone can give its value, such as a key of another service; paths, ports and lifetimes are optional and their description names the default used.",
+  "Every text column a person types into has max_length, and a request that carries an idempotency key is stored in a unique column.",
   "Include both context and data_flow Mermaid diagrams.",
   "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
@@ -24,5 +26,5 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "A question that a contract, table or task depends on is decided, with its reason in an adr, and not left in open_questions.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.3.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.4.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

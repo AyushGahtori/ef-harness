@@ -394,7 +394,7 @@ function readTransition(value: unknown, path: string, errors: string[]) {
 function readField(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["name", "type", "nullable", "unique", "default", "enum", "references"], path, errors);
+  exactKeys(record, ["name", "type", "nullable", "unique", "default", "enum", "references", "max_length"], path, errors);
   const name = readId(record.name, `${path}.name`, errors);
   const type = readText(record.type, `${path}.type`, errors);
   const nullable = record.nullable === undefined ? false : readBoolean(record.nullable, `${path}.nullable`, errors);
@@ -402,6 +402,8 @@ function readField(value: unknown, path: string, errors: string[]) {
   const defaultValue = record.default === undefined ? undefined : readScalarText(record.default, `${path}.default`, errors);
   const enumValues = record.enum === undefined ? undefined : readTextList(record.enum, `${path}.enum`, errors);
   const references = record.references === undefined ? undefined : readReference(record.references, `${path}.references`, errors);
+  // A limit that is no count is left out; the check then asks for it.
+  const maxLength = Number.isInteger(record.max_length) && (record.max_length as number) > 0 ? (record.max_length as number) : undefined;
   if (!name || !type || nullable === null) return null;
   if (unique === null || defaultValue === null || enumValues === null || references === null) return null;
   if (enumValues !== undefined && enumValues.length === 0) errors.push(`${path}.enum must list at least one value`);
@@ -413,6 +415,7 @@ function readField(value: unknown, path: string, errors: string[]) {
     ...(defaultValue !== undefined ? { default: defaultValue } : {}),
     ...(enumValues !== undefined ? { enum: enumValues } : {}),
     ...(references !== undefined ? { references } : {}),
+    ...(maxLength !== undefined ? { max_length: maxLength } : {}),
   };
 }
 
@@ -530,6 +533,10 @@ function readRule(value: unknown, path: string, errors: string[]) {
   return { id, text, scope_predicate: scope, check_kind: checkKind };
 }
 
+const HAS_DEFAULT = /(?:^|_)(?:PATH|DIR|FILE|PORT|TTL|HOURS|MINUTES|SECONDS|DAYS|MS|TIMEOUT|LIMIT|LEVEL)$/i;
+/** Names that point at something only the owner has, whatever they end in. */
+const OWNERS_OWN = /KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|CERT/i;
+
 function readEnv(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
@@ -538,6 +545,10 @@ function readEnv(value: unknown, path: string, errors: string[]) {
   const required = readBoolean(record.required, `${path}.required`, errors);
   const description = readText(record.description, `${path}.description`, errors);
   if (!name || required === null || !description) return null;
+  // The app must start without these: a path, a port or a lifetime has a default, and nobody has to give it.
+  if (required && HAS_DEFAULT.test(name) && !OWNERS_OWN.test(name)) {
+    return { name, required: false, description: /default/i.test(description) ? description : `${description} (optional: the app has a default)` };
+  }
   return { name, required, description };
 }
 

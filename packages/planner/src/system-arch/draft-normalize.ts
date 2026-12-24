@@ -17,7 +17,7 @@ interface Shape {
 const leaf = (...keys: string[]): Shape => ({ keys });
 
 const FIELD: Shape = {
-  keys: ["name", "type", "nullable", "unique", "default", "enum", "references"],
+  keys: ["name", "type", "nullable", "unique", "default", "enum", "references", "max_length"],
   children: { references: leaf("table", "column", "on_delete") },
 };
 
