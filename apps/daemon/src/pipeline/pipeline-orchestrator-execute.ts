@@ -1018,7 +1018,10 @@ export async function executePipeline(
     cancelPlanning();
   };
   try {
-    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, keep: (featureId, feature) => {
+      self.noteDevFeature(dev, featureId, feature);
+      planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
+    }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
     if (!self.stopRequested && !walking.signal.aborted) {
       self.noteDevFailure(dev, "planning", error);

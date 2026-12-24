@@ -33,6 +33,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
   const completedFeatures = { "F-Loans": { completedAt: 1, featurePlan: plan, sealReceipt: {}, workerBriefs: [["loan-form", {}]] } } as never;
   const seen: string[] = [];
   const first = { ok: true, planId: "first" } as never;
+  const kept: string[] = [];
   const result = await reviewTasks({
     gateway,
     stateDb,
@@ -40,13 +41,14 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
     completedFeatures,
     requirements: [{ id: "REQ-lend", featureId: "F-Loans", title: "Lend", ears: "When a tool is lent, the app shall keep the loan.", oracleSketch: "" }],
     contracts: [],
+    keep: (_featureId, feature) => void kept.push((feature.featurePlan.tasks[0] as { goal: string }).goal),
     rerun: async () => {
       const goal = (completedFeatures as any)["F-Loans"].featurePlan.tasks[0].goal as string;
       seen.push(goal);
       return (options.rerunFails === true && goal.includes("toolId") ? { ok: false } : { ok: true, planId: goal }) as never;
     },
   });
-  return { asked, seen, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"] };
+  return { asked, seen, kept, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"] };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -56,6 +58,7 @@ describe("the walk through a feature's tasks", () => {
     expect(run.seen).toEqual(["Send toolId to POST /api/loans."]);
     expect(run.feature.featurePlan.tasks[0].wiringNeeds).toEqual(form.wiringNeeds);
     expect(run.feature.workerBriefs).toEqual([]);
+    expect(run.kept).toEqual(["Send toolId to POST /api/loans."]);
     expect(run.result.planId).toContain("toolId");
     expect(run.record).toMatchObject({ ran: true, repaired: 1, open: [] });
   });
@@ -71,6 +74,7 @@ describe("the walk through a feature's tasks", () => {
     const run = await reviewed([{ findings: [FINDING] }], { rerunFails: true });
     expect(run.seen).toEqual(["Send toolId to POST /api/loans.", form.goal]);
     expect(run.feature.featurePlan).toBe(plan);
+    expect(run.kept).toEqual(["Send toolId to POST /api/loans.", form.goal]);
     expect(run.record).toMatchObject({ repaired: 0, open: [expect.objectContaining({ case: "REQ-lend" })] });
   });
 
