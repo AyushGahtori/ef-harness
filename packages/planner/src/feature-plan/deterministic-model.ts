@@ -38,11 +38,15 @@ export function deterministicFeaturePlan(input: unknown): unknown {
   const leaves = plan.requirements.map((requirement) => leafTask(featureId, requirement, plan));
   const integrationId = `integration-${safe(featureId)}`;
   const journey = journeyCheck(featureId, plan);
+  const screens = addScreensAndData(leaves, plan);
   return {
     schema: "feature-planner@1",
     tasks: leaves,
     wiring_tasks: [],
     journey_check: journey,
+    ...(screens.length === 0
+      ? {}
+      : { journey: screens.flatMap((screen) => [{ do: "goto", path: screen.route }, { do: "expectText", text: screen.purpose || screen.route }]) }),
     feature_integration: {
       id: integrationId,
       goal: `Integrate ${plan.featureTitle}`,
@@ -60,6 +64,33 @@ export function deterministicFeaturePlan(input: unknown): unknown {
       entity_ids: [],
     },
   };
+}
+
+/**
+ * A plan is refused when a page the architecture gives the feature has no component or a table is never saved. The
+ * stand-in plan has no design of its own, so it adds the pages to its first tasks in turn and the tables to the first.
+ */
+function addScreensAndData(leaves: Record<string, unknown>[], plan: PlannerModelInput): { route: string; purpose: string }[] {
+  const architecture = plan.architectureContext;
+  if (leaves.length === 0 || !architecture) return [];
+  // Next.js pages come as required route files.
+  const screens = architecture.requiredRouteFiles?.length ? [] : (architecture.screens ?? []);
+  screens.forEach((screen, index) => {
+    const task = leaves[index % leaves.length]!;
+    const name = safe(screen.route).split(/[-._]+/).filter(Boolean).map((word) => word[0]!.toUpperCase() + word.slice(1)).join("");
+    const symbol = `${name || "Home"}Page`;
+    const file = `${rootOf(plan)}/${symbol}.tsx`;
+    task.files = [...(task.files as string[]), file];
+    task.write_scope = task.files;
+    task.wiring_needs = [...((task.wiring_needs as unknown[] | undefined) ?? []), { kind: "route", path: screen.route, symbol }];
+  });
+  const saved = new Set(leaves.flatMap((task) => task.entity_ids as string[]));
+  const unsaved = (architecture.entities ?? []).map((entity) => entity.id).filter((id) => !saved.has(id));
+  leaves[0]!.entity_ids = [...(leaves[0]!.entity_ids as string[]), ...unsaved];
+  // A task that saves a table inherits its tags.
+  const tags = plan.entities.filter((entity) => unsaved.includes(entity.id)).flatMap((entity) => entity.touches);
+  leaves[0]!.touches = [...new Set([...(leaves[0]!.touches as string[]), ...tags])];
+  return screens.map((screen) => ({ route: screen.route, purpose: screen.purpose }));
 }
 
 function leafTask(featureId: string, requirement: RequirementInput, plan: PlannerModelInput): Record<string, unknown> {
