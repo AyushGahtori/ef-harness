@@ -2,11 +2,11 @@
 
 <h1 align="center">EF Harness</h1>
 
-<p align="center">A Windows app that plans an app with you, then has AI models build it on your PC.</p>
+<p align="center">Your AI company that plans, builds and checks your app.</p>
 
-It interviews you about the project, turns your answers into a plan, then has AI workers build the app in separate copies and checks each piece before merging it.
+EF Harness is a Windows app. It interviews you until it understands the project, turns that into a plan, then builds the app on your PC with a team of AI workers and checks every piece before merging it.
 
-**This is a developer preview. No release has been published yet.** It has not been shown to take an idea all the way to a working app with a real AI account.
+**This is a developer preview. No release has been published yet.** In our own test it took "a simple to-do list app" from the first question to a working app, and later added due dates to it. That test ran on Linux, with an AI model answering through a test connection. A whole build with a normal AI account on a user's Windows PC has not been shown yet.
 
 <p align="center">
   <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
