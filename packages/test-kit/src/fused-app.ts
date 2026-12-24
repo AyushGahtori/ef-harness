@@ -172,12 +172,18 @@ function writeCliShim(dir: string, cliBin: string): void {
   mkdirSync(path.join(dir, "src"), { recursive: true });
   const source = [
     'import { spawn } from "node:child_process";',
+    'import { appendFileSync } from "node:fs";',
     `const bin = ${JSON.stringify(cliBin)};`,
     'const at = process.argv.indexOf("src/index.ts");',
     "const args = at >= 0 ? process.argv.slice(at + 1) : process.argv.slice(2);",
-    "const child = spawn(bin, args, { stdio: \"inherit\", env: process.env, windowsHide: true });",
-    'child.on("exit", (code) => process.exit(code ?? 1));',
-    'child.on("error", () => process.exit(1));',
+    // The desktop keeps nothing a stopped service said, so it is also written to shim.log beside this file.
+    'const note = (text) => { try { appendFileSync(new URL("../shim.log", import.meta.url), text + "\\n"); } catch {} };',
+    'note("start " + JSON.stringify(args));',
+    'process.stderr.on("error", () => {});',
+    'const child = spawn(bin, args, { stdio: ["inherit", "inherit", "pipe"], env: process.env, windowsHide: true });',
+    'child.stderr.on("data", (data) => { note(String(data)); process.stderr.write(data); });',
+    'child.on("exit", (code, signal) => { note("exit " + code + " " + signal); process.exit(code ?? 1); });',
+    'child.on("error", (error) => { note("could not start: " + error.message); process.exit(1); });',
     "",
   ].join("\n");
   writeFileSync(path.join(dir, "src", "index.ts"), source);
