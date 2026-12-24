@@ -24,6 +24,7 @@ EF Harness is a Windows app. It interviews you until it understands the project,
 - Code that the AI writes runs on your PC with your rights. It is not sandboxed.
 - Your AI provider charges you for what the app uses. Treat the amounts the app shows as estimates and watch your provider's bill.
 - Your idea, answers and code are sent to the AI provider you choose. See the [privacy notice draft](docs/privacy.md).
+- While planning, EF can look up apps like yours with your AI provider's web search (Anthropic API key only). Only the kind of product and common words for it are searched, never your own text. The provider charges for each search. It is on by default; turn it off with "Look things up on the web while planning" in the settings.
 
 ## What it needs
 

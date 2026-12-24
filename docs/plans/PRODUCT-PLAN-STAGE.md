@@ -81,10 +81,13 @@ A scorecard run by code on the finished plan files of the same project, before a
 
 ### What is built
 
-One call before the product plan, only with an **Anthropic API key**, the one path that could be extended without a new service or key. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address and a short quote. A fact is kept only when its address was among the pages the search returned. The quote is what the model reports from the page; EF does not fetch the page to compare it. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. The product plan may name a kept address as the source of a pattern, and PRODUCT.md lists the facts. Without a search, offline or after a failed call, the plan is made as before and PRODUCT.md says that no source was looked up.
+One call before the product plan, only with an **Anthropic API key**, the one path that could be extended without a new service or key. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address. A fact is kept only when its address was among the pages the search returned. Its quote is kept only when the provider cited those words from that page; otherwise the fact stands without a quote. EF does not fetch the page itself. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. The product plan may name a kept address as the source of a pattern, and PRODUCT.md lists the facts. Without a search, offline or after a failed call, the plan is made as before and PRODUCT.md says that no source was looked up.
 
-### Open for the owner
+**Cost.** The number of searches comes from the provider's usage in the reply. Each adds 0.01 USD to the call's cost (10 USD per 1,000 searches, Anthropic's pricing page, read December 2026; the constant is `WEB_SEARCH_MICRO_USD` in `model-catalog.ts`), and so counts against the spending cap. The call does not start when the cap is reached or the fee of three searches would not fit under it. A call whose stream breaks off is not recorded, neither its tokens nor its searches.
 
-- The provider charges for searches on top of the tokens (Anthropic: per search), and EF's cost figures do not count that fee. Should there be a switch to turn the look-up off, or a question before the first one?
-- Gemini can search too, but it returns redirect addresses instead of page addresses, so the check above does not work there. Is it worth the extra work?
-- The ChatGPT sign-in path could offer search as well. That needs a test with a real account.
+**Switch.** "Look things up on the web while planning", on the EF settings page and under Models & Budget. On by default, because the search goes to the same provider that already gets the whole plan. Off means no call. The first time a look-up runs, the activity feed says so.
+
+### Later
+
+- **Gemini.** It can search too, but returns redirect addresses instead of page addresses, so the check that a source was really among the results does not work. It needs a way to resolve those addresses first.
+- **ChatGPT sign-in.** It might offer search, but that can only be tested with a real account, and nothing here could verify it.
