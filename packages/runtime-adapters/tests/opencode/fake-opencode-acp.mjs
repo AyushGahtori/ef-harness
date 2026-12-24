@@ -254,8 +254,8 @@ async function runPrompt(id, text) {
 
 // The models the binary's catalog offers. A `model` option outside this list is rejected, as the
 // binary rejects an unknown model; the session's selected model is what `MODE:echo-model` reports.
-// openai/gpt-4o is the daemon's production default for the openai provider (providerRoute), so the real binary offers it.
-const CATALOG = new Set(["openai/gpt-test", "openai/gpt-4o", "ollama/llama"]);
+// Both supported OpenAI defaults are accepted by the fake; unknown models still fail closed.
+const CATALOG = new Set(["openai/gpt-test", "openai/gpt-4o", "openai/gpt-6-sol", "ollama/llama"]);
 let selectedModel = null;
 
 rl.on("line", (line) => {
