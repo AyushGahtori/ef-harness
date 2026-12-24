@@ -154,3 +154,43 @@ describe("a password page needs a way to make the first account", () => {
     expect(codes("Owner signs in with Google")).not.toContain("account_never_created");
   });
 });
+
+describe("a sign-in needs a place for its sessions, and routes that refuse strangers", () => {
+  const skeletonWith = (change: (raw: any) => void): string[] => {
+    const raw = JSON.parse(kitchenJson());
+    change(raw);
+    const parsed = parseArchitectOutput(JSON.stringify(raw));
+    if (parsed.kind !== "skeleton") throw new Error("the draft did not parse");
+    return skeletonKeyViolations(parsed.skeleton).map((item) => item.code);
+  };
+  const signIn = (raw: any): void => {
+    raw.contracts.push({ ...raw.contracts[0], id: "contract:sign-in", method: "POST", route: "/api/login", statuses: [] });
+    raw.auth.session = "A cookie.";
+    raw.rules = [];
+    raw.conventions = [];
+    for (const contract of raw.contracts) contract.statuses = [];
+    raw.contracts.push({ ...raw.contracts[0], id: "contract:add-tool", method: "POST", route: "/api/tools", statuses: [] });
+  };
+
+  it("says both when neither is there", () => {
+    expect(skeletonWith(signIn)).toEqual(expect.arrayContaining(["session_not_kept", "protected_routes_unchecked"]));
+  });
+
+  it("is satisfied by a signed cookie and a 401", () => {
+    const codes = skeletonWith((raw) => {
+      signIn(raw);
+      raw.auth.session = "A signed cookie; nothing is stored.";
+      raw.contracts.at(-1).statuses = [{ code: 401, when: "no session" }];
+    });
+    expect(codes).not.toContain("session_not_kept");
+    expect(codes).not.toContain("protected_routes_unchecked");
+  });
+
+  it("names a route written with two methods", () => {
+    const codes = skeletonWith((raw) => {
+      raw.contracts.push({ ...raw.contracts[0], id: "contract:return", method: "POST", route: "/api/loans/{id}/return" });
+      raw.conventions.push("The desk calls PATCH /api/loans/:loanId/return.");
+    });
+    expect(codes).toContain("route_method_disagrees");
+  });
+});

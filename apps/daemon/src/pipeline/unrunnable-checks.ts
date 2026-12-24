@@ -1,4 +1,5 @@
 /** The unit checks of a planner answer whose example is prose or pseudocode, so nothing about behaviour can be run. */
+import { impossibleSteps, parseJourneySteps } from "@ef-harness/planner";
 import { coerceExpected, isUnexecutablePlannerExample } from "../execution/acceptance-checks.js";
 
 export function unrunnableChecks(raw: Record<string, unknown>): string[] {
@@ -28,8 +29,21 @@ export function unrunnableChecks(raw: Record<string, unknown>): string[] {
 export const unrunnableNote = (ids: readonly string[]): string =>
   `These examples cannot be run: ${ids.join(", ")}. Give input as a JSON array of the arguments and expected as the returned value in JSON, or "throws CODE".`;
 
+/** What a plan carries that can never pass: examples nothing can run, and journey steps that use what nothing made. */
+function unprovable(raw: Record<string, unknown>): { readonly count: number; readonly note: string } {
+  const checks = unrunnableChecks(raw);
+  const steps = impossibleSteps(parseJourneySteps(raw.journey));
+  return {
+    count: checks.length + steps.length,
+    note: [
+      checks.length === 0 ? "" : unrunnableNote(checks),
+      steps.length === 0 ? "" : `These journey steps can never pass. ${steps.join(" ")}`,
+    ].filter(Boolean).join(" "),
+  };
+}
+
 /**
- * A plan that passed but carries examples nothing can run is asked for again, once. The second answer is kept only when
+ * A plan that passed but carries something that can never pass is asked for again, once. The second answer is kept only when
  * it passes too and has fewer of them; anything else keeps the first, and the user is told what stays unproven.
  */
 export async function askAgainForUnrunnable<T>(input: {
@@ -40,11 +54,11 @@ export async function askAgainForUnrunnable<T>(input: {
   /** Throws what must stop the run, such as a cancel or a refused key. */
   readonly rethrow: (error: unknown) => void;
 }): Promise<T> {
-  const before = unrunnableChecks(input.raw);
-  if (before.length === 0) return input.accepted;
+  const before = unprovable(input.raw);
+  if (before.count === 0) return input.accepted;
   try {
-    const next = await input.ask(unrunnableNote(before));
-    return next === null || unrunnableChecks(next).length >= before.length ? input.accepted : input.validate(next);
+    const next = await input.ask(before.note);
+    return next === null || unprovable(next).count >= before.count ? input.accepted : input.validate(next);
   } catch (error) {
     input.rethrow(error);
     return input.accepted;

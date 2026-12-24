@@ -1,3 +1,4 @@
+import type { ProductPlanRecord } from "../../product-plan/types.js";
 import type { MasterPlan } from "../../master-plan/types.js";
 import type { TaskDetail } from "../../task-author/schema.js";
 
@@ -116,6 +117,8 @@ export interface GoldPlanInput {
     readonly dependsOn: readonly string[];
   }[];
   readonly traceabilityPassed?: boolean;
+  /** The product plan, written as PRODUCT.md and linked from the plan files. */
+  readonly product?: ProductPlanRecord;
   /** Waves, Phase 0 recipes and the completion wave. Without it waves fall back to one wave. */
   readonly masterPlan?: MasterPlan;
   /**

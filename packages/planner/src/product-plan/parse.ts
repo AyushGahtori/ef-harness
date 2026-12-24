@@ -1,0 +1,85 @@
+/** Reads the model's object. Tolerant: missing parts are empty, extra keys are ignored. The checks are in validate.ts. */
+import type { CapabilityPriority, ProductPlan } from "./types.js";
+
+type Json = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): string =>
+  typeof value === "string" ? value.replace(/\s+/g, " ").trim() : typeof value === "number" ? String(value) : "";
+const records = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map(text).filter((item) => item !== "");
+const truth = (value: unknown, fallback: boolean): boolean =>
+  typeof value === "boolean" ? value : value === "false" || value === "no" ? false : value === "true" || value === "yes" ? true : fallback;
+const oneOf = <T extends string>(value: unknown, options: readonly T[], fallback: T): T => {
+  const said = text(value).toLowerCase();
+  return options.find((option) => option === said) ?? fallback;
+};
+
+/** Null when the value is not an object at all. A source that was not fetched is general knowledge. */
+export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<string> = new Set()): ProductPlan | null {
+  if (!isRecord(raw)) return null;
+  return {
+    problem: text(raw["problem"]),
+    success: text(raw["success"]),
+    nothing_left_out: text(raw["nothing_left_out"]),
+    actors: records(raw["actors"]).map((item) => ({
+      name: text(item["name"]),
+      wants: text(item["wants"]),
+      signs_in: truth(item["signs_in"], true),
+    })),
+    patterns: records(raw["patterns"]).map((item) => ({
+      pattern: text(item["pattern"]),
+      mistake: text(item["mistake"]),
+      use: oneOf(item["use"], ["now", "later", "no"] as const, "now"),
+      reason: text(item["reason"]),
+      source: fetchedSources.has(text(item["source"])) ? text(item["source"]) : "general_knowledge",
+    })),
+    capabilities: records(raw["capabilities"]).map((item) => ({
+      id: text(item["id"]),
+      title: text(item["title"]),
+      actor: text(item["actor"]),
+      story: text(item["story"]),
+      // An unknown word is kept as it is, so the check can name it.
+      priority: text(item["priority"]).toLowerCase() as CapabilityPriority,
+      reason: text(item["reason"]),
+      basis: texts(item["basis"]),
+      acceptance: records(item["acceptance"]).map((one) => ({ given: text(one["given"]), when: text(one["when"]), then: text(one["then"]) })),
+      failure_cases: records(item["failure_cases"]).map((one) => ({ goes_wrong: text(one["goes_wrong"]), sees: text(one["sees"]) })),
+    })),
+    permissions: records(raw["permissions"]).map((item) => ({
+      actor: text(item["actor"]),
+      action: text(item["action"]),
+      object: text(item["object"]),
+      allowed: truth(item["allowed"], true),
+      basis: texts(item["basis"]),
+    })),
+    lifecycles: records(raw["lifecycles"]).map((item) => ({
+      thing: text(item["thing"]),
+      states: texts(item["states"]),
+      moves: records(item["moves"]).map((one) => ({ from: text(one["from"]), to: text(one["to"]), actor: text(one["actor"]) })),
+      basis: texts(item["basis"]),
+    })),
+    rules: records(raw["rules"]).map((item) => ({ id: text(item["id"]), text: text(item["text"]), basis: texts(item["basis"]) })),
+    assumptions: records(raw["assumptions"]).map((item) => ({
+      text: text(item["text"] ?? item["assumption"]),
+      why: text(item["why"]),
+      if_wrong: text(item["if_wrong"]),
+    })),
+    settled_conflicts: records(raw["settled_conflicts"]).map((item) => ({
+      inputs: texts(item["inputs"]),
+      winner: text(item["winner"]),
+      reason: text(item["reason"]),
+    })),
+  };
+}
+
+/** Enough to build from: at least one person and one capability of the first version. */
+export function isUsableProductPlan(plan: ProductPlan | null): plan is ProductPlan {
+  return (
+    plan !== null &&
+    plan.actors.some((actor) => actor.name !== "") &&
+    plan.capabilities.some((item) => (item.priority === "must" || item.priority === "should") && item.id !== "" && item.title !== "" && item.story !== "")
+  );
+}
+
+export const inVersionOne = (priority: CapabilityPriority): boolean => priority === "must" || priority === "should";

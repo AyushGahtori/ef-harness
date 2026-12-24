@@ -117,6 +117,18 @@ export const PlanSnapshotSectionSchema = z
   .strict();
 export type PlanSnapshotSection = z.infer<typeof PlanSnapshotSectionSchema>;
 
+/** What the product plan decided, for a person to correct before the build. */
+export const PlanProductSummarySchema = z
+  .object({
+    version1: z.array(noteSchema).max(60),
+    later: z.array(z.object({ title: noteSchema, reason: noteSchema }).strict()).max(60),
+    assumptions: z.array(z.object({ text: noteSchema, ifWrong: noteSchema }).strict()).max(60),
+    /** What the checks still found wrong in the plan. */
+    openPoints: z.array(noteSchema).max(60),
+  })
+  .strict();
+export type PlanProductSummary = z.infer<typeof PlanProductSummarySchema>;
+
 /** Snapshot section for `sections.planPreview`. */
 export const PlanPreviewSnapshotSectionSchema = z
   .object({
@@ -138,6 +150,7 @@ export const PlanPreviewSnapshotSectionSchema = z
     taskCount: nonNegativeIntSchema,
     estimatedCostMicroUsd: shortTextSchema,
     preview: createJsonValueSchema(SNAPSHOT_SECTION_MAX_BYTES).nullable().optional(),
+    product: PlanProductSummarySchema.optional(),
   })
   .strict();
 export type PlanPreviewSnapshotSection = z.infer<typeof PlanPreviewSnapshotSectionSchema>;

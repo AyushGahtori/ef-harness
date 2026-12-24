@@ -109,6 +109,8 @@ export interface ArchitectureStageInput {
   readonly mode?: SynthesisInput["mode"];
   readonly decisions?: SynthesisInput["decisions"];
   readonly requirements?: SynthesisInput["requirements"];
+  /** The agreed first version; with it the generated matrix rules are not sent. */
+  readonly product?: SynthesisInput["product"];
   readonly researchFacts?: SynthesisInput["researchFacts"];
   readonly crossCuttingRules?: SynthesisInput["crossCuttingRules"];
   readonly observedSubsystems?: SynthesisInput["observedSubsystems"];
@@ -799,6 +801,7 @@ export class ArchitectureStage {
     const fromInput = input.crossCuttingRules ?? [];
     const seenRules = new Set<string>();
     const crossCuttingRules = [...fromInput, ...fromState].filter((rule) => {
+      if (input.product && /^rule:M\d/.test(rule.id)) return false;
       if (seenRules.has(rule.id)) return false;
       seenRules.add(rule.id);
       return true;
@@ -808,6 +811,7 @@ export class ArchitectureStage {
       mode: input.mode ?? ((input.observedSubsystems?.length ?? 0) > 0 ? "brownfield" : "greenfield"),
       decisions,
       requirements,
+      ...(input.product ? { product: input.product } : {}),
       researchFacts,
       crossCuttingRules,
       ...(input.observedSubsystems ? { observedSubsystems: input.observedSubsystems } : {}),

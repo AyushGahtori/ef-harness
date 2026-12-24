@@ -56,9 +56,10 @@ import {
   synthesizeLeafTasks,
   toGroupedRequirement,
 } from "./planning-leaf-tasks.js";
-import { checkPlanCompleteness, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
+import { checkPlanCompleteness, featureProductView, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
 import { draftFiles } from "./draft-files.js";
 import { featureInputsHash, reusableFeaturePlans } from "./feature-reuse.js";
+import { addRouteDependencies } from "./route-dependencies.js";
 import {
   addRealDependencies,
   reviewPromptFor,
@@ -137,6 +138,7 @@ export async function run(
     ...(existingRepo ? { brownfield: true } : {}),
     database: input.architecture?.database ?? true,
     auth: input.architecture?.auth ?? false,
+    ...input.access,
   });
   const phase0Recipes = phase0Plan.recipes;
 
@@ -225,6 +227,7 @@ export async function run(
       featureIds: input.features.filter((f) => f.active !== false).map((f) => f.id),
       database: input.architecture?.database ?? true,
       auth: input.architecture?.auth ?? false,
+      ...input.access,
       ...(input.architecture?.stack ? { stack: [...input.architecture.stack] } : {}),
       ...(existingRepo ? { brownfield: true } : {}),
     },
@@ -380,6 +383,8 @@ export async function run(
   const groupRegistry = new RequirementGroupRegistry();
   const architectureFacts = self.readArchitectureFacts();
   const screensByFeature = readScreensByFeature(self.stateDb);
+  const productViewOf = (requirements: readonly { readonly id: string }[]) =>
+    featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
   const featureInputs = new Map(
     wave1Specs.map((feature) => {
       const leaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
@@ -391,6 +396,7 @@ export async function run(
         entities: own(input.entities),
         stack: architectureFacts.stack,
         screens: screensByFeature.get(feature.id) ?? [],
+        ...(input.product ? { product: productViewOf(leaves.flatMap((leaf) => leaf.requirements)) } : {}),
       });
       return [feature.id, { hash, groups: leaves.length }] as const;
     }),
@@ -473,8 +479,11 @@ export async function run(
             databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
             screens: screensByFeature.get(feature.id) ?? [],
           });
+          const withProduct = input.product
+            ? { ...architectureContext, product: productViewOf(featureLeaves.flatMap((leaf) => leaf.requirements)) }
+            : architectureContext;
           const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
-          return { feature, reqs, contracts, entities, architectureContext, saved };
+          return { feature, reqs, contracts, entities, architectureContext: withProduct, saved };
         });
 
         const batchWork = batchPayloads.map(
@@ -746,6 +755,9 @@ export async function run(
     // task authoring so dependency edges are canonical on pass 1 and detail_hash never ping-pongs on resume.
     const dependencies = addRealDependencies(featurePlans);
     featurePlans.splice(0, featurePlans.length, ...dependencies.plans);
+    const onRoutes = addRouteDependencies(featurePlans, input.contracts ?? []);
+    featurePlans.splice(0, featurePlans.length, ...onRoutes.plans);
+    if (onRoutes.added.length > 0) self.onLog?.("info", "planning.route_dependencies.added", { count: onRoutes.added.length });
     if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });
     if (dependencies.cycles.length > 0) {
       self.onLog?.("warn", "planning.real_dependencies.cycle_skipped", { edges: dependencies.cycles.slice(0, 50) });

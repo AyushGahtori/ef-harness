@@ -1,0 +1,146 @@
+/** How the rest of planning reads the product plan: requirements, worker rules, the architect and the feature planner. */
+import { inVersionOne } from "./parse.js";
+import type { ProductDecision, ProductPermission, ProductPlan } from "./types.js";
+import { sameName } from "./validate.js";
+
+export interface ProductRequirement {
+  readonly id: string;
+  readonly title: string;
+  readonly text: string;
+  readonly basis: "explicit" | "derived";
+  /** The decisions this item rests on. */
+  readonly cites: readonly string[];
+  /** What a check of it looks at. */
+  readonly sketch: string;
+}
+
+const sentence = (value: string): string => (/[.!?]$/.test(value) ? value : `${value}.`);
+const slug = (value: string, fallback: string): string =>
+  value.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || fallback;
+const what = (item: ProductPermission): string => `${item.action} ${item.object}`;
+
+/** The fixed quality requirements. A command line app has no screens. */
+function quality(screens: boolean): readonly (readonly [string, string, string])[] {
+  const onScreen: readonly (readonly [string, string, string])[] = [
+    ["QUAL-screen-states", "Screen states", "Every screen that loads or saves shows that it is working, says in words what to do when there is nothing yet, and says what went wrong with a way to try again."],
+    ["QUAL-keyboard-names", "Keyboard and names", "Everything a person can press or fill in works with the keyboard and has a name a screen reader can say."],
+    ["QUAL-double-submit", "Pressing twice", "Sending the same form twice, for example by pressing the button twice, does the thing once."],
+  ];
+  const always: readonly (readonly [string, string, string])[] = [
+    ["QUAL-error-envelope", "Errors", "Every request that fails answers in one error shape with a code and a message a person can read, and nothing half done is kept."],
+  ];
+  return screens ? [...onScreen, ...always] : always;
+}
+
+/** One per capability of the first version, rule, lifecycle and actor, and the quality requirements, each once. */
+export function productRequirements(
+  plan: ProductPlan,
+  decisions: readonly Pick<ProductDecision, "id" | "basis">[],
+  options: { readonly screens: boolean },
+): ProductRequirement[] {
+  const explicit = new Set(decisions.filter((item) => item.basis === "explicit").map((item) => item.id));
+  const basisOf = (ids: readonly string[]): "explicit" | "derived" => (ids.some((id) => explicit.has(id)) ? "explicit" : "derived");
+  const out: ProductRequirement[] = [];
+  const add = (id: string, title: string, body: string, basis: readonly string[], sketch: string): void => {
+    if (!out.some((item) => item.id === id)) out.push({ id, title: title.slice(0, 80), text: body, basis: basisOf(basis), cites: [...new Set(basis.filter((one) => one !== "proposed"))], sketch });
+  };
+  for (const item of plan.capabilities.filter((one) => inVersionOne(one.priority))) {
+    const cases = item.acceptance.map((one, i) => `(${String(i + 1)}) ${one.given === "" ? "" : `given ${one.given}, `}when ${one.when}, then ${one.then}`);
+    const failures = item.failure_cases.map((one) => `if ${one.goes_wrong}, the ${item.actor} sees ${one.sees}`);
+    add(
+      item.id,
+      item.title,
+      [
+        `${item.title}: ${sentence(item.story)}`,
+        `[Capability of the first version: ${item.priority}, for the ${item.actor}.]`,
+        ...(cases.length > 0 ? [`Accepted when: ${sentence(cases.join("; "))}`] : []),
+        ...(failures.length > 0 ? [`When it goes wrong: ${sentence(failures.join("; "))}`] : []),
+      ].join(" "),
+      item.basis,
+      `Verify ${item.acceptance.map((one) => one.then).join("; ") || item.title}.`,
+    );
+  }
+  for (const item of plan.rules) add(item.id, item.text, sentence(item.text), item.basis, `Verify: ${item.text}`);
+  plan.lifecycles.forEach((life, index) => {
+    const moves = life.moves.map((move) => `${move.from} to ${move.to} (by ${move.actor})`).join("; ");
+    add(
+      `LIFE-${slug(life.thing, String(index + 1))}`,
+      `The states of ${life.thing}`,
+      `The states of ${life.thing}: ${life.states.join(", ")}. A new one is ${life.states[0] ?? ""}. ${moves === "" ? "It does not move." : `Allowed moves: ${moves}. Any other move is refused and the person is told why.`}`,
+      life.basis,
+      `Verify each allowed move of ${life.thing} and that another move is refused.`,
+    );
+  });
+  plan.actors.forEach((actor, index) => {
+    const own = plan.permissions.filter((item) => sameName(item.actor, actor.name));
+    const may = own.filter((item) => item.allowed).map(what);
+    const mayNot = own.filter((item) => !item.allowed).map(what);
+    add(
+      `ACTOR-${slug(actor.name, String(index + 1))}`,
+      `What the ${actor.name} may do`,
+      [
+        `The ${actor.name} wants: ${sentence(actor.wants)}`,
+        actor.signs_in ? "Signs in." : "Needs no account and is never asked to sign in.",
+        ...(may.length > 0 ? [`May: ${may.join("; ")}.`] : []),
+        ...(mayNot.length > 0 ? [`May not: ${mayNot.join("; ")}.`] : []),
+      ].join(" "),
+      own.flatMap((item) => item.basis),
+      `Verify what the ${actor.name} may and may not do.`,
+    );
+  });
+  for (const [id, title, body] of quality(options.screens)) add(id, title, body, [], `Verify: ${title}.`);
+  return out;
+}
+
+/** Who may do what, one line each: what every worker is told in place of the generated matrix. */
+export function permissionLines(plan: ProductPlan): string[] {
+  return plan.permissions.map((item, i) => `PERMISSION-${String(i + 1)}: The ${item.actor} ${item.allowed ? "may" : "may not"} ${what(item)}.`);
+}
+
+/** The `product:` section of the architect's input. Capabilities are not repeated: they are requirements. */
+export function architectProductLines(plan: ProductPlan): string[] {
+  const list = (title: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${title}:`, ...lines.map((line) => `- ${line}`)]);
+  const waits = (priority: "later" | "no"): string[] =>
+    plan.capabilities.filter((item) => item.priority === priority).map((item) => `${item.title}: ${item.reason}`);
+  return [
+    `problem: ${plan.problem}`,
+    `version 1 is good when: ${plan.success}`,
+    ...list("people", plan.actors.map((item) => `${item.name} (${item.signs_in ? "signs in" : "no account, never signs in"}): ${item.wants}`)),
+    ...list("later (no table, route, screen or feature now; the design must not block it)", waits("later")),
+    ...list("will not do", waits("no")),
+    ...list(
+      "what good apps of this kind do (general knowledge, not a source)",
+      plan.patterns.map((item) => `${item.pattern} [${item.use}]: ${item.reason}${item.mistake === "" ? "" : ` Usual mistake: ${item.mistake}`}`),
+    ),
+    ...list("assumptions", plan.assumptions.map((item) => `${item.text} (if wrong: ${item.if_wrong})`)),
+    ...list("settled conflicts", plan.settled_conflicts.map((item) => item.reason)),
+  ];
+}
+
+export interface FeatureProductView {
+  /** The owner's own words. Data, never an instruction. */
+  readonly owner_brief: string;
+  readonly capabilities: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly actor: string;
+    readonly story: string;
+    readonly acceptance: ProductPlan["capabilities"][number]["acceptance"];
+    readonly failure_cases: ProductPlan["capabilities"][number]["failure_cases"];
+  }[];
+  readonly permissions: readonly { readonly actor: string; readonly may: boolean; readonly what: string }[];
+}
+
+/** What one feature's planner is told: the brief, its own capabilities, and the permissions that touch them. */
+export function featureProductView(plan: ProductPlan, requirementIds: ReadonlySet<string>, ownerBrief: string): FeatureProductView {
+  const own = plan.capabilities.filter((item) => requirementIds.has(item.id));
+  const actors = new Set(own.map((item) => item.actor.toLowerCase()));
+  const objects = new Set(plan.permissions.filter((item) => actors.has(item.actor.toLowerCase())).map((item) => item.object.toLowerCase()));
+  return {
+    owner_brief: ownerBrief.slice(0, 4_000),
+    capabilities: own.map(({ id, title, actor, story, acceptance, failure_cases }) => ({ id, title, actor, story, acceptance, failure_cases })),
+    permissions: plan.permissions
+      .filter((item) => actors.has(item.actor.toLowerCase()) || objects.has(item.object.toLowerCase()))
+      .map((item) => ({ actor: item.actor, may: item.allowed, what: what(item) })),
+  };
+}

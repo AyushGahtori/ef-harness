@@ -34,6 +34,7 @@ export function goodAnswer(request: ModelRequest): { text: string } {
       free_text: true,
     });
   }
+  if (/You are (?:architecture|task)-walk@1/.test(text)) return json({ findings: [] });
   if (role === "worker") return json(worker(text));
   if (role === "architect") return json(architecture(advertisedRequirementIds(text)));
   if (text.includes("executing oracle-author@1")) {

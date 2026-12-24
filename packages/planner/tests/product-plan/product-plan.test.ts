@@ -1,0 +1,153 @@
+// covers: AREA-PLAN — product-plan@1: tolerant reading, strict checks, and the requirements made from it
+import { describe, expect, it } from "vitest";
+import {
+  architectProductLines,
+  featureProductView,
+  isUsableProductPlan,
+  parseProductPlan,
+  permissionLines,
+  productRequirements,
+  renderProductMd,
+  validateProductPlan,
+  type ProductPlanFacts,
+} from "../../src/product-plan/index.js";
+import { bakeryPlan } from "./bakery.js";
+
+const facts: ProductPlanFacts = {
+  decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }],
+  exclusions: ["no_payments", "no_messaging"],
+};
+
+/** The problems of the fixture after one change to it. */
+function problems(change: (plan: any) => void, given: ProductPlanFacts = facts): string[] {
+  const raw = bakeryPlan();
+  change(raw);
+  return validateProductPlan(parseProductPlan(raw)!, given);
+}
+
+describe("reading a product plan", () => {
+  it("accepts missing parts and extra keys, and never calls general knowledge a source", () => {
+    const plan = parseProductPlan({
+      extra: 1,
+      actors: [{ name: "guest", signs_in: "false" }],
+      capabilities: [{ id: "CAP-a", title: "A", story: "s", priority: "MUST", basis: "D1", other: true }],
+      patterns: [{ pattern: "p", source: "a-blog-I-remember" }],
+    })!;
+    expect(plan.actors[0]).toEqual({ name: "guest", wants: "", signs_in: false });
+    expect(plan.capabilities[0]).toMatchObject({ priority: "must", basis: ["D1"], acceptance: [], failure_cases: [] });
+    expect(plan.patterns[0]!.source).toBe("general_knowledge");
+    expect(plan.lifecycles).toEqual([]);
+    expect(isUsableProductPlan(plan)).toBe(true);
+  });
+
+  it("calls an object without people or a first version unusable", () => {
+    expect(parseProductPlan("text")).toBeNull();
+    expect(isUsableProductPlan(parseProductPlan({ components: [] }))).toBe(false);
+  });
+
+  it("passes the fixture", () => {
+    expect(problems(() => undefined)).toEqual([]);
+  });
+});
+
+describe("the checks", () => {
+  const has = (list: string[], part: RegExp): void => expect(list.join("\n")).toMatch(part);
+
+  it("1: every explicit decision is cited, every cited one exists, and an explicit answer wins", () => {
+    const more: ProductPlanFacts = { ...facts, decisions: [...facts.decisions, { id: "D2", title: "t", value: "Prices in euros", basis: "explicit" }] };
+    has(problems(() => undefined, more), /Decision D2 \("Prices in euros"\).*Add "D2"/);
+    expect(problems((plan) => (plan.settled_conflicts = [{ inputs: ["D2"], winner: "D2", reason: "r" }]), more)).toEqual([]);
+    has(problems((plan) => (plan.rules[0].basis = ["D9"])), /rule RULE-pay-in-shop: basis "D9" is not a decision id/);
+    const mixed: ProductPlanFacts = { ...facts, decisions: [...facts.decisions, { id: "D2", title: "t", value: "v", basis: "delegated" }] };
+    has(problems((plan) => (plan.settled_conflicts = [{ inputs: ["D1", "D2"], winner: "D2", reason: "r" }]), mixed), /Make the explicit answer the winner/);
+  });
+
+  it("2: a must has two acceptance cases and a failure case that names what is seen", () => {
+    has(problems((plan) => plan.capabilities[0].acceptance.pop()), /CAP-see-products: a "must" needs at least two acceptance/);
+    has(problems((plan) => (plan.capabilities[0].failure_cases = [])), /needs at least one failure case/);
+    has(problems((plan) => (plan.capabilities[0].failure_cases[0].sees = "")), /every failure case needs "goes_wrong" and "sees"/);
+  });
+
+  it("3: the actor exists and may do something, and nobody without an account is asked to sign in", () => {
+    has(problems((plan) => (plan.capabilities[0].actor = "guest")), /actor "guest" is not in actors/);
+    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission allows the owner/);
+    has(problems((plan) => (plan.permissions[1].action = "sign in and place")), /permissions\[1\]: the customer has no account/);
+    has(problems((plan) => (plan.capabilities[1].acceptance[0].given = "the customer is logged in")), /CAP-place-order.*no acceptance case may ask them to sign in/);
+    has(problems((plan) => (plan.rules[0].text = "A customer must register before ordering.")), /no rule may ask them to sign in/);
+    expect(problems((plan) => (plan.rules[0].text = "A customer never needs to sign in."))).toEqual([]);
+  });
+
+  it("4: nothing the owner ruled out is in version 1", () => {
+    has(problems((plan) => (plan.capabilities[1].story = "A customer orders and makes an online payment.")), /ruled this out \(no payments\)/);
+    has(problems((plan) => (plan.capabilities[1].story = "A customer gets an email confirmation.")), /ruled this out \(no messaging\)/);
+    expect(problems((plan) => (plan.capabilities[1].story = "A customer orders without online payment and pays in the shop."))).toEqual([]);
+  });
+
+  it("5: lifecycles have no unreachable or unknown state", () => {
+    has(problems((plan) => plan.lifecycles[0].states.push("lost")), /state "lost" cannot be reached/);
+    has(problems((plan) => plan.lifecycles[0].moves.push({ from: "ready", to: "eaten", actor: "owner" })), /unknown state "eaten"/);
+    has(problems((plan) => (plan.lifecycles[0].moves[0].actor = "baker")), /actor "baker"/);
+  });
+
+  it("6: something waits with a reason, or it is said why nothing does, and platform work is no capability", () => {
+    has(problems((plan) => plan.capabilities.pop()), /nothing is "later" or "no"/);
+    expect(
+      problems((plan) => {
+        plan.capabilities.pop();
+        plan.nothing_left_out = "Everything asked for is small.";
+      }),
+    ).toEqual([]);
+    has(problems((plan) => (plan.capabilities[3].reason = "")), /add "reason"/);
+    has(problems((plan) => (plan.capabilities[0].title = "Platform and compliance")), /is not something a person does/);
+  });
+
+  it("7: ids are unique, texts are there and none is matrix text", () => {
+    has(problems((plan) => (plan.capabilities[1].id = "CAP-see-products")), /used twice/);
+    has(problems((plan) => (plan.rules[0].id = "R 1")), /must look like RULE-one-week/);
+    has(problems((plan) => (plan.problem = "")), /problem is empty/);
+    has(problems((plan) => (plan.rules[0].text = "ALL ea|admin|normal => allow")), /rules\.0\.text.*machine text/);
+    has(problems((plan) => (plan.capabilities[0].story = "M01 role.customer")), /machine text/);
+  });
+});
+
+describe("what planning reads from it", () => {
+  const plan = parseProductPlan(bakeryPlan())!;
+
+  it("one requirement per first-version capability, rule, lifecycle and actor, and each quality line once", () => {
+    const list = productRequirements(plan, facts.decisions, { screens: true });
+    expect(list.map((item) => item.id)).toEqual([
+      "CAP-see-products",
+      "CAP-place-order",
+      "CAP-mark-ready",
+      "RULE-pay-in-shop",
+      "LIFE-order",
+      "ACTOR-customer",
+      "ACTOR-owner",
+      "QUAL-screen-states",
+      "QUAL-keyboard-names",
+      "QUAL-double-submit",
+      "QUAL-error-envelope",
+    ]);
+    expect(list[0]!.text).toContain("Customers see breads and cakes with their prices.");
+    expect(list.find((item) => item.id === "ACTOR-customer")!.text).toContain("never asked to sign in. May: see products and prices; place an order. May not: change products.");
+    expect(list.map((item) => item.text).join("\n")).not.toMatch(/ALL |M01|Pay in the app/);
+    expect(productRequirements(plan, [], { screens: false }).map((item) => item.id)).not.toContain("QUAL-keyboard-names");
+  });
+
+  it("tells workers, the architect and one feature their part", () => {
+    expect(permissionLines(plan)).toContain("PERMISSION-3: The customer may not change products.");
+    const architect = architectProductLines(plan).join("\n");
+    expect(architect).toContain("- Pay in the app: They pay in the shop");
+    const view = featureProductView(plan, new Set(["CAP-mark-ready"]), "my words");
+    expect(view.capabilities.map((item) => item.id)).toEqual(["CAP-mark-ready"]);
+    expect(view.permissions.map((item) => item.actor)).toEqual(["owner"]);
+    expect(view.owner_brief).toBe("my words");
+  });
+
+  it("writes PRODUCT.md with reasons, honest sources and what is still open", () => {
+    const md = renderProductMd({ plan, problems: ["something is open"], sources: { D1: "Customers do not need an account" } });
+    for (const part of ["## Still open in this plan", "## Version 1", "## Will not do", "## Who may do what", "If this is wrong: Times need slots", "general knowledge, not checked against a source", "from your answer: Customers do not need an account"]) {
+      expect(md).toContain(part);
+    }
+  });
+});

@@ -38,13 +38,35 @@ const NEXT_SCAFFOLD_STEPS = [
   "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
 ];
 
+/** P0.3 says only what the settled answers need: a one-space app gets no tenant work, an app without sign-in no sessions. */
+function accessRecipe(oneSpace: boolean, noSignIn: boolean): Pick<Phase0Recipe, "title" | "steps"> {
+  const envelope = "Add one shared error and response envelope that later routes must use.";
+  const only = "Do not implement feature endpoints in this recipe.";
+  if (noSignIn) {
+    return {
+      title: "Shared request checks and the error envelope",
+      steps: ["Nobody signs in: add no accounts, sessions, roles or tenants.", envelope, only],
+    };
+  }
+  if (oneSpace) {
+    return {
+      title: "Sign-in sessions, role checks and the shared error envelope",
+      steps: ["Add session and role-check middleware primitives. The app has one space: add no tenant or organisation columns or checks.", envelope, only],
+    };
+  }
+  return {
+    title: "Auth, session, and tenant middleware plus the shared error envelope",
+    steps: ["Add session, tenant, and role-check middleware primitives.", envelope, only],
+  };
+}
+
 function recipe(input: Phase0Recipe): Phase0Recipe {
   return input;
 }
 
 export function phase0Catalog(
   profile: PlanningProfile,
-  options: { readonly nextWeb?: boolean } = {},
+  options: { readonly nextWeb?: boolean; readonly oneSpace?: boolean; readonly noSignIn?: boolean } = {},
 ): ReadonlyMap<string, Phase0Recipe> {
   const cli = profile.projectKind === "cli_tool" && !profile.brownfield;
   // Next.js owns its own entry (the root layout) and its scaffold files; other stacks keep src/server.ts or src/cli.ts.
@@ -109,16 +131,11 @@ export function phase0Catalog(
     }),
     recipe({
       id: "P0.3",
-      title: "Auth, session, and tenant middleware plus the shared error envelope",
+      ...accessRecipe(options.oneSpace === true, options.noSignIn === true),
       stage: "parallel",
       dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       writeScope: ["src/auth/**", "src/http/**"],
-      steps: [
-        "Add session, tenant, and role-check middleware primitives.",
-        "Add one shared error and response envelope that later routes must use.",
-        "Do not implement feature endpoints in this recipe.",
-      ],
       expectedOutputs: ["src/auth/**", "src/http/**"],
       refs: [],
     }),

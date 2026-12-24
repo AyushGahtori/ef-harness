@@ -17,6 +17,7 @@ import {
   deterministicFeaturePlan,
   deterministicOracle,
   deterministicOracleRepair,
+  impossibleSteps,
   journeyGaps,
   parseJourneySteps,
   type StoredTaskDetail,
@@ -334,9 +335,11 @@ export function guardFeatureModel(
         const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
         const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
         const prose = unrunnableChecks(raw);
+        const never = impossibleSteps(parseJourneySteps(raw.journey));
         return [
           gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
           prose.length === 0 ? "" : unrunnableNote(prose),
+          never.length === 0 ? "" : `These journey steps can never pass. ${never.join(" ")}`,
         ].filter(Boolean).join(" ");
       };
       const note = (problems: readonly string[]): void =>

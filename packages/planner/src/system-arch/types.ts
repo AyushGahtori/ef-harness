@@ -32,6 +32,10 @@ export const VIOLATION_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "session_not_kept",
+  "protected_routes_unchecked",
+  "route_method_disagrees",
+  "walk_blocked",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
@@ -67,6 +71,9 @@ export const REPAIRABLE_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "session_not_kept",
+  "protected_routes_unchecked",
+  "route_method_disagrees",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];
@@ -137,6 +144,8 @@ export interface SynthesisInput {
   readonly mode: "greenfield" | "brownfield";
   readonly decisions: readonly SettledDecision[];
   readonly requirements: readonly SettledRequirement[];
+  /** The agreed first version (product-plan@1), as lines of the `product:` section. */
+  readonly product?: readonly string[];
   readonly researchFacts: readonly ResearchFactInput[];
   readonly crossCuttingRules: readonly CrossCuttingRuleInput[];
   readonly observedSubsystems?: readonly ObservedSubsystem[];

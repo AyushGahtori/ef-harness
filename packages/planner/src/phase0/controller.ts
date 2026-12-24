@@ -108,8 +108,10 @@ export class Phase0ExecutionController {
       status: "running",
     });
     for (const recipe of plan.recipes) this.deps.store.queueIfAbsent(request.projectId, recipe.id, this.stamp());
-    if (await this.alreadyCertified(request.projectId, plan)) {
-      return this.finish(request.projectId, "gate0_pass", this.deps.store.latestReceipt(request.projectId), this.deps.store.manifest(request.projectId), 0, []);
+    await this.requeueLost(request.projectId, plan);
+    const certified = await this.alreadyCertified(request.projectId, plan);
+    if (certified) {
+      return this.finish(request.projectId, "gate0_pass", certified, this.deps.store.manifest(request.projectId), 0, []);
     }
     if (plan.projectKind === "brownfield") {
       const blocked = await this.executeParallel(request, plan.recipes, "brownfield");
@@ -173,7 +175,8 @@ export class Phase0ExecutionController {
     const attempt = current?.attempt ?? 1;
     const slot = this.slot(request.projectId, task.id, attempt);
     const branch = branchName(task.id, attempt);
-    this.save(request.projectId, blank(task.id, "running", attempt, slot, branch));
+    const redo = current?.integrationSha ?? null;
+    this.save(request.projectId, blank(task.id, "running", attempt, slot, branch, redo));
     try {
       await this.deps.repo.addWorktree(branch, slot);
       const execution = await this.deps.worker.execute({
@@ -193,7 +196,7 @@ export class Phase0ExecutionController {
       });
       if (!installed.ok) {
         this.card(request.projectId, task.id, installed.error ?? "kernel installer failed");
-        this.save(request.projectId, blank(task.id, "blocked", attempt, slot, branch));
+        this.save(request.projectId, blank(task.id, "blocked", attempt, slot, branch, redo));
         this.note(task.id, "failed", "0A");
         return true;
       }
@@ -202,7 +205,7 @@ export class Phase0ExecutionController {
       await fs.writeFile(packagePath, mergePackageDependencies(currentPackage, installed.packageDependencies), "utf8");
       await fs.writeFile(path.join(slot, "pnpm-lock.yaml"), installed.lockfileBody, "utf8");
       this.deps.store.saveInstallHash(request.projectId, installed.lockfileHash);
-      const unmergedSha = await this.deps.repo.commitAll(slot, `phase0: ${task.id} ${task.title}`);
+      const unmergedSha = await this.commitTask(slot, `phase0: ${task.id} ${task.title}`, redo);
       const merged = await this.deps.repo.mergeBranch(branch, task.id);
       this.merges.push({ taskId: task.id, sha: merged.sha, method: merged.method });
       this.save(request.projectId, {
@@ -220,7 +223,7 @@ export class Phase0ExecutionController {
       return false;
     } catch (error) {
       if (isPhase0Error(error) && error.code === "raw_install_forbidden") {
-        this.save(request.projectId, blank(task.id, "failed", attempt, slot, branch));
+        this.save(request.projectId, blank(task.id, "failed", attempt, slot, branch, redo));
         this.note(task.id, "failed", "0A");
         return false;
       }
@@ -254,10 +257,12 @@ export class Phase0ExecutionController {
       pending.map(async (task) => {
         this.stage0B.enter();
         this.note(task.id, "start", stage);
-        const attempt = this.deps.store.getTask(request.projectId, task.id)?.attempt ?? 1;
+        const current = this.deps.store.getTask(request.projectId, task.id);
+        const attempt = current?.attempt ?? 1;
+        const redo = current?.integrationSha ?? null;
         const slot = this.slot(request.projectId, task.id, attempt);
         const branch = branchName(task.id, attempt);
-        this.save(request.projectId, blank(task.id, "running", attempt, slot, branch));
+        this.save(request.projectId, blank(task.id, "running", attempt, slot, branch, redo));
         try {
           await barrier.wait();
           await this.deps.repo.addWorktree(branch, slot);
@@ -270,10 +275,10 @@ export class Phase0ExecutionController {
           });
           const prepared = prepareExecution(task, execution);
           await writeTree(slot, prepared.files);
-          const sha = await this.deps.repo.commitAll(slot, `phase0: ${task.id} ${task.title}`);
+          const sha = await this.commitTask(slot, `phase0: ${task.id} ${task.title}`, redo);
           produced.push({ task, branch, slot, sha, intents: prepared.dependencyIntents });
         } catch (error) {
-          this.save(request.projectId, blank(task.id, "failed", attempt, slot, branch));
+          this.save(request.projectId, blank(task.id, "failed", attempt, slot, branch, redo));
           this.note(task.id, "failed", stage);
           if (!isWorkerFault(error)) throw error;
         } finally {
@@ -483,16 +488,44 @@ export class Phase0ExecutionController {
     }
   }
 
-  private async alreadyCertified(projectId: string, plan: Phase0Plan): Promise<boolean> {
-    if (!this.allDone(projectId, plan.recipes)) return false;
-    const head = await this.deps.repo.head();
-    const receipt = this.deps.store.latestReceipt(projectId, head);
-    if (!receipt || receipt.status !== "PASS") return false;
+  /** A done task whose commit is no longer in the branch has to be done again. */
+  private async requeueLost(projectId: string, plan: Phase0Plan): Promise<void> {
+    for (const recipe of plan.recipes) {
+      const task = this.deps.store.getTask(projectId, recipe.id);
+      if (task?.status !== "done" || !task.integrationSha) continue;
+      if (await this.deps.repo.isAncestor(task.integrationSha)) continue;
+      this.save(projectId, { ...task, status: "queued", unmergedSha: null, attempt: task.attempt + 1, worktreePath: null, branch: null });
+    }
+  }
+
+  /** A task done again can find its files already there (a squashed history): then there is nothing to commit. */
+  private async commitTask(slot: string, message: string, redo: string | null): Promise<string> {
+    try {
+      return await this.deps.repo.commitAll(slot, message);
+    } catch (error) {
+      if (redo === null || !isPhase0Error(error) || error.code !== "empty_commit") throw error;
+      return this.deps.repo.head();
+    }
+  }
+
+  /**
+   * The PASS receipt that still holds: all tasks are done and its commit is in the branch. EF adds commits of its own
+   * after the setup (the completed lock file), and certifying those again fails against the installer's lock file.
+   */
+  private async alreadyCertified(projectId: string, plan: Phase0Plan): Promise<Gate0Receipt | null> {
+    if (!this.allDone(projectId, plan.recipes)) return null;
+    let certified: Gate0Receipt | null = null;
+    for (const receipt of this.deps.store.passReceipts(projectId)) {
+      if (!(await this.deps.repo.isAncestor(receipt.integrationSha))) continue;
+      certified = receipt;
+      break;
+    }
+    if (!certified) return null;
     for (const recipe of plan.recipes) {
       const stage = plan.projectKind === "brownfield" ? "brownfield" : recipe.id === "P0.1" ? "0A" : "0B";
       this.note(recipe.id, "skipped", stage);
     }
-    return true;
+    return certified;
   }
 
   private allDone(projectId: string, recipes: readonly Phase0Recipe[]): boolean {
@@ -583,8 +616,9 @@ function branchName(taskId: string, attempt: number): string {
   return `harness/t/${taskId}/${attempt}`;
 }
 
-function blank(taskId: string, status: StoredTask["status"], attempt: number, worktreePath: string | null, branch: string | null): StoredTask {
-  return { taskId, status, integrationSha: null, unmergedSha: null, attempt, worktreePath, branch };
+/** `integrationSha` is kept from an earlier, lost run of the task, so its retry may find nothing to change. */
+function blank(taskId: string, status: StoredTask["status"], attempt: number, worktreePath: string | null, branch: string | null, integrationSha: string | null = null): StoredTask {
+  return { taskId, status, integrationSha, unmergedSha: null, attempt, worktreePath, branch };
 }
 
 function isWorkerFault(error: unknown): boolean {

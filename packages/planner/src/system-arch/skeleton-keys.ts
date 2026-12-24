@@ -49,7 +49,7 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls, ...accountViolations(skeleton)];
+  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton)];
 }
 
 const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
@@ -70,7 +70,73 @@ function accountViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
   ];
 }
 
+const SIGN_IN_ROUTE = /\/(?:log-?in|sign-?in|sessions?)$/i;
+const STATELESS = /\b(?:jwt|stateless|signed (?:\w+ ){0,2}(?:cookie|token)|nothing is stored|no session (?:table|store))/i;
+const GUARDED = /\b40[13]\b|signed[- ]in|sign-?in required|(?:valid|live) session|authenticated|authori[sz]/i;
+
+/** A sign-in with nowhere to keep who is signed in, or with nothing that turns a stranger away. */
+function signInViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const signIns = skeleton.contracts.filter((contract) => contract.method?.toUpperCase() === "POST" && SIGN_IN_ROUTE.test(contract.route ?? ""));
+  if (signIns.length === 0) return [];
+  const found: ArchitectureViolation[] = [];
+  const ids = signIns.map((contract) => contract.id);
+  const kept = skeleton.entities.some((entity) => /session/i.test(`${entity.id} ${entity.table}`) || entity.fields.some((field) => /session|token/i.test(field.name)));
+  if (!kept && !STATELESS.test(skeleton.auth.session)) {
+    found.push(
+      violation(
+        "session_not_kept",
+        `${signIns[0]!.route ?? ""} signs a person in, but nothing keeps the session. Add a sessions table (id, the account it belongs to, expires_at) with an owning feature, or say in auth.session that the cookie is signed and nothing is stored, and how signing out ends it.`,
+        ids,
+      ),
+    );
+  }
+  const others = skeleton.contracts.filter((contract) => !ids.includes(contract.id) && /^(?:POST|PUT|PATCH|DELETE)$/i.test(contract.method ?? ""));
+  const guarded =
+    others.some((contract) => (contract.statuses ?? []).some((status) => status.code === 401 || status.code === 403)) ||
+    GUARDED.test(JSON.stringify([skeleton.rules, skeleton.conventions]));
+  if (others.length > 0 && !guarded) {
+    found.push(
+      violation(
+        "protected_routes_unchecked",
+        `There is a sign-in, but no route says it refuses a person who is not signed in. Add status 401 (and 403 where a role matters) to the statuses of each contract that needs a session: ${others.map((contract) => contract.id).join(", ")}.`,
+        others.map((contract) => contract.id),
+      ),
+    );
+  }
+  return found;
+}
+
+const NAMED_ROUTE = /\b(GET|POST|PUT|PATCH|DELETE) (\/[\w\-./:{}]*[\w}])/g;
+const pathKey = (path: string): string => path.replace(/:[A-Za-z_]\w*|\{[^}]+\}/g, ":p").replace(/\/+$/, "");
+
+/** A route written with one method in its contract and another one somewhere else in the design. */
+function methodViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const methods = new Map<string, Set<string>>();
+  for (const contract of skeleton.contracts) {
+    if (contract.method === undefined || contract.route === undefined) continue;
+    const key = pathKey(contract.route);
+    methods.set(key, (methods.get(key) ?? new Set()).add(contract.method.toUpperCase()));
+  }
+  const places: readonly (readonly [string, unknown])[] = [
+    ["rules", skeleton.rules],
+    ["conventions", skeleton.conventions],
+    ["flows", skeleton.flows ?? []],
+    ["screens", skeleton.screens ?? []],
+    ["routes", skeleton.routes],
+  ];
+  const found = new Map<string, ArchitectureViolation>();
+  for (const [place, value] of places) {
+    for (const [, method, path] of JSON.stringify(value).matchAll(NAMED_ROUTE)) {
+      const known = methods.get(pathKey(path!));
+      if (known === undefined || known.has(method!)) continue;
+      const said = `${method!} ${path!}`;
+      found.set(said, violation("route_method_disagrees", `${place} says ${said}, but the contract for ${path!} is ${[...known].join(" and ")}. Use one method in both places, or add the missing contract.`, [said]));
+    }
+  }
+  return [...found.values()];
+}
+
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "session_not_kept" || code === "protected_routes_unchecked" || code === "route_method_disagrees" || code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }

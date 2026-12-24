@@ -139,6 +139,7 @@ export interface PersistedPlanSnapshot {
   readonly exportedFiles: readonly string[];
   readonly planPreview: PlanPreviewSummary | null;
   readonly estimatedCostMicroUsd: string;
+  readonly product?: import("@ef-harness/shared-contracts").PlanProductSummary;
   readonly error: string | null;
   readonly updatedAt: number | null;
   readonly failurePacketPath?: string | null;
@@ -651,6 +652,7 @@ export class PipelineOrchestrator {
       taskCount: stored.tasks.length,
       estimatedCostMicroUsd: stored.estimatedCostMicroUsd,
       preview: preview ? (preview.preview as unknown as PlanPreviewSnapshotSection["preview"]) : null,
+      ...(stored.product ? { product: stored.product } : {}),
     };
   }
 
