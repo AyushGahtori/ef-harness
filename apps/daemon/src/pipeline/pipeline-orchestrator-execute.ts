@@ -57,7 +57,7 @@ import { gapsFromPlanResult, joinRepairLabels, readPlanningSpend, repairPlanning
 import { buildRepairHooks, leftGapsPayload, repairSpendReader } from "./planning-repair-hooks.js";
 import { frameworkFromStack, incompleteMessage, readCapabilities, readFeatureRoutes } from "./planning-plan-gate.js";
 import type { FeaturePlanDocument } from "@ef-harness/planner";
-import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
+import { flushCheckpointWrites, type DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { activityText, type PipelineActivity } from "./pipeline-activity.js";
 import { isTaskInstruction } from "@ef-harness/discovery";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
@@ -1020,6 +1020,8 @@ export async function executePipeline(
   try {
     planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, keep: (featureId, feature) => {
       self.noteDevFeature(dev, featureId, feature);
+      // Notes are written on a delay; this one must be on disk now.
+      flushCheckpointWrites();
       planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
     }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
