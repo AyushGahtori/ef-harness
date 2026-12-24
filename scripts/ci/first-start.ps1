@@ -134,5 +134,16 @@ try {
   $json = $summary | ConvertTo-Json -Depth 5
   Set-Content -LiteralPath (Join-Path $Out 'first-start.json') -Value $json -Encoding utf8
   Write-Output $json
+  # Artifacts cannot always be fetched: on a failure the end of each log goes into the job's own log, secrets removed.
+  if (-not $summary.ok -and (Test-Path -LiteralPath $logs)) {
+    $secrets = @(if (Test-Path -LiteralPath $SecretsFile) { Get-Content -LiteralPath $SecretsFile | Where-Object { $_.Length -ge 8 } })
+    foreach ($file in Get-ChildItem -LiteralPath $logs -Recurse -File) {
+      Write-Output "----- $($file.Directory.Name)\$($file.Name)"
+      foreach ($line in Get-Content -LiteralPath $file.FullName -Tail 40) {
+        foreach ($secret in $secrets) { $line = $line.Replace($secret, '[removed]') }
+        Write-Output $line
+      }
+    }
+  }
 }
 if (-not $summary.ok) { exit 1 }

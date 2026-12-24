@@ -39,6 +39,14 @@ function decodeArg(value: string): string {
   return Buffer.from(value, "base64").toString("utf8");
 }
 
+/**
+ * Windows writes a few accounts in SDDL as two letters, not by SID. The built-in Administrator (RID 500) is "LA":
+ * without this its own pipe and token file read as granted to someone else, and the backend refused to start.
+ */
+export function withOwnSid(sddl: string, sid: string): string {
+  return sid.endsWith("-500") ? sddl.replaceAll(";LA)", `;${sid})`) : sddl;
+}
+
 class WindowsSecurityHost {
   readonly sid: string;
   private readonly child: ChildProcessWithoutNullStreams;
@@ -147,7 +155,7 @@ class WindowsSecurityHost {
     if (!line.startsWith("SDDL ")) throw new Error(line);
     const body = decodeArg(line.slice(5)).trim();
     if (body.length === 0) return [];
-    return body.split(/\r?\n/).filter((item) => item.length > 0);
+    return body.split(/\r?\n/).filter((item) => item.length > 0).map((item) => withOwnSid(item, this.sid));
   }
 
   async lockFile(filePath: string): Promise<void> {
@@ -158,7 +166,7 @@ class WindowsSecurityHost {
   async readFileSddl(filePath: string): Promise<string> {
     const line = await this.roundTrip(`FILE ${encodeArg(filePath)}`);
     if (!line.startsWith("FILE ")) throw new Error(line);
-    return decodeArg(line.slice(5));
+    return withOwnSid(decodeArg(line.slice(5)), this.sid);
   }
 }
 

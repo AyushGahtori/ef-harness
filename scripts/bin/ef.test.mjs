@@ -617,11 +617,15 @@ describe("launch log and early-death watch", () => {
       env: { PATH: path.dirname(bun), EF_HARNESS_PROFILE: profile, EF_HARNESS_NO_PREBUILT: "1", EF_ALLOW_STALE: "1" },
       stat: fakeFs({ files: [sibling, bun], dirs: ["C:\\Mi Proyecto"] }),
       spawnImpl,
+      // The fixture repository is not on disk: no real build and no look for a running window.
+      rebuildPlugin: () => true,
+      isRunning: () => false,
       launchWatchMs: 2_000,
       out: () => {},
       err: (s) => errs.push(s),
     });
     expect(code).toBe(EXIT.SPAWN_FAILED);
+    expect(calls, errs.join("\n")).toHaveLength(1);
     expect(calls[0].args).toStrictEqual(["run", "dev"]);
     expect(calls[0].options.env[ENV_OPEN_FOLDER]).toBe("C:\\Mi Proyecto");
     expect(errs[0]).toMatch(/exited with code 1/);

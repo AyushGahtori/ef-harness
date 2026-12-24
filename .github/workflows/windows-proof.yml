@@ -78,6 +78,8 @@ jobs:
           git init -q ../ef-harness-app
           git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
           git -C ../ef-harness-app checkout -q FETCH_HEAD
+      - name: How fast this runner is
+        run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
         run: node scripts/ci/run-shard.mjs ${{ matrix.shard }} ${{ matrix.part }}
       - name: The tooling self-tests
