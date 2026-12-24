@@ -1,5 +1,6 @@
 import { promptVersionId, type PromptEntry } from "@ef-harness/shared-contracts";
 import { FEATURE_PLANNER_GUIDE_PROMPT, ORACLE_AUTHOR_GUIDE_PROMPT } from "./feature-planning.js";
+import { FINAL_AUDIT_REVIEW_PROMPT } from "./final-audit.js";
 import { ROLE_PROMPT_ENTRIES } from "./role-prompts.js";
 import { DOMAIN_SPEC_PROMPT } from "./spec-expansion.js";
 import { SYSTEM_ARCHITECT_PROMPT_ENTRY, SYSTEM_ARCHITECT_ZONE2_PROMPT } from "./system-architect.js";
@@ -7,6 +8,7 @@ import { SYSTEM_ARCHITECT_PROMPT_ENTRY, SYSTEM_ARCHITECT_ZONE2_PROMPT } from "./
 /** Every prompt the daemon owns. Planner prompts are listed by `PLANNER_PROMPTS` in `@ef-harness/planner`. */
 export const DAEMON_PROMPTS: readonly PromptEntry[] = [
   ...Object.values(ROLE_PROMPT_ENTRIES),
+  FINAL_AUDIT_REVIEW_PROMPT,
   SYSTEM_ARCHITECT_PROMPT_ENTRY,
   SYSTEM_ARCHITECT_ZONE2_PROMPT,
   FEATURE_PLANNER_GUIDE_PROMPT,

@@ -41,6 +41,7 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { META_PACKAGE_INSTALL, typeErrors } from "./project-setup.js";
+import { FINAL_AUDIT_REVIEW_PROMPT } from "../prompts/final-audit.js";
 import { createFinalAuditRunner } from "./audit-blocking.js";
 import { staticRuleViolations } from "./rule-static-checks.js";
 import { commandIn } from "./build-coordinator-verify.js";
@@ -884,8 +885,7 @@ export async function runLayerCAudit(
           input.prompt,
         );
       const response = await roleAdapter.completeTurn({
-        zone2:
-          "Return strictly one valid JSON object matching the final project audit shard schema.",
+        zone2: FINAL_AUDIT_REVIEW_PROMPT.text,
         messages: [{ role: "user", text: input.prompt }],
         expectJson: true,
         allowUnparsedJson: true,

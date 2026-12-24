@@ -143,7 +143,9 @@ export function planShards(inputs: ShardInputs): PlannedShard[] {
 
 function renderPrompt(shard: PlannedShard, receiptSummary: string): string {
   const requirements = shard.requirements.map((item) => `- ${item.id}: ${item.text}`).join("\n");
-  const files = shard.files.map((file) => `FILE ${file.path}\n${file.content}`).join("\n");
+  // Numbered, because a finding counts only with a line that exists.
+  const numbered = (content: string): string => (content === "" ? "" : content.split("\n").map((line, index) => `${String(index + 1)}: ${line}`).join("\n"));
+  const files = shard.files.map((file) => `FILE ${file.path}\n${numbered(file.content)}`).join("\n");
   return [
     "READ ONLY final-project-auditor@1",
     `SHARD ${shard.id}`,

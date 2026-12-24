@@ -37,13 +37,20 @@ export async function repairAuditFindings(
   for (let round = 1; round <= rounds; round += 1) {
     if (!audit.ran || (audit.blockingFindings?.length ?? 0) === 0 || self.paused || self.stopped) break;
     let changed: string | null = null;
+    // One broken address shows up on every page and screen size: repaired once, then the check runs again.
+    const mended = new Set<string>();
     for (const finding of audit.blockingFindings!.slice(0, MAX_FINDINGS_PER_ROUND)) {
       if (self.paused || self.stopped) break;
       if (!self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) {
         self.emit([{ type: "build.repair_skipped", payload: { round, reason: "spending_cap_reached" } }]);
         break;
       }
-      changed = (await repairOne(self, runtime, git, finding, round)) ?? changed;
+      const address = brokenAddress(finding.detail);
+      if (address !== null && mended.has(address)) continue;
+      const commit = await repairOne(self, runtime, git, finding, round);
+      if (commit === null) continue;
+      changed = commit;
+      if (address !== null) mended.add(address);
     }
     if (changed === null) break;
     const last = Object.keys(input.integrationCommits).at(-1);
@@ -55,6 +62,9 @@ export async function repairAuditFindings(
   }
   return audit;
 }
+
+/** The address that answered with a server error, or null when the finding is about something else. */
+export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
 
 /** One finding, one coding task on `harness/integration`. Returns the new commit, or null when nothing was kept. */
 async function repairOne(
@@ -87,6 +97,7 @@ async function repairOne(
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
       finding.detail,
       `You may edit: ${scope.join(", ")}`,
+      "An earlier repair may have fixed it already. Then change nothing and submit.",
       "When it is fixed, submit.",
     ].join("\n");
     recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
