@@ -17,6 +17,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
   'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
   "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
+  'A unit check is run: input is the JSON array of the arguments and expected is the returned value in JSON, or "throws CODE". NEVER write a call, a series of steps or a sentence there; what needs several calls goes in the journey.',
   "input.architectureContext.featureRoot is this feature's one root directory. Each task's files MUST be 1-5 concrete file paths strictly under that root (or under tests/<slug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory. Use the featureRoot value verbatim; do not invent another root.",
   'Every file in files is a concrete path ("src/features/deck/deck-service.ts"), never a bare directory and never "**". No two tasks, including feature_integration, share a file.',
   "feature_integration.checks MUST include a check whose id equals journey_check.id.",
@@ -41,7 +42,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.7.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.8.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

@@ -34,6 +34,7 @@ import {
   sessionDbFromWriter,
 } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
+import { unrunnableChecks } from "./unrunnable-checks.js";
 import { plannerPromptInput } from "./planner-prompt-input.js";
 import {
   assertOracleCandidate,
@@ -320,7 +321,11 @@ export function guardFeatureModel(
         if (context === null) return "";
         const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
         const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
-        return gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`;
+        const prose = unrunnableChecks(raw);
+        return [
+          gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
+          prose.length === 0 ? "" : `These examples cannot be run: ${prose.join(", ")}. Give input as a JSON array of the arguments and expected as the returned value in JSON, or "throws CODE".`,
+        ].filter(Boolean).join(" ");
       };
       const note = (problems: readonly string[]): void =>
         self.modelGateway?.noteAnswerChecked?.({ projectId: self.stateDb.projectId, stage: "planning", label: featureId, problems });

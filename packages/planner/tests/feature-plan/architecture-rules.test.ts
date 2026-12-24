@@ -194,6 +194,10 @@ describe("Q04 architecture rules", () => {
     expect(routeMatches("/api/orders/:id", "/api/orders/42")).toBe(true);
     expect(routeMatches("/api/orders/{id}", "/api/orders/:id")).toBe(true);
     expect(routeMatches("/api/orders", "/api/orders/42")).toBe(false);
+    expect(routeMatches("/api/private/*", "/api/private/health")).toBe(true);
+    expect(routeMatches("GET /api/private/*", "GET /api/private/a/b")).toBe(true);
+    expect(routeMatches("/api/private/*", "/api/private")).toBe(false);
+    expect(routeMatches("/api/private/*", "/api/public/health")).toBe(false);
     expect(routesInText("POST /api/orders then read src/features/deck/deck.ts")).toEqual(["/api/orders"]);
     expect(fieldsOfType("{ id: string; items?: Card[]; readonly total: number }")).toEqual(["id", "items", "total"]);
   });

@@ -144,31 +144,75 @@ export function coerceExpected(raw: string): unknown {
 
 const PSEUDOCODE_CALL_RE = /^(?:[A-Za-z_$][\w$]*\s*\()|(?:[),]\s*[A-Za-z_$][\w$]*\s*\()|(?:\bthen\s+[A-Za-z_$][\w$]*\s*\()/;
 
+const LITERAL_TOKEN = /\s+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_$][\w$]*|[{}[\]:,]/y;
+
 /**
- * True when a unit check carries a planner prose/pseudocode example (unparseable JS object
- * shape, `throws ...`, or a function-call snippet) that the generic `fn.apply(null, args)`
- * driver can never execute honestly.
+ * `{ ok: true, id: string }` as a planner writes it: a JavaScript literal, with a type name where any value of that
+ * type will do (kept as `{ $type }`). Undefined for anything else, such as a call, an ellipsis or a sentence.
  */
+export function literalValue(raw: string): unknown {
+  const tokens: string[] = [];
+  LITERAL_TOKEN.lastIndex = 0;
+  for (const text = raw.trim(); LITERAL_TOKEN.lastIndex < text.length; ) {
+    const match = LITERAL_TOKEN.exec(text);
+    if (match === null) return undefined;
+    if (match[0].trim().length > 0) tokens.push(match[0]);
+  }
+  const json = tokens.map((token, index) => {
+    const next = tokens[index + 1];
+    if (token.startsWith("'")) return JSON.stringify(token.slice(1, -1).replace(/\\(.)/g, "$1"));
+    if (token === ",") return next === "}" || next === "]" ? "" : token;
+    if (!/^[A-Za-z_$]/.test(token)) return token;
+    if (next === ":") return JSON.stringify(token);
+    if (token === "string" || token === "number" || token === "boolean") return `{"$type":"${token}"}`;
+    return token;
+  });
+  try {
+    return JSON.parse(json.join("")) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+const THROWS = /^(?:throws|rejects)\b/i;
+
+/** The arguments as JSON, or null when the input is a call, steps or a sentence. */
+function jsonInput(input: string): string | null {
+  const text = input.trim();
+  if (text.length === 0) return "";
+  try {
+    JSON.parse(text);
+    return text;
+  } catch {
+    const value = /^[{[]/.test(text) ? literalValue(text) : undefined;
+    return value === undefined || JSON.stringify(value).includes('"$type"') ? null : JSON.stringify(value);
+  }
+}
+
+/**
+ * The check as the driver can honestly run it, or null when it cannot: the planner wrote prose or pseudocode. A
+ * JavaScript literal is read as the value it spells, and `throws NAME` is run as written.
+ */
+export function runnableExample(spec: AcceptanceCheckSpec): AcceptanceCheckSpec | null {
+  if (spec.command !== undefined || spec.assertion === "module_contract" || spec.surface !== "unit") return spec;
+  const raw = typeof spec.input === "string" ? spec.input : "";
+  const input = jsonInput(raw);
+  if (input === null && (/^\s*[{[]/.test(raw) || PSEUDOCODE_CALL_RE.test(raw.trim()))) return null;
+  const expected = typeof spec.expected === "string" ? spec.expected.trim() : null;
+  const written = input === null || input === raw.trim() ? spec : { ...spec, input };
+  if (expected === null) return written;
+  // A converted expectation is only run on arguments that are certain: a sentence passed as a string would fail it.
+  if (THROWS.test(expected)) return input === null ? null : written;
+  if (expected.startsWith("{") || expected.startsWith("[")) {
+    const value = input === null ? undefined : literalValue(expected);
+    return value === undefined ? null : { ...written, expected: value };
+  }
+  return written;
+}
+
+/** True when a unit check's example cannot be run, so only the export it names is looked for. */
 export function isUnexecutablePlannerExample(spec: AcceptanceCheckSpec): boolean {
-  if (spec.command !== undefined || spec.assertion === "module_contract" || spec.surface !== "unit") {
-    return false;
-  }
-  if (typeof spec.expected === "string") {
-    const exp = spec.expected.trim();
-    if (/^(?:throws|rejects)\b/i.test(exp)) return true;
-    if (exp.startsWith("{") || exp.startsWith("[")) return true;
-  }
-  if (typeof spec.input === "string") {
-    const inp = spec.input.trim();
-    if (inp.length > 0 && PSEUDOCODE_CALL_RE.test(inp)) {
-      try {
-        JSON.parse(inp);
-      } catch {
-        return true;
-      }
-    }
-  }
-  return false;
+  return runnableExample(spec) === null;
 }
 
 function surfaceForKind(kind: string): CheckSurface {
@@ -544,6 +588,16 @@ function sealedRawChecks(featureId: string, requirementIds: readonly string[], d
   return scoped.length > 0 ? scoped : cases;
 }
 
+/** What the planner gave an example for that cannot be run: these are only looked for by name. */
+export function unrunExamples(db: ProjectStateDb, featureId: string): string[] {
+  const raw = [...visibleRawChecks(db, featureId, []), ...sealedRawChecks(featureId, [], db)];
+  const names = raw
+    .map((entry) => specFromRaw(entry, entry.checkId))
+    .filter(isUnexecutablePlannerExample)
+    .map((spec) => spec.exportName ?? path.posix.basename(spec.entryPoint));
+  return [...new Set(names)].sort();
+}
+
 /**
  * Builds the acceptance plan for a task from `state.db`.
  *
@@ -584,15 +638,7 @@ export function collectAcceptancePlan(input: {
         continue;
       }
     }
-    allChecks.push(
-      isUnexecutablePlannerExample(spec)
-        ? {
-            ...spec,
-            expected: true,
-            assertion: "module_contract",
-          }
-        : spec,
-    );
+    allChecks.push(runnableExample(spec) ?? { ...spec, expected: true, assertion: "module_contract" });
   }
   // When a leaf task declares its writeScope, prefer checks that target its own files so
   // sibling tasks in the same feature do not all inherit identical feature-wide checks (B4).
@@ -686,6 +732,14 @@ const DRIVER_PREFIX = [
   "  }",
   "  return true;",
   "}",
+  // A shape, written with type names: every key it lists must match; more keys are allowed.
+  "function matchesShape(a, b) {",
+  '  if (b === null || typeof b !== "object") return a === b;',
+  '  if (typeof b.$type === "string" && Object.keys(b).length === 1) return typeof a === b.$type;',
+  '  if (a === null || typeof a !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;',
+  "  if (Array.isArray(b) && a.length !== b.length) return false;",
+  "  return Object.keys(b).every((k) => Object.prototype.hasOwnProperty.call(a, k) && matchesShape(a[k], b[k]));",
+  "}",
   "async function importEntryModule(entry) {",
   "  try {",
   "    return await import(url.pathToFileURL(entry).href);",
@@ -767,16 +821,24 @@ const DRIVER_PREFIX = [
   "    if (ok && Array.isArray(parsed)) args = parsed; else if (ok) args = [parsed]; else args = [SPEC.input];",
   "  }",
   "  let observed;",
+  '  const throwsSpec = typeof SPEC.expected === "string" ? /^(?:throws|rejects)\\b\\s*([\\s\\S]*)$/i.exec(SPEC.expected.trim()) : null;',
   "  try { observed = await fn.apply(null, args); }",
   "  catch (error) {",
   '    const message = error && error.message ? String(error.message) : String(error);',
   '    if (message.includes(MARKER)) emit("fail", "stub_marker", null, message);',
+  "    if (throwsSpec) {",
+  // Only a code or a class name is asked for by name; a crash is not the refusal that was planned.
+  '      const named = /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$|^[A-Za-z]*Error$/.test(throwsSpec[1].trim()) && throwsSpec[1].trim() !== "Error" ? throwsSpec[1].trim().toLowerCase() : "";',
+  '      const thrown = [error && error.name, error && error.code, error && error.constructor && error.constructor.name, message].join(" ").toLowerCase();',
+  '      if (named ? thrown.includes(named) : !/^(?:TypeError|ReferenceError|SyntaxError)$/.test(String(error && error.name))) emit("pass", null, SPEC.expected);',
+  "    }",
   '    emit("fail", "threw", null, message);',
   "  }",
+  '  if (throwsSpec) emit("fail", "assertion", observed, "the call did not throw");',
   "  if (observed && typeof observed === \"object\" && typeof observed.status === \"number\" && typeof SPEC.expected === \"number\" && observed.status === SPEC.expected) {",
   "    observed = observed.status;",
   "  }",
-  "  if (deepEqual(observed, SPEC.expected)) emit(\"pass\", null, observed);",
+  '  if ((JSON.stringify(SPEC.expected) || "").includes(\'"$type"\') ? matchesShape(observed, SPEC.expected) : deepEqual(observed, SPEC.expected)) emit("pass", null, observed);',
   '  emit("fail", "assertion", observed, "observed did not equal expected");',
   "})().catch((error) => emit(\"fail\", \"import_error\", null, error && error.message ? error.message : error));",
 ].join("\n");

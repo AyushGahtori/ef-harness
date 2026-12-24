@@ -168,7 +168,10 @@ function routeSegments(route: string): string[] {
 export function routeMatches(pattern: string, actual: string): boolean {
   const left = routeSegments(pattern);
   const right = routeSegments(actual);
-  if (left.length !== right.length) return false;
+  // `/api/private/*` covers everything under that path.
+  if (left.at(-1) === "*") left.pop();
+  else if (left.length !== right.length) return false;
+  if (right.length < left.length || (pattern.endsWith("*") && right.length === left.length)) return false;
   return left.every((part, index) => part === ":" || right[index] === ":" || part === right[index]);
 }
 

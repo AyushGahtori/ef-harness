@@ -52,7 +52,11 @@ const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
   ["filter", /\b(?:filter(?:s|ed|ing)?|shows? only|by category|by status)\b/gi],
   ["search", /\b(?:search(?:es|ed|ing)?)\b/gi],
   ["sort", /\b(?:sort(?:s|ed|ing)?|newest first|oldest first|alphabetical(?:ly)?|order(?:ed)? by)\b/gi],
-  ["signIn", /\b(?:sign(?:s|ed|ing)?[- ]in|log(?:s|ged|ging)?[- ]in|login)\b/gi],
+  // Only an app that has a way in is asked to prove it: "logged in the console" and a rule about requests are not one.
+  [
+    "signIn",
+    /\b(?:users?|people|person|owners?|admins?|members?|visitors?|you|i)\s+(?:[\w-]+,?\s+){0,4}?(?:sign|log)s?[- ]in\b|\b(?:sign(?:ing)?[- ]?in|log(?:ging)?[- ]?in)\s+(?:page|form|screen|button|link|with)\b|\b(?:signed|logged)[- ]in\s+(?:users?|person|people|visitors?|members?|owners?|admins?)\b|(?:^|[.:]\s+)(?:sign|log)\s+in\b/gi,
+  ],
   ["signOut", /\b(?:sign(?:s|ed|ing)?[- ]out|log(?:s|ged|ging)?[- ]out|logout)\b/gi],
 ];
 
@@ -78,7 +82,9 @@ const PHRASES: Readonly<Record<Exclude<Behaviour, "option" | "control">, string>
 const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`;
 
 function says(text: string, pattern: RegExp): boolean {
-  return [...text.matchAll(pattern)].some((match) => !NOT_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)) && !/\b(?:not|never)\b/i.test(match[0]));
+  return [...text.matchAll(pattern)].some(
+    (match) => !NOT_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)) && !/\b(?:no|not|never|without|cannot|can't)\b/i.test(match[0]),
+  );
 }
 
 interface Wanted {

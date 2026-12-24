@@ -61,6 +61,15 @@ describe("what a journey has to prove", () => {
     expect(behaviours("Users can add, update and remove items.")).toEqual(["change", "create", "delete"]);
   });
 
+  it("asks only an app with a way in to prove signing in", () => {
+    for (const text of ["Users register and sign in with a password.", "Only signed-in users see bookmarks.", "The login form rejects a wrong password."]) {
+      expect(behaviours(text), text).toContain("signIn");
+    }
+    for (const text of ["Task titles are never logged in plain text.", "Errors are logged in the console.", "No login is needed.", "The app works without users signing in."]) {
+      expect(behaviours(text), text).not.toContain("signIn");
+    }
+  });
+
   it("names nothing the app never offered", () => {
     for (const text of ["The count updates as the list changes.", "Changes are saved.", "Surrounding spaces are removed.", "The theme can be toggled.", "No editing is needed."]) {
       expect(behaviours(text), text).toEqual([]);

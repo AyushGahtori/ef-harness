@@ -4,8 +4,8 @@
     "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
   },
   "feature-planner.schema-guide": {
-    "version": "1.7.0",
-    "sha256": "b88da7e494e9b913f031f884a1596f7f01466a9ace44ceacfa7d7a87ee64c2b1"
+    "version": "1.8.0",
+    "sha256": "9cd08869f1c74357eed7420d8a1aac4a92ea07165fdb474e34f58629bce5a33d"
   },
   "oracle-author.schema-guide": {
     "version": "1.1.0",

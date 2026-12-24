@@ -20,7 +20,7 @@ import {
   type UiLocator,
 } from "./browser-check.js";
 import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
-import { collectAcceptancePlan } from "./acceptance-checks.js";
+import { collectAcceptancePlan, unrunExamples } from "./acceptance-checks.js";
 import { sqlAll, type PlannedTaskRow } from "./build-coordinator-support.js";
 
 export interface FeatureJourney {
@@ -145,6 +145,8 @@ export function unprovenBehaviours(db: ProjectStateDb, journeys: readonly Featur
         (gap) => `${gap.phrase} in "${journey.title}"`,
       ),
     );
+  // Examples the planner wrote as prose were never run, whatever the journeys showed.
+  unproven.push(...journeys.flatMap((journey) => unrunExamples(db, journey.featureId).map((name) => `that ${name} behaves as planned in "${journey.title}"`)));
   const more = unproven.length - UNPROVEN_SHOWN;
   return more > 0 ? [...unproven.slice(0, UNPROVEN_SHOWN), `and ${String(more)} more like these`] : unproven;
 }

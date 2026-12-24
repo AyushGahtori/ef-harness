@@ -1,7 +1,7 @@
 # Real-Model Proof Progress
 
 ## Status (Post-`5475d05e` Merge)
-- Branch: `feat/real-model-proof` in `C:\Users\Ayush\Desktop\ef-wt\real-model-proof`.
+- Branch: `feat/real-model-proof` in `C:\Users\me\Desktop\ef-wt\real-model-proof`.
 - Merged `5475d05e` cleanly (fast-forward, 0 conflicts), removed `docs/handoff/real-model-DONE.md` (`a43bcb9d`).
 - Full `pnpm build` passed (exit 0).
 - **Run A v3 (`tools/real-model/runs/run-a-todo-v3`):**
@@ -13,11 +13,14 @@
   - `taskAuthor` (`#014`–`#020`): 7/7 passed on 1st try; Phase 0 skipped cleanly (thanks to `89e353a7`).
   - `narrativeWriter` (`#021`–`#024`): 4/4 passed on 1st try.
   - **Planning total:** 24 calls, 134,909 in / 26,054 out, 1 repair (`#010`). `plan_preview` ready (`tasks=14`), **Start build** triggered (`act-5`, `state: building`).
+  - **6/6 feature tasks + `FI-APP` ACCEPTED (`findingsCount: 0`):** `task-sqlite-store` (`34a7e342`), `task-http-api` (`380cbee8`), `todo-ui-assets` (`494572b8`), `todo-server` (`bd33f980`), `todoui-feature-integration` (`4028d385`), `taskstorage-feature-integration` (`c9cf3cc5`), `FI-APP` (`2dc99521`, `featureSha: 1d10b5a2`).
+  - **Landing verified:** After `1ada9563` (`isUnexecutablePlannerExample` applied to feature-landing callers too + `completion` `writeScope` fallback), **`F-TaskStorage` LANDED cleanly (`integrationSha: 8c9a874b`, `done: true`, `failedConditions: []`)**! Fixed `earlierFeaturesStillPass()` sibling bug (`63034c61`, `isDirectLandingCheck`). Only remaining blocker on existing Run A v3 branch: stale pre-`8f6cf03d` `features/F-TodoUI/journey.test.mjs` calling `loadPlaywright()` before `appUrl()`.
+  - **End-to-end app verification (`harness/f/phase0-foundation` archived to scratch, `node src/server.ts` on `127.0.0.1:4173`):** `e2e/journey.spec.ts` -> `E2E_JOURNEY_OK`; live API check -> `LIVE_API_AND_ASSETS_OK`; headless Playwright (10/10 PASS): empty state, blank validation (`"Please enter a task title."`), add `"Buy milk"` + `"Walk dog"`, tick in-place (`line-through`), SQLite reload persistence (`checked=true`), untick, delete + reload persistence, mobile 375x812 horizontal overflow `false`, console/page errors `0`. (Built-in AUIT webview timed out after Step 1 PASS.)
+  - **Run A v3 totals (`#001`–`#064`, minus cancelled `#030`):** 63 calls, 391,597 in / 47,984 out, 22.7m model time, **$1.895**.
+  - **Run C (`#065`–`#067` on Run A v3):** 3 calls, 2,760 in / 315 out, 0.8m model time, **$0.013**. Both classified on 1st try (`"Change the button text to Save"` -> `edit_existing` -> `task-steer-a64134`; `"Add due dates to the tasks"` -> `add_new_feature` -> `task-steer-e46285` authored cleanly via `taskAuthor`). Bugs noted: truncated steering task title copied old description; `"Your message was passed to the build."` did not start/resume the paused build; `taskAuthor` prompt omits existing exported symbol names; Open question #1 asks for `/build install` on a zero-dep Node 24 app.
 - Next:
-  1. Complete Run A v3 build workers -> verification -> merge -> final audit -> finished app -> browser test on `127.0.0.1`.
-  2. Run C on finished Run A v3: `"Change the button text to Save"` (browser test) -> `"Add due dates to the tasks"` (browser test).
-  3. Run B v2 (`tools/real-model/runs/run-b-bakery-v2`): `"An app for my shop"` (bakery cake orders) -> finished app -> browser test on `127.0.0.1`.
-  4. Update `docs/handoff/real-model-report.md` (≤150 lines, 9 sections), commit, then recreate `docs/handoff/real-model-DONE.md` last.
+  1. Complete Run B v2 (`tools/real-model/runs/run-b-bakery-v2`): `"An app for my shop"` (bakery cake orders) -> fresh post-`8f6cf03d` journey scripts -> finished app -> Playwright test on `127.0.0.1`.
+  2. Update `docs/handoff/real-model-report.md` (≤150 lines, 9 sections), commit, then recreate `docs/handoff/real-model-DONE.md` last.
 
 ## Notes for report (do NOT edit prompts/discovery)
 - `#007` `research`: MDN fetch still returns navigation links only.
