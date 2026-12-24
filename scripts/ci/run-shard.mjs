@@ -181,66 +181,78 @@ function fail(message) {
   process.exit(1);
 }
 
-const [name, part] = process.argv.slice(2);
-if (name !== "check" && !(name in SHARDS)) fail(`unknown shard: ${name}`);
-
 const listed = new Set(Object.values(SHARDS).flatMap((files) => files ?? []));
-// scripts/test-kit holds node:test self-tests that vitest does not run (scripts/run-tests.mjs runs them).
-const unlisted = walk(ROOT).filter((file) => !listed.has(file) && !file.startsWith("scripts/test-kit/") && WINDOWS_BRANCH.test(fs.readFileSync(path.join(ROOT, file), "utf8")));
-if (unlisted.length > 0) fail(`test files with Windows-only behaviour that are in no shard: ${unlisted.join(", ")}`);
-const files = SHARDS[name] ?? [];
-const missing = (name === "check" ? [...listed] : files).filter((file) => !fs.existsSync(path.join(ROOT, file)));
-if (missing.length > 0) fail(`listed test files do not exist: ${missing.join(", ")}`);
-if (name === "check") {
-  console.log(`every test file with Windows-only behaviour is in a shard (${listed.size} files listed)`);
-  process.exit(0);
+
+/** What is wrong with the lists, on any system: a test file that needs Windows and is in no shard, or a listed file that is gone. */
+export function shardProblems() {
+  // scripts/test-kit holds node:test self-tests that vitest does not run (scripts/run-tests.mjs runs them).
+  const unlisted = walk(ROOT).filter((file) => !listed.has(file) && !file.startsWith("scripts/test-kit/") && WINDOWS_BRANCH.test(fs.readFileSync(path.join(ROOT, file), "utf8")));
+  const missing = [...listed].filter((file) => !fs.existsSync(path.join(ROOT, file)));
+  return [
+    ...(unlisted.length > 0 ? [`test files with Windows-only behaviour that are in no shard: ${unlisted.join(", ")}`] : []),
+    ...(missing.length > 0 ? [`listed test files do not exist: ${missing.join(", ")}`] : []),
+  ];
 }
 
-const label = part ? `${name}-${part.replace("/", "of")}` : name;
-const out = path.join(ROOT, "test-results", "windows");
-fs.mkdirSync(out, { recursive: true });
-const json = path.join(out, `${label}.json`);
-const require = createRequire(path.join(ROOT, "package.json"));
-const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
-const args = [vitest, "run", "--reporter=default", "--reporter=json", "--reporter=junit", `--outputFile.json=${json}`, `--outputFile.junit=${path.join(out, `${label}.junit.xml`)}`];
-if (SHARDS[name] === null) args.push("--project", name);
-if (part) args.push(`--shard=${part}`);
-// The whole tiers leave out what has its own job: the desktop smoke test and the one-at-a-time files.
-const leftOut = [...SHARDS["desktop-smoke"], ...SHARDS["one-at-a-time"]].join(",");
-const env = SHARDS[name] === null ? { ...process.env, EF_LEFT_OUT: leftOut } : name === "one-at-a-time" ? { ...process.env, EF_ONE_AT_A_TIME: "1" } : process.env;
-const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, env, stdio: "inherit" });
-if (!fs.existsSync(json)) fail(`vitest wrote no result (exit ${run.status ?? run.signal})`);
-
-const report = JSON.parse(fs.readFileSync(json, "utf8"));
-const relative = (file) => path.relative(ROOT, path.resolve(file)).split(path.sep).join("/");
-const total = { passed: 0, failed: 0, skipped: 0 };
-const skipped = [];
-const failed = [];
-const perFile = [];
-for (const result of report.testResults) {
-  const file = relative(result.name);
-  const counts = { passed: 0, failed: 0, skipped: 0 };
-  for (const test of result.assertionResults) {
-    const kind = test.status === "passed" ? "passed" : test.status === "failed" ? "failed" : "skipped";
-    counts[kind] += 1;
-    total[kind] += 1;
-    if (kind === "skipped") skipped.push(`${file} > ${test.fullName}`);
-    if (kind === "failed") failed.push(`${file} > ${test.fullName}`);
+function main([name, part]) {
+  if (name !== "check" && !(name in SHARDS)) fail(`unknown shard: ${name}`);
+  const problems = shardProblems();
+  if (problems.length > 0) fail(problems.join("; "));
+  if (name === "check") {
+    console.log(`every test file with Windows-only behaviour is in a shard (${listed.size} files listed)`);
+    process.exit(0);
   }
-  // A file that failed to load or whose hook failed has no failed test of its own.
-  if (result.status === "failed" && counts.failed === 0) failed.push(`${file} > (the file itself) ${String(result.message).split("\n")[0]}`);
-  perFile.push(`${file}: ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped`);
+  const files = SHARDS[name] ?? [];
+
+  const label = part ? `${name}-${part.replace("/", "of")}` : name;
+  const out = path.join(ROOT, "test-results", "windows");
+  fs.mkdirSync(out, { recursive: true });
+  const json = path.join(out, `${label}.json`);
+  const require = createRequire(path.join(ROOT, "package.json"));
+  const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
+  const args = [vitest, "run", "--reporter=default", "--reporter=json", "--reporter=junit", `--outputFile.json=${json}`, `--outputFile.junit=${path.join(out, `${label}.junit.xml`)}`];
+  if (SHARDS[name] === null) args.push("--project", name);
+  if (part) args.push(`--shard=${part}`);
+  // The whole tiers leave out what has its own job: the desktop smoke test and the one-at-a-time files.
+  const leftOut = [...SHARDS["desktop-smoke"], ...SHARDS["one-at-a-time"]].join(",");
+  const env = SHARDS[name] === null ? { ...process.env, EF_LEFT_OUT: leftOut } : name === "one-at-a-time" ? { ...process.env, EF_ONE_AT_A_TIME: "1" } : process.env;
+  const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, env, stdio: "inherit" });
+  if (!fs.existsSync(json)) fail(`vitest wrote no result (exit ${run.status ?? run.signal})`);
+
+  const report = JSON.parse(fs.readFileSync(json, "utf8"));
+  const relative = (file) => path.relative(ROOT, path.resolve(file)).split(path.sep).join("/");
+  const total = { passed: 0, failed: 0, skipped: 0 };
+  const skipped = [];
+  const failed = [];
+  const perFile = [];
+  for (const result of report.testResults) {
+    const file = relative(result.name);
+    const counts = { passed: 0, failed: 0, skipped: 0 };
+    for (const test of result.assertionResults) {
+      const kind = test.status === "passed" ? "passed" : test.status === "failed" ? "failed" : "skipped";
+      counts[kind] += 1;
+      total[kind] += 1;
+      if (kind === "skipped") skipped.push(`${file} > ${test.fullName}`);
+      if (kind === "failed") failed.push(`${file} > ${test.fullName}`);
+    }
+    // A file that failed to load or whose hook failed has no failed test of its own.
+    if (result.status === "failed" && counts.failed === 0) failed.push(`${file} > (the file itself) ${String(result.message).split("\n")[0]}`);
+    perFile.push(`${file}: ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped`);
+  }
+  const reported = new Set(report.testResults.map((result) => relative(result.name)));
+  const silent = files.filter((file) => !reported.has(file));
+
+  const head = `WINDOWS SHARD ${label}: ${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped, ${report.testResults.length} files`;
+  const text = [head, ...(files.length > 0 ? perFile : []), ...failed.map((t) => `FAILED ${t}`), ...skipped.map((t) => `SKIPPED ${t}`), ...silent.map((f) => `NO RESULT ${f}`)].join("\n");
+  console.log(`\n${text}`);
+  fs.writeFileSync(path.join(out, `${label}.summary.txt`), `${text}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${text}\n\`\`\`\n`);
+  console.log(`::notice title=${label}::${head}`);
+
+  if (silent.length > 0) fail(`listed files that gave no result: ${silent.join(", ")}`);
+  if (total.passed === 0) fail(`${label}: nothing passed (${total.skipped} skipped)`);
+  process.exit(run.status === 0 && failed.length === 0 ? 0 : 1);
 }
-const reported = new Set(report.testResults.map((result) => relative(result.name)));
-const silent = files.filter((file) => !reported.has(file));
 
-const head = `WINDOWS SHARD ${label}: ${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped, ${report.testResults.length} files`;
-const text = [head, ...(files.length > 0 ? perFile : []), ...failed.map((t) => `FAILED ${t}`), ...skipped.map((t) => `SKIPPED ${t}`), ...silent.map((f) => `NO RESULT ${f}`)].join("\n");
-console.log(`\n${text}`);
-fs.writeFileSync(path.join(out, `${label}.summary.txt`), `${text}\n`);
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${text}\n\`\`\`\n`);
-console.log(`::notice title=${label}::${head}`);
-
-if (silent.length > 0) fail(`listed files that gave no result: ${silent.join(", ")}`);
-if (total.passed === 0) fail(`${label}: nothing passed (${total.skipped} skipped)`);
-process.exit(run.status === 0 && failed.length === 0 ? 0 : 1);
+// Imported by the fast test that runs the same check; only a command line runs a shard.
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
