@@ -52,7 +52,7 @@ import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coor
 import { classifyEntryPoint } from "./acceptance-checks.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
-import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
+import { needsSteps, packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
 
 /** Enough of what the app printed for the last few errors with their traces. */
@@ -155,6 +155,7 @@ export async function completionAudit(
     const unproven = [
       ...knownFailing(runtime.stateDb).map((name) => `that ${name} behaves as planned (one of its hidden examples fails)`),
       ...unprovenBehaviours(runtime.stateDb, journeys, journeyResults),
+      ...unseenAfterSteps(plannedUiChecks(runtime.stateDb), journeys, journeyResults),
     ];
 
     // The general rules that can be read off the code. A broken one blocks and goes to the repair rounds.
@@ -767,6 +768,22 @@ function pageRoutesIn(root: string): string[] {
   return found;
 }
 
+/** What a planned check expects after some steps, and no journey that passed looked for. */
+export function unseenAfterSteps(
+  checks: readonly UiCheckSpec[],
+  journeys: readonly { readonly featureId: string; readonly steps: readonly unknown[] | null }[],
+  results: readonly { readonly featureId: string; readonly status: string }[],
+): string[] {
+  const passed = new Set(results.filter((result) => result.status === "passed").map((result) => result.featureId));
+  const looked = journeys.filter((journey) => passed.has(journey.featureId)).map((journey) => JSON.stringify(journey.steps).toLowerCase()).join(" ");
+  const unseen = checks.flatMap((check) => {
+    if (!needsSteps(check) || typeof check.expected !== "string" || check.expected.trim() === "") return [];
+    const words = check.expected.trim();
+    return looked.includes(JSON.stringify(words).slice(1, -1).toLowerCase()) ? [] : [`that "${words}" is shown (${String(check.input)})`];
+  });
+  return [...new Set(unseen)];
+}
+
 /** The screen checks the planner wrote (visible `check` nodes whose entry point is a page or an element). */
 function plannedUiChecks(db: ProjectStateDb): UiCheckSpec[] {
   const checks: UiCheckSpec[] = [];
@@ -785,6 +802,7 @@ function plannedUiChecks(db: ProjectStateDb): UiCheckSpec[] {
       entryPoint,
       assertion: !tried && typeof fields.assertion === "string" ? fields.assertion : "",
       ...(!tried && typeof fields.expected === "string" ? { expected: fields.expected } : {}),
+      ...(!tried && typeof fields.input === "string" ? { input: fields.input } : {}),
     });
   }
   return checks;
