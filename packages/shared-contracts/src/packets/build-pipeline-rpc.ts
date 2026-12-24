@@ -151,6 +151,8 @@ export const PlanPreviewSnapshotSectionSchema = z
     estimatedCostMicroUsd: shortTextSchema,
     preview: createJsonValueSchema(SNAPSHOT_SECTION_MAX_BYTES).nullable().optional(),
     product: PlanProductSummarySchema.optional(),
+    /** What the walk-throughs of the plan still found, or that one did not run. */
+    reviewNotes: z.array(noteSchema).max(60).optional(),
   })
   .strict();
 export type PlanPreviewSnapshotSection = z.infer<typeof PlanPreviewSnapshotSectionSchema>;

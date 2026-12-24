@@ -60,6 +60,8 @@ import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { draftFiles } from "./draft-files.js";
 import { settledAccess } from "./settled-access.js";
 import { runReviewedArchitecture } from "./architecture-review.js";
+import { reviewTasks } from "./task-review.js";
+import { readPlanReview, reviewNotes } from "./plan-walk.js";
 
 export interface BriefTurnSource {
   readonly projectUserTurns: () => readonly { readonly text: string }[];
@@ -983,7 +985,15 @@ export async function executePipeline(
     };
   }
 
-  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null);
+  try {
+    planResult = await reviewTasks({ gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+  } catch (error) {
+    self.noteDevFailure(dev, "planning", error);
+    return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
+  }
+  if (self.stopRequested) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
+
+  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
   const approval = new ApprovalGateStore(stateDb, self.now).prepareForPreview({
     planId: planResult.masterPlan.planId,

@@ -17,6 +17,7 @@ export function toPersistedPlanSnapshot(
   projectKind: string,
   updatedAt: number,
   product: ProductPlanRecord | null = null,
+  reviewNotes: readonly string[] = [],
 ): PersistedPlanSnapshot {
   const cost = estimateCostMicroUsd(plan);
   return {
@@ -47,6 +48,7 @@ export function toPersistedPlanSnapshot(
     planPreview: plan.planPreview,
     estimatedCostMicroUsd: cost.toString(),
     ...(product ? { product: productSummary(product) } : {}),
+    ...(reviewNotes.length > 0 ? { reviewNotes: [...reviewNotes] } : {}),
     error: null,
     updatedAt,
   };
