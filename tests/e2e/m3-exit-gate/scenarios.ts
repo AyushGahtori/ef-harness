@@ -287,8 +287,9 @@ function unreapedChild(): Promise<{ parent: ReturnType<typeof spawn>; pid: numbe
 
 export function runFeatureUndo(suite: HiddenSuiteDoc): ScenarioResult {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-undo-"));
+  let engine: InstanceType<typeof FeatureUndoEngine> | null = null;
   try {
-    const engine = new FeatureUndoEngine({ repo: dir, stateFile: path.join(dir, "undo.db") });
+    engine = new FeatureUndoEngine({ repo: dir, stateFile: path.join(dir, "undo.db") });
     const transfers = engine.ownership.plan({
       featureId: "F-Print",
       title: "Print",
@@ -331,6 +332,8 @@ export function runFeatureUndo(suite: HiddenSuiteDoc): ScenarioResult {
       detail: `owner ${helper?.toFeatureId ?? "missing"}, remaining checks ${remaining.length}`,
     };
   } finally {
+    // Windows cannot remove a folder whose database is still open.
+    engine?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }

@@ -41,4 +41,15 @@ const waited = time(() => {
 });
 holder.kill();
 console.log(`::notice title=speed::rmSync of a folder in use for 1 s: ${outcome} after ${waited} ms (node ${process.version})`);
+// And a real git folder, whose object files are read only.
+const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ef-repo-"));
+fs.writeFileSync(path.join(repo, "a.txt"), "a");
+for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=ci", "-c", "user.email=ci@example.invalid", "commit", "-qm", "a"]]) spawnSync("git", args, { cwd: repo, windowsHide: true });
+let removal = "removed";
+try {
+  fs.rmSync(repo, { recursive: true, force: true });
+} catch (error) {
+  removal = `failed with ${error.code}`;
+}
+console.log(`::notice title=speed::rmSync of a git folder: ${removal}`);
 console.log(`::notice title=speed::${os.availableParallelism()} cores, ${Math.round(os.totalmem() / 1e9)} GB`);
