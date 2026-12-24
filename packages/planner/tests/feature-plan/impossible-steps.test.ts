@@ -14,6 +14,13 @@ describe("journey steps that no correct app can pass", () => {
     expect(impossibleSteps([post("/api/tools/{id}/hide")])[0]).toContain("before any request");
   });
 
+  it("names a success status the contract does not answer", () => {
+    const contracts = [{ id: "contract:add", title: "Add", entryPoint: "", schemaName: "", route: "/api/tools", method: "POST", statuses: [{ code: 201, when: "added" }] }];
+    expect(impossibleSteps([post("/api/tools"), status(200)], contracts)[0]).toContain("answers 201");
+    expect(impossibleSteps([post("/api/tools"), status(401)], contracts)).toEqual([]);
+    expect(impossibleSteps([post("/api/tools"), status(201)], contracts)).toEqual([]);
+  });
+
   it("accepts an id that was answered, one the journey sent itself, and a made-up one that should be refused", () => {
     expect(impossibleSteps([post("/api/tools", '{"name":"Saw"}'), status(201), post("/api/loans", '{"toolId":"{id}"}'), status(201), post("/api/loans/{id}/return")])).toEqual([]);
     expect(impossibleSteps([post("/api/tools", '{"toolId":"t-1"}'), post("/api/loans", '{"toolId":"t-1"}')])).toEqual(expect.arrayContaining([expect.stringContaining("Step 1")]));

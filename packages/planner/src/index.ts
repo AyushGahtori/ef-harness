@@ -628,6 +628,7 @@ export type {
   ArchitectureContext,
   RequiredRouteFile,
   ScreenInput,
+  ContractInput,
   ContractStatusInput,
   EndpointInput,
   UpstreamExportInput,

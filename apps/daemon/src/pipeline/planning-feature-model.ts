@@ -325,6 +325,7 @@ export function guardFeatureModel(
               accepted,
               ask: again,
               validate: accept,
+              contracts: context?.contracts ?? [],
               rethrow: (error) => {
                 if (mustRethrow(error, signal)) throw error;
               },
@@ -335,7 +336,7 @@ export function guardFeatureModel(
         const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
         const gaps = journeyGaps(requirements, parseJourneySteps(raw.journey));
         const prose = unrunnableChecks(raw);
-        const never = impossibleSteps(parseJourneySteps(raw.journey));
+        const never = impossibleSteps(parseJourneySteps(raw.journey), context.contracts);
         return [
           gaps.length === 0 ? "" : `Also make the journey prove these, which it does not yet: ${gaps.map((gap) => gap.phrase).join("; ")}.`,
           prose.length === 0 ? "" : unrunnableNote(prose),
