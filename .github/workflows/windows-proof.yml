@@ -103,6 +103,10 @@ jobs:
       - name: Build the desktop app
         if: matrix.shard == 'desktop-smoke'
         shell: pwsh
+        env:
+          # Without it the CLI takes the git branch as its channel and registers its service under a file name the
+          # desktop app does not read: the window then stays on "Opening your projects".
+          OPENCODE_CHANNEL: dev
         run: |
           Set-Location opencode
           bun install --frozen-lockfile
