@@ -1,11 +1,11 @@
-// Many records are written and read with one git process each way, and come back byte for byte.
+// Many records are written with one git process, and come back byte for byte.
 import { execFileSync } from "node:child_process";
 import { tempDir } from "@ef-harness/test-kit";
 import { describe, expect, it } from "vitest";
 import { writeBlobs } from "../../src/exporter/git-fast-import-writer.js";
 import { readBlobsAtPaths } from "../../src/rehydration/git-commands.js";
 
-describe("batched git reads and writes", () => {
+describe("batched git writes", () => {
   it("keeps line endings and non-English text, and leaves out a file that is not there", () => {
     const repo = tempDir("batch");
     const git = (args: string[], input?: string): string => execFileSync("git", args, { cwd: repo, input, encoding: "utf8" }).trim();
