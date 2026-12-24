@@ -14,6 +14,8 @@ import {
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
+import { makeProductPlan, readProductPlan } from "./product-plan-stage.js";
+import { architectProductLines } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
 import type {
@@ -25,7 +27,7 @@ import type {
 import {
   buildArchitectureRequirements,
   buildPlanningInputs,
-  universalRuleLines,
+  workerRuleLines,
   readLeftOutFeatures,
   readNegativeConstraints,
   toProjectKind,
@@ -211,6 +213,43 @@ export async function executePipeline(
     );
   }
 
+  const userBrief = pipelineUserBrief(
+    {
+      projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
+      threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
+    },
+    runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
+  );
+  // A saved architecture that is used again was designed from the saved plan (or from none): nothing new is made then.
+  const architectureKept = dev.reuseArchitecture && dev.checkpoint?.stages.architecture?.accepted && stateDb.getMeta("skeleton_locked") === "true";
+  let productRecord = readProductPlan(stateDb);
+  if (!architectureKept) {
+    try {
+      const planWatchdog = new StageWatchdog({ stage: "spec_expansion", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "spec_expansion") });
+      planWatchdog.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
+      productRecord = await planWatchdog.guard(
+        makeProductPlan({
+          stateDb,
+          modelGateway: self.modelGateway,
+          expandedSpec: specResult.expandedSpec,
+          ownerWords: userBrief,
+          changes: readPlanChanges(stateDb),
+          exclusions: readNegativeConstraints(stateDb),
+          ...(self.onLog ? { onLog: self.onLog } : {}),
+          onNote: (text) => activity({ stage: "spec_expansion", kind: "step", status: "done", text }),
+        }),
+      );
+    } catch (error) {
+      self.noteDevFailure(dev, "spec_expansion", error);
+      return self.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
+    }
+    if (self.stopRequested) return { status: "rejected", stage: "spec_expansion", reason: "cancelled", errors: ["cancelled"] };
+    if (self.disposed || stateDb.isClosed()) {
+      return { status: "rejected", stage: "spec_expansion", reason: "daemon_stopped", errors: ["Daemon stopped during spec expansion."] };
+    }
+  }
+  const { productPlan: _earlier, ...expanded } = specResult.expandedSpec;
+  specResult = { ...specResult, expandedSpec: { ...expanded, ...(productRecord ? { productPlan: productRecord.plan } : {}) } };
   const specElapsedMs = Math.max(0, self.now() - startedAt);
   if (!dev.reuseSpec) activity({ stage: "spec_expansion", kind: "step", status: "done", text: "Finished expanding the product spec" });
   self.onLog?.("info", "pipeline.stage.complete", {
@@ -432,13 +471,6 @@ export async function executePipeline(
       const negativeConstraints = readNegativeConstraints(stateDb).filter(
         (item) => item === "no_payments" || item === "no_paid_services",
       );
-      const userBrief = pipelineUserBrief(
-        {
-          projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
-          threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
-        },
-        runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
-      );
       const mappedDecisions = specResult.expandedSpec.decisions.map((decision) => ({
         id: decision.id,
         title: decision.title,
@@ -559,6 +591,7 @@ export async function executePipeline(
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
+        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan) } : {}),
         keepExistingFeatures: dev.bundleText.length > 0,
         ...(dev.useDraftRepair &&
         cachedArchitecture?.lastDraftRaw &&
@@ -792,14 +825,15 @@ export async function executePipeline(
       finalGateRepair: acceptSoftGaps,
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
-        ...universalRuleLines(
-          specResult.expandedSpec.rules,
+        ...workerRuleLines(
+          specResult.expandedSpec,
           archResult.nodes.filter((node) => node.kind === "rule" && node.status === "active"),
         ),
         ...planChanges.map((change) => `Change the user asked for: ${change.text}`),
         // Situation 39/40 and other languages: what the person reads in the plan is in their language.
         ...(writtenInAnotherLanguage(self.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n")) ? ["Write every title and summary the person reads in the language of their description. Code, file names and ids stay English."] : []),
       ],
+      ...(specResult.expandedSpec.productPlan ? { product: { plan: specResult.expandedSpec.productPlan, ownerBrief: userBrief } } : {}),
       cachedPlanning: { ...(dev.checkpoint?.stages.planning ?? {}), completedFeatures: { ...completedFeatures } },
       onFeatureCompleted: (featureId, data) => {
         planWatch.touch();
@@ -942,7 +976,7 @@ export async function executePipeline(
     };
   }
 
-  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now());
+  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null);
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
   const approval = new ApprovalGateStore(stateDb, self.now).prepareForPreview({
     planId: planResult.masterPlan.planId,

@@ -226,6 +226,8 @@ export interface PlanningStageInput {
   readonly entities?: readonly PlanningEntitySpec[];
   readonly stackOverview?: string;
   readonly universalRules?: readonly string[];
+  /** The product plan and the owner's words; each feature planner is given its own part. */
+  readonly product?: { readonly plan: import("@ef-harness/planner").ProductPlan; readonly ownerBrief: string };
   readonly currency?: CurrencyKind;
   readonly totalBudgetUnits?: bigint;
   readonly plannedPaperworkUnits?: bigint;

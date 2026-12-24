@@ -1,0 +1,83 @@
+/** product-plan@1: what the first version is, and why (docs/plans/PRODUCT-PLAN-STAGE.md). Keys are the model's own. */
+
+export type CapabilityPriority = "must" | "should" | "later" | "no";
+
+export interface ProductActor {
+  readonly name: string;
+  readonly wants: string;
+  readonly signs_in: boolean;
+}
+
+export interface ProductPattern {
+  readonly pattern: string;
+  readonly mistake: string;
+  readonly use: "now" | "later" | "no";
+  readonly reason: string;
+  /** `general_knowledge`, or the id of a fetched source. */
+  readonly source: string;
+}
+
+export interface ProductCapability {
+  readonly id: string;
+  readonly title: string;
+  readonly actor: string;
+  readonly story: string;
+  readonly priority: CapabilityPriority;
+  readonly reason: string;
+  /** Decision ids, or `proposed`. */
+  readonly basis: readonly string[];
+  readonly acceptance: readonly { readonly given: string; readonly when: string; readonly then: string }[];
+  readonly failure_cases: readonly { readonly goes_wrong: string; readonly sees: string }[];
+}
+
+export interface ProductPermission {
+  readonly actor: string;
+  readonly action: string;
+  readonly object: string;
+  readonly allowed: boolean;
+  readonly basis: readonly string[];
+}
+
+export interface ProductLifecycle {
+  readonly thing: string;
+  /** The first state is where a new one starts. */
+  readonly states: readonly string[];
+  readonly moves: readonly { readonly from: string; readonly to: string; readonly actor: string }[];
+  readonly basis: readonly string[];
+}
+
+export interface ProductRule {
+  readonly id: string;
+  readonly text: string;
+  readonly basis: readonly string[];
+}
+
+export interface ProductPlan {
+  readonly problem: string;
+  readonly success: string;
+  /** Said only when nothing is `later` or `no`: why nothing was left out. */
+  readonly nothing_left_out: string;
+  readonly actors: readonly ProductActor[];
+  readonly patterns: readonly ProductPattern[];
+  readonly capabilities: readonly ProductCapability[];
+  readonly permissions: readonly ProductPermission[];
+  readonly lifecycles: readonly ProductLifecycle[];
+  readonly rules: readonly ProductRule[];
+  readonly assumptions: readonly { readonly text: string; readonly why: string; readonly if_wrong: string }[];
+  readonly settled_conflicts: readonly { readonly inputs: readonly string[]; readonly winner: string; readonly reason: string }[];
+}
+
+/** One input the plan must respect: a settled answer or a change the owner asked for. */
+export interface ProductDecision {
+  readonly id: string;
+  readonly title: string;
+  readonly value: string;
+  readonly basis: string;
+}
+
+/** What is kept in the project: the plan, what is still wrong with it, and the titles of the answers it cites. */
+export interface ProductPlanRecord {
+  readonly plan: ProductPlan;
+  readonly problems: readonly string[];
+  readonly sources: Readonly<Record<string, string>>;
+}

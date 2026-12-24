@@ -47,7 +47,8 @@ import {
   toRecordedSettledBasis,
   withReadinessShim,
 } from "./spec-expansion-support.js";
-import { extractDomainOutline, readDeveloperTurnsText } from "./spec-expansion-domain-outline.js";
+import type { ProductPlan } from "@ef-harness/planner";
+import { extractDomainOutline, readDeveloperTurnsText, type DomainExpansionOutline } from "./spec-expansion-domain-outline.js";
 import {
   buildSettledProjectGraph,
   resolveProjectTitle,
@@ -149,6 +150,10 @@ export interface ExpandedSpecArtifact {
   readonly fillMetrics: FillMetrics;
   readonly z3Backend: ScheduleSolveResult["backend"];
   readonly z3Status: ScheduleSolveResult["status"];
+  /** Roles, records, screens and states the domain outline found, for the product plan. */
+  readonly domainOutline?: Pick<DomainExpansionOutline, "roles" | "entities" | "screens" | "states">;
+  /** Set by the orchestrator after spec expansion. With it, requirements come from the plan. */
+  readonly productPlan?: ProductPlan;
 }
 
 export type SpecExpansionResult =
@@ -463,6 +468,9 @@ export class SpecExpansionStage {
       fillMetrics: fillerResult.metrics,
       z3Backend: contradictionCheck.z3Result.backend,
       z3Status: contradictionCheck.z3Result.status,
+      ...(domainOutline
+        ? { domainOutline: { roles: domainOutline.roles, entities: domainOutline.entities, screens: domainOutline.screens, states: domainOutline.states } }
+        : {}),
     };
 
     input.stateDb.setMeta(META_EXPANSION_STATUS, "complete");

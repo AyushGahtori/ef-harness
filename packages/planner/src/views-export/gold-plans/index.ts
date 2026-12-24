@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { PRODUCT_DOC, linkProductDoc, renderProductMd } from "../../product-plan/render.js";
 import { assembleGoldPlan } from "./assemble.js";
 import { renderArchitectureMd } from "./render-architecture-md.js";
 import { renderFeatureMd } from "./render-feature-md.js";
@@ -45,6 +46,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
     fs.writeFileSync(file, body, "utf8");
     written.push(file);
   };
+  if (input.product) write(path.join(dir, PRODUCT_DOC), renderProductMd(input.product));
   write(path.join(dir, "ARCHITECTURE.md"), renderArchitectureMd(plan));
   for (const doc of renderTopicDocs(plan)) write(path.join(dir, ...doc.path.split("/")), doc.body);
   for (const doc of [...renderApiReference(plan), ...renderDataReference(plan)]) write(path.join(dir, ...doc.path.split("/")), doc.body);
@@ -78,6 +80,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
     if (typeof featureId !== "string" || !featureId.startsWith("F-")) continue;
     write(path.join(features, `${featureId}.json`), JSON.stringify(raw, null, 2));
   }
+  linkProductDoc(dir);
   return written;
 }
 

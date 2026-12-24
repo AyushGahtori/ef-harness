@@ -47,6 +47,7 @@ export interface ArchitectureContextView {
   readonly screens?: NonNullable<ArchitectureContext["screens"]>;
   /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */
   readonly databaseExists?: true;
+  readonly product?: NonNullable<ArchitectureContext["product"]>;
 }
 
 export interface OracleRequirementView {
@@ -98,6 +99,7 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
     [...items].sort((a, b) => `${a.route} ${a.method ?? ""}`.localeCompare(`${b.route} ${b.method ?? ""}`));
   return {
     featureRoot: architecture.featureRoot ?? null,
+    ...(architecture.product ? { product: architecture.product } : {}),
     ...(architecture.databaseExists ? { databaseExists: true as const } : {}),
     stack: architecture.stack ?? [],
     conventions: architecture.conventions ?? [],

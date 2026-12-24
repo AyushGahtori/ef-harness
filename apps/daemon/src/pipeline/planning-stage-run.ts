@@ -56,7 +56,7 @@ import {
   synthesizeLeafTasks,
   toGroupedRequirement,
 } from "./planning-leaf-tasks.js";
-import { checkPlanCompleteness, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
+import { checkPlanCompleteness, featureProductView, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
 import { draftFiles } from "./draft-files.js";
 import { featureInputsHash, reusableFeaturePlans } from "./feature-reuse.js";
 import {
@@ -380,6 +380,8 @@ export async function run(
   const groupRegistry = new RequirementGroupRegistry();
   const architectureFacts = self.readArchitectureFacts();
   const screensByFeature = readScreensByFeature(self.stateDb);
+  const productViewOf = (requirements: readonly { readonly id: string }[]) =>
+    featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
   const featureInputs = new Map(
     wave1Specs.map((feature) => {
       const leaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
@@ -391,6 +393,7 @@ export async function run(
         entities: own(input.entities),
         stack: architectureFacts.stack,
         screens: screensByFeature.get(feature.id) ?? [],
+        ...(input.product ? { product: productViewOf(leaves.flatMap((leaf) => leaf.requirements)) } : {}),
       });
       return [feature.id, { hash, groups: leaves.length }] as const;
     }),
@@ -473,8 +476,11 @@ export async function run(
             databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
             screens: screensByFeature.get(feature.id) ?? [],
           });
+          const withProduct = input.product
+            ? { ...architectureContext, product: productViewOf(featureLeaves.flatMap((leaf) => leaf.requirements)) }
+            : architectureContext;
           const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
-          return { feature, reqs, contracts, entities, architectureContext, saved };
+          return { feature, reqs, contracts, entities, architectureContext: withProduct, saved };
         });
 
         const batchWork = batchPayloads.map(

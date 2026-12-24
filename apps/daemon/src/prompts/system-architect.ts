@@ -19,7 +19,10 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Include both context and data_flow Mermaid diagrams.",
   "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
+  "When the input has a product section, it is the agreed first version. Design that version and nothing more: what is listed as later gets no table, route, screen or feature, but the design must not block it.",
+  "Every feature serves at least one capability requirement, and the permissions in the requirements are the only authority on who may do what.",
+  "A question that a contract, table or task depends on is decided, with its reason in an adr, and not left in open_questions.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.2.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.3.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

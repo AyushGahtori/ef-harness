@@ -1306,3 +1306,4 @@ export type {
 export type { WiringNeed } from "./feature-plan/index.js";
 export type { GoldPlanInput } from "./views-export/index.js";
 export * from "./design-docs/index.js";
+export * from "./product-plan/index.js";

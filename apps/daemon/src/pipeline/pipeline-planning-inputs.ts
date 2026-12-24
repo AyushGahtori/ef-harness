@@ -2,7 +2,7 @@
 
 import crypto from "node:crypto";
 import type { ProjectStateDb } from "@ef-harness/db";
-import { PHASE0_FOUNDATION, type ProjectKind } from "@ef-harness/planner";
+import { PHASE0_FOUNDATION, permissionLines, productRequirements, type ProjectKind } from "@ef-harness/planner";
 import { type ArchitectureStageAccepted } from "./architecture-stage.js";
 import {
   type PlanningContractSpec,
@@ -74,6 +74,21 @@ export function universalRuleLines(
   return [...new Set(lines)];
 }
 
+/**
+ * What workers are told. With a product plan, who may do what comes from its permissions, not from the generated
+ * M01 matrix rules.
+ */
+export function workerRuleLines(
+  expandedSpec: ExpandedSpecArtifact,
+  archRules: readonly { readonly id: string; readonly text: string }[],
+): string[] {
+  const plan = expandedSpec.productPlan;
+  if (!plan) return universalRuleLines(expandedSpec.rules, archRules);
+  const other = (rules: readonly { readonly id: string; readonly text: string }[]) => rules.filter((rule) => !rule.id.startsWith("rule:M01:"));
+  return [...universalRuleLines(other(expandedSpec.rules), other(archRules)), ...permissionLines(plan)];
+}
+
+/** The requirements of architecture and planning: from the product plan when there is one, else from the matrices. */
 export function buildArchitectureRequirements(
   expandedSpec: ExpandedSpecArtifact,
   negativeConstraints: readonly string[] = [],
@@ -83,7 +98,13 @@ export function buildArchitectureRequirements(
   readonly title: string;
   readonly text: string;
   readonly basis: "explicit" | "derived" | "delegated" | "defaulted" | "proposed" | "observed";
+  readonly sketch?: string;
 }> {
+  if (expandedSpec.productPlan) {
+    // Not filtered by the negative constraints: the plan was checked against them, and "no online payment" must stay.
+    const screens = expandedSpec.profile !== "headless_cli" && expandedSpec.profile !== "backend_api";
+    return productRequirements(expandedSpec.productPlan, expandedSpec.decisions, { screens }).map((item) => ({ ...item, kind: "spec_item" as const }));
+  }
   const out: Array<{
     readonly id: string;
     readonly kind: "spec_item" | "edge_case" | "rule" | "journey";
@@ -431,7 +452,7 @@ export function buildPlanningInputs(
       featureId,
       title: req.title,
       ears: req.text,
-      oracleSketch: `Verify ${req.title} succeeds under ${req.id}.`,
+      oracleSketch: req.sketch ?? `Verify ${req.title} succeeds under ${req.id}.`,
       touches:
         featSurface === "api"
           ? ["route"]

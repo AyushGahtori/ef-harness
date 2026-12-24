@@ -137,6 +137,8 @@ export interface SynthesisInput {
   readonly mode: "greenfield" | "brownfield";
   readonly decisions: readonly SettledDecision[];
   readonly requirements: readonly SettledRequirement[];
+  /** The agreed first version (product-plan@1), as lines of the `product:` section. */
+  readonly product?: readonly string[];
   readonly researchFacts: readonly ResearchFactInput[];
   readonly crossCuttingRules: readonly CrossCuttingRuleInput[];
   readonly observedSubsystems?: readonly ObservedSubsystem[];

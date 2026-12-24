@@ -312,6 +312,7 @@ export {
   type PlanFeatureSummary,
   type PlanGetParams,
   type PlanPreviewSnapshotSection,
+  type PlanProductSummary,
   type PlanRetryParams,
   type PlanSnapshotSection,
   type PlanTaskSummary,
