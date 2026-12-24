@@ -13,5 +13,6 @@ try {
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
 }
-fs.rmSync(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+// The async form: Node 24 ignores maxRetries in rmSync, and a tree just released can still be in use on Windows.
+await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 process.exit(0);

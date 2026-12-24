@@ -1,4 +1,4 @@
-import { deleteOwnedFolder, protectFolder, runBackupBefore } from "@ef-harness/db";
+import { deleteOwnedFolder, protectFolder, runBackupBefore, removeSync } from "@ef-harness/db";
 import crypto from "node:crypto";
 import { releasePauseHolds } from "../execution/build-outcome.js";
 import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
@@ -926,7 +926,7 @@ export class ProjectRuntimeManager {
         `${stateDbPath}.lock`,
         `${stateDbPath}.lock-journal`,
       ]) {
-        fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        removeSync(file);
       }
       for (const dirName of ["drafts", "artifacts"]) {
         deleteOwnedFolder(path.join(projectDir, dirName), projectDir);
@@ -935,7 +935,7 @@ export class ProjectRuntimeManager {
     if (ownsTelemetryDb) {
       const telemetryPath = ensureHarnessDataLayout({ root: this.profileDir }).projectTelemetryPath(projectId);
       for (const file of [telemetryPath, `${telemetryPath}-wal`, `${telemetryPath}-shm`]) {
-        fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        removeSync(file);
       }
     }
 

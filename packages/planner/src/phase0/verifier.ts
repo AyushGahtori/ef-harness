@@ -20,6 +20,7 @@ import type {
   TestEnvOrchestratorPort,
 } from "./ports.js";
 import type { GateCheckRecord, GateCommandRecord, Phase0Capabilities, StyleguideThumbnail } from "./types.js";
+import { removeSync } from "@ef-harness/db";
 
 export interface Gate0VerifyInput {
   readonly activeTaskIds: readonly string[];
@@ -72,7 +73,7 @@ function removeAttemptCheckout(repoRoot: string, attemptRoot: string, attemptId:
     }
   }
   disposeAttemptFolder(layout);
-  fs.rmSync(owned, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+  removeSync(owned);
 }
 
 /**

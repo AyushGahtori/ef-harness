@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
+import { openProjectStateDb, type ProjectStateDb, removeSync } from "@ef-harness/db";
 import { attemptSiblingPaths } from "@ef-harness/sandbox";
 import { GitWorkspace, onDisk } from "@ef-harness/planner";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../execution/app-boot-port.js";
@@ -652,7 +652,7 @@ async function change(input: QuickChangeInput): Promise<string> {
       const packages = path.join(slot, "node_modules");
       for (const name of entries(packages)) {
         try {
-          fs.rmSync(path.join(packages, name), { recursive: true, force: true, maxRetries: 3 });
+          removeSync(path.join(packages, name));
         } catch {
           // Left for the slot's own removal.
         }
@@ -666,7 +666,7 @@ async function change(input: QuickChangeInput): Promise<string> {
     if (!keep) slots.dropBranch(branch);
     scratch?.close();
     try {
-      fs.rmSync(scratchDir, { recursive: true, force: true, maxRetries: 3 });
+      removeSync(scratchDir);
     } catch {
       // Left in EF's own data folder.
     }
