@@ -1,5 +1,6 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
+import { crashOf } from "./build-coordinator-verify.js";
 import { checkoutForChecks, META_PACKAGE_INSTALL } from "./project-setup.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
@@ -1031,7 +1032,8 @@ export function buildHintLadderFeedback(
   const first = ladder[0];
   if (!first) return "";
   if (stepNumber <= 1) {
-    return `Hint Step 1: check ${first.checkId} failed (${first.failureType}).`;
+    const crash = crashOf(first.observed);
+    return `Hint Step 1: check ${first.checkId} failed (${first.failureType}).${crash === null ? "" : ` With one of the inputs ${crash}`}`;
   }
   return `Hint Step 2: check ${first.checkId} expected=${JSON.stringify(first.expected)} observed=${JSON.stringify(first.observed)}.`;
 }

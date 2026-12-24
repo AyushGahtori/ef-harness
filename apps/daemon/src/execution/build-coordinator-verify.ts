@@ -108,6 +108,16 @@ export function failureForWorker(run: { readonly failure: string | null; readonl
   return redactChatText(`What happened (${run.failure ?? "failed"}): ${detail === "" ? "no message" : detail}.${seen}`);
 }
 
+const CRASHED = "it threw: ";
+
+/** What a failed call gave back. A crash gave nothing back, but how it crashed is what the next try has to know. */
+export function whatHappened(run: { readonly failure: string | null; readonly detail?: string | null; readonly observed: unknown }): unknown {
+  return run.failure === "threw" && (run.observed ?? null) === null ? `${CRASHED}${redactChatText((run.detail ?? "").trim().slice(0, 300))}` : run.observed;
+}
+
+/** The first hint names no expected value; that the code crashed gives none away. */
+export const crashOf = (observed: unknown): string | null => (typeof observed === "string" && observed.startsWith(CRASHED) ? observed : null);
+
 export async function verifyInCleanCheckout(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -430,7 +440,7 @@ export async function verifyInCleanCheckout(
           // The oracle reports the raw observed value; `judgeEvidence` compares it to the sealed
           // expectation in the kernel. A legacy smoke script keeps its `{ ok }` contract.
           // A failure the oracle cannot see (type errors, an extra pass condition) must not be judged by its value alone.
-          observed: spec.legacy === true ? { ok: pass } : pass || executed.status !== "pass" ? executed.observed : { ok: false },
+          observed: spec.legacy === true ? { ok: pass } : pass || executed.status !== "pass" ? whatHappened(executed) : { ok: false },
           hasObserved: true,
           reporterStatus: pass ? ("pass" as const) : ("fail" as const),
           signals: pass || spec.visibility !== "visible" ? null : { plainMessage: failureForWorker(executed, typed) },
