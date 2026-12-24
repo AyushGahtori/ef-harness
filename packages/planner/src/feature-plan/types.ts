@@ -146,6 +146,8 @@ export interface ArchitectureContext {
   readonly adrs?: readonly { readonly id: string; readonly title: string }[];
   /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */
   readonly databaseExists?: true;
+  /** This feature's part of the product plan. */
+  readonly product?: import("../product-plan/requirements.js").FeatureProductView;
 }
 
 export interface EntityColumnInput {

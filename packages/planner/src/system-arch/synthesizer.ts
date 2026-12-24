@@ -733,6 +733,7 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     "Keep feature_map an acyclic depends_on graph that implements every supplied requirement ID.",
     SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
+    ...(input.product ? ["product:", ...input.product] : []),
     "decisions:",
     ...buildListSection(
       input.decisions,
