@@ -30,7 +30,7 @@ export function planAuthorWorld(input: GoldPlanInput): AuthorWorld {
 
 /** The facts the narrative writer may state for this plan, and the ids a paragraph may cite. */
 export function planNarrativeFacts(input: GoldPlanInput): NarrativeFacts {
-  return narrativeFactsOf(assembleGoldPlan(input), input.nodes.map((node) => node.id));
+  return narrativeFactsOf(assembleGoldPlan(input), input.nodes);
 }
 
 export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] {

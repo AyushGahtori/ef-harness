@@ -56,6 +56,8 @@ export interface NarrativeFacts {
   readonly rules: readonly { readonly id: string; readonly text: string }[];
   /** Ids that exist outside the lists above (`arch:conventions`, `arch:topology`, `arch:auth`). */
   readonly extraIds: readonly string[];
+  /** With a product plan: which topics it has. A topic chosen by a word in the text is written only then. */
+  readonly topics?: { readonly payments: boolean; readonly signIn: boolean };
 }
 
 export interface NarrativeSectionPlan {
@@ -69,7 +71,8 @@ export interface NarrativeSectionPlan {
   readonly context: Record<string, unknown>;
 }
 
-const PAYMENT_WORDS = /payment|checkout|refund|billing|invoice|stripe|order/i;
+/** Money only: an order is not a payment. */
+export const PAYMENT_WORDS = /\b(?:pay|pays|paid|paying|payments?|checkout|refunds?|billing|invoices?|subscriptions?|stripe)\b/i;
 const AUTH_WORDS = /auth|login|logout|session|signup|sign-up|register|password|token|tenant|permission|role/i;
 
 export function knownIdsOf(facts: NarrativeFacts): Set<string> {
@@ -132,7 +135,7 @@ export function narrativeSections(facts: NarrativeFacts): NarrativeSectionPlan[]
   const authContracts = facts.contracts.filter((item) => AUTH_WORDS.test(`${item.route} ${item.id}`));
   const authRules = facts.rules.filter((item) => AUTH_WORDS.test(`${item.id} ${item.text}`));
   const authAdrs = facts.adrs.filter((item) => AUTH_WORDS.test(`${item.title} ${item.choice}`));
-  if (authContracts.length + authRules.length + authAdrs.length > 0 || facts.extraIds.includes("arch:auth")) {
+  if (facts.topics?.signIn !== false && (authContracts.length + authRules.length + authAdrs.length > 0 || facts.extraIds.includes("arch:auth"))) {
     sections.push({
       slug: "auth-security",
       title: "Auth and security",
@@ -146,7 +149,7 @@ export function narrativeSections(facts: NarrativeFacts): NarrativeSectionPlan[]
   if (facts.contracts.length > 0) {
     sections.push({ slug: "api", title: "API", kind: "api", context: { contracts: facts.contracts } });
   }
-  const paymentFlows = facts.flows.filter((flow) => isPaymentFlow(flow, facts));
+  const paymentFlows = facts.topics?.payments === false ? [] : facts.flows.filter((flow) => isPaymentFlow(flow, facts));
   if (paymentFlows.length > 0) {
     const contractIds = new Set(paymentFlows.flatMap((flow) => flow.steps.flatMap((step) => (step.contract === undefined ? [] : [step.contract]))));
     sections.push({

@@ -20,6 +20,7 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
+import { narrativeFactsOf } from "../../src/views-export/gold-plans/narrative.js";
 
 const facts = (payments: boolean): NarrativeFacts => ({
   features: [{ id: "F-Auth", title: "Auth" }, { id: "F-Deck", title: "Deck" }],
@@ -68,6 +69,14 @@ describe("Q08 narrative writer", () => {
     const withPayments = narrativeSections(facts(true)).map((section) => section.slug);
     expect(withPayments).toContain("flow-checkout");
     expect(withPayments.at(-1)).toBe("payments");
+    // A product plan without the topic: the words alone write no document.
+    const planned = (on: boolean) => narrativeSections({ ...facts(true), topics: { payments: on, signIn: on } }).map((section) => section.slug);
+    expect(planned(true)).toEqual(withPayments);
+    expect(planned(false)).toEqual(withPayments.filter((slug) => slug !== "payments" && slug !== "auth-security"));
+    // An order is not a payment.
+    const orders = facts(false);
+    const flow = { id: "FLOW-order", title: "Order bread", steps: [{ actor: "customer", action: "places the order" }], failureModes: [] };
+    expect(narrativeSections({ ...orders, flows: [flow] }).map((section) => section.slug)).not.toContain("payments");
   });
 
   it("rejects a paragraph that cites nothing or cites an unknown id", () => {
@@ -172,5 +181,14 @@ describe("Q08 rendering", () => {
     expect(md).toContain("STOREDTEXT from the model.");
     expect(fs.readFileSync(path.join(dir, "docs", "overview.md"), "utf8")).toContain("STOREDTEXT");
     expect(md).not.toContain("Flow: Sign up");
+  });
+
+  it("takes the topics from the product plan's items, when there are any", () => {
+    const empty = { features: [], stack: [], conventions: [], decisions: [], adrs: [], flows: [], entities: [], contracts: [], world: { rules: [] } } as never;
+    const item = (id: string, title: string, text: string) => ({ id, kind: "spec_item", title, text, status: "active", fields: { record_type: "product_plan_item" } });
+    const shop = [item("CAP-order", "Order bread", "[Capability of the first version: must] then no payment is taken"), item("ACTOR-owner", "What the owner may do", "Signs in.")];
+    expect(narrativeFactsOf(empty, shop).topics).toEqual({ payments: false, signIn: true });
+    expect(narrativeFactsOf(empty, [item("CAP-pay", "Pay online", "[Capability of the first version: must]")]).topics).toEqual({ payments: true, signIn: false });
+    expect(narrativeFactsOf(empty, []).topics).toBeUndefined();
   });
 });

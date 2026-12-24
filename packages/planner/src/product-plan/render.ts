@@ -8,26 +8,45 @@ import type { ProductPlan, ProductPlanRecord } from "./types.js";
 export const PRODUCT_DOC = "PRODUCT.md";
 const LINK = `Read first: [${PRODUCT_DOC}](${PRODUCT_DOC}) says what version 1 does and why.`;
 
+const SOURCE_CHARS = 90;
+
+/** A stored value of a choice ("owner_soft_delete", "not_applicable") is not something the person wrote. */
+const isStoredValue = (value: string): boolean => /^not_applicable\b/.test(value) || /^[a-z0-9_.:,-]*$/.test(value);
+
+/** Cut at a word, so a long answer stays one short line. */
+function short(value: string): string {
+  const line = value.replace(/\s+/g, " ").trim();
+  if (line.length <= SOURCE_CHARS) return line;
+  const cut = line.slice(0, SOURCE_CHARS + 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : SOURCE_CHARS).replace(/[.,;:]$/, "")}...`;
+}
+
 const cell = (value: string): string => value.replace(/\|/g, "\\|");
 
 export function renderProductMd(record: ProductPlanRecord): string {
   const { plan, problems, sources } = record;
-  const from = (basis: readonly string[]): string => {
-    const answers = basis.flatMap((id) => (sources[id] !== undefined ? [sources[id]] : []));
-    return answers.length > 0 ? `from your answer: ${answers.join("; ")}` : "proposed by EF";
+  /** Where an item comes from: one short line for each thing the person said, each named once. */
+  const from = (basis: readonly string[]): string[] => {
+    const known = basis.flatMap((id) => (sources[id] !== undefined ? [sources[id]] : []));
+    const said = [...new Set(known.filter((value) => !isStoredValue(value)).map(short))];
+    if (said.length > 0) return said.map((words) => `From your answer: ${words}`);
+    return [known.length > 0 ? "From a choice you made" : "Proposed by EF"];
   };
+  const under = (lines: readonly string[]): string => lines.map((line) => `\n  - ${line}`).join("");
   const section = (title: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`## ${title}`, "", ...lines, ""]);
   const capability = (item: ProductPlan["capabilities"][number]): string[] => [
     `### ${item.title}`,
     "",
-    `${item.story} (${item.actor}, ${item.priority}; ${from(item.basis)})`,
+    `${item.story} (${item.actor}, ${item.priority})`,
+    "",
+    ...from(item.basis).map((line) => `- ${line}`),
     ...(item.reason === "" ? [] : ["", `Why: ${item.reason}`]),
     ...(item.acceptance.length === 0 ? [] : ["", "It is done when:", ...item.acceptance.map((one) => `- Given ${one.given || "the app is open"}, when ${one.when}, then ${one.then}`)]),
     ...(item.failure_cases.length === 0 ? [] : ["", "When something goes wrong:", ...item.failure_cases.map((one) => `- ${one.goes_wrong}: ${one.sees}`)]),
     "",
   ];
   const waits = (priority: "later" | "no"): string[] =>
-    plan.capabilities.filter((item) => item.priority === priority).map((item) => `- **${item.title}**: ${item.reason} (${from(item.basis)})`);
+    plan.capabilities.filter((item) => item.priority === priority).map((item) => `- **${item.title}**: ${item.reason}${under(from(item.basis))}`);
   return [
     "# What the first version is, and why",
     "",
@@ -42,11 +61,18 @@ export function renderProductMd(record: ProductPlanRecord): string {
       "Who may do what",
       plan.permissions.length === 0
         ? []
-        : ["| Who | What | Allowed |", "| --- | --- | --- |", ...plan.permissions.map((item) => `| ${cell(item.actor)} | ${cell(permissionWords(item))} | ${item.allowed ? "yes" : "no"} |`)],
+        : [
+            "| Who | Action | On | Allowed |",
+            "| --- | --- | --- | --- |",
+            // An action that already names its object is not given it twice.
+            ...plan.permissions.map(
+              (item) => `| ${cell(item.actor)} | ${cell(item.action)} | ${permissionWords(item) === item.action ? "" : cell(item.object)} | ${item.allowed ? "yes" : "no"} |`,
+            ),
+          ],
     ),
     ...section("States", plan.lifecycles.map((life) => `- **${life.thing}**: ${life.states.join(", ")}. ${life.moves.map((move) => `${move.from} to ${move.to} (${move.actor})`).join("; ")}`)),
-    ...section("Rules", plan.rules.map((item) => `- ${item.text} (${from(item.basis)})`)),
-    ...section("Assumptions", plan.assumptions.map((item) => `- ${item.text} Why: ${item.why} If this is wrong: ${item.if_wrong}`)),
+    ...section("Rules", plan.rules.map((item) => `- ${item.text}${under(from(item.basis))}`)),
+    ...section("Assumptions", plan.assumptions.map((item) => `- ${item.text}${under([`Why: ${item.why}`, `If this is wrong: ${item.if_wrong}`])}`)),
     ...section("Where two answers disagreed", plan.settled_conflicts.filter((item) => item.reason !== "").map((item) => `- ${item.reason}`)),
     ...section(
       "What apps of this kind need",

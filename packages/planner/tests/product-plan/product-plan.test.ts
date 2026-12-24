@@ -227,8 +227,24 @@ describe("what planning reads from it", () => {
 
   it("writes PRODUCT.md with reasons, honest sources and what is still open", () => {
     const md = renderProductMd({ plan, problems: ["something is open"], sources: { D1: "Customers do not need an account" } });
-    for (const part of ["## Still open in this plan", "## Version 1", "## Will not do", "## Who may do what", "If this is wrong: Times need slots", "general knowledge, not checked against a source", "from your answer: Customers do not need an account"]) {
+    for (const part of ["## Still open in this plan", "## Version 1", "## Will not do", "## Who may do what", "If this is wrong: Times need slots", "general knowledge, not checked against a source", "- From your answer: Customers do not need an account"]) {
       expect(md).toContain(part);
     }
+  });
+
+  it("writes sources, permissions and assumptions so a person can read them", () => {
+    const changed = bakeryPlan() as any;
+    changed.capabilities[0].basis = ["D1", "D2", "D3", "D4"];
+    changed.rules[0].basis = ["D2"];
+    changed.permissions[0] = { ...changed.permissions[0], action: "mark ready or cancelled placed orders", object: "placed or ready orders" };
+    const long = "Customers see our breads and cakes with prices, order them for pickup, and tell us a name and a phone number when they do";
+    const md = renderProductMd({ plan: parseProductPlan(changed)!, problems: [], sources: { D1: long, D2: "not_applicable", D3: "owner_soft_delete", D4: long } });
+    expect(md).not.toMatch(/not_applicable|owner_soft_delete/);
+    expect(md.split("\n")).toContain("- From your answer: Customers see our breads and cakes with prices, order them for pickup, and tell us a name...");
+    // Two answers in the same words are one line.
+    expect(md.split("### ")[1]!.match(/From your answer: Customers see/g)).toHaveLength(1);
+    expect(md).toContain("  - From a choice you made");
+    expect(md).toMatch(/\| mark ready or cancelled placed orders \|  \| yes \|/);
+    expect(md).toMatch(/\n- [^\n]+\n  - Why: [^\n]+\n  - If this is wrong: [^\n]+/);
   });
 });

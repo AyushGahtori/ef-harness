@@ -232,6 +232,21 @@ describe("ApiConnectionManager", () => {
     expect(dropped.connection.verifiedAt).toBeNull();
   });
 
+  it("deletes a connection whose key is already gone from the vault, but not one the vault cannot reach", async () => {
+    const env = harness(() => models(["gpt-5.1"]));
+    const saved = await env.manager.savePastedKey({ rawKey: key(openAiProjectPrefix), label: "Personal OpenAI" });
+    if (saved.outcome !== "saved") throw new Error("expected save");
+    const fails = (name: string) => async () => {
+      throw Object.assign(new Error("no"), { name });
+    };
+    Object.assign(env.vault, { deleteSecret: fails("VaultError") });
+    await expect(env.manager.delete(saved.connection.connectionId)).rejects.toThrow("no");
+    expect(env.manager.list()).toHaveLength(1);
+    Object.assign(env.vault, { deleteSecret: fails("SecretNotFoundError") });
+    await env.manager.delete(saved.connection.connectionId);
+    expect(env.manager.list()).toHaveLength(0);
+  });
+
   it("rotates in place, disables without deleting history, and purges the vault on delete", async () => {
     const original = key(openAiProjectPrefix, "9x2a");
     const rotatedKey = key(openAiProjectPrefix, "1c3d");

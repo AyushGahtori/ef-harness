@@ -217,7 +217,12 @@ export class ApiConnectionManager {
 
   async delete(connectionId: string): Promise<void> {
     const existing = this.require(connectionId);
-    await this.vault.deleteSecret(existing.vaultRef);
+    try {
+      await this.vault.deleteSecret(existing.vaultRef);
+    } catch (error) {
+      // The key is gone already, for example after a stop halfway through a delete. The connection still has to go.
+      if (!(error instanceof Error && error.name === "SecretNotFoundError")) throw error;
+    }
     this.connections.delete(connectionId);
   }
 
