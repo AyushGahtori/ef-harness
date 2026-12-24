@@ -215,7 +215,11 @@ export function redactSecrets(message: string, secrets: readonly string[]): stri
   return redacted;
 }
 
-function assertHeldBackStaysOutOfSlot(worktreePath: string, checks: readonly MaterializedCheck[]): void {
+/**
+ * Only what a hidden check alone knows is a secret. A word that a visible check states, or that is part of an input
+ * the app is given, is public on purpose: two checks of one address often expect the same error code.
+ */
+export function assertHeldBackStaysOutOfSlot(worktreePath: string, checks: readonly MaterializedCheck[]): void {
   const secrets: string[] = [];
   for (const check of checks) {
     if (check.ref.visibility !== "held_back") continue;
@@ -223,8 +227,12 @@ function assertHeldBackStaysOutOfSlot(worktreePath: string, checks: readonly Mat
     const canonical = canonicalJson(check.expected);
     if (canonical.length >= 8) secrets.push(canonical);
   }
+  const open = checks
+    .flatMap((check) => [check.ref.checkId, check.entry, check.input, ...(check.ref.visibility === "held_back" ? [] : [check.expected])])
+    .map((value) => canonicalJson(value ?? null))
+    .join("\n");
   const root = join(worktreePath, ".harness-verifier");
-  if (treeContains(root, secrets)) {
+  if (treeContains(root, secrets.filter((secret) => !open.includes(secret)))) {
     throw new VerifierIntegrityError(
       "held-back expectation leaked into the verifier slot",
       "expectations",
