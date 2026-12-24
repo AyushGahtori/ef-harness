@@ -1,6 +1,6 @@
 /**
- * The walk through the accepted design (PRODUCT-PLAN-STAGE.md, section 5): a reviewer walks every case, what blocks a
- * case is patched by section once, and only those cases are walked again. It never stops planning.
+ * The walk through the accepted design (PRODUCT-PLAN-STAGE.md, section 5): a reviewer walks every case, what it
+ * finds is patched by section once, and only those cases are walked again. It never stops planning.
  */
 import { applyRepairResponse, buildRepairInstruction, inVersionOne, violation, type ProductPlan } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -107,27 +107,25 @@ export async function runReviewedArchitecture(
     return first;
   }
   const { now, later } = split(found, deps.plan);
-  const blocks = now.filter((item) => item.severity === "blocks");
-  const weak = now.filter((item) => item.severity === "weak");
-  if (blocks.length === 0) {
-    save({ open: weak, later });
+  if (now.length === 0) {
+    save({ later });
     return first;
   }
 
-  deps.say?.(`Repairing ${String(blocks.length)} ${blocks.length === 1 ? "thing that stops" : "things that stop"} a case`);
-  const repaired = await repair(stage, deps, input, draft, blocks);
+  // What only works badly is repaired too: a design is cheap to change now and dear to change once it is built.
+  deps.say?.(`Repairing ${String(now.length)} ${now.length === 1 ? "thing" : "things"} the walk found`);
+  const repaired = await repair(stage, deps, input, draft, now);
   if (repaired === null) {
     save({ open: now, later });
     return first;
   }
-  // The second walk is for the broken cases only.
-  const named = new Set(blocks.map((item) => item.case));
+  // The second walk is for the cases with a finding only.
+  const named = new Set(now.map((item) => item.case));
   const only = Array.isArray(cases.cases) ? { ...cases, cases: (cases.cases as Json[]).filter((item) => named.has(String(item.case))) } : cases;
-  const again = await ask({ ...only, design: designForWalk(repaired.draft), check_again: blocks.map((item) => ({ case: item.case, step: item.step, problem: item.problem })) }, "Architecture · walk-through again");
-  const still = Array.isArray(again) ? split(again, deps.plan).now.filter((item) => item.severity === "blocks" && named.has(item.case)) : [];
+  const again = await ask({ ...only, design: designForWalk(repaired.draft), check_again: now.map((item) => ({ case: item.case, step: item.step, problem: item.problem })) }, "Architecture · walk-through again");
   // Without a second walk the repair is not proven: the findings stay, said as they were.
-  const open = Array.isArray(again) ? [...still, ...weak] : now;
-  save({ repaired: Array.isArray(again) ? Math.max(0, blocks.length - still.length) : 0, open, later });
+  const open = Array.isArray(again) ? split(again, deps.plan).now.filter((item) => named.has(item.case)) : now;
+  save({ repaired: Array.isArray(again) ? Math.max(0, now.length - open.length) : 0, open, later });
   return repaired.result;
 }
 
@@ -137,9 +135,9 @@ async function repair(
   deps: ArchitectureReviewDeps,
   input: ArchitectureStageInput,
   draft: string,
-  blocks: readonly WalkFinding[],
+  found: readonly WalkFinding[],
 ): Promise<{ draft: string; result: ArchitectureStageResult } | null> {
-  const violations = blocks.map((item) => violation("walk_blocked", `In ${item.section || "the design"}: ${item.problem} ${item.change}`, [item.case]));
+  const violations = found.map((item) => violation("walk_blocked", `In ${item.section || "the design"}: ${item.problem} ${item.change}`, [item.case]));
   try {
     const reply = await deps.gateway!.adapterForRole("architect").completeJson({
       systemPrompt: SYSTEM_ARCHITECT_PROMPT_ENTRY.text,

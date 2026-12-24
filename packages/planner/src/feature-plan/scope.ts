@@ -143,16 +143,17 @@ export function assertWithinFeatureRoot(
 ): void {
   const root = normalizePath(featureRoot).replace(/\/+$/, "");
   const tests = `tests/${featureSlugFromRoot(root)}`;
-  for (const file of task.files) {
+  const outside = task.files.filter((file) => {
     const normalized = normalizePath(file);
-    if (normalized.startsWith(`${root}/`) || normalized.startsWith(`${tests}/`)) continue;
-    if (extraAllowed.some((pattern) => globMatches(pattern, normalized))) continue;
-    throw new FeaturePlanError(
-      "file_outside_feature_root",
-      `Task ${task.id} writes ${file}, which is outside ${featureRoot}/ and ${tests}/; move it under ${featureRoot}/`,
-      { taskId: task.id, file, featureRoot },
-    );
-  }
+    if (normalized.startsWith(`${root}/`) || normalized.startsWith(`${tests}/`)) return false;
+    return !extraAllowed.some((pattern) => globMatches(pattern, normalized));
+  });
+  if (outside.length === 0) return;
+  throw new FeaturePlanError(
+    "file_outside_feature_root",
+    `Task ${task.id} writes ${outside.join(", ")}, which is outside ${featureRoot}/ and ${tests}/; move it under ${featureRoot}/`,
+    { taskId: task.id, file: outside[0], featureRoot },
+  );
 }
 
 /** Turns `/api/orders/:id` and `/api/orders/{id}` into segments where `:` marks a parameter. */

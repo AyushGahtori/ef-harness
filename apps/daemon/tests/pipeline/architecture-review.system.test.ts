@@ -70,6 +70,13 @@ describe("the walk through the design", () => {
     expect(run.notes).toEqual(["Adding a second one replaces the first. Suggested change: Drop the unique mark on kind."]);
   });
 
+  it("repairs what only works badly too, while a design is still cheap to change", async () => {
+    const run = await reviewed([{ findings: [{ ...FINDING, severity: "weak" }] }, { findings: [] }], drop);
+    expect(run.asked).toHaveLength(3);
+    expect(run.columns().find((field) => field.name === "kind")!.unique).toBeFalsy();
+    expect(run.record).toMatchObject({ repaired: 1, open: [] });
+  });
+
   it("changes nothing when the walk works", async () => {
     const run = await reviewed([{ findings: [] }]);
     expect(run.asked).toHaveLength(1);

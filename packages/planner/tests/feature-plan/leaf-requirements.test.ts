@@ -109,7 +109,8 @@ describe("BUG-011 leaf requirements", () => {
     const error = thrown(() => validateFeaturePlan(plan([leaf({ requirementIds: [] })]), context(), { requireLeafRequirements: true }));
     expect(error).toBeDefined();
     expect(error!.code).toBe("invalid_model_output");
-    expect(error!.message).toBe("Leaf deck-leaf implements no requirement");
+    expect(error!.message).toContain("Leaf deck-leaf implements no requirement");
+    expect(error!.details.codes).toEqual(["invalid_model_output", "uncovered_requirement"]);
   });
 
   it("keeps the default mode unchanged: a leaf with no requirement is not rejected by this rule", () => {

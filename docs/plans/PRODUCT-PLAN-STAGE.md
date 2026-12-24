@@ -61,7 +61,7 @@ Counting finds missing pieces. It does not find that "Save" overwrites the only 
 
 **After the task details (one call for each feature).** The same walk, over the task texts: does every step have a task that does it, do the names, routes, methods and shapes agree between the tasks, can the journey steps pass with the data they use.
 
-`blocks` findings go through the existing repair of that section or task, once, and the walk is checked again for those cases only. What is left is shown to the person in the plan preview in plain words. The review never adds features: a repair that needs something outside version 1 becomes an assumption or a `later` item.
+Design findings of both kinds, and `blocks` findings about tasks, go through the existing repair of that section or task, once, and the walk is checked again for those cases only. What is left is shown to the person in the plan preview in plain words. The review never adds features: a repair that needs something outside version 1 becomes an assumption or a `later` item.
 
 **Checked by code, without a model**, in the existing gates, with a repair message: a sign-in with no place for its sessions and no check on protected routes; the same path with different methods or status sets in two places; a task that uses another feature's route without depending on it; a journey step that uses an id nothing created; setup work that fits no decision, such as tenants in an app for one shop.
 

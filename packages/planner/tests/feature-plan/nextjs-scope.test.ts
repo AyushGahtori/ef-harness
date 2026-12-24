@@ -114,6 +114,21 @@ describe("Next.js feature scope (WP15)", () => {
     expect(error?.message).toContain("src/app/deck/page.tsx");
   });
 
+  it("says every wrong place at once, so that one repair round can fix them all", () => {
+    const files = ["src/app/owner/page.tsx", "src/app/api/owner/route.ts", "src/app/setup/page.tsx", "src/app/api/setup/route.ts", "src/app/login/page.tsx"];
+    const leaves = files.map((file, index) => ({ ...leaf([file]), id: `leaf-${String(index)}`, checks: [check(`chk-${String(index)}`)] }) as PlannedTask);
+    const error = thrown(() => validateFeaturePlan(plan(leaves), context(["Node.js"])));
+    expect(error?.code).toBe("file_outside_feature_root");
+    for (const file of files) expect(error?.message).toContain(file);
+    expect(error?.details.codes).toEqual(["file_outside_feature_root"]);
+  });
+
+  it("says faults of different kinds at once", () => {
+    const wrong = { ...leaf(["src/app/deck/page.tsx"]), dependsOn: ["nothing"] } as PlannedTask;
+    const error = thrown(() => validateFeaturePlan(plan([wrong]), context(["Node.js"])));
+    expect(error?.details.codes).toEqual(["dangling_node", "file_outside_feature_root"]);
+  });
+
   it("keeps the feature root for Next.js files outside src/app", () => {
     const error = thrown(() => assertWithinFeatureRoot(leaf(["src/lib/other.ts"]), ROOT, [...NEXT_APP_FILE_GLOBS]));
     expect(error?.code).toBe("file_outside_feature_root");

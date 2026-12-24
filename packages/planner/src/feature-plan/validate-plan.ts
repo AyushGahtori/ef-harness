@@ -1,4 +1,4 @@
-import { FeaturePlanError } from "./errors.js";
+import { checkAll, checkEach, FeaturePlanError } from "./errors.js";
 import { fieldBindIssue, knownResponseFields } from "./field-bind.js";
 import { classifyJourneyEntry } from "./journey-script.js";
 import { lintOracleCase } from "./oracle-lint.js";
@@ -43,10 +43,20 @@ export function validateFeaturePlan(
   const all = [...document.tasks, document.integration];
   const ids = all.map((task) => task.id);
   assertUnique(ids, "Duplicate task id");
-  for (const task of all) {
-    assertTaskBounds(task);
-    assertTouches(task);
-    assertVisibleChecks(task, context);
+  checkAll([
+    () => assertTasks(all, ids, context),
+    () => assertDisjointWriteScopes(all),
+    () => assertSlots(document, options),
+    () => assertReferences(all, context),
+    () => assertArchitectureRules(all, document, context),
+    () => assertCheckIds(all, document),
+    () => assertRequirementsCovered(document, context),
+  ]);
+}
+
+function assertTasks(all: readonly PlannedTask[], ids: readonly string[], context: PlanContext): void {
+  checkEach(all, (task) => {
+    checkAll([() => assertTaskBounds(task), () => assertTouches(task), () => assertVisibleChecks(task, context)]);
     if (task.dependsOn.includes(task.id)) {
       throw new FeaturePlanError("dangling_node", `Task ${task.id} depends on itself`, { nodeId: task.id });
     }
@@ -57,8 +67,10 @@ export function validateFeaturePlan(
         });
       }
     }
-  }
-  assertDisjointWriteScopes(all);
+  });
+}
+
+function assertSlots(document: FeaturePlanDocument, options: FeaturePlanValidationOptions): void {
   const leaves = document.tasks.filter((task) => task.taskType === "leaf");
   if (options.requireLeafRequirements === true) {
     for (const leaf of leaves) {
@@ -84,10 +96,13 @@ export function validateFeaturePlan(
   if (!document.integration.checks.some((check) => check.id === document.journeyCheck.id)) {
     throw new FeaturePlanError("missing_visible_check", "Feature integration slot must carry the journey check");
   }
+}
+
+function assertReferences(all: readonly PlannedTask[], context: PlanContext): void {
   const requirementIds = new Set(context.requirements.map((requirement) => requirement.id));
   const contractIds = new Set(context.contracts.map((contract) => contract.id));
   const entityIds = new Set(context.entities.map((entity) => entity.id));
-  for (const task of all) {
+  checkEach(all, (task) => {
     for (const requirementId of task.requirementIds) {
       if (!requirementIds.has(requirementId)) {
         throw new FeaturePlanError(
@@ -121,8 +136,10 @@ export function validateFeaturePlan(
         }
       }
     }
-  }
-  assertArchitectureRules(all, document, context);
+  });
+}
+
+function assertCheckIds(all: readonly PlannedTask[], document: FeaturePlanDocument): void {
   const seenChecks = new Set<string>();
   for (const task of all) {
     for (const check of task.checks) {
@@ -132,7 +149,11 @@ export function validateFeaturePlan(
       seenChecks.add(check.id);
     }
   }
-  for (const requirement of context.requirements) {
+}
+
+function assertRequirementsCovered(document: FeaturePlanDocument, context: PlanContext): void {
+  const leaves = document.tasks.filter((task) => task.taskType === "leaf");
+  checkEach(context.requirements, (requirement) => {
     const owners = leaves.filter((task) => task.requirementIds.includes(requirement.id));
     if (owners.length === 0) {
       throw new FeaturePlanError(
@@ -151,7 +172,7 @@ export function validateFeaturePlan(
         { nodeId: requirement.id },
       );
     }
-  }
+  });
 }
 
 /**
@@ -176,7 +197,7 @@ function assertTouches(task: PlannedTask): void {
 }
 
 function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
-  for (const check of task.checks) {
+  checkEach(task.checks, (check) => {
     const known = knownResponseFields(
       {
         checkId: check.id,
@@ -201,7 +222,7 @@ function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
     if (issue) {
       throw new FeaturePlanError("response_field", issue, { checkId: check.id });
     }
-  }
+  });
 }
 
 function assertCheckClean(check: PlannedCheck, publicPaths: readonly string[] = []): void {
@@ -249,15 +270,25 @@ const ENVELOPE_FIELDS = new Set(["data", "error", "code", "message", "details", 
 function assertArchitectureRules(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext): void {
   const architecture = context.architectureContext;
   if (!architecture) return;
-  if (!architecture.databaseExists) for (const task of all) assertNoPhase0OwnedWrites(task);
+  checkAll([
+    () => assertFilePlaces(all, architecture),
+    () => assertRequiredRouteFiles(all, architecture),
+    () => assertScreensAndData(document, context, architecture),
+    () => assertEndpointChecks(all, document, context, architecture),
+  ]);
+}
+
+function assertFilePlaces(all: readonly PlannedTask[], architecture: ArchitectureContext): void {
+  if (!architecture.databaseExists) checkEach(all, assertNoPhase0OwnedWrites);
   const root = architecture.featureRoot;
   // Next.js widens the root only for App Router pages and API routes; every other stack keeps one root.
   const nextRoutes = [...(isNextStack(architecture.stack?.map((item) => item.name)) ? NEXT_APP_FILE_GLOBS : []), ...(architecture.databaseExists ? PHASE0_OWNED_GLOBS : [])];
   if (root !== undefined && root.length > 0) {
-    for (const task of all) assertWithinFeatureRoot(task, root, nextRoutes);
+    checkEach(all, (task) => assertWithinFeatureRoot(task, root, nextRoutes));
   }
-  assertRequiredRouteFiles(all, architecture);
-  assertScreensAndData(document, context, architecture);
+}
+
+function assertEndpointChecks(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext, architecture: ArchitectureContext): void {
   const endpoints: EndpointInput[] = [...(architecture.ownedEndpoints ?? []), ...(architecture.consumedEndpoints ?? [])];
   if (endpoints.length === 0) return;
   const responseTypes = new Map<string, string>();
@@ -265,8 +296,8 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
     if (contract.responseType !== undefined) responseTypes.set(contract.route, contract.responseType);
   }
   const checks = [...all.flatMap((task) => task.checks.map((check) => ({ task, check }))), { task: document.integration, check: document.journeyCheck }];
-  for (const { check } of checks) {
-    if (check.kind !== "api") continue;
+  checkEach(checks, ({ check }) => {
+    if (check.kind !== "api") return;
     const routes = routesCalledBy(check);
     const unknown = routes.filter((route) => !endpoints.some((endpoint) => routeMatches(endpoint.route, route)));
     if (unknown.length > 0) {
@@ -279,7 +310,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
     const called = endpoints.find((endpoint) => routes.some((route) => routeMatches(endpoint.route, route)));
     const responseType = called === undefined ? undefined : (called.responseType ?? responseTypes.get(called.route));
     const allowed = responseType === undefined ? [] : fieldsOfType(responseType);
-    if (called === undefined || allowed.length === 0) continue;
+    if (called === undefined || allowed.length === 0) return;
     writeAssertion(check, dropUnknownResponseReads(check.example.assertion, allowed));
     for (const field of fieldsRead(check.example.assertion)) {
       if (ENVELOPE_FIELDS.has(field) || allowed.includes(field)) continue;
@@ -289,7 +320,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
         { checkId: check.id, field },
       );
     }
-  }
+  });
 }
 
 const UI_FILE = /\.(?:tsx|jsx|vue|svelte|html)$/i;
@@ -335,7 +366,7 @@ function assertScreensAndData(document: FeaturePlanDocument, context: PlanContex
 }
 
 function assertRequiredRouteFiles(all: readonly PlannedTask[], architecture: ArchitectureContext): void {
-  for (const required of architecture.requiredRouteFiles ?? []) {
+  checkEach(architecture.requiredRouteFiles ?? [], (required) => {
     const file = normalizePath(required.file);
     const written = all.some((task) => task.files.some((item) => normalizePath(item) === file));
     if (!written) {
@@ -345,17 +376,17 @@ function assertRequiredRouteFiles(all: readonly PlannedTask[], architecture: Arc
         { route: required.route, file: required.file },
       );
     }
-  }
+  });
   const requiredFiles = (architecture.requiredRouteFiles ?? []).map((required) => required.file);
   if (requiredFiles.length === 0) return;
-  for (const task of all) {
-    if (taskHasRunnableCheck(task, requiredFiles)) continue;
+  checkEach(all, (task) => {
+    if (taskHasRunnableCheck(task, requiredFiles)) return;
     throw new FeaturePlanError(
       "missing_visible_check",
       `Task ${task.id} needs a runnable check: a route or page check when it writes a required route file, otherwise a module check with a concrete expected.`,
       { taskId: task.id },
     );
-  }
+  });
 }
 
 /**
