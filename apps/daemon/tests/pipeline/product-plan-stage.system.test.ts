@@ -11,7 +11,7 @@ import { runStoppable } from "../../src/pipeline/run-stop.js";
 import { renderProductMd } from "@ef-harness/planner";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
-import { makeProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
+import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -329,5 +329,20 @@ describe("nothing is lost on the way", () => {
     const made = await makeProductPlan(input(stateDb, model.gateway));
     expect(model.asked[0]![0]).toContain("already_built");
     expect(made!.plan.capabilities.map((item) => item.title)).toContain("Loyalty stamps");
+  });
+
+  it("writes a review finding that needs more than version 1 into the record and PRODUCT.md, once", async () => {
+    const stateDb = project();
+    await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    const plans = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plans-"));
+    cleanup.push(() => fs.rmSync(plans, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(plans, "PRODUCT.md"), "old");
+    const found = [{ case: "CAP-place-order", problem: "No reminder is sent", change: "Send a reminder by e-mail" }];
+    addReviewLaterItems(stateDb, found, plans);
+    const after = readProductPlan(stateDb)!.plan.capabilities;
+    expect(JSON.stringify(after)).toContain("reminder");
+    expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("reminder");
+    addReviewLaterItems(stateDb, found, plans);
+    expect(readProductPlan(stateDb)!.plan.capabilities).toHaveLength(after.length);
   });
 });
