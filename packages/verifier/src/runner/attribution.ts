@@ -76,6 +76,8 @@ export function attributeVerificationFailure(input: AttributionInput): FailureAt
 
   const heldBack = input.visibility === "held_back";
   const rule = input.ruleId ? ` for rule ${input.ruleId}` : "";
+  // The worker sees a visible check anyway, so it also gets what happened. A held-back check must not give itself away.
+  const why = input.signals?.plainMessage ? ` ${input.signals.plainMessage}` : "";
   return {
     attribution: "implementation",
     affectsWorkerQualityScore: true,
@@ -86,6 +88,6 @@ export function attributeVerificationFailure(input: AttributionInput): FailureAt
     holdForEnvRecovery: false,
     workerMessage: heldBack
       ? `Held-back check ${input.checkId} failed${rule}.`
-      : `Check ${input.checkId} did not match the locked expectation${rule}.`,
+      : `Check ${input.checkId} did not match the locked expectation${rule}.${why}`,
   };
 }

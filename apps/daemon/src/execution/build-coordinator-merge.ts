@@ -720,7 +720,12 @@ export async function ensureFeatureBranch(
   baseSha: string,
 ): Promise<void> {
   const check = await execGit(["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], { cwd: git.repo });
-  if (check.status !== 0) {
+  if (check.status === 0) return;
+  try {
     git.branch(`harness/f/${featureId}`, baseSha);
+  } catch (error) {
+    // Two tasks of one feature can start together: the other one made the branch between the look and this call.
+    const made = await execGit(["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], { cwd: git.repo });
+    if (made.status !== 0) throw error;
   }
 }

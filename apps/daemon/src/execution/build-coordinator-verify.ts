@@ -100,6 +100,14 @@ export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId
   };
 }
 
+/** What the worker is told about a visible check that failed: the real error or value, short and without secrets. */
+export function failureForWorker(run: { readonly failure: string | null; readonly detail?: string | null; readonly stderr?: string; readonly observed: unknown }, typeErrorText: string): string {
+  if (typeErrorText !== "") return `Type errors: ${redactChatText(typeErrorText.slice(0, 600))}`;
+  const detail = (run.detail ?? run.stderr ?? "").trim().slice(-600);
+  const seen = run.observed === null || run.observed === undefined ? "" : ` It returned ${JSON.stringify(run.observed).slice(0, 400)}.`;
+  return redactChatText(`What happened (${run.failure ?? "failed"}): ${detail === "" ? "no message" : detail}.${seen}`);
+}
+
 export async function verifyInCleanCheckout(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -425,7 +433,7 @@ export async function verifyInCleanCheckout(
           observed: spec.legacy === true ? { ok: pass } : pass || executed.status !== "pass" ? executed.observed : { ok: false },
           hasObserved: true,
           reporterStatus: pass ? ("pass" as const) : ("fail" as const),
-          signals: null,
+          signals: pass || spec.visibility !== "visible" ? null : { plainMessage: failureForWorker(executed, typed) },
           trace: Buffer.from(executed.stdout, "utf8"),
           log: Buffer.from(`${executed.stderr}\n${executed.detail ?? ""}`, "utf8"),
         });
