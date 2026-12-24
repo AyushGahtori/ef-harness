@@ -142,6 +142,20 @@ jobs:
             Write-Output "===== $($dump.Name)"
             Get-Content $dump.FullName -TotalCount 12
           }
+          # The app keeps no output of a service that stopped, so it is started here once by itself, in its own folders.
+          $alone = Join-Path $env:RUNNER_TEMP 'alone'
+          foreach ($name in 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME') {
+            New-Item -ItemType Directory -Force -Path (Join-Path $alone $name) | Out-Null
+            Set-Item "env:$name" (Join-Path $alone $name)
+          }
+          $cli = 'opencode\packages\cli\dist\cli-windows-x64\bin\ef-cli.exe'
+          $service = Start-Process $cli -ArgumentList 'serve', '--service', '--print-logs' -PassThru -NoNewWindow -RedirectStandardOutput "$alone\out.txt" -RedirectStandardError "$alone\err.txt"
+          Start-Sleep -Seconds 20
+          Write-Output "===== the service started alone: $(if ($service.HasExited) { "exited with $($service.ExitCode)" } else { 'still running after 20 s' })"
+          if (-not $service.HasExited) { $service.Kill($true) }
+          foreach ($file in "$alone\out.txt", "$alone\err.txt") {
+            Get-Content $file -Tail 40 | ForEach-Object { $_ -replace '(?i)(password|token|secret|authorization)(\W{1,6})\S+', '$1$2<cut>' }
+          }
           Write-Output "::error::the desktop smoke test recorded $($dumps.Count) BLOCKED step(s)"
           exit 1
       # A test that runs out of time on this runner only: where its time goes, so no limit is changed on a guess.
