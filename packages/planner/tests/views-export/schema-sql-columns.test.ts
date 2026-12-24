@@ -1,6 +1,10 @@
 // covers: AREA-PLAN — schema.sql enforces what the architect wrote on a column, and never stores a note as a value
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
 import { renderSchemaSql } from "../../src/views-export/gold-plans/render-schema-sql.js";
 import type { GoldEntity } from "../../src/views-export/gold-plans/types.js";
 
@@ -36,4 +40,26 @@ describe("schema.sql columns", () => {
     expect(() => add("o4", "k4", "placed", "nothing")).toThrow(/FOREIGN KEY/);
     db.close();
   });
+
+  it("writes the limit of a stored entity into schema.sql", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ef-schema-"));
+    const nodes = [{ id: "entity:Note", kind: "entity", title: "notes", text: "", status: "active", fields: { arch_role: "entity", table: "notes", owner: "F-Notes", columns: [{ name: "body", type: "text", nullable: false, max_length: 80 }] } }];
+    renderGoldPlanPack(dir, { nodes: nodes as never, draft: {} as never, featurePlans: [], tasks: [] });
+    expect(readFileSync(path.join(dir, "schema.sql"), "utf8")).toContain("CHECK (length(body) <= 80)");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("the database refuses a text longer than its column allows", () => {
+    const sql = renderSchemaSql([
+      { owner: "F-Orders", relations: [], id: "entity:Order", table: "orders", columns: [{ name: "id", type: "text", nullable: false }, { name: "note", type: "text", nullable: true, max_length: 5 }, { name: "count", type: "integer", nullable: true, max_length: 2 }] } as unknown as GoldEntity,
+    ]);
+    const db = new DatabaseSync(":memory:");
+    db.exec(sql);
+    const add = (id: string, note: string | null): unknown => db.prepare("INSERT INTO orders (id, note, count) VALUES (?, ?, 1234)").run(id, note);
+    add("o1", "12345");
+    add("o2", null);
+    expect(() => add("o3", "123456")).toThrow(/CHECK/);
+    db.close();
+  });
 });
+

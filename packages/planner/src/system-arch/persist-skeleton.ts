@@ -152,6 +152,7 @@ export function skeletonDraft(
           ...(field.default !== undefined ? { default: field.default } : {}),
           ...(field.enum !== undefined ? { enum: field.enum } : {}),
           ...(field.references !== undefined ? { references: field.references } : {}),
+          ...(field.max_length !== undefined ? { max_length: field.max_length } : {}),
         })),
         relations: entity.relations,
         ...(entity.indexes !== undefined ? { indexes: entity.indexes } : {}),

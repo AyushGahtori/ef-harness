@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { parseArchitectOutput } from "../../src/system-arch/architect-schema.js";
 import { skeletonKeyViolations } from "../../src/system-arch/skeleton-keys.js";
+import { skeletonDraft } from "../../src/system-arch/persist-skeleton.js";
 import type { SystemSkeleton } from "../../src/system-arch/types.js";
 import { kitchenJson } from "./kitchen-fixture.js";
 
@@ -55,5 +56,13 @@ describe("text a person types", () => {
     expect(codes((raw) => todo(raw, "{ title: string }", {}))).toContain("field_limit_missing");
     const limited = codes((raw) => todo(raw, "{ title: string; createdAt: string }", { max_length: 80 }));
     expect(limited).not.toContain("field_limit_missing");
+  });
+});
+
+describe("a column's length limit", () => {
+  it("is still on the column once the architecture is stored", () => {
+    const graph = skeletonDraft(parsed((raw) => todo(raw, "{ title: string }", { max_length: 80 })), new Set());
+    const fields = graph.nodes.find((one) => one.id === "entity:Todo")!.fields as { columns: Record<string, unknown>[] };
+    expect(fields.columns.find((column) => column["name"] === "title")).toMatchObject({ max_length: 80 });
   });
 });
