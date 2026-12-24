@@ -125,7 +125,8 @@ export function prepareOpenAIResponses(
   // list of URLs the model consulted". max_tool_calls (API reference) bounds the built-in calls of one reply.
   // A ChatGPT sign-in takes no hosted tool, so it never gets one.
   if (request.webSearch && request.route !== "siwc") {
-    tools.push({ type: "web_search" });
+    // Left out, the place falls back to the United States (WebSearchTool in the openai npm package 7.82.1).
+    tools.push({ type: "web_search", user_location: { type: "approximate" } });
     body.max_tool_calls = request.webSearch.maxUses;
     include.push("web_search_call.action.sources");
   }

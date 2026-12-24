@@ -699,7 +699,7 @@ describe("OpenAIResponsesAdapter", () => {
     await withMock(
       (res, captured) => {
         const body = JSON.parse(captured.body) as { tools: unknown[]; include: string[]; max_tool_calls: number };
-        expect(body.tools).toEqual([{ type: "web_search" }]);
+        expect(body.tools).toEqual([{ type: "web_search", user_location: { type: "approximate" } }]);
         expect(body.max_tool_calls).toBe(3);
         expect(body.include).toContain("web_search_call.action.sources");
         writeSse(
