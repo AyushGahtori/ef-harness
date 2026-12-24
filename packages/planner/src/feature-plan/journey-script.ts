@@ -83,7 +83,8 @@ export function resolveBareExport(
 ): { readonly entryPoint: string; readonly exportName: string } {
   const entry = check.entryPoint.trim();
   const existing = check.exportName ?? "";
-  if (existing.length > 0 || !BARE_IDENTIFIER.test(entry)) return { entryPoint: check.entryPoint, exportName: existing };
+  // A planner often fills in both fields with the same name; that is still a bare export.
+  if ((existing.length > 0 && existing !== entry) || !BARE_IDENTIFIER.test(entry)) return { entryPoint: check.entryPoint, exportName: existing };
   const file = modules.get(entry);
   return file === undefined ? { entryPoint: check.entryPoint, exportName: existing } : { entryPoint: file, exportName: entry };
 }
@@ -143,13 +144,26 @@ async function runModule(entry) {
   const candidate = entry.exportName ? imported[entry.exportName] : imported.default;
   let actual;
   if (typeof candidate === "function") {
-    let arg = spec.input;
+    // The same reading as the unit checks: a JSON list is the list of arguments, no input is no argument.
+    let args = spec.input.length > 0 ? [spec.input] : [];
     try {
-      arg = JSON.parse(spec.input);
+      const parsed = JSON.parse(spec.input);
+      args = Array.isArray(parsed) ? parsed : [parsed];
     } catch {
-      arg = spec.input;
+      // Not JSON: the text itself is the argument.
     }
-    actual = await candidate(arg);
+    const throwsName = /^(?:throws|rejects)\\b\\s*(.*)$/i.exec(spec.expected.trim());
+    try {
+      actual = await candidate(...args);
+    } catch (error) {
+      if (!throwsName) throw error;
+      const wanted = throwsName[1].trim();
+      const named = wanted !== "Error" && /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$|^[A-Za-z]*Error$/.test(wanted);
+      const thrown = [error?.name, error?.code, error?.constructor?.name, errorText(error)].join(" ").toLowerCase();
+      if (named ? thrown.includes(wanted.toLowerCase()) : !/^(?:TypeError|ReferenceError|SyntaxError)$/.test(String(error?.name))) return;
+      throw error;
+    }
+    if (throwsName) throw new Error("assertion failed: the call did not throw, expected " + spec.expected);
   } else {
     actual = candidate;
   }
