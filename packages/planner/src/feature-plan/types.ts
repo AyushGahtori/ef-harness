@@ -123,6 +123,12 @@ export interface UpstreamExportInput {
   readonly exports: readonly string[];
 }
 
+export interface ScreenInput {
+  readonly route: string;
+  readonly purpose: string;
+  readonly calls: readonly string[];
+}
+
 /** What the feature planner is told about the architecture (Q04). Every part is optional. */
 export interface ArchitectureContext {
   readonly stack?: readonly { readonly name: string; readonly version?: string; readonly boundary?: string }[];
@@ -134,6 +140,8 @@ export interface ArchitectureContext {
   readonly consumedEndpoints?: readonly EndpointInput[];
   /** Route files the plan must write. Empty or absent means none (non-Next stacks). */
   readonly requiredRouteFiles?: readonly RequiredRouteFile[];
+  /** The pages a person sees that this feature must build, with what each is for and the endpoints it calls. */
+  readonly screens?: readonly ScreenInput[];
   readonly upstreamExports?: readonly UpstreamExportInput[];
   readonly adrs?: readonly { readonly id: string; readonly title: string }[];
   /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */

@@ -49,10 +49,28 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls];
+  return [...missing, ...calls, ...accountViolations(skeleton)];
+}
+
+const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
+const MAKES_ACCOUNT = /sign-?up|register|set-?up|invit|first (?:visit|start|run)|(?:creat|set|choos)\w* (?:\w+ ){0,3}(?:account|password)/i;
+
+/** A password page nobody can ever get past: no screen, endpoint or setting says how the first account comes to exist. */
+function accountViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const page = (skeleton.screens ?? []).find((screen) => SIGN_IN_PAGE.test(screen.route));
+  if (page === undefined || !/password/i.test(JSON.stringify([skeleton.auth, page]))) return [];
+  const made = MAKES_ACCOUNT.test(JSON.stringify([skeleton.screens, skeleton.contracts, skeleton.routes]));
+  if (made || skeleton.env_manifest.some((item) => /PASSWORD/i.test(item.name))) return [];
+  return [
+    violation(
+      "account_never_created",
+      `${page.route} asks for a password, but nothing creates the first account, so nobody can ever sign in. Add the way it comes to exist: a sign-up screen with its contract, or for a single owner a set-up screen and contract that set the password on the first visit and refuse once one exists.`,
+      [page.route],
+    ),
+  ];
 }
 
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
-export function isSoftKeyCode(code: string): code is MissingKeyCode {
-  return code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+export function isSoftKeyCode(code: string): boolean {
+  return code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }

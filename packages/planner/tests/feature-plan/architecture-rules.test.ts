@@ -277,3 +277,33 @@ describe("the database of an app that was built before", () => {
     expect(buildPlannerModelInput(context({ databaseExists: true }), []).architectureContext.databaseExists).toBe(true);
   });
 });
+
+describe("the pages and tables a feature owns", () => {
+  const screens = [{ route: "/deck", purpose: "Shopper swipes cards", calls: ["contract:deck"] }];
+  const entity = { id: "entity:Card", title: "cards", touches: [] };
+  const withData = (): PlanContext => ({ ...context({ screens }), entities: [entity] });
+  const page = task({ files: [`${ROOT}/deck.ts`, `${ROOT}/deck-page.tsx`], entityIds: ["entity:Card"], wiringNeeds: [{ kind: "route", path: "/deck", symbol: "DeckPage" }] });
+  const journey = [{ do: "goto" as const, path: "/deck" }, { do: "expectText" as const, text: "Ace" }];
+
+  it("are refused when no task builds, opens or saves them, all in one message", () => {
+    const codes = (() => {
+      try {
+        validateFeaturePlan(plan(task()), withData());
+        return [];
+      } catch (error) {
+        expect(String(error)).toContain("/deck (Shopper swipes cards)");
+        return (error as FeaturePlanError).details.codes;
+      }
+    })();
+    expect(codes).toEqual(["screen_missing", "screen_not_tried", "entity_not_stored"]);
+  });
+
+  it("are accepted once a page file is wired, the journey opens it and a task names the table", () => {
+    expect(() => validateFeaturePlan({ ...plan(page), journey }, withData())).not.toThrow();
+  });
+
+  it("are told to the planner", () => {
+    expect(buildPlannerModelInput(withData(), []).architectureContext.screens).toEqual(screens);
+    expect(buildPlannerModelInput(context(), []).architectureContext).not.toHaveProperty("screens");
+  });
+});

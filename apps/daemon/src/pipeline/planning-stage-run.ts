@@ -32,6 +32,7 @@ import type {
 } from "./planning-stage.js";
 import {
   buildFeatureArchitectureContext,
+  readScreensByFeature,
   cachedFeatureStillMatches,
   collectSettled,
   DEFAULT_ROSTER,
@@ -378,6 +379,7 @@ export async function run(
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
   const groupRegistry = new RequirementGroupRegistry();
   const architectureFacts = self.readArchitectureFacts();
+  const screensByFeature = readScreensByFeature(self.stateDb);
   const featureInputs = new Map(
     wave1Specs.map((feature) => {
       const leaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
@@ -388,6 +390,7 @@ export async function run(
         contracts: own(input.contracts),
         entities: own(input.entities),
         stack: architectureFacts.stack,
+        screens: screensByFeature.get(feature.id) ?? [],
       });
       return [feature.id, { hash, groups: leaves.length }] as const;
     }),
@@ -468,6 +471,7 @@ export async function run(
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
             databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
+            screens: screensByFeature.get(feature.id) ?? [],
           });
           const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
           return { feature, reqs, contracts, entities, architectureContext, saved };
@@ -618,12 +622,14 @@ export async function run(
     const failedIds = [...new Set(unrecoverableFailures.map((failure) => failure.featureId))];
     const names = failedIds.map(titleOf);
     const details = unrecoverableFailures.map((failure) => failure.message);
+    // The model did nothing wrong when the money ran out: say that, not "could not plan".
+    const spent = details.map((detail) => /(?:Spending cap reached|Today's spending limit).*$/s.exec(detail)?.[0]).find((text) => text !== undefined);
     return {
       ok: false,
       status: "rejected",
       projectId,
-      reason: "feature_plans_failed",
-      message: `Could not plan: ${names.join(", ")} — press Retry`,
+      reason: spent !== undefined ? "spending_cap_reached" : "feature_plans_failed",
+      message: spent !== undefined ? `${spent} Then press Retry: what is already planned is kept.` : `Could not plan: ${names.join(", ")} — press Retry`,
       masterPlan,
       phase0Recipes,
       featureArchitectures: wave1ArchResult,

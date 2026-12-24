@@ -1,4 +1,6 @@
 // covers: AREA-PLAN — a feature the model cannot plan fails visibly, never as a silent stand-in plan
+import { BudgetExceededError } from "../../src/models/model-gateway.js";
+import { isAutoRetryableFailure } from "../../src/pipeline/pipeline-orchestrator.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -153,6 +155,19 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     expect(completed).toEqual([]);
     // A key error is not transient: it is not retried, so each feature is asked once.
     expect(callsFor("F-Profiles") + callsFor("F-Matches")).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("a used-up spending cap is named as such, not blamed on the features or the model", async () => {
+    const { planning, projectId } = newPlanning();
+    const { model } = scriptedModel(() => {
+      throw new BudgetExceededError(10_160_000, 0, 10_000_000);
+    });
+    const result = await planning.run({ projectId, projectKind: "mobile_web", ...twoFeatureSpecs(), ...FAST_PLANNING, featureModel: model });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("spending_cap_reached");
+    expect(result.message).toBe("Spending cap reached: $10.16 of $10.00 used on this project. Raise the cap to continue. Then press Retry: what is already planned is kept.");
+    expect(isAutoRetryableFailure("planning", result.errors[0] ?? "", result.reason)).toBe(false);
   }, 120_000);
 
   it("repairs used up: the stage fails naming the feature, keeps the other feature, and Retry plans only the failed one", async () => {

@@ -43,6 +43,8 @@ export interface ArchitectureContextView {
   readonly adrs: NonNullable<ArchitectureContext["adrs"]>;
   /** Sorted by file. Empty when the architecture names no required route files. */
   readonly requiredRouteFiles: readonly RequiredRouteFile[];
+  /** Absent when this feature has no page. */
+  readonly screens?: NonNullable<ArchitectureContext["screens"]>;
   /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */
   readonly databaseExists?: true;
 }
@@ -115,6 +117,7 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
     })),
     upstreamExports: [...(architecture.upstreamExports ?? [])].sort((a, b) => a.feature.localeCompare(b.feature)),
     adrs: byId(architecture.adrs ?? []),
+    ...(architecture.screens?.length ? { screens: byRoute(architecture.screens) } : {}),
     requiredRouteFiles: [...(architecture.requiredRouteFiles ?? [])].sort(
       (a, b) => a.file.localeCompare(b.file) || a.route.localeCompare(b.route),
     ),

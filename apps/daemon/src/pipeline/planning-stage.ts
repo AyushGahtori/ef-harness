@@ -381,6 +381,7 @@ export interface PlanningStageFailure {
     | "planning_deadline_exceeded"
     | "feature_plans_failed"
     | "provider_key_unavailable"
+    | "spending_cap_reached"
     | "plan_incomplete"
     | "cancelled";
   readonly message: string;

@@ -4,6 +4,9 @@
  */
 export const FEATURE_PLANNER_ERROR_LINES: readonly { readonly code: string; readonly sentence: string }[] = [
   { code: "route_file_missing", sentence: "Every route in requiredRouteFiles needs a task whose files include that route's file, a thin adapter that calls this feature's code." },
+  { code: "screen_missing", sentence: "Every page in input.architectureContext.screens is built by a leaf or wiring task that writes a component file (.tsx) under the feature root, uses the endpoints the page calls, and has wiring_needs with kind route and that page's address." },
+  { code: "screen_not_tried", sentence: "The journey opens every page in input.architectureContext.screens with goto, uses it and expects what it shows." },
+  { code: "entity_not_stored", sentence: "Every entity in input.entities is in the entity_ids of a task whose code reads and writes its table in the app's database. Endpoints use that code, so what a person saves is still there after a restart." },
   { code: "check_expected_prose", sentence: "example.expected is a value or shape, never a sentence of prose." },
   { code: "missing_integration_slot", sentence: "The plan has one feature_integration task in slot 096, and that task's checks include the journey check." },
   { code: "missing_visible_check", sentence: "Every requirement has a visible check on a task that lists it: a route, a page, or a name that task exports." },

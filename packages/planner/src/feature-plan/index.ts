@@ -58,6 +58,7 @@ export {
 export type {
   ArchitectureContext,
   RequiredRouteFile,
+  ScreenInput,
   CheckKind,
   ContractInput,
   ContractStatusInput,

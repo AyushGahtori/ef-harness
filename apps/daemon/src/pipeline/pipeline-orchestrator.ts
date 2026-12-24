@@ -200,6 +200,7 @@ export const NON_AUTO_RETRYABLE_REASONS: ReadonlySet<string> = new Set([
   "paperwork_budget_exceeded",
   "oversized_must_task",
   "provider_key_unavailable",
+  "spending_cap_reached",
 ]);
 
 /** True when a failed stage can be retried automatically without asking the user first. */

@@ -75,6 +75,8 @@ function architectureContextFromInput(value: unknown): { architectureContext?: A
   const consumed = list<EndpointInput>(value.consumedEndpoints);
   const upstream = list<UpstreamExportInput>(value.upstreamExports);
   const requiredRouteFiles = list<unknown>(value.requiredRouteFiles)?.filter(isRequiredRouteFile);
+  const screens = list<NonNullable<ArchitectureContext["screens"]>[number]>(value.screens);
+  const stack = list<NonNullable<ArchitectureContext["stack"]>[number]>(value.stack);
   const context: ArchitectureContext = {
     ...(featureRoot !== undefined ? { featureRoot } : {}),
     ...(value.databaseExists === true ? { databaseExists: true as const } : {}),
@@ -82,6 +84,8 @@ function architectureContextFromInput(value: unknown): { architectureContext?: A
     ...(consumed !== undefined ? { consumedEndpoints: consumed } : {}),
     ...(upstream !== undefined ? { upstreamExports: upstream } : {}),
     ...(requiredRouteFiles !== undefined ? { requiredRouteFiles } : {}),
+    ...(screens !== undefined ? { screens } : {}),
+    ...(stack !== undefined ? { stack } : {}),
   };
   return { architectureContext: context };
 }
