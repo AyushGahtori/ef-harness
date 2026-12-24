@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { InMemoryBudgetLedger, InMemoryCheckpointStore, OpenCodeRuntimeAdapter } from "../../src/opencode/index.js";
 import type { ProviderConnection, StartSessionSpec } from "../../src/opencode/index.js";
+import { removeTree } from "@ef-harness/test-kit";
 
 const fake = fileURLToPath(new URL("./fake-opencode-acp.mjs", import.meta.url));
 const roots: string[] = [];
 
 afterEach(async () => {
   for (const root of roots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    removeTree(root);
   }
 });
 

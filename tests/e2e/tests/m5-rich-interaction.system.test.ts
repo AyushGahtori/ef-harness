@@ -21,6 +21,7 @@ import { SingleAppShell } from "../../../apps/renderer/src/shell/shell.js";
 import { createDaemonCanvasSlot } from "../../../apps/renderer/src/canvas/graph/index.js";
 import { BoardCockpitView } from "../../../apps/renderer/src/cockpit/board/board-cockpit-view.js";
 import { createElement } from "react";
+import { removeTree } from "@ef-harness/test-kit";
 
 function uniquePipe(label: string): string {
   return `\\\\.\\pipe\\ef-m5-${label}-${process.pid}-${Math.random().toString(16).slice(2)}`;
@@ -314,7 +315,7 @@ describe("M5 rich interaction wiring", () => {
     });
     cleanups.push(async () => {
       await daemon.shutdown("test");
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      removeTree(root);
     });
 
     await daemon.start();

@@ -1,6 +1,6 @@
 // The shared test kit. Every new test imports from here instead of writing its own daemon, git, clock or browser setup.
 export { workspaceAliases, discoverWorkspacePackages, repoRoot, type WorkspaceAlias, type WorkspacePackage } from "./aliases.js";
-export { tempDir, uniquePipe, cleanupTempDirs, trackedTempDirs } from "./temp.js";
+export { tempDir, uniquePipe, cleanupTempDirs, removeTree, trackedTempDirs } from "./temp.js";
 export { useTestClock, DEFAULT_CLOCK_START, type TestClock } from "./clock.js";
 export {
   fakeGateway,

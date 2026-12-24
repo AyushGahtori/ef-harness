@@ -48,13 +48,26 @@ export function uniquePipe(label = "pipe"): string {
   return file;
 }
 
+/** Removes a test's folder, waiting while a stopped child process still holds it. Node 24 ignores rmSync's maxRetries. */
+export function removeTree(dir: string, waitMs = 5_000): void {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (Date.now() >= until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
 /** Removes every folder handed out by `tempDir` so far. Throws with the list of folders that could not be removed. */
 export function cleanupTempDirs(): void {
   const failed: string[] = [];
   for (const dir of tracked) {
     try {
-      // Windows keeps a folder busy for a moment after its last file closes (EBUSY, EPERM): retry before giving up.
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeTree(dir);
     } catch (error) {
       failed.push(`${dir}: ${error instanceof Error ? error.message : String(error)}`);
     }

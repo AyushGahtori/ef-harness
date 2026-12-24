@@ -21,6 +21,7 @@ import {
 } from "../../src/opencode/index.js";
 import type { ProviderConnection, StartSessionSpec } from "../../src/opencode/index.js";
 import { settle } from "../support/wait.js";
+import { removeTree } from "@ef-harness/test-kit";
 
 const fake = fileURLToPath(new URL("./fake-opencode-acp.mjs", import.meta.url));
 const roots: string[] = [];
@@ -36,7 +37,7 @@ function alive(pid: number): boolean {
 
 afterEach(async () => {
   for (const root of roots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    removeTree(root);
   }
 });
 
