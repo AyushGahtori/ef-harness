@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scrubGitEnv } from "@ef-harness/git-engine";
@@ -33,15 +34,19 @@ export function resolveHermeticGitBinary(): string {
     "const resolved = await resolveGitBinary();",
     "process.stdout.write(resolved.gitPath);",
   ].join("\n");
+  // In the installed app this module lives in one bundle and its own folder is not on disk. A child process cannot
+  // start in a folder that does not exist, so it starts in the nearest one above that does, and finds the package from there.
+  let cwd = packageRoot;
+  while (!fs.existsSync(cwd) && path.dirname(cwd) !== cwd) cwd = path.dirname(cwd);
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-    cwd: packageRoot,
+    cwd,
     encoding: "utf8",
     windowsHide: true,
     env: scrubGitEnv(process.env),
   });
   const gitPath = (result.stdout ?? "").trim();
   if (result.status !== 0 || gitPath.length === 0) {
-    const detail = (result.stderr ?? "").trim();
+    const detail = (result.error?.message ?? result.stderr ?? "").trim();
     throw new Error(detail.length > 0 ? detail : "hermetic MinGit binary was not resolved");
   }
   cachedBinary = gitPath;
