@@ -89,6 +89,8 @@ export async function statusText(client: HarnessdClient): Promise<string> {
     project.title ? `Project: ${String(project.title)} (${phase})` : "No EF project is open for this folder yet.",
     typeof can.headline === "string" ? `Discovery: ${can.headline}` : undefined,
     preview.available ? describePlan(preview, planOnly) : undefined,
+    // How far the build is: tasks done, being worked on and waiting.
+    typeof rec(sections.steering).statusLine === "string" ? String(rec(sections.steering).statusLine) : undefined,
   ].filter((line): line is string => line !== undefined);
   return lines.join("\n");
 }

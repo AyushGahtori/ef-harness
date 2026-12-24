@@ -195,7 +195,7 @@ function sentence(type: string, p: Payload): Line | null {
     case "steering.stopped":
       return line("coding", "step", "info", "The build was stopped from the chat.");
     case "steering.routed":
-      return line("coding", "step", "info", "Your message was passed to the build.");
+      return line("coding", "step", "info", p.buildState === "building" || p.buildState === "verifying" ? "Your message was passed to the build." : p.buildState === "waiting" ? "Your message was saved. The build is not running." : "Your message was read.");
     case "steering.scope_updated":
       return line("planning", "step", "done", "The plan was updated from your message.");
     case "steering.welcome_back":
