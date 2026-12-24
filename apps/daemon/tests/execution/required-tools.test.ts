@@ -57,7 +57,7 @@ describe("tools a build needs", () => {
     const root = folder({ "node.exe": "", "tools/git/cmd/git.exe": "", "tools/npm/npm.cmd": "", "tools/pnpm/pnpm.cmd": "" });
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
     expect(useBundledTools(root, env)).toHaveLength(4);
-    expect(env.Path!.split(path.delimiter).at(-1)).toBe("C:\\Windows\\System32");
+    expect(env.Path!.endsWith(`${path.delimiter}C:\\Windows\\System32`)).toBe(true);
     for (const tool of ["git", "npm", "pnpm"] as const) expect(findTool(tool, env, "win32")?.startsWith(root)).toBe(true);
     const source = { Path: "x" };
     expect(useBundledTools(folder(), source)).toEqual([]);

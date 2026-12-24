@@ -22,6 +22,9 @@ import {
   withPrepended,
 } from "./ef.mjs";
 
+// These read Windows paths with the real path module, so they only mean something on Windows.
+const onWindows = it.skipIf(process.platform !== "win32");
+
 // Windows-style fixtures are plain strings; resolveAppTarget only calls the injected stat().
 const WIN_REPO = "C:\\Users\\Ayush\\Desktop\\ef harness\\ef-harness";
 const WIN_LOCAL = "C:\\Users\\Ayush\\AppData\\Local";
@@ -165,7 +168,7 @@ describe("resolveFolder", () => {
 });
 
 describe("resolveAppTarget", () => {
-  it("honours EF_HARNESS_APP first, even when an installed app also exists", () => {
+  onWindows("honours EF_HARNESS_APP first, even when an installed app also exists", () => {
     const envExe = "D:\\builds\\EF Harness dev\\EF Harness.exe";
     const target = resolveAppTarget({
       env: { EF_HARNESS_APP: `"${envExe}"`, LOCALAPPDATA: WIN_LOCAL },
@@ -224,7 +227,7 @@ describe("resolveAppTarget", () => {
     expect(target.command).toBe(PF_EXE);
   });
 
-  it("prefers the shipped layout (resources\\bin -> ..\\..\\EF Harness.exe) over env-based probes", () => {
+  onWindows("prefers the shipped layout (resources\\bin -> ..\\..\\EF Harness.exe) over env-based probes", () => {
     const install = path.join(WIN_LOCAL, "Programs", "EF Harness");
     const selfDir = path.join(install, "resources", "bin");
     const shipped = path.join(install, "EF Harness.exe");
@@ -269,7 +272,7 @@ describe("resolveAppTarget", () => {
   const SIBLING_PKG = path.join(SIBLING_DESKTOP, "package.json");
   const BUN_ON_PATH = "C:\\Tools\\bun\\bun.exe";
 
-  it("runs `bun run dev` in ../ef-harness-app/packages/desktop with bun found on PATH", () => {
+  onWindows("runs `bun run dev` in ../ef-harness-app/packages/desktop with bun found on PATH", () => {
     const target = resolveAppTarget({
       env: { PATH: "C:\\Windows;C:\\Tools\\bun" },
       platform: "win32",
@@ -311,7 +314,7 @@ describe("resolveAppTarget", () => {
     expect(target.folderVia).toBe(undefined);
   });
 
-  it("fails with BUN_NOT_FOUND listing every location checked when the sibling exists but bun does not", () => {
+  onWindows("fails with BUN_NOT_FOUND listing every location checked when the sibling exists but bun does not", () => {
     expect(thrownBy(() =>
         resolveAppTarget({
           env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
@@ -395,7 +398,7 @@ describe("resolveBun", () => {
     expect(res.dir).toBe("D:\\bun-here");
   });
 
-  it("falls back to the winget install, then %USERPROFILE%\\.bun\\bin", () => {
+  onWindows("falls back to the winget install, then %USERPROFILE%\\.bun\\bin", () => {
     const viaWinget = resolveBun({
       env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
       platform: "win32",
@@ -598,7 +601,7 @@ describe("launch log and early-death watch", () => {
     expect(res.status).toBe("running");
   });
 
-  it("main fails with SPAWN_FAILED, prints the log tail, and writes the dev run's output to <profile>/logs/ef-launch.log", async () => {
+  onWindows("main fails with SPAWN_FAILED, prints the log tail, and writes the dev run's output to <profile>/logs/ef-launch.log", async () => {
     const profile = path.join(dir, "profile");
     const log = path.join(profile, "logs", LAUNCH_LOG_NAME);
     const bun = "C:\\Tools\\bun\\bun.exe";
@@ -678,7 +681,7 @@ describe("main", () => {
     expect(lines[0]).toMatch(/started \(installed\)/);
   });
 
-  it("opens the given folder and passes it as an absolute --project argument", async () => {
+  onWindows("opens the given folder and passes it as an absolute --project argument", async () => {
     const folder = path.resolve(WIN_REPO, "..", "Mi Proyecto");
     const { spawnImpl, calls } = fakeSpawn();
     const code = await main(["..\\Mi Proyecto"], {
@@ -735,7 +738,7 @@ describe("main", () => {
     expect(out[0]).toMatch(/Usage: ef \[dir\]/);
   });
 
-  it("returns SPAWN_FAILED (1) when the app exists but cannot start", async () => {
+  onWindows("returns SPAWN_FAILED (1) when the app exists but cannot start", async () => {
     const { spawnImpl } = fakeSpawn("error");
     const errs = [];
     const code = await main([], {

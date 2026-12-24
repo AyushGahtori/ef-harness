@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BackupVerificationError, InsufficientDiskSpaceError } from "./errors.js";
 import { createNodeSqliteConnectionFactory } from "./connection.js";
+import { deleteOwnedFolder } from "../owned-folder.js";
 import { errorText, isDiskFullError, readPragmaNumber, sqlitePath } from "./sql.js";
 import type { DiskSpaceProbe, SqliteConnection, TargetDb } from "./types.js";
 
@@ -150,7 +151,7 @@ export function runBackupBefore(options: {
   for (const old of [...excess(others), ...excess(restores)]) {
     const gone = path.join(options.backupsDir, old);
     fs.rmSync(gone, { force: true });
-    fs.rmSync(planCopyOf(gone), { recursive: true, force: true });
+    deleteOwnedFolder(planCopyOf(gone), options.backupsDir);
   }
   return destination;
 }

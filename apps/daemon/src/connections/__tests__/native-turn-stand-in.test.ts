@@ -1,5 +1,8 @@
 // Stand-in answers for the signed-in and local backends: nothing here leaves the process.
 import { WindowsDpapiSecretsVault } from "@ef-harness/governor";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runLocalRuntimeTurn, runOpenAiSiwcTurn, type NativeTurnInput } from "../native-oauth-turn.js";
 import type { ConnectionKeyContext } from "../usage-and-keys.js";
@@ -78,10 +81,12 @@ describe("Sign in with ChatGPT turns", () => {
   const ctx = {
     broker: { writer: { get: () => ({ id: "c1", vault_ref: "v1" }) } },
     project: {},
-    profileDir: ".",
+    profileDir: fs.mkdtempSync(path.join(os.tmpdir(), "ef-native-turn-")),
   } as unknown as ConnectionKeyContext;
 
   function answer(response: Response): Promise<unknown> {
+    // Windows keys are not touched: the read below is a stand-in. Elsewhere the vault has no store of its own.
+    vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", "1");
     vi.spyOn(WindowsDpapiSecretsVault.prototype, "readPlaintextForKernel").mockResolvedValue(JSON.stringify({ accessToken: "stand-in" }));
     vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
     return runOpenAiSiwcTurn(ctx, ask);

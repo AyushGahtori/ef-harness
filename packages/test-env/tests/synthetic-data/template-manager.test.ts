@@ -20,7 +20,8 @@ afterEach(() => {
   }
 });
 
-describe("template database manager", () => {
+// An administrator account on Linux can write to a read-only file, so the lock these rely on cannot hold there.
+describe.skipIf(process.getuid?.() === 0)("template database manager", () => {
   it("deduplicates concurrent builds, locks the template, and clones without sharing writes", async () => {
     const root = tempDir();
     let releaseGate: (() => void) | undefined;

@@ -5,7 +5,8 @@ import { openDatabase } from "../../src/driver/index.js";
 import { tempDatabaseDir } from "./temp.js";
 
 describe("writing to a read-only database file", () => {
-  it("says it may be read-only, not only that another window has it", () => {
+  // An administrator account on Linux can write to a read-only file, so there is nothing to see there.
+  it.skipIf(process.getuid?.() === 0)("says it may be read-only, not only that another window has it", () => {
     const temp = tempDatabaseDir();
     const location = temp.file("state.db");
     const made = openDatabase({ location, role: "state" });

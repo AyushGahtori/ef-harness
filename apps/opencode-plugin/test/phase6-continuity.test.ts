@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HarnessdBrainModel } from "../src/server/brain-model.js";
 import {
@@ -38,7 +39,7 @@ function fakeClient(handler: (method: string, params: Record<string, unknown>) =
 
 describe("CoexistenceGuard", () => {
   it("blocks Quick Solo editing tools inside active EF write scopes from board.snapshot", () => {
-    const guard = new CoexistenceGuard("C:\\repo");
+    const guard = new CoexistenceGuard(path.resolve("/repo"));
     guard.onDaemonEvent({
       seq: 1,
       type: "board.snapshot",
@@ -54,7 +55,7 @@ describe("CoexistenceGuard", () => {
       guard.checkToolExecution({
         sessionID: "solo-1",
         tool: "edit",
-        args: { filePath: "C:\\repo\\apps\\web\\src\\App.tsx" },
+        args: { filePath: path.resolve("/repo/apps/web/src/App.tsx") },
         isEfSession: false,
       }),
     ).toThrow(/Quick Solo edit blocked/);
@@ -64,7 +65,7 @@ describe("CoexistenceGuard", () => {
       guard.checkToolExecution({
         sessionID: "solo-1",
         tool: "edit",
-        args: { filePath: "C:\\repo\\packages\\done\\index.ts" },
+        args: { filePath: path.resolve("/repo/packages/done/index.ts") },
         isEfSession: false,
       }),
     ).not.toThrow();

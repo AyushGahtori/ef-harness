@@ -25,6 +25,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   broker_grant_exhausted: "It used up its allowed tool actions. Resume the build.",
   broker_grant_denied: "It was not allowed to use a tool it needs. Resume the build.",
   feature_not_landed: "A finished feature could not be added to the app. Build again.",
+  landing_check: "A finished feature failed a check when it was added to the app, so it was left out. Build again.",
   earlier_feature_regressed: "It broke an earlier feature, so it was left out. Build again.",
   static_audit: "A code check found a serious problem. Build again.",
   user_pause: "You paused the build. Say /resume to go on.",
