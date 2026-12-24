@@ -1,0 +1,76 @@
+/**
+ * One web look-up before the product plan, with the search of the person's own model provider. Anything else
+ * (no such search, offline, a failed call) gives no facts, and the plan is made as without it.
+ */
+import type { ResearchFact } from "@ef-harness/planner";
+import { describeError } from "../diagnostics/describe-error.js";
+import type { ModelGateway } from "../models/model-gateway.js";
+import { PRODUCT_RESEARCH_PROMPT } from "../prompts/product-research.js";
+import type { DomainExpansionOutline } from "./spec-expansion-domain-outline.js";
+
+type Outline = Pick<DomainExpansionOutline, "projectTitle" | "productKind" | "roles" | "entities">;
+
+const MAX_SEARCHES = 3;
+const MAX_FACTS = 8;
+
+/** Web and model text, kept to one short line that cannot open a tag or a link of its own. */
+const oneLine = (value: unknown, limit: number): string =>
+  typeof value === "string" ? value.replace(/[<>[\]`"]/g, "").replace(/\s+/g, " ").trim().slice(0, limit) : "";
+
+/** Common words only: no addresses, numbers or links, and nothing long enough to be a sentence of the owner's. */
+function commonWords(value: string): string {
+  const words = value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(/\s+/)
+    .filter((word) => /^\p{L}[\p{L}-]*[,.]?$/u.test(word));
+  return words.slice(0, 6).join(" ").toLowerCase().replace(/[,.]/g, "");
+}
+
+/** What the search may be told, or null when the kind of product is not known. Never the owner's text or a name. */
+export function researchQuery(outline: Outline | null | undefined): Record<string, unknown> | null {
+  let kind = commonWords(outline?.productKind ?? "");
+  const name = commonWords(outline?.projectTitle ?? "");
+  if (name !== "" && kind.includes(name)) kind = kind.replace(name, "").trim();
+  if (!outline || kind === "") return null;
+  const list = (items: readonly { readonly title: string }[]): string[] => [...new Set(items.map((item) => commonWords(item.title)).filter((item) => item !== ""))].slice(0, 6);
+  return { product_kind: kind, people: list(outline.roles), things: list(outline.entities) };
+}
+
+export async function researchProduct(input: {
+  readonly modelGateway: ModelGateway;
+  readonly outline: Outline | null | undefined;
+  readonly signal: AbortSignal;
+  readonly network?: "enabled" | "denied";
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+}): Promise<ResearchFact[]> {
+  const query = researchQuery(input.outline);
+  if (input.network === "denied" || !query) return [];
+  try {
+    if ((await input.modelGateway.webSearchAvailable?.("architect")) !== true) return [];
+    const response = await input.modelGateway.adapterForRole("architect").completeJson({
+      signal: input.signal,
+      systemPrompt: PRODUCT_RESEARCH_PROMPT.text,
+      promptVersion: `${PRODUCT_RESEARCH_PROMPT.id}@${PRODUCT_RESEARCH_PROMPT.version}`,
+      messages: [{ role: "user", text: `<data source="kind">\n${JSON.stringify(query)}\n</data>` }],
+      webSearch: MAX_SEARCHES,
+      feature: "spec-expansion:product-research",
+      stage: "spec_expansion",
+      activityLabel: "Looking at apps like this",
+      taskProfile: { kind: "spec_expansion" },
+    });
+    const found = new Set((response.searchResults ?? []).map((page) => page.url).filter((url) => /^https?:\/\/[^\s<>"`]+$/.test(url)));
+    const facts = Array.isArray(response.parsed["facts"]) ? (response.parsed["facts"] as unknown[]) : [];
+    return facts
+      .map((fact) => {
+        const record = (fact ?? {}) as Record<string, unknown>;
+        return { claim: oneLine(record["claim"], 300), url: String(record["url"] ?? "").trim(), quote: oneLine(record["quote"], 200) };
+      })
+      .filter((fact) => found.has(fact.url) && fact.claim !== "")
+      .slice(0, MAX_FACTS);
+  } catch (error) {
+    // A stop is not a failed search.
+    input.signal.throwIfAborted();
+    input.onLog?.("warn", "product_research.failed", describeError(error));
+    return [];
+  }
+}

@@ -100,6 +100,8 @@ export interface ToolCallItem {
 export type StreamEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
+  /** A page the provider's own web search returned in this call. */
+  | { readonly type: "search_result"; readonly url: string; readonly title: string }
   | { readonly type: "reasoning_item"; readonly item: OpaqueReplayItem }
   | { readonly type: "thinking_block"; readonly thinking: string; readonly signature: string }
   | {
@@ -164,6 +166,8 @@ export interface ModelTurnRequest {
   readonly prefix: StablePrefix;
   readonly messages: readonly ConversationMessage[];
   readonly tools: readonly ToolDefinition[];
+  /** The provider's own web search, run on its side; only the Anthropic adapter sends it. */
+  readonly webSearch?: { readonly maxUses: number };
   readonly replayItems: readonly OpaqueReplayItem[];
   readonly reservedOutputTokens: number;
   readonly clientRequestId: string;

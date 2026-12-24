@@ -125,4 +125,31 @@ describe("AnthropicMessagesAdapter", () => {
       },
     );
   });
+
+  it("asks for the provider's own web search and reads the pages it returned", async () => {
+    await withMock(
+      (res, captured) => {
+        const body = JSON.parse(captured.body) as { tools: unknown[] };
+        expect(body.tools).toEqual([{ type: "web_search_20250305", name: "web_search", max_uses: 3 }]);
+        const block = (index: number, content_block: unknown) =>
+          sse("content_block_start", { type: "content_block_start", index, content_block }) + sse("content_block_stop", { type: "content_block_stop", index });
+        writeSse(
+          res,
+          sse("message_start", { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } }) +
+            block(0, { type: "server_tool_use", id: "s1", name: "web_search", input: {} }) +
+            block(1, { type: "web_search_tool_result", tool_use_id: "s1", content: [{ type: "web_search_result", url: "https://example.org/a", title: "A" }] }) +
+            block(2, { type: "web_search_tool_result", tool_use_id: "s2", content: { type: "web_search_tool_result_error", error_code: "max_uses_exceeded" } }) +
+            sse("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }) +
+            sse("message_stop", { type: "message_stop" }),
+        );
+      },
+      async (origin) => {
+        const events = await collect(
+          adapter.stream({ ...request({ model: "claude-sonnet", profile: roster["claude-sonnet"]!, route: "api_key" }), tools: [], webSearch: { maxUses: 3 } }, callOptions(origin)),
+        );
+        expect(events.filter((event) => event.type === "search_result")).toEqual([{ type: "search_result", url: "https://example.org/a", title: "A" }]);
+        expect(events.some((event) => event.type === "tool_call" || event.type === "tool_call_delta")).toBe(false);
+      },
+    );
+  });
 });

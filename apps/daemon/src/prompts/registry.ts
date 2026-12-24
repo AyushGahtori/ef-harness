@@ -3,6 +3,7 @@ import { FEATURE_PLANNER_GUIDE_PROMPT, ORACLE_AUTHOR_GUIDE_PROMPT } from "./feat
 import { FINAL_AUDIT_REVIEW_PROMPT } from "./final-audit.js";
 import { ARCHITECTURE_WALK_PROMPT, TASK_WALK_PROMPT } from "./plan-review.js";
 import { PRODUCT_PLAN_PROMPT } from "./product-plan.js";
+import { PRODUCT_RESEARCH_PROMPT } from "./product-research.js";
 import { ROLE_PROMPT_ENTRIES } from "./role-prompts.js";
 import { DOMAIN_SPEC_PROMPT } from "./spec-expansion.js";
 import { SYSTEM_ARCHITECT_PROMPT_ENTRY, SYSTEM_ARCHITECT_ZONE2_PROMPT } from "./system-architect.js";
@@ -17,6 +18,7 @@ export const DAEMON_PROMPTS: readonly PromptEntry[] = [
   ORACLE_AUTHOR_GUIDE_PROMPT,
   DOMAIN_SPEC_PROMPT,
   PRODUCT_PLAN_PROMPT,
+  PRODUCT_RESEARCH_PROMPT,
   ARCHITECTURE_WALK_PROMPT,
   TASK_WALK_PROMPT,
 ];
