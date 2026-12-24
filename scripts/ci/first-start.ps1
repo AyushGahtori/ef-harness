@@ -127,7 +127,7 @@ try {
   foreach ($name in $sources.Keys) {
     if (-not (Test-Path -LiteralPath $sources[$name])) { continue }
     $n = 0
-    foreach ($file in Get-ChildItem -LiteralPath $sources[$name] -Recurse -File -Filter '*.log' -Force -ErrorAction SilentlyContinue) {
+    foreach ($file in Get-ChildItem -LiteralPath $sources[$name] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(log|jsonl)$' }) {
       New-Item -ItemType Directory -Force -Path (Join-Path $logs $name) | Out-Null
       $n += 1
       Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $logs "$name\$n-$($file.Name)") -ErrorAction SilentlyContinue
