@@ -47,7 +47,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms));
 }
 
-const DEEP_LINK_HINT = "A link asked OpenCode to open this folder";
+// The app names itself in this sentence ("A link asked EF Harness to ..."), so the name is not matched.
+const DEEP_LINK_HINT = /A link asked .+ to open this folder/;
 
 /**
  * Answers the fork's deep-link prompt for `--project <dir>` (the same click as `ef <dir>`).
