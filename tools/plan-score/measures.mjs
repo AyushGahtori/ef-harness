@@ -320,7 +320,9 @@ export function journeySteps(plan) {
       const next = feature.journey[index + 1];
       const refused = next?.do === "expectStatus" && next.status === 400;
       const said = `${step.method ?? step.do} ${step.path ?? ""} ${step.body ?? step.value ?? ""}`;
-      if (/\{\w+\}|\/:\w+/.test(step.path ?? "")) offenders.push(at(feature.file, `a placeholder is requested as it stands: ${said}`));
+      // The journey runner fills `{id}` with the id of the last answer, so it needs a request before it. No other name is filled.
+      const unfilled = /\{(?!id\})\w+\}|\/:\w+/.test(step.path ?? "") || ((step.path ?? "").includes("{id}") && !feature.journey.slice(0, index).some((one) => one.do === "request"));
+      if (unfilled) offenders.push(at(feature.file, `nothing fills the placeholder: ${said}`));
       else if (generated && /"\w+Id"\s*:\s*"[a-z]+-\d+"/i.test(step.body ?? "")) {
         // Where a refusal is expected the step passes, but maybe for the unknown id and not for what it is about.
         if (refused) toRead.push(at(feature.file, `the refusal may come from the made-up id alone: ${said}`));

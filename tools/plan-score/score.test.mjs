@@ -90,6 +90,7 @@ const FAULTS = [
   ["route_conflicts", (p) => void (p.architecture += "\nGET /api/teas answers 200, 401 or 500.\n")],
   ["page_coverage", (p) => void (p.features["F-Teas"].journey = [])],
   ["journey_steps", (p) => void p.features["F-Teas"].journey.push({ do: "request", method: "GET", path: "/api/teas/{id}" })],
+  ["journey_steps", (p) => void p.features["F-Teas"].journey.push({ do: "request", method: "GET", path: "/api/teas/:teaId" })],
   ["missing_dependencies", (p) => {
     p.features["F-Orders"] = { tasks: [{ id: "orders-page", goal: "Order a tea.", requirementIds: ["REQ-1"], files: ["src/order.tsx"] }] };
     p.docs.push({ id: "orders-page", wave: 2, goal: "Load GET /api/teas." });
@@ -121,6 +122,11 @@ describe("plan scorecard", () => {
     const found = score(change)[id];
     expect(found.value).toBeGreaterThan(clean);
     expect(found.offenders.length).toBeGreaterThan(0);
+  });
+
+  it("lets `{id}` stand where an earlier request answers with one", () => {
+    const m = score((p) => void p.features["F-Teas"].journey.push({ do: "request", method: "GET", path: "/api/teas" }, { do: "request", method: "GET", path: "/api/teas/{id}" }));
+    expect(m.journey_steps.value).toBe(0);
   });
 
   it("never prints 0 for what was not looked at", () => {
