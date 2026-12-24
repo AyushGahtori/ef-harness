@@ -2,7 +2,7 @@
 
 The working note of the cloud session. A session that starts again after a usage limit continues from here.
 Owner's rule for usage: the AI that plays the model in test runs is Haiku at low or medium effort only; helper agents
-are Sonnet at medium effort, three at most.
+are Sonnet at medium effort, two at most.
 
 ## Owner's rule for helpers
 The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium. At most two run at the
@@ -91,6 +91,9 @@ check: passed, 0 blocking. Used in a real browser on a database made before due 
 saved, kept after a reload, and an impossible date refused. Run total: 383 calls, 1,700,243 tokens in, 99,773 out,
 $10.63 by EF's own estimate (no bill, the model was played). Known small fault in the app: deleting two tasks very quickly
 can show the first one again until a reload.
+
+38. "They pay in the shop. No online payment." still brought four questions about card payments.
+39. The model never saw the question that a reply answered, so a clear answer could not be matched to it.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

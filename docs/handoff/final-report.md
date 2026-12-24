@@ -1,113 +1,69 @@
-# EF Harness: where things stand (23 Dec 2026)
+# EF Harness: where things stand (24 Dec 2026)
 
-All work is on `feat/backend-plan` and merged into your `ef-harness` folder (branch `ef-brand`), and the app is built.
-Nothing is pushed or released. The older app copy is in `backup-2026-12-23\opencode-old`.
+**Draft. Lines marked OPEN are not finished yet.** All work is on `origin/feat/backend-plan`. Nothing is released,
+tagged or merged into `main`.
 
-**Not yet ready to launch.** The faults found by the audit are mostly fixed in code, but no real AI account has
-yet turned an idea into a working app, and several things only you can supply are missing.
+## The most important question: does it build a working app?
 
-## Launch audit: the 16 blockers
+Yes for the first app. A Claude model (small, low or medium effort) played the AI behind EF. It saw only what EF sent it.
 
-| # | Blocker | State |
+| Request | EF said "completed" | Used in a real browser | AI calls | Tokens in / out | EF's cost estimate |
+|---|---|---|---|---|---|
+| A simple to-do list app | Yes, after repairing the app itself three times | Every feature works | 347 | 1,535,530 / 90,733 | see below |
+| "Change the button text to Save" | Kept after your yes | Works | 4 | in the total | in the total |
+| "Add due dates to the tasks" | Yes | Works, tasks from before are kept | in the total | in the total | in the total |
+| **Total for the to-do project** | | | **383** | **1,700,243 / 99,773** | **$10.63** |
+| An app for my shop (a bakery) | OPEN | OPEN | OPEN | OPEN | OPEN |
+
+What you should know about these numbers:
+
+- Nobody edited the app's files by hand in this run. An earlier run was patched by hand and does not count.
+- The build was restarted several times to load fixes to EF. That made some calls happen twice, so a normal run costs less.
+- The spending cap ($10) stopped the build, as it should. I raised it in the test project.
+- One check of the to-do app was rewritten once by a script, because "Save" was kept before EF could do that itself.
+- No real provider bill was seen. The estimate is EF's own.
+- **No paid account has been used from start to finish yet.** Only you can do that.
+- Known small fault in the to-do app: deleting two tasks very quickly can show the first again until a reload.
+
+## Tests
+
+| Group | Linux | GitHub's Windows machine |
 |---|---|---|
-| 1 | Retired AI models offered by default | Fixed. Model names used by the command-line tools are not confirmed |
-| 2 | Git, npm, pnpm not shipped | Fixed: packaging ships them, with checksums taken from the publishers |
-| 3 | New app never installed or tried | Fixed: offered, with your consent |
-| 4 | Local models and subscriptions could not code | Fixed, stand-in providers only |
-| 5 | Spending cap ignored while coding | Fixed |
-| 6 | Bad key and usage limits hidden | Fixed: the build pauses and says why |
-| 7 | "Please fix the save button" did nothing | Fixed |
-| 8 | Added feature landed in a folder nothing used | Fixed: it is planned against the real code |
-| 9 | Nothing clicked through the finished app | Fixed. Untested whether a real model writes good click steps |
-| 10 | No real AI has ever built an app | **Needs you** |
-| 11 | App source is not on the branch, so no release can be built | Fixed: it is in `opencode/` |
-| 12 | Installer unsigned, never tried on a second PC | **Needs you** |
-| 13 | Checks failed correct code | Fixed |
-| 14 | A tiny change went through the whole interview | Fixed: quick path, asks before landing |
-| 15 | AI-written code runs with your own rights | Said plainly on screen; you accepted that for a preview release |
-| 16 | No licence, privacy note or terms | MIT licence added. Privacy note is a draft: **needs your name and contact**. Terms not written |
+| Fast | 6,083 passed, 0 failed, 23 skipped | Passed |
+| System | OPEN | OPEN |
+| Release | OPEN | OPEN |
+| Misbehaving model | 30 of 30 | Passed |
+| Whole path, idea to finished app | 20 runs in a row passed | Passed |
+| Whole path in the browser | 3 of 3 | Passed |
+| Installer: build, silent install, first start | Windows only | Passed |
 
-## The three plans
+A skipped test is not a passed test. The skipped ones need Windows, an account that is not root, or files this machine
+does not have. "Tested on GitHub's Windows machine" is not the same as tested on a user's PC.
 
-| Plan | State |
-|---|---|
-| EF Center | Every planned item is built. Checked with a stand-in AI; not yet seen in the installed app. Not built: canvas opening by itself (optional); "wave start" in Combination only records progress |
-| Brand | 30 of 34 done. Left: R23 sign-in IDs, R27 your model list, R31 push to GitHub, R33 certificate |
-| Backend | Most listed bugs done; see below. No situation in the plan's list is certified, because that needs real AI runs and your check |
+**Does EF notice a broken app?** We broke working apps on purpose: EF caught 66 of 71 (93%), and called none of the 26
+correct apps broken. So about one fault in fourteen of these kinds can still slip through.
 
-## The bug gate (needed before the plan's second phase)
+## Known limits, said plainly
 
-**Not met.** The plan asks for 20 passes in a row of the whole path, from idea to finished app. In total 25 runs
-passed, the test process crashed natively once (it did not happen again in 14 further runs), and one run stalled
-with no task finished after five minutes. The cause of the stall is unknown. The longest streak was 9.
-The series needs about 80 minutes of heavy work: `EF_GATE_RUNS=20` on `apps/daemon/tests/bug-gate/whole-path`.
-
-**Misbehaving-model tests, run as one file:** 19 passed, 3 failed, and then the test process crashed with the same
-native code as above (0xC0000409), so 8 cases did not run. All 3 failures pass when run alone: something carries over
-between cases in one process. The cause is not confirmed, and it could matter for a backend that stays open a long
-time. The crash has happened twice, only in long runs that start the backend many times, and Windows kept no record
-of it, so it is not known whether EF or the laptop is at fault.
-
-## Your laptop
-
-It blue-screened at 03:56 during the night, and 8 times in the past 30 days, with different stop codes, among them
-a hardware error (0x124) and a memory-management one (0x4E). That points to the machine (memory or a driver),
-though the logs alone cannot prove it. Run `mdsched.exe` and update drivers and BIOS.
-
-## Done overnight (23 Dec)
-
-- Changing an answer now re-plans only what it affects; more contradictions are caught.
-- A paused build can be acted on: raise the cap, try a stronger model, leave a task out or bring it back,
-  rate-limit countdown.
-- Quick fix: yes/no and undo buttons, and it says whether the fault showed before and is gone.
-- Support file: includes the self-check and is previewed before saving.
-- Git no longer stalls a running build; startup recovery runs after the window connects.
-- Newer data is never overwritten by an older app; clearer read-only database message.
-- A reviewer read the day's changes and found real bugs, now fixed: a "yes" to a question could put an
-  unapproved fix in; "keep" could carry other commits onto another branch; test steps could call other servers;
-  the daily spending limit did not stop planning or chat.
-- Also fixed: a reply cut off by shutdown, a long silent wait when offline, Stop during an unanswered call,
-  planning that hung after two garbled replies, and two sandbox gaps.
-
-## Still unfinished (not waiting on you)
-
-- The native crash and the once-stalled build have no proven cause (see the bug gate above).
-- The last part of opening the databases still runs on the main thread. The app connects before it, and waits.
-- The model check for contradicting answers has never been tried with a real model.
-- Six of the fourteen cross-cutting rules are still advice, because they cannot be checked mechanically without
-  false alarms.
+- Code written by the AI runs with your own rights on your PC. EF says so on screen.
+- The installer is not signed. Windows will warn people.
+- Package installs see EF's environment variables; install scripts are switched off.
+- A worker cannot ask for a package that is not installed.
+- For a to-do list for one person EF suggested user accounts, which is more than such an app needs.
+- "Undo" in chat does not undo a small fix you already kept. The button in EF Center does.
+- Older versions in the public git history contain personal folder paths.
+- Lint shows 485 old findings, nearly all unused names. None is a proven fault.
+- The desktop app itself could not be built in the cloud session, only on GitHub's machine.
 
 ## What only you can do
 
-| Task | What to do |
-|---|---|
-| Real AI run | Connect a paid account and build one small app; then one with a subscription and one with a local model |
-| Privacy note and terms | Give a name and a contact address for `docs/privacy.md`; both become public |
-| Memory test | It ran at 11:35 on 23 Dec, but Windows saved no result. Run `mdsched.exe` again and note what the screen says |
-| Crash dumps | Allow Windows to save crash dumps for `node.exe` (a system setting): the next step for the native crash |
-| Own sign-in IDs and model list | R23, R27 |
-| Code signing and second PC | Buy a certificate; try the installer on a clean Windows 10 and 11 |
-| Requirement limits (P2) | The plan says "about 40 / 100 / 200" without saying what counts as small or large |
-| Old folders, `todo2` | S4 renaming and repairing `todo2` still need your OK |
-| Push and release | Your approval |
-
-## Your test checklist
-
-1. In PowerShell, go to a new empty folder and run `ef`. Describe a small app.
-2. Press a "delete" or "restore" button once in a throwaway project, then cancel: nothing may happen.
-3. Answer the questions. Attach a PDF and a picture and check the reply uses them.
-4. During planning press **Stop**, then start planning again.
-5. Read the cost range, press **Start build**, and watch the Now page.
-6. When it finishes, check the card lists what was tested and what was not. Open the app and use it.
-7. Type "change the button text to Save". Check it shows the difference and changes nothing until you say yes.
-8. Type "add a pause button". The build must not pause.
-9. Enter a wrong API key and start a build: it should pause and say the key was refused.
-10. Set the spending cap very low: the build should pause and say the cap was reached.
-11. Try two or three colour themes: EF Center should follow them.
-
-## Test results
-
-Fast and system tiers, 23 Dec, one file at a time: **7,430 passed, 6 failed, 13 skipped.** After two small fixes,
-four of the six pass when run alone. The other two are setup limits: the Windows vault service is stopped, and the
-desktop app is not built next to this folder. The release tier was not run again in full tonight; its files were
-run earlier in the day, and several need things only you can provide (see above).
+| What | Why it needs you | What to do |
+|---|---|---|
+| One build with a real paid account | It needs your key and your money | Connect a key, set a low spending cap, build one small app |
+| Try it on a normal Windows PC | No Windows PC is available here | Download the installer from GitHub Actions, install it, build one app |
+| Name and contact in `docs/privacy.md` | They become public | Send me the name and address to use |
+| GitHub Copilot sign-in | EF presents itself as VS Code there, which may break GitHub's rules | Say "hide it" (my advice) or "keep it" |
+| Your own sign-in IDs | They belong to your accounts | Decide later; not needed for a preview |
+| Code signing | It costs money and needs your identity | Optional. Without it Windows shows a warning |
+| Legal check of the terms and privacy note | I am not a lawyer | Have them read before a real launch |
+| Release | You decide | Say yes, and I prepare the merge and the release |
