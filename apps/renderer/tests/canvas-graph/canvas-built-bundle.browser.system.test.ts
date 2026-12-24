@@ -328,7 +328,8 @@ describe("Built renderer bundle — Canvas 5 views, controls, responsive layout 
     // Ask EF Harness & Explain Impact & Change Feature modal
     await page.click('button[data-action="ask-node"]');
     await page.waitForSelector('[data-testid="inspector-ask-reply"]', { timeout: 5_000 });
-    expect(await page.getByTestId("inspector-ask-reply").textContent()).toContain("IndexedDB");
+    // The box appears first with "Asking EF Harness…"; the reply replaces it, later on a slow computer.
+    await expect.poll(() => page.getByTestId("inspector-ask-reply").textContent(), { timeout: 5_000 }).toContain("IndexedDB");
 
     await page.click('button[data-action="explain-impact"]');
     await page.waitForSelector('[data-testid="inspector-impact-result"]', { timeout: 5_000 });

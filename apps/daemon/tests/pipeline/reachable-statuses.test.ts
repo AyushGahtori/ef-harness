@@ -69,7 +69,10 @@ describe("the rules that reach the planner and the workers", () => {
     const matrix = [...rules, { id: "rule:M01:ea|admin|normal|read:allow|", text: "ALL ea|admin|normal|read => allow" }];
     const spec = { requirements: [], cells: [], decisions: [], profile: "web_saas", workItemId: "w", rules: matrix, productPlan: parseProductPlan(bakeryPlan())! };
     const lines = workerRuleLines(spec as never, matrix);
-    expect(lines).toContain("rule:M04:200: ALL http|200 => success");
+    expect(lines.join("\n")).not.toMatch(/ALL |rule:M\d/);
+    expect(lines.join("\n")).toContain("QUAL-error-envelope:");
+    expect(lines.join("\n")).toContain("QUAL-signed-in:");
+    expect(lines.join("\n")).toContain("QUAL-moves:");
     expect(lines).toContain("PERMISSION-2: The customer may place an order.");
     expect(lines.join("\n")).not.toContain("ALL ea|");
     const list = buildArchitectureRequirements(spec as never, ["no_payments"]);

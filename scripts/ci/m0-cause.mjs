@@ -28,3 +28,4 @@ const without = (label, file, from, to) => {
 run("as it is now");
 without("without the PowerShell module path fix", "packages/ipc/dist/transport/windows-security.js", '!== "psmodulepath"', '!== ""');
 without("without the stdin pipe hang fix", "packages/ipc/src/transport/windows-pipe-acl.ps1", "thread.Join(200)", "thread.Join(-1)");
+without("with a PowerShell that takes 3 s longer to start", "packages/ipc/src/transport/windows-pipe-acl.ps1", '$ErrorActionPreference = "Stop"', '$ErrorActionPreference = "Stop"\nStart-Sleep -Seconds 3');

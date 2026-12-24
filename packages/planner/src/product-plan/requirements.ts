@@ -92,13 +92,40 @@ export function productRequirements(
   return out;
 }
 
+/** What holds in every part, said plainly. Each line stands for one kind of generated matrix line it replaces. */
+function alwaysLines(plan: ProductPlan, screens: boolean): [string, string][] {
+  const signIn = plan.actors.some((actor) => actor.signs_in);
+  return [
+    ...(signIn
+      ? ([
+          ["QUAL-signed-in", "What needs a sign-in is refused without one, checked on the server, and repeated wrong sign-ins are slowed down."],
+          ["QUAL-own-records", "A person sees and changes only what their permissions allow; asking for another person's record by its address is answered as not found."],
+        ] as [string, string][])
+      : []),
+    ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
+    ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),
+    ["QUAL-two-at-once", "When two people change or take the same thing at once, one of them is told; nothing is overwritten without a word or given out twice."],
+    ["QUAL-personal-details", "Personal details are kept only where they are needed, are never written to logs, and are removed when their record is deleted."],
+    ["QUAL-keeps-data", "A new version of the app never loses what people saved."],
+    ["QUAL-outside-failure", "When another service fails or is slow, the person is told and nothing is left half done."],
+    ...(screens ? ([["QUAL-small-screens", "Every screen can be used on a narrow phone screen."]] as [string, string][]) : []),
+  ];
+}
+
+/** The quality lines every worker is told when there is a product plan: the fixed requirements and what holds everywhere. */
+export function workerQualityLines(plan: ProductPlan, options: { readonly screens: boolean }): string[] {
+  return [...quality(options.screens).map(([id, , body]) => [id, body] as const), ...alwaysLines(plan, options.screens)].map(
+    ([id, body]) => `${id}: ${body}`,
+  );
+}
+
 /** Who may do what, one line each: what every worker is told in place of the generated matrix. */
 export function permissionLines(plan: ProductPlan): string[] {
   return plan.permissions.map((item, i) => `PERMISSION-${String(i + 1)}: The ${item.actor} ${item.allowed ? "may" : "may not"} ${what(item)}.`);
 }
 
 /** The `product:` section of the architect's input. Capabilities are not repeated: they are requirements. */
-export function architectProductLines(plan: ProductPlan): string[] {
+export function architectProductLines(plan: ProductPlan, options: { readonly screens: boolean } = { screens: true }): string[] {
   const list = (title: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${title}:`, ...lines.map((line) => `- ${line}`)]);
   const waits = (priority: "later" | "no"): string[] =>
     plan.capabilities.filter((item) => item.priority === priority).map((item) => `${item.title}: ${item.reason}`);
@@ -114,6 +141,7 @@ export function architectProductLines(plan: ProductPlan): string[] {
     ),
     ...list("assumptions", plan.assumptions.map((item) => `${item.text} (if wrong: ${item.if_wrong})`)),
     ...list("settled conflicts", plan.settled_conflicts.map((item) => item.reason)),
+    ...list("true in every part (design contracts and statuses for it)", alwaysLines(plan, options.screens).map(([, body]) => body)),
   ];
 }
 

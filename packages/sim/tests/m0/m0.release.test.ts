@@ -9,7 +9,8 @@ import { runSweep } from "../../src/m0/sweep.js";
 describe("M0 parallel sweep (child processes)", () => {
   it("passes 500 memory runs and 10 on-disk crash runs", async () => {
     const report = await runSweep({ memoryRuns: 500, diskRuns: 10, memorySeedStart: 50_000, diskSeedStart: 80_000 });
-    expect(report.failed).toBe(0);
+    // A failure names its broken rules: without them a failing computer tells nothing.
+    expect(report.failed, JSON.stringify(report.violations.slice(0, 3))).toBe(0);
     expect(report.passed).toBe(510);
     expect(report.lostWork).toBe(0);
     expect(report.duplicatedWork).toBe(0);
@@ -28,7 +29,8 @@ describe("M0 in-process sweep (release)", () => {
       diskSeedStart: 80_000,
     });
     const elapsed = Date.now() - started;
-    expect(report.failed).toBe(0);
+    // A failure names its broken rules: without them a failing computer tells nothing.
+    expect(report.failed, JSON.stringify(report.violations.slice(0, 3))).toBe(0);
     expect(report.passed).toBe(10);
     expect(report.lostWork).toBe(0);
     expect(report.duplicatedWork).toBe(0);
