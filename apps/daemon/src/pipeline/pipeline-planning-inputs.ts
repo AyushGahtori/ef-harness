@@ -74,6 +74,14 @@ export function universalRuleLines(
   return [...new Set(lines)];
 }
 
+/** What the architect is told about the features of the design before a change. */
+export function existingFeaturesNote(ids: readonly string[], productPlan: boolean): string {
+  const note = productPlan
+    ? "Names from the earlier design: reuse an id and its title when a feature serves the same capability. A feature that serves no capability is dropped. Earlier ids"
+    : "Keep the id and title of every feature the change does not touch";
+  return `${note}: ${ids.join(", ")}.`.slice(0, 2_000);
+}
+
 /** A product plan is built as an app with screens unless it is an API or a command line tool. */
 export const hasScreens = (profile: ExpandedSpecArtifact["profile"]): boolean => profile !== "headless_cli" && profile !== "backend_api";
 

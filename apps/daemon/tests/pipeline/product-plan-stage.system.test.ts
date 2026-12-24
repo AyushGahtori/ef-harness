@@ -129,7 +129,7 @@ describe("the product plan step", () => {
     const made = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "dec-accounts-2", text: "No orders page for now" }] }));
     expect(model.asked[0]![0]).toContain("earlier_plan");
     expect(model.asked[0]![0]).toContain("CAP-mark-ready");
-    expect(made!.plan.capabilities.map((item) => item.id)).toEqual(["CAP-see-products", "CAP-place-order", "CAP-pay-online"]);
+    expect(made!.plan.capabilities.map((item) => item.id)).toEqual(["CAP-see-products", "CAP-place-order", "CAP-order-history", "CAP-pay-online"]);
     expect(items(stateDb, "retired")).toEqual(["CAP-mark-ready"]);
     expect(items(stateDb, "active")).toContain("CAP-place-order");
     // It comes back when the owner wants it again.

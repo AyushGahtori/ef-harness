@@ -46,7 +46,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
     ...section("States", plan.lifecycles.map((life) => `- **${life.thing}**: ${life.states.join(", ")}. ${life.moves.map((move) => `${move.from} to ${move.to} (${move.actor})`).join("; ")}`)),
     ...section("Rules", plan.rules.map((item) => `- ${item.text} (${from(item.basis)})`)),
     ...section("Assumptions", plan.assumptions.map((item) => `- ${item.text} Why: ${item.why} If this is wrong: ${item.if_wrong}`)),
-    ...section("Where two answers disagreed", plan.settled_conflicts.map((item) => `- ${item.reason}`)),
+    ...section("Where two answers disagreed", plan.settled_conflicts.filter((item) => item.reason !== "").map((item) => `- ${item.reason}`)),
     ...section(
       "What apps of this kind need",
       plan.patterns.map((item) => {

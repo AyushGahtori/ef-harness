@@ -66,9 +66,9 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       if_wrong: text(item["if_wrong"]),
     })),
     settled_conflicts: records(raw["settled_conflicts"]).map((item) => ({
-      inputs: texts(item["inputs"]),
+      inputs: texts(item["inputs"] ?? item["basis"]),
       winner: text(item["winner"]),
-      reason: text(item["reason"]),
+      reason: text(item["reason"] ?? item["text"]),
     })),
   };
 }

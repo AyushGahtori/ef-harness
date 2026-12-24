@@ -126,7 +126,10 @@ export function permissionLines(plan: ProductPlan): string[] {
 
 /** The `product:` section of the architect's input. Capabilities are not repeated: they are requirements. */
 export function architectProductLines(plan: ProductPlan, options: { readonly screens: boolean } = { screens: true }): string[] {
-  const list = (title: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${title}:`, ...lines.map((line) => `- ${line}`)]);
+  const list = (title: string, lines: readonly string[]): string[] => {
+    const said = lines.filter((line) => line.trim() !== "");
+    return said.length === 0 ? [] : [`${title}:`, ...said.map((line) => `- ${line}`)];
+  };
   const waits = (priority: "later" | "no"): string[] =>
     plan.capabilities.filter((item) => item.priority === priority).map((item) => `${item.title}: ${item.reason}`);
   return [

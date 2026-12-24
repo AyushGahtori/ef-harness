@@ -396,7 +396,7 @@ export class ArchitectureStage {
       }
 
       try {
-        this.persistToStateDb(nodes, edges, timestamp);
+        this.persistToStateDb(nodes, edges, timestamp, input.product !== undefined);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const failurePacketPath = this.flightRecorder?.writeFailurePacket({
@@ -797,7 +797,8 @@ export class ArchitectureStage {
       (fact) => fact.id !== EXISTING_CODE_FACT_ID,
     );
     const researchFacts = [...storedFacts, ...existingCodeResearchFacts(this.stateDb.getMeta(META_EXISTING_CODE_SUMMARY), wholeDocumentsText(this.stateDb, META_USER_DOCUMENTS), this.stateDb.getMeta(META_LONG_MESSAGES), this.stateDb.getMeta(META_ATTACHED_FILES_FULL) || this.stateDb.getMeta(META_ATTACHED_FILES))];
-    const fromState = this.readCrossCuttingRulesFromStateDb();
+    // With a product plan, rules an earlier design made are not handed to the next one.
+    const fromState = input.product ? [] : this.readCrossCuttingRulesFromStateDb();
     const fromInput = input.crossCuttingRules ?? [];
     const seenRules = new Set<string>();
     const crossCuttingRules = [...fromInput, ...fromState].filter((rule) => {
@@ -908,7 +909,8 @@ export class ArchitectureStage {
     return rules;
   }
 
-  private persistToStateDb(nodes: readonly SystemArchGraphNode[], edges: readonly GraphEdge[], now: number): void {
+  /** `newRules`: with a product plan the rules of an earlier design go with it, or they would contradict the new one. */
+  private persistToStateDb(nodes: readonly SystemArchGraphNode[], edges: readonly GraphEdge[], now: number, newRules: boolean): void {
     const kg = bindKnowledgeGraph(this.stateDb);
     const existingById = readExistingNodes(this.stateDb);
     const nameRows = readNameRows(this.stateDb);
@@ -926,7 +928,8 @@ export class ArchitectureStage {
     const replaceExistingArchIds = new Set<string>();
     for (const existing of existingById.values()) {
       if (existing.status !== "active") continue;
-      const managed = isArchitectureManagedNode(existing.kind, existing.fields);
+      const managed = isArchitectureManagedNode(existing.kind, existing.fields)
+        || (newRules && existing.kind === "rule" && existing.fields.system_rule === true);
       if (!managed && !collidingNameOwners.has(existing.id)) continue;
       if (incomingArchIds.has(existing.id)) {
         replaceExistingArchIds.add(existing.id);

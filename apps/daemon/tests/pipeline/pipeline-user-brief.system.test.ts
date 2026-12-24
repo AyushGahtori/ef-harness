@@ -9,6 +9,7 @@ import { openCanvasDaemonSession } from "../../src/canvas/session.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { META_PIPELINE_THREAD } from "../../src/pipeline/pipeline-plan-snapshot.js";
 import { PipelineOrchestrator, type PipelineRunOutcome } from "../../src/pipeline/pipeline-orchestrator.js";
+import { existingFeaturesNote } from "../../src/pipeline/pipeline-planning-inputs.js";
 import { pipelineUserBrief, type BriefTurnSource } from "../../src/pipeline/pipeline-orchestrator-execute.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 
@@ -35,6 +36,17 @@ describe("the product brief for a run", () => {
   it("uses only the triggering thread's developer turns", () => {
     expect(pipelineUserBrief(source, "thread-A")).toBe("Riders want lessons from stables near them.");
     expect(pipelineUserBrief(source, "thread-B")).toBe("A note from a different chat about invoices.");
+  });
+
+  it("says each message once and marks the newest change", () => {
+    const change = "Customers do not need an account.";
+    const said = ["An app for my bakery.", change, `${change} Show prices in euros.`, `${change} Show prices in euros.`];
+    const repeated: BriefTurnSource = { projectUserTurns: () => said.map((text) => ({ text })), threadTurns: () => [] };
+    expect(pipelineUserBrief(repeated, null, `${change} Show prices in euros.`)).toBe(
+      `An app for my bakery.\n${change}\nNewest change (wins over what was said before): ${change} Show prices in euros.`,
+    );
+    expect(existingFeaturesNote(["F-Privacy"], true)).toContain("A feature that serves no capability is dropped");
+    expect(existingFeaturesNote(["F-Privacy"], false)).toContain("Keep the id and title");
   });
 
   it("keeps the older all-user-turns behaviour when no thread is known", () => {

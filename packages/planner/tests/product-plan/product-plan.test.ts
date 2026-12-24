@@ -90,10 +90,10 @@ describe("the checks", () => {
   });
 
   it("6: something waits with a reason, or it is said why nothing does, and platform work is no capability", () => {
-    has(problems((plan) => plan.capabilities.pop()), /nothing is "later" or "no"/);
+    has(problems((plan) => plan.capabilities.splice(3, 1)), /nothing is "later"/);
     expect(
       problems((plan) => {
-        plan.capabilities.pop();
+        plan.capabilities.splice(3, 1);
         plan.nothing_left_out = "Everything asked for is small.";
       }),
     ).toEqual([]);
@@ -107,6 +107,35 @@ describe("the checks", () => {
     has(problems((plan) => (plan.problem = "")), /problem is empty/);
     has(problems((plan) => (plan.rules[0].text = "ALL ea|admin|normal => allow")), /rules\.0\.text.*machine text/);
     has(problems((plan) => (plan.capabilities[0].story = "M01 role.customer")), /machine text/);
+  });
+});
+
+describe("what the first real run showed", () => {
+  it("reads a conflict written as text and basis, and never prints an empty line", () => {
+    const raw = bakeryPlan() as unknown as Record<string, unknown>;
+    raw["settled_conflicts"] = [{ text: "The newer answer wins.", basis: ["D1"] }, {}];
+    const parsed = parseProductPlan(raw)!;
+    expect(parsed.settled_conflicts[0]).toMatchObject({ reason: "The newer answer wins.", inputs: ["D1"] });
+    expect(validateProductPlan(parsed, facts).join("\n")).toContain("settled_conflicts[1].reason is empty");
+    expect(architectProductLines(parsed).filter((line) => /^-\s*$/.test(line))).toEqual([]);
+  });
+
+  it("asks for later steps even when something was ruled out", () => {
+    const raw = bakeryPlan();
+    raw.capabilities = raw.capabilities.filter((item) => item.priority !== "later");
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('nothing is "later". Add the two to five most useful next steps');
+    raw.permissions = [...raw.permissions];
+    expect(validateProductPlan(parseProductPlan({ ...raw, nothing_left_out: "Nothing more is useful yet." })!, facts)).toEqual([]);
+  });
+
+  it("names two places with different access apart", () => {
+    const raw = bakeryPlan();
+    raw.capabilities[0]!.story = "A customer opens the products page and sees every bread.";
+    raw.permissions.push({ actor: "customer", action: "see", object: "the orders page or the products page", allowed: false, basis: ["D1"] });
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('may not see "the products page", but capability CAP-see-products');
+    raw.capabilities[0]!.story = "A customer opens the shop page and sees every bread, without making an account.";
+    raw.permissions.push({ actor: "customer", action: "make", object: "an account", allowed: false, basis: ["D1"] });
+    expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([]);
   });
 });
 

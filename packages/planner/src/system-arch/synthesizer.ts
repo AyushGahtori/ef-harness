@@ -670,7 +670,7 @@ function commonLead(texts: readonly string[]): string[] {
  * Requirements grouped by kind and subject. A group states its shared lead-in once in a header and then
  * lists `id: delta`. A title that only repeats the start of the text is not printed.
  */
-export function buildRequirementSection(requirements: readonly SettledRequirement[], budget: number): string[] {
+export function buildRequirementSection(requirements: readonly SettledRequirement[], budget: number, whole = false): string[] {
   const entries = requirements.map((item, order): Entry & { kind: string } => {
     const text = oneLine(item.text);
     const title = oneLine(item.title);
@@ -678,6 +678,8 @@ export function buildRequirementSection(requirements: readonly SettledRequiremen
     return { id: item.id, text: body, kind: item.kind, rank: (KIND_RANK[item.kind] ?? 1) * 10 + (BASIS_RANK[item.basis] ?? 2), order };
   });
   const { kept, omitted } = fitBudget(entries, budget, (entry) => countTokens(entry.text) + 2);
+  // A product plan's items are sentences with an order of their own: printed whole, as given.
+  if (whole) return [...kept.map((entry) => `- ${entry.id}: ${entry.text}`), ...omittedLine(omitted)];
   const byKind = new Map<string, (Entry & { kind: string })[]>();
   for (const entry of kept) {
     const list = byKind.get(entry.kind) ?? [];
@@ -742,7 +744,7 @@ export function buildSynthesisInput(input: SynthesisInput): string {
       (item) => BASIS_RANK[item.basis] ?? 2,
     ),
     `requirements (${input.requirements.length}):`,
-    ...buildRequirementSection(input.requirements, ARCHITECT_PROMPT_BUDGET.requirements),
+    ...buildRequirementSection(input.requirements, ARCHITECT_PROMPT_BUDGET.requirements, input.product !== undefined),
     "research:",
     ...buildListSection(
       input.researchFacts,

@@ -58,6 +58,7 @@ export function bakeryPlan(cited: readonly string[] = ["D1"]) {
         ],
         failure_cases: [{ goes_wrong: "the order was already cancelled", sees: "that it cannot be marked ready" }],
       },
+      { id: "CAP-order-history", title: "Look up older orders", actor: "owner", story: "The owner looks up orders from earlier days.", priority: "later", reason: "Today's orders are enough to start; worth it when customers ask about an old one", basis: ["proposed"], acceptance: [], failure_cases: [] },
       { id: "CAP-pay-online", title: "Pay in the app", actor: "customer", story: "A customer pays when ordering.", priority: "no", reason: "They pay in the shop", basis, acceptance: [], failure_cases: [] },
     ],
     permissions: [
