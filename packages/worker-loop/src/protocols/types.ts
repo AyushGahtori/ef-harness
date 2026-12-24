@@ -101,7 +101,7 @@ export type StreamEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
   /** A page the provider's own web search returned in this call. */
-  | { readonly type: "search_result"; readonly url: string; readonly title: string }
+  | { readonly type: "search_result"; readonly url: string; readonly title: string; readonly citedText?: string }
   | { readonly type: "reasoning_item"; readonly item: OpaqueReplayItem }
   | { readonly type: "thinking_block"; readonly thinking: string; readonly signature: string }
   | {

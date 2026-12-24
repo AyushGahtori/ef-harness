@@ -58,12 +58,18 @@ export async function researchProduct(input: {
       activityLabel: "Looking at apps like this",
       taskProfile: { kind: "spec_expansion" },
     });
-    const found = new Set((response.searchResults ?? []).map((page) => page.url).filter((url) => /^https?:\/\/[^\s<>"`]+$/.test(url)));
+    const pages = response.searchResults ?? [];
+    const found = new Set(pages.map((page) => page.url).filter((url) => /^https?:\/\/[^\s<>"`]+$/.test(url)));
+    // A quote is kept only when the provider cited those words from that page.
+    const cited = (url: string, quote: string): boolean =>
+      quote !== "" && pages.some((page) => page.url === url && oneLine(page.citedText, 10_000).toLowerCase().includes(quote.toLowerCase()));
     const facts = Array.isArray(response.parsed["facts"]) ? (response.parsed["facts"] as unknown[]) : [];
     return facts
       .map((fact) => {
         const record = (fact ?? {}) as Record<string, unknown>;
-        return { claim: oneLine(record["claim"], 300), url: String(record["url"] ?? "").trim(), quote: oneLine(record["quote"], 200) };
+        const url = String(record["url"] ?? "").trim();
+        const quote = oneLine(record["quote"], 200);
+        return { claim: oneLine(record["claim"], 300), url, quote: cited(url, quote) ? quote : "" };
       })
       .filter((fact) => found.has(fact.url) && fact.claim !== "")
       .slice(0, MAX_FACTS);

@@ -322,7 +322,7 @@ describe("ModelGateway", () => {
     expect(ledger.count({ currency: "micro_usd", search: "" })).toBe(3);
   });
 
-  it("runs the Anthropic web search and hands back the pages it returned; other providers have none here", async () => {
+  it("runs the Anthropic web search, counts its fee and hands back its pages; other providers have none here", async () => {
     const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
     const bodies: string[] = [];
     const gateway = createModelGateway({
@@ -337,7 +337,8 @@ describe("ModelGateway", () => {
               event("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://example.org/a", title: "A" }] } }) +
               event("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }) +
               event("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: '{"facts":[]}' } }) +
-              event("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }) +
+              event("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "citations_delta", citation: { url: "https://example.org/a", title: "A", cited_text: "Slots help." } } }) +
+              event("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3, server_tool_use: { web_search_requests: 2 } } }) +
               event("message_stop", { type: "message_stop" }),
           };
         },
@@ -346,7 +347,20 @@ describe("ModelGateway", () => {
     expect(await gateway.webSearchAvailable("architect")).toBe(true);
     const reply = await gateway.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "look" }], webSearch: 3 });
     expect(bodies[0]).toContain("web_search_20250305");
-    expect(reply.searchResults).toEqual([{ url: "https://example.org/a", title: "A" }]);
+    expect(reply.searchResults).toEqual([{ url: "https://example.org/a", title: "A" }, { url: "https://example.org/a", title: "A", citedText: "Slots help." }]);
+    // Two searches at 10 USD per 1,000, plus a few tokens.
+    expect(reply.costMicroUsd).toBeGreaterThan(20_000);
+    expect(reply.costMicroUsd).toBeLessThan(21_000);
+    expect(gateway.routingSummary().spentMicroUsd).toBe(reply.costMicroUsd);
+    // Under a cap that the searches would not fit, the look-up does not start.
+    const capped = createModelGateway({
+      projectId: "proj-search-cap",
+      budgetCapMicroUsd: 25_000,
+      providerOverride: { provider: "anthropic", apiKey: testApiKey("anthropic-search") },
+      transport: { post: async (request) => (bodies.push(request.body), { status: 200, body: "" }) },
+    });
+    await expect(capped.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "look" }], webSearch: 3 })).rejects.toThrow("Spending cap reached");
+    expect(bodies).toHaveLength(1);
     expect(await createModelGateway({ providerOverride: { provider: "openai", apiKey: testApiKey("no-search") } }).webSearchAvailable("architect")).toBe(false);
   });
 

@@ -139,7 +139,9 @@ describe("AnthropicMessagesAdapter", () => {
             block(0, { type: "server_tool_use", id: "s1", name: "web_search", input: {} }) +
             block(1, { type: "web_search_tool_result", tool_use_id: "s1", content: [{ type: "web_search_result", url: "https://example.org/a", title: "A" }] }) +
             block(2, { type: "web_search_tool_result", tool_use_id: "s2", content: { type: "web_search_tool_result_error", error_code: "max_uses_exceeded" } }) +
-            sse("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }) +
+            block(3, { type: "text", text: "" }).replace(/event: content_block_stop[^]*$/, "") +
+            sse("content_block_delta", { type: "content_block_delta", index: 3, delta: { type: "citations_delta", citation: { url: "https://example.org/a", title: "A", cited_text: "Slots help." } } }) +
+            sse("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3, server_tool_use: { web_search_requests: 1 } } }) +
             sse("message_stop", { type: "message_stop" }),
         );
       },
@@ -147,7 +149,11 @@ describe("AnthropicMessagesAdapter", () => {
         const events = await collect(
           adapter.stream({ ...request({ model: "claude-sonnet", profile: roster["claude-sonnet"]!, route: "api_key" }), tools: [], webSearch: { maxUses: 3 } }, callOptions(origin)),
         );
-        expect(events.filter((event) => event.type === "search_result")).toEqual([{ type: "search_result", url: "https://example.org/a", title: "A" }]);
+        expect(events.filter((event) => event.type === "search_result")).toEqual([
+          { type: "search_result", url: "https://example.org/a", title: "A" },
+          { type: "search_result", url: "https://example.org/a", title: "A", citedText: "Slots help." },
+        ]);
+        expect(events.filter((event) => event.type === "usage").at(-1)).toMatchObject({ usage: { webSearchRequests: 1 } });
         expect(events.some((event) => event.type === "tool_call" || event.type === "tool_call_delta")).toBe(false);
       },
     );

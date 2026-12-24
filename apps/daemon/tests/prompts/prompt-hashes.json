@@ -28,8 +28,8 @@
     "sha256": "30e863a45763d3aa4db027de5729280224dda93b9bda454accacf827d8634920"
   },
   "product-research.role": {
-    "version": "1.0.0",
-    "sha256": "ec28199cdaf545144c01ef5f90c9d669aec67ecb292ca73219e3cda05637bd4c"
+    "version": "1.1.0",
+    "sha256": "c57996e8ec205b877478fced7d0b561943ad8e8cfbd19724133b1f057f558e19"
   },
   "role.architect": {
     "version": "1.0.0",

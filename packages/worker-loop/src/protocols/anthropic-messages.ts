@@ -316,6 +316,13 @@ class AnthropicTranslator implements SseTranslator {
       block.text += text;
       return text.length > 0 ? [{ type: "text_delta", text }] : [];
     }
+    if (deltaType === "citations_delta") {
+      // What the answer took from a page: the only page text EF sees in the clear.
+      const citation = asRecord(delta.citation);
+      const url = asString(citation?.url);
+      const citedText = asString(citation?.cited_text);
+      return url && citedText ? [{ type: "search_result", url, title: asString(citation?.title) ?? "", citedText }] : [];
+    }
     if (deltaType === "thinking_delta") {
       block.thinking += asString(delta.thinking) ?? "";
       return [];
@@ -390,7 +397,10 @@ function usageFromAnthropic(
   const outputTokens = readIntegerField(usage, "output_tokens");
   const cacheCreationInputTokens = readIntegerField(usage, "cache_creation_input_tokens");
   const cacheReadInputTokens = readIntegerField(usage, "cache_read_input_tokens");
+  const serverTools = asRecord(usage.server_tool_use);
+  const webSearchRequests = serverTools ? readIntegerField(serverTools, "web_search_requests") : null;
   const merged = mergeTokenUsage(previous, {
+    ...(webSearchRequests === null ? {} : { webSearchRequests }),
     ...(inputTokens === null ? {} : { inputTokens }),
     ...(outputTokens === null ? {} : { outputTokens }),
     ...(cacheCreationInputTokens === null ? {} : { cacheCreationInputTokens }),
