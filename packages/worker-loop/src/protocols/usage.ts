@@ -9,6 +9,8 @@ export interface TokenUsage {
   readonly reasoningTokens: number;
   readonly totalTokens: number;
   readonly costMicroUsd: number | null;
+  /** Searches the provider ran itself for this call; it bills each one. Absent means none. */
+  readonly webSearchRequests?: number;
 }
 
 export function emptyTokenUsage(): TokenUsage {
@@ -41,8 +43,10 @@ export function mergeTokenUsage(
     readonly reasoningTokens?: number;
     readonly totalTokens?: number;
     readonly costMicroUsd?: number | null;
+    readonly webSearchRequests?: number;
   },
 ): TokenUsage {
+  const searches = patch.webSearchRequests ?? base.webSearchRequests;
   const merged: TokenUsage = {
     inputTokens: patch.inputTokens ?? base.inputTokens,
     outputTokens: patch.outputTokens ?? base.outputTokens,
@@ -51,6 +55,7 @@ export function mergeTokenUsage(
     reasoningTokens: patch.reasoningTokens ?? base.reasoningTokens,
     totalTokens: patch.totalTokens ?? base.totalTokens,
     costMicroUsd: patch.costMicroUsd === undefined ? base.costMicroUsd : patch.costMicroUsd,
+    ...(searches === undefined ? {} : { webSearchRequests: searches }),
   };
   assertUsage(merged);
   return merged;

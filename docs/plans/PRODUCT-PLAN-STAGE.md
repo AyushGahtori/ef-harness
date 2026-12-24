@@ -61,10 +61,33 @@ Counting finds missing pieces. It does not find that "Save" overwrites the only 
 
 **After the task details (one call for each feature).** The same walk, over the task texts: does every step have a task that does it, do the names, routes, methods and shapes agree between the tasks, can the journey steps pass with the data they use.
 
-Design findings of both kinds, and `blocks` findings about tasks, go through the existing repair of that section or task, once, and the walk is checked again for those cases only. What is left is shown to the person in the plan preview in plain words. The review never adds features: a repair that needs something outside version 1 becomes an assumption or a `later` item.
+Design findings of both kinds, and `blocks` findings about tasks, go through the existing repair of that section or task, once, and the walk is checked again for those cases only. What is left is shown to the person in the plan preview in plain words. The review never adds features: a repair that needs something outside version 1 becomes a `later` item in PRODUCT.md.
 
 **Checked by code, without a model**, in the existing gates, with a repair message: a sign-in with no place for its sessions and no check on protected routes; the same path with different methods or status sets in two places; a task that uses another feature's route without depending on it; a journey step that uses an id nothing created; setup work that fits no decision, such as tenants in an app for one shop.
+
+How the status check works: a rule, convention, flow or screen text that names one route and another status than its contract lists is a fault of the design; a journey that expects another success status than the contract answers is asked for again.
 
 ## 6. How we know it is better
 
 A scorecard run by code on the finished plan files of the same project, before and after: explicit answers contradicted (goal 0), capabilities without owner, task or journey step (goal 0), machine text in requirements (goal 0), open questions a task depends on (goal 0), features without a capability (goal 0), tables a contract needs that do not exist (goal 0), plus calls, tokens and number of tasks.
+
+## 7. Feature research with real sources
+
+### What EF had before
+
+- **Research stage** (`research-stage.ts`, `packages/research-engine`): runs only when a technical risk fires (a library, a database, an outside service). It fetches a documentation page whose address is already known, through its own fetcher with an allow list, and checks the quote against the page. It cannot search, and the allow list holds documentation sites, so it cannot find out how apps of a kind work.
+- **Provider search**: the Anthropic and Gemini APIs can search by themselves; EF's adapters sent function tools only. The OpenAI-compatible adapter talks to Chat Completions, which has no search tool. The ChatGPT sign-in, the subscription CLIs (their web tools are switched off on purpose) and the OpenCode host return text only.
+- **Settings and offline**: there is no setting or consent for web research. `researchNetwork: "denied"` keeps the research stage off the network.
+
+### What is built
+
+One call before the product plan, only with an **Anthropic API key**, the one path that could be extended without a new service or key. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address. A fact is kept only when its address was among the pages the search returned. Its quote is kept only when the provider cited those words from that page; otherwise the fact stands without a quote. EF does not fetch the page itself. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. The product plan may name a kept address as the source of a pattern, and PRODUCT.md lists the facts. Without a search, offline or after a failed call, the plan is made as before and PRODUCT.md says that no source was looked up.
+
+**Cost.** The number of searches comes from the provider's usage in the reply. Each adds 0.01 USD to the call's cost (10 USD per 1,000 searches, Anthropic's pricing page, read December 2026; the constant is `WEB_SEARCH_MICRO_USD` in `model-catalog.ts`), and so counts against the spending cap. The call does not start when the cap is reached or the fee of three searches would not fit under it. A call whose stream breaks off is not recorded, neither its tokens nor its searches.
+
+**Switch.** "Look things up on the web while planning", on the EF settings page and under Models & Budget. On by default, because the search goes to the same provider that already gets the whole plan. Off means no call. The first time a look-up runs, the activity feed says so.
+
+### Later
+
+- **Gemini.** It can search too, but returns redirect addresses instead of page addresses, so the check that a source was really among the results does not work. It needs a way to resolve those addresses first.
+- **ChatGPT sign-in.** It might offer search, but that can only be tested with a real account, and nothing here could verify it.

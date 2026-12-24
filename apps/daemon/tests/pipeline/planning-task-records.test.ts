@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { bindKnowledgeGraph, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { FeaturePlanDatabase, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
 import { tempDir } from "@ef-harness/test-kit";
-import { recordPlannedTasks } from "../../src/pipeline/planning-task-records.js";
+import { plansOfDesign, recordPlannedTasks } from "../../src/pipeline/planning-task-records.js";
 
 function task(id: string, dependsOn: readonly string[] = []): PlannedTask {
   return {
@@ -80,6 +80,29 @@ describe("recordPlannedTasks", () => {
       expect(result.replaced).toEqual(["shell-leaf-1"]);
       expect(buildable(state)).toEqual(["shell-integration", "shell-nav"]);
       expect(order(state)).toEqual(["shell-integration after shell-nav"]);
+    } finally {
+      state.close();
+    }
+  });
+
+  it("takes the tasks and checks of a feature the new design dropped out of the plan, unless its work was started", () => {
+    const { state, records } = seeded();
+    const active = (): string[] => rows(state, "SELECT id AS value FROM nodes WHERE status = 'active' AND kind IN ('task', 'check')");
+    try {
+      recordPlannedTasks(state, records, [plan([task("shell-nav")], ["shell-nav"])], []);
+      expect(active()).toEqual(["J-shell", "shell-integration", "shell-nav"]);
+      const graph = bindKnowledgeGraph(state);
+      const node = graph.getNode("F-Shell")!;
+      const drop = { op: "update" as const, id: node.id, class: "compatible" as const, title: node.title, text: node.text, fields: node.fields, status: "superseded" as const };
+      graph.commitChangeSet({ origin: "planner", author: "seed", summary: "dropped", nodes: [drop], edges: [] });
+      // Its plan file can still lie in the folder, for example after a restore.
+      expect(plansOfDesign(state, [{ featureId: "F-Shell" }, { featureId: "F-New" }])).toEqual([{ featureId: "F-New" }]);
+
+      state.writer.run("UPDATE task_runtime SET state = 'ACCEPTED' WHERE task = 'shell-nav'");
+      expect(recordPlannedTasks(state, records, [], []).replaced).toEqual(["shell-integration"]);
+      state.writer.run("UPDATE task_runtime SET state = 'READY' WHERE task = 'shell-nav'");
+      expect([...recordPlannedTasks(state, records, [], []).replaced].sort()).toEqual(["J-shell", "shell-nav"]);
+      expect(active()).toEqual([]);
     } finally {
       state.close();
     }

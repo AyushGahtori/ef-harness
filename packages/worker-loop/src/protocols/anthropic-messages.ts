@@ -77,14 +77,16 @@ export function prepareAnthropicMessages(
       description: tool.description,
       input_schema: tool.parameters,
     }));
-  if (tools.length > 0) {
+  // Added after the function tools so their cache marker stays where it was.
+  const search = request.webSearch ? [{ type: "web_search_20250305", name: "web_search", max_uses: request.webSearch.maxUses }] : [];
+  if (tools.length > 0 || search.length > 0) {
     // Breakpoint budget (max four): system zone 1, system zone 2, last tool, conversation tail.
     // Tools come first in the cached prefix, so one marker on the last tool covers all of them.
     const last = tools[tools.length - 1];
     if (caching && last !== undefined && breakpoints.take()) {
       tools[tools.length - 1] = { ...last, cache_control: control };
     }
-    body.tools = tools;
+    body.tools = [...tools, ...search];
   }
   if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
   if (request.temperature !== undefined && acceptsSampling(request.model)) body.temperature = request.temperature;
@@ -258,6 +260,9 @@ class AnthropicTranslator implements SseTranslator {
       const index = readIntegerField(record, "index") ?? this.blocks.size;
       const block = asRecord(record.content_block);
       const blockType = asString(block?.type);
+      if (blockType === "web_search_tool_result") return searchResults(block?.content);
+      // The search request itself: its input is the provider's business, not a tool call to run.
+      if (blockType === "server_tool_use") return [];
       this.blocks.set(index, {
         type: blockType === "thinking" || blockType === "tool_use" ? blockType : "text",
         text: asString(block?.text) ?? "",
@@ -310,6 +315,13 @@ class AnthropicTranslator implements SseTranslator {
       const text = asString(delta.text) ?? "";
       block.text += text;
       return text.length > 0 ? [{ type: "text_delta", text }] : [];
+    }
+    if (deltaType === "citations_delta") {
+      // What the answer took from a page: the only page text EF sees in the clear.
+      const citation = asRecord(delta.citation);
+      const url = asString(citation?.url);
+      const citedText = asString(citation?.cited_text);
+      return url && citedText ? [{ type: "search_result", url, title: asString(citation?.title) ?? "", citedText }] : [];
     }
     if (deltaType === "thinking_delta") {
       block.thinking += asString(delta.thinking) ?? "";
@@ -366,6 +378,16 @@ class AnthropicTranslator implements SseTranslator {
   }
 }
 
+/** The pages of one search. An error result is an object, not a list, and gives none. */
+function searchResults(content: unknown): StreamEvent[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((entry): StreamEvent[] => {
+    const record = asRecord(entry);
+    const url = asString(record?.url);
+    return url ? [{ type: "search_result", url, title: asString(record?.title) ?? "" }] : [];
+  });
+}
+
 function usageFromAnthropic(
   usage: Record<string, unknown> | null,
   previous: TokenUsage,
@@ -375,7 +397,10 @@ function usageFromAnthropic(
   const outputTokens = readIntegerField(usage, "output_tokens");
   const cacheCreationInputTokens = readIntegerField(usage, "cache_creation_input_tokens");
   const cacheReadInputTokens = readIntegerField(usage, "cache_read_input_tokens");
+  const serverTools = asRecord(usage.server_tool_use);
+  const webSearchRequests = serverTools ? readIntegerField(serverTools, "web_search_requests") : null;
   const merged = mergeTokenUsage(previous, {
+    ...(webSearchRequests === null ? {} : { webSearchRequests }),
     ...(inputTokens === null ? {} : { inputTokens }),
     ...(outputTokens === null ? {} : { outputTokens }),
     ...(cacheCreationInputTokens === null ? {} : { cacheCreationInputTokens }),

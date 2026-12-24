@@ -64,7 +64,11 @@ describe("planning with a product plan", () => {
 
       const preview = (await snapshot(run)).planPreview;
       expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });
-      expect(preview.product.assumptions).toHaveLength(1);
+      // The plan's own assumption, and how long details are kept, which the owner did not say.
+      expect(preview.product.assumptions.map((item: { text: string }) => item.text)).toEqual([
+        "Any pickup time in opening hours is possible",
+        expect.stringContaining("kept until you remove them"),
+      ]);
       expect(preview.product.later).toEqual([{ title: "Look up older orders", reason: expect.stringContaining("Today's orders are enough") }]);
       expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);
 

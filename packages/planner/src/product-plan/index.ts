@@ -5,6 +5,7 @@ export {
   architectProductLines,
   featureProductView,
   permissionLines,
+  productRuleLines,
   productRequirements,
   workerQualityLines,
   withRetentionAssumption,
@@ -13,3 +14,5 @@ export {
   type ProductRequirement,
 } from "./requirements.js";
 export { PRODUCT_DOC, linkProductDoc, renderProductMd } from "./render.js";
+export { addLaterItems, keepBuilt, keepCapabilities, keepReviewLater, lostCapabilities, lostLifecycles, lostMessage, lostRules, putOffWishes, settleIds, type KeptFacts } from "./keep.js";
+export { NEWEST_CHANGE, fitOwnerWords } from "./owner-words.js";

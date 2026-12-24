@@ -2,6 +2,7 @@
 
 import { DOMAIN_SPEC_PROMPT } from "../prompts/spec-expansion.js";
 import { type ProjectStateDb } from "@ef-harness/db";
+import { fitOwnerWords } from "@ef-harness/planner";
 import { isTouchesTag, type TouchesTag } from "@ef-harness/spec-expansion";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { ParsedDecisionInfo, ProjectProfile } from "./spec-expansion-stage.js";
@@ -50,6 +51,8 @@ export interface DomainEndpointSpec {
 
 export interface DomainExpansionOutline {
   readonly projectTitle: string | null;
+  /** The kind of product in common words, without names; what a web search may be told. */
+  readonly productKind?: string;
   readonly profile: ProjectProfile | null;
   readonly roles: readonly DomainRoleSpec[];
   readonly entities: readonly DomainEntitySpec[];
@@ -81,7 +84,8 @@ function sanitizeSlug(raw: unknown, fallback: string): string {
 export function readDeveloperTurnsText(stateDb: ProjectStateDb): string {
   try {
     const rows = stateDb.writer.all(
-      "SELECT text FROM turns WHERE author = 'developer' ORDER BY created_at ASC LIMIT 20",
+      // All of them: the newest is what must not be lost.
+      "SELECT text FROM turns WHERE author = 'developer' ORDER BY created_at ASC",
     ) as Array<{ text?: unknown }>;
     return rows
       .map((row) => (typeof row.text === "string" ? row.text.trim() : ""))
@@ -246,6 +250,7 @@ function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
   }
 
   return {
+    ...(typeof obj.product_kind === "string" ? { productKind: obj.product_kind.slice(0, 80) } : {}),
     projectTitle,
     profile,
     roles,
@@ -277,7 +282,7 @@ export async function extractDomainOutline(input: {
           role: "user",
           text: JSON.stringify({
             title: input.title,
-            developer_turns: input.developerTurnsText.slice(0, 2_000),
+            developer_turns: fitOwnerWords(input.developerTurnsText, 2_000).text,
             decisions: input.decisions.map((d) => ({
               criterion: d.criterionId,
               title: d.title,

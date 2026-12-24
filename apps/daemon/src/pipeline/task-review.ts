@@ -23,6 +23,8 @@ export interface TaskReviewInput {
   readonly completedFeatures: Record<string, DevCompletedFeature>;
   readonly requirements: readonly PlanningRequirementSpec[];
   readonly contracts: readonly PlanningContractSpec[];
+  /** Saves a feature's plan where a later run reads it: the checkpoint and the plan file. */
+  readonly keep: (featureId: string, feature: DevCompletedFeature) => void;
   /** Runs planning again from the saved plans: gates, records, task details and briefs. */
   readonly rerun: () => Promise<PlanningStageResult>;
   readonly signal?: AbortSignal;
@@ -164,12 +166,17 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       if (next === null) continue;
       originals.set(featureId, current);
       input.completedFeatures[featureId] = next;
+      // Saved at once: planning writes a reused plan nowhere, and a stop now must not lose the repair.
+      input.keep(featureId, next);
     }
     if (originals.size > 0) {
       const again = await input.rerun();
       if (!again.ok) {
         // The repaired plan fails a check: go back, which costs no model call because everything is saved.
-        for (const [featureId, feature] of originals) input.completedFeatures[featureId] = feature;
+        for (const [featureId, feature] of originals) {
+          input.completedFeatures[featureId] = feature;
+          input.keep(featureId, feature);
+        }
         const back = await input.rerun();
         if (back.ok) result = back;
       } else {

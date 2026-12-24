@@ -75,7 +75,9 @@ import {
   priceCall,
   PROVIDER_DEFAULTS,
   substituteModel,
+  WEB_SEARCH_MICRO_USD,
 } from "./model-catalog.js";
+import { WEB_LOOKUP_TOLD_SETTING } from "./web-lookup-settings.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
 import {
   THINKING_DELTA_CHAR_FLUSH,
@@ -242,6 +244,8 @@ export interface GatewayTurnInput {
   readonly conversation?: string;
   readonly messages: readonly ConversationMessage[];
   readonly tools?: readonly ToolDefinition[];
+  /** Searches the provider may run itself, at most this many. Only where `webSearchAvailable` says so. */
+  readonly webSearch?: number;
   readonly responseSchema?: Readonly<Record<string, unknown>>;
   readonly expectJson?: boolean;
   readonly allowUnparsedJson?: boolean;
@@ -275,6 +279,8 @@ export interface GatewayTurnResult {
   readonly model: string;
   readonly text: string;
   readonly parsed?: Record<string, unknown>;
+  /** The pages the provider's own search returned, when the call searched. */
+  readonly searchResults?: readonly { readonly url: string; readonly title: string; readonly citedText?: string }[];
   readonly usage: TokenUsage;
   readonly costMicroUsd: number;
   readonly finishReason?: string;
@@ -393,6 +399,8 @@ export interface ModelGatewayOptions {
   readonly roleModelSettings?: () => Partial<Record<GatewayRole, string>> | undefined;
   /** The thinking level chosen per planning stage on the EF composer (read on every call). */
   readonly planningEffortSettings?: () => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined;
+  /** The person's web look-up switch, read on every call. Left out means on. */
+  readonly webLookUpSetting?: () => boolean;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly onUsageRecorded?: (projectId: string) => void;
@@ -538,7 +546,7 @@ export function estimateRecordedCostMicroUsd(
   estimator: apiKeys.VersionedPriceTableEstimator,
   provider: string,
   model: string,
-  usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens">,
+  usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens" | "webSearchRequests">,
   timestampMs: number,
   options?: { readonly cacheTtl?: string },
 ): number {
@@ -562,7 +570,7 @@ export function estimateRecordedCostMicroUsd(
   if (provider === "deepseek" && !isDeepSeekPeak(new Date(timestampMs))) {
     return Math.round(cost / Number(DEEPSEEK_OFF_PEAK_FACTOR_DEN));
   }
-  return cost;
+  return cost + (usage.webSearchRequests ?? 0) * WEB_SEARCH_MICRO_USD;
 }
 
 /**
@@ -677,6 +685,8 @@ export class ModelGateway {
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
   private readonly planningEffortSettings: (() => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined) | undefined;
+  private readonly webLookUpSetting: (() => boolean) | undefined;
+  private webLookUpTold = false;
   private readonly now: () => number;
   private readonly resolveProjectSnapshot: (() => unknown) | undefined;
   private turnPictures: readonly TurnPicture[] = [];
@@ -726,6 +736,7 @@ export class ModelGateway {
     this.roleModelsOverride = options.roleModels ?? {};
     this.roleModelSettings = options.roleModelSettings;
     this.planningEffortSettings = options.planningEffortSettings;
+    this.webLookUpSetting = options.webLookUpSetting;
     this.now = options.now ?? Date.now;
     this.resolveProjectSnapshot = options.resolveProjectSnapshot;
     this.onActivity = options.onActivity;
@@ -782,6 +793,30 @@ export class ModelGateway {
         });
       },
     };
+  }
+
+  /**
+   * Whether a call for this role can use the provider's own web search: only with an Anthropic API key, the one
+   * path here that sends the search and reads the pages it returned.
+   */
+  async webSearchAvailable(role: GatewayRole): Promise<boolean> {
+    if (this.overrideAdapters[role] || this.webLookUpSetting?.() === false) return false;
+    const route = this.resolveConfiguredRouteForRole(role);
+    if (route ? route.kind !== "api" : parseOpenCodeHostModel(this.roleModelsOverride[role] ?? this.settingsRoleModel(role)) !== null) return false;
+    try {
+      return (await this.resolveCredentials(route ? (route.id as ApiKeyProviderId) : undefined)).provider === "anthropic";
+    } catch {
+      return false;
+    }
+  }
+
+  /** True only for the first look-up ever, so the activity feed can say once that it happens. */
+  takeFirstWebLookUp(): boolean {
+    const broker = this.connectionsCtx?.broker;
+    if (this.webLookUpTold || broker?.getSetting(WEB_LOOKUP_TOLD_SETTING) === "true") return false;
+    this.webLookUpTold = true;
+    broker?.setSetting(WEB_LOOKUP_TOLD_SETTING, "true");
+    return true;
   }
 
   adapterForRole(role: GatewayRole): GatewayRoleAdapter {
@@ -1268,7 +1303,7 @@ export class ModelGateway {
     const input: GatewayTurnInput = rawInput.layout
       ? { ...rawInput, ...layoutToTurn(rawInput.layout) }
       : rawInput;
-    const reservation = this.reserveBudget(input.reserveMicroUsd);
+    const reservation = this.reserveBudget(input.reserveMicroUsd, (input.webSearch ?? 0) * WEB_SEARCH_MICRO_USD);
     const turnAbort = new AbortController();
     const onCallerAbort = (): void => {
       turnAbort.abort(input.signal?.reason ?? new Error("Aborted"));
@@ -1541,6 +1576,7 @@ export class ModelGateway {
         },
       });
 
+      const searched: { url: string; title: string; citedText?: string }[] = [];
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
         currentAttempt = attempt;
         const requestId = `gw-${role}-${crypto.randomUUID()}`;
@@ -1560,6 +1596,7 @@ export class ModelGateway {
           ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
           ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
           ...(input.expectJson ? { expectJson: true } : {}),
+          ...(input.webSearch ? { webSearch: { maxUses: input.webSearch } } : {}),
           ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
         };
         executedRequest = turnRequest;
@@ -1578,6 +1615,7 @@ export class ModelGateway {
           ),
         };
 
+        searched.length = 0;
         collectedText = "";
         lastOutputChars = 0;
         structuredText = "";
@@ -1589,6 +1627,8 @@ export class ModelGateway {
               noteOutput(this.now());
             } else if (event.type === "reasoning_delta") {
               noteReasoning(event.text);
+            } else if (event.type === "search_result") {
+              searched.push({ url: event.url, title: event.title, ...(event.citedText ? { citedText: event.citedText } : {}) });
             } else if (event.type === "structured_output") {
               structuredText = event.jsonText;
             } else if (event.type === "usage") {
@@ -1774,6 +1814,7 @@ export class ModelGateway {
         model,
         text: cleanedText,
         ...(parsed ? { parsed } : {}),
+        ...(searched.length > 0 ? { searchResults: searched } : {}),
         usage: resolvedUsage,
         costMicroUsd,
         finishReason: stopReason ?? "unknown",
@@ -2689,7 +2730,8 @@ export class ModelGateway {
     return validateEndpoint(fallback, override);
   }
 
-  private reserveBudget(explicitReserve?: number): number {
+  /** `fees` is what the call may cost beside tokens: it starts only when that still fits under the cap. */
+  private reserveBudget(explicitReserve?: number, fees = 0): number {
     const spent = this.spentMicroUsd();
     if (this.dailyLimitReached?.()) {
       const error = new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
@@ -2700,10 +2742,10 @@ export class ModelGateway {
       throw new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
     }
     const remaining = this.capMicroUsd - spent - this.reservedMicroUsd;
-    const reserve =
-      explicitReserve !== undefined
-        ? Math.max(0, explicitReserve)
-        : Math.min(DEFAULT_CALL_RESERVATION_MICRO_USD, remaining);
+    const reserve = Math.max(
+      fees,
+      explicitReserve !== undefined ? Math.max(0, explicitReserve) : Math.min(DEFAULT_CALL_RESERVATION_MICRO_USD, remaining),
+    );
     if (spent + this.reservedMicroUsd + reserve > this.capMicroUsd) {
       throw new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
     }

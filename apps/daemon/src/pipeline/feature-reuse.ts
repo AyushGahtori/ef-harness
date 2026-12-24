@@ -7,7 +7,8 @@ import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 
 export function featureInputsHash(inputs: unknown): string {
   return createHash("sha256")
-    .update(JSON.stringify(inputs, (_key, value: unknown) => (typeof value === "bigint" ? String(value) : value)))
+    // The owner's brief grows with every message; what a feature is planned from is its own part of the product plan.
+    .update(JSON.stringify(inputs, (key, value: unknown) => (key === "owner_brief" ? undefined : typeof value === "bigint" ? String(value) : value)))
     .digest("hex")
     .slice(0, 24);
 }

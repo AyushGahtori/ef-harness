@@ -16,6 +16,19 @@ describe("build settings", () => {
     expect(buildCrewFrom({ maxAgents: 40, levels: { L1: { model: "m", effort: "extreme" }, L9: { model: "m" }, L2: {} } })).toEqual({ levels: { L1: { model: "m" } } });
   });
 
+  it("keeps the web look-up switch, on unless turned off", async () => {
+    const daemon = await inProcessDaemon();
+    try {
+      await daemon.hello();
+      expect(await daemon.call("planning.effort.get", {})).toMatchObject({ webLookUp: true });
+      expect(await daemon.call("planning.web.set", { on: false }, "web-1")).toMatchObject({ webLookUp: false });
+      expect(await daemon.call("planning.effort.get", {})).toMatchObject({ webLookUp: false });
+      await expect(daemon.call("planning.web.set", { on: "no" }, "web-2")).rejects.toThrow("on must be true or false");
+    } finally {
+      await daemon.close();
+    }
+  });
+
   it("saves the page's choice and gives it back", async () => {
     const daemon = await inProcessDaemon();
     try {

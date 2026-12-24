@@ -5,6 +5,7 @@ const DOMAIN_SPEC_SYSTEM_PROMPT_TEXT = `You are domain-spec@1. Extract the concr
 Return ONLY a single strict JSON object with these exact top-level keys (no markdown fences, no commentary):
 {
   "project_title": "Short 2-5 word product name (never 'Default Project')",
+  "product_kind": "2 to 6 common words for the kind of product, such as bakery pre-order app; never the name of a person, business or place",
   "profile": "web_saas" | "backend_api" | "headless_cli",
   "roles": [{ "slug": "snake_case", "title": "Role Name", "admin": false, "unauthenticated": false }],
   "entities": [{ "slug": "snake_case", "title": "PascalCaseEntity", "personal_data": false, "primary_field": "name" }],
@@ -20,5 +21,5 @@ Rules:
 - Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.
 - Strictly honor negative constraints: if free/local only or no payments is requested, NEVER include payments, subscriptions, billing, or payment touches.`;
 
-export const DOMAIN_SPEC_PROMPT = definePrompt({ id: "domain-spec.system", version: "1.1.0", text: DOMAIN_SPEC_SYSTEM_PROMPT_TEXT });
+export const DOMAIN_SPEC_PROMPT = definePrompt({ id: "domain-spec.system", version: "1.2.0", text: DOMAIN_SPEC_SYSTEM_PROMPT_TEXT });
 

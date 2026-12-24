@@ -51,7 +51,8 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       capability: texts(item["capability"] ?? item["capabilities"]),
       action: text(item["action"]),
       object: text(item["object"]),
-      allowed: truth(item["allowed"], true),
+      // Only a clear yes allows: "False", "denied" or a missing value must not open anything.
+      allowed: item["allowed"] === true || /^(?:true|yes)$/i.test(text(item["allowed"])),
       basis: texts(item["basis"]),
     })),
     lifecycles: records(raw["lifecycles"]).map((item) => ({

@@ -5,6 +5,7 @@
  * still there after a reload, a deleted row that is gone while the others stay, a search that leaves something out.
  */
 import type { JourneyStep } from "./journey-steps.js";
+import type { ContractInput } from "./types.js";
 
 export type Behaviour = "create" | "change" | "delete" | "tick" | "filter" | "search" | "sort" | "signIn" | "signOut" | "option" | "control";
 
@@ -43,7 +44,8 @@ const VERBS: readonly (readonly [Behaviour, RegExp])[] = [
   ["create", byPerson("save")],
   ["change", /\b(?:edit(?:s|ed|ing)?|renam(?:e|es|ed|ing))\b/gi],
   ["change", byPerson("update|change|modify")],
-  ["delete", /\b(?:delet(?:e|es|ed|ing)|discard(?:s|ed|ing)?|clear completed)\b/gi],
+  // "Deleted" alone says what has happened to a record, not that the app offers to delete one.
+  ["delete", /\b(?:delet(?:e|es|ing)|(?:can|may) be deleted|discard(?:s|ed|ing)?|clear completed)\b/gi],
   ["delete", byPerson("remove")],
   [
     "tick",
@@ -79,7 +81,10 @@ const PHRASES: Readonly<Record<Exclude<Behaviour, "option" | "control">, string>
   signOut: "that signing out ends the session",
 };
 
-const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`;
+/** A sentence part about what is not offered: there is nothing in it to try. */
+const NOT_OFFERED = /\b(?:(?:may|can|must|shall|should|will|could|do|does|is|are)(?: not| never|n't)|cannot|can't|nobody|no one|never)\b\s*:?[^.\n]*/gi;
+
+const textOf = (requirement: CoverageRequirement): string => `${requirement.title ?? ""}. ${requirement.text}`.replace(NOT_OFFERED, "");
 
 function says(text: string, pattern: RegExp): boolean {
   return [...text.matchAll(pattern)].some(
@@ -101,6 +106,8 @@ export function requiredBehaviours(requirements: readonly CoverageRequirement[])
     if (!wanted.has(key)) wanted.set(key, { behaviour, requirementId, ...(subject === undefined ? {} : { subject }) });
   };
   for (const requirement of requirements) {
+    // Who may do what, and what holds everywhere, belong to the whole app: no one feature can be asked to show them.
+    if (/^(?:ACTOR|QUAL)-/.test(requirement.id)) continue;
     const text = textOf(requirement);
     for (const [behaviour, pattern] of VERBS) if (says(text, pattern)) want(behaviour, requirement.id);
     for (const match of text.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) {
@@ -260,6 +267,13 @@ export function strengthenJourney(requirements: readonly CoverageRequirement[], 
   return out;
 }
 
+/** A step's path against a contract's route: `{id}`, `:id` and the value in their place are the same. */
+function samePath(route: string, path: string): boolean {
+  const want = route.split("/");
+  const got = path.split(/[?#]/)[0]!.split("/");
+  return want.length === got.length && want.every((part, i) => part === got[i] || /^(?::|\{)/.test(part));
+}
+
 /** A made-up id in a request body, such as "productId":"p-1". */
 const WRITTEN_ID = /"\w*(?:Id|_id)"\s*:\s*"([a-z]+[-_]\d+)"/gi;
 
@@ -267,7 +281,7 @@ const WRITTEN_ID = /"\w*(?:Id|_id)"\s*:\s*"([a-z]+[-_]\d+)"/gi;
  * Journey steps that no correct app can pass: an id asked for before any request answered with one, a placeholder
  * nothing fills, or an id written in advance that nothing earlier sent. Each message says what to write instead.
  */
-export function impossibleSteps(steps: readonly JourneyStep[]): string[] {
+export function impossibleSteps(steps: readonly JourneyStep[], contracts: readonly ContractInput[] = []): string[] {
   const out: string[] = [];
   const sent: string[] = [];
   let answered = false;
@@ -282,6 +296,13 @@ export function impossibleSteps(steps: readonly JourneyStep[]): string[] {
     const refused = next?.do === "expectStatus" && next.status >= 400;
     for (const match of refused ? [] : (step.body ?? "").matchAll(WRITTEN_ID)) {
       if (!sent.some((earlier) => earlier.includes(match[1]!))) out.push(`${at} sends the id ${match[1]!}, which nothing in this journey created. First add the request that creates that thing and write {id} here.`);
+    }
+    const expected = next?.do === "expectStatus" ? next.status : 0;
+    const contract = contracts.find((item) => item.method?.toUpperCase() === step.method && samePath(item.route, step.path));
+    const good = (contract?.statuses ?? []).map((status) => status.code).filter((code) => code < 300);
+    // Refusals the contract does not list (401, 404) are fair to expect; another success status is a second truth.
+    if (expected >= 200 && expected < 300 && good.length > 0 && !good.includes(expected)) {
+      out.push(`${at} expects ${String(expected)}, but contract ${contract!.id} answers ${good.join(" or ")}. Use the contract's status.`);
     }
     sent.push(said);
     answered = true;
