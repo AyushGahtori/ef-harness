@@ -16,6 +16,7 @@ import {
 import { describeError } from "../diagnostics/describe-error.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
+import { runStopSignal } from "./run-stop.js";
 import { hasScreens } from "./pipeline-planning-inputs.js";
 import type { ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 
@@ -44,6 +45,8 @@ export interface ProductPlanInput {
   readonly ownerWords: string;
   readonly changes: readonly { readonly id: string; readonly text: string }[];
   readonly exclusions: readonly string[];
+  /** Ends the call at shutdown; a person's Stop reaches it through the run's own stop signal. */
+  readonly signal?: AbortSignal;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   /** A plain line for the owner when the plan is incomplete or could not be made. */
   readonly onNote?: (text: string) => void;
@@ -79,6 +82,8 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const facts = { decisions: asked, exclusions: input.exclusions };
 
   let best: { plan: ProductPlan; problems: string[] } | null = null;
+  const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
+  const stop = AbortSignal.any(stops);
   try {
     const adapter = input.modelGateway.adapterForRole("architect");
     const first = { role: "user" as const, text: `<data source="product">\n${escapeData(JSON.stringify(request))}\n</data>` };
@@ -86,7 +91,8 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let answer: Record<string, unknown> | null = null;
       try {
-        const response = await adapter.completeJson({
+        const response = await endOnStop(stop, adapter.completeJson({
+          signal: stop,
           systemPrompt: PRODUCT_PLAN_PROMPT.text,
           promptVersion: `${PRODUCT_PLAN_PROMPT.id}@${PRODUCT_PLAN_PROMPT.version}`,
           messages,
@@ -95,7 +101,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
           activityLabel: "Product Plan",
           taskProfile: { kind: "spec_expansion" },
           attempt: attempt + 1,
-        });
+        }));
         answer = response.parsed;
       } catch (error) {
         if ((error as { code?: unknown }).code !== "invalid_json") throw error;
@@ -114,6 +120,8 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
       ];
     }
   } catch (error) {
+    // Stopped: nothing is kept and nothing is said.
+    stop.throwIfAborted();
     // No key saved: the same as no model. The stages after this one say what is missing.
     if ((error as { code?: unknown }).code === "no_provider_key") return stored;
     input.onLog?.("warn", "product_plan.call_failed", describeError(error));
@@ -140,6 +148,17 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   if (problems.length > 0) input.onNote?.(`The product plan still has ${String(problems.length)} open point(s); they are listed in PRODUCT.md.`);
   storeItems(input.stateDb, record.plan, decisions, hasScreens(input.expandedSpec.profile));
   return record;
+}
+
+/** The call's answer, or an error as soon as the run is stopped, whether or not the call ends then. */
+function endOnStop<T>(stop: AbortSignal, call: Promise<T>): Promise<T> {
+  call.catch(() => undefined);
+  return new Promise<T>((resolve, reject) => {
+    const stopped = (): void => reject(stop.reason);
+    if (stop.aborted) return stopped();
+    stop.addEventListener("abort", stopped, { once: true });
+    void call.then(resolve, reject).finally(() => stop.removeEventListener("abort", stopped));
+  });
 }
 
 function escapeData(value: string): string {

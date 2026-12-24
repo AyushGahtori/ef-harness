@@ -237,6 +237,8 @@ export async function executePipeline(
   const architectureKept = dev.reuseArchitecture && dev.checkpoint?.stages.architecture?.accepted && stateDb.getMeta("skeleton_locked") === "true";
   let productRecord = readProductPlan(stateDb);
   if (!architectureKept) {
+    const planStop = new AbortController();
+    self.stopActiveStage = () => planStop.abort();
     try {
       const planWatchdog = new StageWatchdog({ stage: "spec_expansion", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "spec_expansion") });
       planWatchdog.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
@@ -248,6 +250,7 @@ export async function executePipeline(
           ownerWords: userBrief,
           changes: readPlanChanges(stateDb),
           exclusions: readNegativeConstraints(stateDb),
+          signal: planStop.signal,
           ...(self.onLog ? { onLog: self.onLog } : {}),
           onNote: (text) => {
             if (!self.stopRequested) activity({ stage: "spec_expansion", kind: "step", status: "done", text });
@@ -255,6 +258,8 @@ export async function executePipeline(
         }),
       );
     } catch (error) {
+      if (self.stopRequested) return { status: "rejected", stage: "spec_expansion", reason: "cancelled", errors: ["cancelled"] };
+      if (planStop.signal.aborted) return { status: "rejected", stage: "spec_expansion", reason: "daemon_stopped", errors: ["Daemon stopped during spec expansion."] };
       self.noteDevFailure(dev, "spec_expansion", error);
       return self.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
     }
