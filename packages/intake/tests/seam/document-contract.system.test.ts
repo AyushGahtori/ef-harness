@@ -25,7 +25,8 @@ afterEach(async () => {
 });
 
 describe("intake document contract", () => {
-  it("stores a PDF and markdown PRD in CasBlobStore, strips hidden text, and chunks the unified document", async () => {
+  // Converting a document needs the sandbox, and only Windows has one that EF can use.
+  it.skipIf(process.platform !== "win32")("stores a PDF and markdown PRD in CasBlobStore, strips hidden text, and chunks the unified document", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ef-intake-c35-"));
     const globalDb = openGlobal();
     const cas = await CasBlobStore.open({ globalDb, rootDir: path.join(root, "cas"), sleep: async () => {} });

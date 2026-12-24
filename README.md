@@ -4,6 +4,8 @@
 
 <p align="center">A Windows app that plans an app with you, then has AI models build it on your PC.</p>
 
+It interviews you about the project, turns your answers into a plan, then has AI workers build the app in separate copies and checks each piece before merging it.
+
 **This is a developer preview. No release has been published yet.** It has not been shown to take an idea all the way to a working app with a real AI account.
 
 <p align="center">
