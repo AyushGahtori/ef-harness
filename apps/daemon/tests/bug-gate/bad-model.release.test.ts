@@ -23,6 +23,9 @@ vi.setConfig({ testTimeout: 600_000, hookTimeout: 120_000 });
 
 /** The first half of the good reply. For the coding model the reply is whole but the files it writes are half files. */
 function half(request: ModelRequest): Said {
+  // The app asks again after a cut reply. That request quotes only the broken text, so there is nothing to build a
+  // whole reply from: it is cut off again.
+  if (request.text.includes("Format repair for ")) return { text: '{"question_id":', finishReason: "length" };
   const good = goodAnswer(request).text;
   if (request.role !== "worker") return { text: good.slice(0, Math.ceil(good.length / 2)), finishReason: "length" };
   const reply = JSON.parse(good) as { tool_calls: { arguments: { content?: string } }[] };
