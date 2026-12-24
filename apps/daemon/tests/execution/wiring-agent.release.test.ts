@@ -31,13 +31,14 @@ const link = (page: string, label: string): string => `{ href: "${page}", label:
 const nav = (...entries: string[]): string => `export const links = [{ href: "/", label: "Home" }, ${entries.join(", ")}];\n`;
 const fn = (name: string): string => `export function ${name}(value: string): string {\n  return \`${name}:\${value}\`;\n}\n`;
 
+const MENU = 'import { links } from "./nav";\nexport function first(): string {\n  return links[0]!.label;\n}\n';
 const NEEDS: WiringEntry[] = [
   { featureId: "feat-books", kind: "nav", path: "/books", symbol: "", files: ["src/features/books.ts"] },
   { featureId: "feat-lists", kind: "nav", path: "/lists", symbol: "", files: ["src/features/lists.ts"] },
 ];
 
 /** A repository where both features are already merged on harness/integration; `edit` plays the wiring agent. */
-async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => void) {
+async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => void, moreChecks: Readonly<Record<string, object>> = {}) {
   const profileDir = tempProfile("ef-wire-prof-");
   const workspaceDir = tempProfile("ef-wire-ws-");
   cleanup.push(profileDir, workspaceDir);
@@ -49,7 +50,7 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
     const git = (...args: string[]) =>
       spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@local", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true });
     if (!fs.existsSync(path.join(root, ".git"))) git("init", "-q");
-    for (const [file, text] of Object.entries({ "src/nav.ts": NAV, "src/features/books.ts": fn("books"), "src/features/lists.ts": fn("lists") })) {
+    for (const [file, text] of Object.entries({ "src/nav.ts": NAV, "src/features/books.ts": fn("books"), "src/features/lists.ts": fn("lists"), "src/menu.ts": MENU })) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       fs.writeFileSync(path.join(root, file), text);
     }
@@ -68,6 +69,15 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
       })),
     );
     runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+    const requirement = (runtime.stateDb.writer.prepare("SELECT dst FROM edges WHERE src = 'check-books' AND type = 'verifies'").all([])[0] as { dst: string }).dst;
+    for (const [id, fields] of Object.entries(moreChecks)) {
+      runtime.stateDb.writer
+        .prepare(
+          `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+           SELECT ?, 'check', 1, ?, ?, '', ?, 'active', change_set, created_rev, updated_rev FROM nodes WHERE id = 'check-books'`,
+        )
+        .run([id, id, id, JSON.stringify({ visibility: "visible", feature: "feat-books", verifies: [requirement], ...fields })]);
+    }
 
     const calls: string[] = [];
     const taskExecutor: BuildTaskExecutor = async ({ worktreePath, writeScope, brief }) => {
@@ -89,7 +99,7 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
     coordinator.runOptions = { taskExecutor };
     const workspace = new GitWorkspace(root, path.join(profileDir, "slots"));
     const sha = await wireSharedFiles(coordinator, runtime, workspace, needs, ["feat-books", "feat-lists"]);
-    return { sha, calls, events, landed: git("show", "harness/integration:src/nav.ts").stdout };
+    return { sha, calls, events, knownFailing: [...coordinator.knownFailing.values()], landed: git("show", "harness/integration:src/nav.ts").stdout };
   } finally {
     manager.close();
     opened.broker.close();
@@ -120,6 +130,25 @@ describe("wiring the shared files", () => {
     expect(result.calls[1]).toContain("still not connected: nav /books (feat-books)");
     expect(result.landed.trim()).toBe(NAV.trim());
     expect(result.events.filter((event) => event.type === "build.wiring_rejected")).toHaveLength(2);
+  }, 300_000);
+
+  it("is not stopped by a page check, which needs the running app, or by an example that failed before", async () => {
+    const result = await wire(NEEDS, writeNav(nav(link("/books", "Books"), link("/lists", "Lists"))), {
+      "check-page": { kind: "ui", entry_point: "/ role=main[name=Books]", input: "", expected: "No books yet" },
+      "check-wrong": { kind: "unit", entry_point: "src/features/books.ts", export: "books", input: "x", expected: "never:x" },
+    });
+
+    expect(result.sha).not.toBeNull();
+    expect(result.knownFailing).toEqual(["books"]);
+  }, 300_000);
+
+  it("is stopped by a check that held before", async () => {
+    const result = await wire(NEEDS, writeNav(nav(link("/books", "Books"), link("/lists", "Lists")).replaceAll("Home", "Start")), {
+      "check-nav": { kind: "unit", entry_point: "src/menu.ts", export: "first", input: "", expected: "Home" },
+    });
+
+    expect(result.sha).toBeNull();
+    expect(result.calls[1]).toContain("check check-nav of Add books fails after the merge");
   }, 300_000);
 
   it("rejects an answer that drops a page that was already there", async () => {

@@ -334,6 +334,34 @@ describe("acceptance plan collection", () => {
     }
   });
 
+  it("runs a sealed case that names only an export in the file the plan traced it to", () => {
+    const opened = planDb();
+    const featureDb = FeaturePlanDatabase.fromState(opened.project);
+    const heldBack: HeldBackCase = {
+      checkId: "chk-sealed-bare",
+      requirementIds: ["req-bare"],
+      input: '["key","holder"]',
+      expected: '"acquired"',
+      ruleId: null,
+      diversity: "happy",
+      kind: "unit",
+      entryPoint: "tryWriteLock",
+      exportName: "tryWriteLock",
+      assertion: "acquires",
+    };
+    featureDb.transaction(() => {
+      featureDb.upsertNode({ id: "feat-bare", kind: "feature", title: "feat-bare", text: "", fields: {}, featureId: "feat-bare" });
+      featureDb.upsertNode({ id: "req-bare", kind: "spec_item", title: "req-bare", text: "locks", fields: {}, featureId: "feat-bare" });
+    });
+    new HiddenCheckPoolStore(featureDb).commit([heldBack], "feat-bare", 1000);
+    const spec = () => collectAcceptancePlan({ stateDb: opened.project, taskId: "t", featureId: "feat-bare", requirementIds: [] }).checks[0];
+    expect(spec()?.entryPoint).toBe("tryWriteLock");
+    featureDb.transaction(() => {
+      featureDb.upsertNode({ id: "chk-sealed-bare", kind: "check", title: "Sealed check", text: "", fields: { sealed: true, entry_point: "src/storage/write-lock.ts" }, featureId: "feat-bare" });
+    });
+    expect(spec()).toMatchObject({ entryPoint: "src/storage/write-lock.ts", exportName: "tryWriteLock", expected: "acquired" });
+  });
+
   it("returns an empty plan when the task has no check at all", () => {
     const opened = planDb();
     try {

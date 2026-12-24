@@ -28,7 +28,7 @@ import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/br
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { openEnforcingSelector } from "./host-sandbox.js";
-import { collectAcceptancePlan } from "./acceptance-checks.js";
+import { collectAcceptancePlan, type AcceptanceCheckSpec } from "./acceptance-checks.js";
 import { readFeatureJourneys, runJourneys, usesPages } from "./journey-check.js";
 import { adviseCrossCuttingRules } from "./rule-advisory.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -129,6 +129,23 @@ export function isDirectLandingCheck(spec: { readonly surface: string }): boolea
   return spec.surface !== "browser" && spec.surface !== "api";
 }
 
+/** Whether a check fails at `ref` too, so what was just added to it is not the cause. */
+export async function failsAt(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  sandbox: Awaited<ReturnType<BuildCoordinator["createCheckSandbox"]>>,
+  ref: string,
+  spec: AcceptanceCheckSpec,
+): Promise<boolean> {
+  const slot = await checkoutForChecks(self, runtime, git, ref, `before-${randomHex(4)}`);
+  try {
+    return (await sandbox.runner.run({ attemptId: "before", checkoutPath: slot, spec })).status !== "pass";
+  } finally {
+    git.removeSlot(slot);
+  }
+}
+
 /** Re-runs the checks of already landed features on this feature merged with integration. */
 async function earlierFeaturesStillPass(
   self: BuildCoordinator,
@@ -160,6 +177,11 @@ async function earlierFeaturesStillPass(
         if (!isDirectLandingCheck(spec)) continue;
         const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
         if (run.status === "pass") continue;
+        if (await failsAt(self, runtime, git, sandbox, git.head("harness/integration"), spec)) {
+          // It did not hold before this feature either, so this feature broke nothing. The final report names it.
+          self.knownFailing.set(spec.checkId, spec.exportName ?? spec.entryPoint);
+          continue;
+        }
         self.emit([
           {
             type: "build.feature_refused",

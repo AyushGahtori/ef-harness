@@ -20,6 +20,7 @@ import { attemptConnection } from "./build-coordinator-task.js";
 import { runCodingWorker } from "./coding-run.js";
 import { pauseForModel } from "./coding-failures.js";
 import { checkoutForChecks } from "./project-setup.js";
+import { failsAt } from "./build-coordinator-merge.js";
 
 const TRIES = 2;
 const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
@@ -116,7 +117,7 @@ export async function wireSharedFiles(
         if (commit.status !== 0) problem = "the wiring could not be committed";
         else wired = commit.out;
       }
-      if (problem === "") problem = await failingCheck(self, runtime, git, related, "wiring", wired);
+      if (problem === "") problem = await failingCheck(self, runtime, git, related, "wiring", wired, base);
       finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
       if (problem === "") {
         await runGit(git.repo, ["update-ref", ref, wired, base]);
@@ -360,6 +361,8 @@ export async function failingCheck(
   related: readonly PlannedTaskRow[],
   featureId: string,
   merged: string,
+  /** The commit this work started from: a check that already failed there is not this work's doing. */
+  before?: string,
 ): Promise<string> {
   if (related.length === 0) return "";
   const all = self.loadWaveTasks(runtime.stateDb);
@@ -377,7 +380,13 @@ export async function failingCheck(
       for (const spec of plan.checks) {
         // A journey covers the whole feature, so it can only pass once every task of that feature is done.
         if (spec.gate === "feature_journey" && !complete(task.featureId)) continue;
+        // Pages and API addresses need the running app, which only the final check starts: here they could never pass.
+        if (spec.surface === "browser" || spec.surface === "api") continue;
         const run = await sandbox.runner.run({ attemptId: `merge-${featureId}`, checkoutPath: slot, spec });
+        if (run.status !== "pass" && before !== undefined && (await failsAt(self, runtime, git, sandbox, before, spec))) {
+          self.knownFailing.set(spec.checkId, spec.exportName ?? spec.entryPoint);
+          continue;
+        }
         if (run.status !== "pass") return `check ${spec.checkId} of ${task.title} fails after the merge`;
       }
     }

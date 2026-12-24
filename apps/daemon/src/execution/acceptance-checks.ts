@@ -563,6 +563,10 @@ function sealedRawChecks(featureId: string, requirementIds: readonly string[], d
     return [];
   }
   const wanted = new Set(requirementIds);
+  // The sealed copy keeps the name the author wrote; the plan's own row has the file it was traced to.
+  const traced = new Map(
+    sqlAll(db, "SELECT id, fields FROM nodes WHERE kind = 'check' AND status = 'active'").map((row) => [String(row.id), asRecord(row.fields)["entry_point"]]),
+  );
   const cases: RawCheck[] = [];
   for (const row of rows) {
     let held: ReturnType<HiddenCheckPoolStore["readForCleanVerifier"]>;
@@ -576,7 +580,7 @@ function sealedRawChecks(featureId: string, requirementIds: readonly string[], d
       requirementIds: [...held.requirementIds],
       visibility: "sealed",
       kind: held.kind,
-      entryPoint: held.entryPoint,
+      entryPoint: BARE_IDENTIFIER_RE.test(held.entryPoint) && typeof traced.get(held.checkId) === "string" ? (traced.get(held.checkId) as string) : held.entryPoint,
       input: held.input,
       expectedRaw: held.expected,
       assertion: held.assertion,

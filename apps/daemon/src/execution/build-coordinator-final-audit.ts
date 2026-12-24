@@ -142,7 +142,10 @@ export async function completionAudit(
     );
 
     // What the app was never seen to do is said, so "it passed" is not read as "all of it works".
-    const unproven = unprovenBehaviours(runtime.stateDb, journeys, journeyResults);
+    const unproven = [
+      ...[...new Set(self.knownFailing.values())].map((name) => `that ${name} behaves as planned (one of its hidden examples fails)`),
+      ...unprovenBehaviours(runtime.stateDb, journeys, journeyResults),
+    ];
 
     // The general rules that can be read off the code. A broken one blocks and goes to the repair rounds.
     // A rule check that cannot run must not take the rest of the final check down with it. It is named to the person.

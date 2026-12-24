@@ -99,7 +99,7 @@ async function repairOne(
     if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
     const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);
     if (commit.status !== 0) return reject("the repair could not be committed");
-    const failing = await failingCheck(self, runtime, git, related, "repair", commit.out);
+    const failing = await failingCheck(self, runtime, git, related, "repair", commit.out, base);
     if (failing !== "") return reject(failing);
     await runGit(git.repo, ["update-ref", REF, commit.out, base]);
     finishMergeAttempt(self, runtime.stateDb, attemptId, "");
