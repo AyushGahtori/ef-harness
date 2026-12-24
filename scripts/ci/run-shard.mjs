@@ -151,6 +151,8 @@ const SHARDS = {
     "packages/spec-expansion/tests/contradictions/catalog-layer.test.ts",
     "packages/steering/tests/m3/durable-chain.test.ts",
     "packages/test-env/tests/orchestrator/lifecycle.system.test.ts",
+    "packages/test-kit/tests/daemon-boot.test.ts",
+    "packages/planner/tests/system-arch/mermaid-quoting.test.ts",
   ],
   // The two whole tiers, not file lists.
   fast: null,
