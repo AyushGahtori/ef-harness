@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–150 completed; file 151 is running.
+Last update: initial sweep 152/152 completed; work stopped at the lead's request.
 
 ## Done
 
@@ -154,22 +154,21 @@ Last update: files 1–150 completed; file 151 is running.
 148. FAIL — tests/e2e/tests/m1-exit-gate.release.test.ts (34.5s; PowerShell Security/Get-Acl failed to load)
 149. FAIL — tests/e2e/tests/m2-exit-gate.release.test.ts (199.4s; 2 timeouts and duplicate work item ID)
 150. FAIL — tests/e2e/tests/m3-exit-gate.release.test.ts (198.8s; zombie PID missing and Windows EPERM during cleanup)
+151. FAIL — tests/e2e/tests/m4-exit-gate.release.test.ts (36.3s; termsWithdrawn hit and certification exit code 1)
+152. FAIL — tests/e2e/tests/m5-exit-gate.release.test.ts (68.5s; l0Latency hit and one 30s timeout)
 
 ## Failure groups so far
 
-- A product bug: 0 confirmed
-- B out of date: 0 confirmed
-- C missing service, tool, or account: 0
-- D time limit only: 0
-- Solo reruns completed: files 15, 16, 22, 47, 56–60, 64, 102, 108, 109, and 111. Files 15 and 16 passed after commit `2e93de3f` added `openai/gpt-6-sol` to the fake ACP catalog; product commit `1fb7ad25` proves the catalog change. File 22 passed alone in 164.4s after failing in 125s in the sweep; classify D. File 47 repeated its three failures; no intentional product change has been proved, so treat as A and leave an exact change for the protected task-author code. Files 56–60 still require `OPENCODE_V245_EXE` (C). Files 108, 109 and 111 still require `C:\Users\Ayush\Desktop\ef-wt\ef-harness-app` (C). Files 64 and 102 passed alone (D timing variance). Remaining solo reruns: 83, 88, 106, 110, 112, 114, 117, 118, 121, 124, 131, 135, 145, 147, 148, 149, 150, 151, 152.
+- Provisional groups: A 7, B 2, C 12, D 3; 9 failures remain unclassified because the required solo rerun was not completed.
+- Solo reruns completed for files 15, 16, 22, 47, 56–60, 64, 102, 106, 108, 109, 110, and 111. Files 15 and 16 passed after commit `2e93de3f` updated the fake ACP catalog; `git log -S'gpt-6-sol' -- apps/daemon/src/models/model-catalog.ts` points to product commit `1fb7ad25`. File 22 passed alone in 164.4s after failing in 125s in the sweep (D). File 47 repeated three failures; no intentional product change was proved, so classify A and tell the owner the exact protected code change needed. Files 56–60 still need `OPENCODE_V245_EXE` (C). Files 108, 109, and 111 still need `C:\Users\Ayush\Desktop\ef-wt\ef-harness-app` (C). Files 64 and 102 passed alone (D timing variance). File 106 repeated the 10 disk-run failures alone. File 110 failed alone because the plugin build artifact was missing; after building the plugin, its verification rerun was stopped before completion.
+- Still needing solo reruns: 83, 88, 112, 114, 117, 118, 121, 124, 131, 135, 145, 147, 148, 149, 150, 151, 152; also finish file 110's post-build rerun.
 - Security proof: a temporary worktree command wrote `EF_HARNESS_RELEASE_PROOF_SENTINEL` to a file before the scrub fix and the targeted system test failed with the sentinel present. After adding `buildScrubbedEnv` to the direct worktree branch, the test passed. Fix is committed as `853dce72`.
-- Counts through 150: 119 pass, 31 fail, 0 not run so far.
-- Not run: 2 of 152 included files (3 of 155 source files excluded as requested)
+- Final initial-sweep counts: 119 pass, 33 fail, 0 not run of 152 included files. Three source files were excluded as requested.
 
 ## Current work
 
-Initial sweep complete. Solo reruns and security proof are in progress. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass were slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+Work stopped at the user's request after the initial sweep and partial solo reruns. Slow passes included brownfield (484.8s), build flow (270.4s), preview (126.4s), and Phase 0 controller (253.9s). `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
-None. Continue the existing exclusions and use temporary test profiles.
+None. Work stopped at the user's request; no release-proof-DONE file was created.
