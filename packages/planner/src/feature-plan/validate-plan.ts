@@ -8,6 +8,7 @@ import {
   assertTaskBounds,
   NEXT_APP_FILE_GLOBS,
   assertNoPhase0OwnedWrites,
+  PHASE0_OWNED_GLOBS,
   assertWithinFeatureRoot,
   describeEndpoints,
   normalizePath,
@@ -248,10 +249,10 @@ const ENVELOPE_FIELDS = new Set(["data", "error", "code", "message", "details", 
 function assertArchitectureRules(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext): void {
   const architecture = context.architectureContext;
   if (!architecture) return;
-  for (const task of all) assertNoPhase0OwnedWrites(task);
+  if (!architecture.databaseExists) for (const task of all) assertNoPhase0OwnedWrites(task);
   const root = architecture.featureRoot;
   // Next.js widens the root only for App Router pages and API routes; every other stack keeps one root.
-  const nextRoutes = isNextStack(architecture.stack?.map((item) => item.name)) ? [...NEXT_APP_FILE_GLOBS] : [];
+  const nextRoutes = [...(isNextStack(architecture.stack?.map((item) => item.name)) ? NEXT_APP_FILE_GLOBS : []), ...(architecture.databaseExists ? PHASE0_OWNED_GLOBS : [])];
   if (root !== undefined && root.length > 0) {
     for (const task of all) assertWithinFeatureRoot(task, root, nextRoutes);
   }

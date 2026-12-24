@@ -43,6 +43,8 @@ export interface ArchitectureContextView {
   readonly adrs: NonNullable<ArchitectureContext["adrs"]>;
   /** Sorted by file. Empty when the architecture names no required route files. */
   readonly requiredRouteFiles: readonly RequiredRouteFile[];
+  /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */
+  readonly databaseExists?: true;
 }
 
 export interface OracleRequirementView {
@@ -94,6 +96,7 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
     [...items].sort((a, b) => `${a.route} ${a.method ?? ""}`.localeCompare(`${b.route} ${b.method ?? ""}`));
   return {
     featureRoot: architecture.featureRoot ?? null,
+    ...(architecture.databaseExists ? { databaseExists: true as const } : {}),
     stack: architecture.stack ?? [],
     conventions: architecture.conventions ?? [],
     errorEnvelope: architecture.errorEnvelope ?? null,

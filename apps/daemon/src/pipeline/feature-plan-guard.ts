@@ -77,6 +77,7 @@ function architectureContextFromInput(value: unknown): { architectureContext?: A
   const requiredRouteFiles = list<unknown>(value.requiredRouteFiles)?.filter(isRequiredRouteFile);
   const context: ArchitectureContext = {
     ...(featureRoot !== undefined ? { featureRoot } : {}),
+    ...(value.databaseExists === true ? { databaseExists: true as const } : {}),
     ...(owned !== undefined ? { ownedEndpoints: owned } : {}),
     ...(consumed !== undefined ? { consumedEndpoints: consumed } : {}),
     ...(upstream !== undefined ? { upstreamExports: upstream } : {}),

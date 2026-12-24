@@ -191,6 +191,7 @@ export function buildFeatureArchitectureContext(input: {
   readonly facts: ArchitectureFacts;
   readonly upstream: readonly string[];
   readonly exportsByFeature: ReadonlyMap<string, readonly string[]>;
+  readonly databaseExists?: boolean;
 }): ArchitectureContext {
   const owned = input.contracts
     .filter((c) => c.featureId === input.feature.id)
@@ -209,6 +210,7 @@ export function buildFeatureArchitectureContext(input: {
   });
   return {
     featureRoot: featureRootOf(input.feature),
+    ...(input.databaseExists === true ? { databaseExists: true as const } : {}),
     stack: input.facts.stack,
     conventions: input.facts.conventions,
     ...(input.facts.errorEnvelope !== undefined

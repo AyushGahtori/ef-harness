@@ -263,3 +263,17 @@ describe("Q04 schema", () => {
     }
   });
 });
+
+describe("the database of an app that was built before", () => {
+  const withColumn = (overrides: Partial<ArchitectureContext>) => () => validateFeaturePlan(plan(task({ files: [`${ROOT}/deck.ts`, "db/schema.sql"] })), context(overrides));
+
+  it("belongs to Phase 0 in a new app, and to the feature that needs a new column afterwards", () => {
+    expect(withColumn({})).toThrow("only Phase 0 writes db/");
+    expect(withColumn({ databaseExists: true })).not.toThrow();
+  });
+
+  it("is told to the planner only then", () => {
+    expect(buildPlannerModelInput(context(), []).architectureContext).not.toHaveProperty("databaseExists");
+    expect(buildPlannerModelInput(context({ databaseExists: true }), []).architectureContext.databaseExists).toBe(true);
+  });
+});
