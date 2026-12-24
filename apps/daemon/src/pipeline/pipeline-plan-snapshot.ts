@@ -2,7 +2,8 @@ import type { WiringEntry } from "../execution/merge-agent.js";
 /** Persisted plan snapshots and empty plan sections for the pipeline orchestrator. */
 
 import type { ProjectStateDb } from "@ef-harness/db";
-import type { PlanPreviewSnapshotSection, PlanSnapshotSection } from "@ef-harness/shared-contracts";
+import { inVersionOne, type ProductPlanRecord } from "@ef-harness/planner";
+import type { PlanPreviewSnapshotSection, PlanProductSummary, PlanSnapshotSection } from "@ef-harness/shared-contracts";
 import { type PlanningStageSuccess } from "./planning-stage.js";
 import type { PersistedPlanSnapshot } from "./pipeline-orchestrator.js";
 
@@ -15,6 +16,7 @@ export function toPersistedPlanSnapshot(
   workItemId: string,
   projectKind: string,
   updatedAt: number,
+  product: ProductPlanRecord | null = null,
 ): PersistedPlanSnapshot {
   const cost = estimateCostMicroUsd(plan);
   return {
@@ -44,8 +46,20 @@ export function toPersistedPlanSnapshot(
     exportedFiles: [...plan.exportedFiles.all],
     planPreview: plan.planPreview,
     estimatedCostMicroUsd: cost.toString(),
+    ...(product ? { product: productSummary(product) } : {}),
     error: null,
     updatedAt,
+  };
+}
+
+/** Version 1, what waits and what was assumed, shortened to what a preview card can hold. */
+export function productSummary({ plan, problems }: ProductPlanRecord): PlanProductSummary {
+  const short = (value: string): string => value.slice(0, 400);
+  return {
+    version1: plan.capabilities.filter((item) => inVersionOne(item.priority)).slice(0, 60).map((item) => short(item.title)),
+    later: plan.capabilities.filter((item) => item.priority === "later").slice(0, 60).map((item) => ({ title: short(item.title), reason: short(item.reason) })),
+    assumptions: plan.assumptions.slice(0, 60).map((item) => ({ text: short(item.text), ifWrong: short(item.if_wrong) })),
+    openPoints: problems.slice(0, 60).map(short),
   };
 }
 

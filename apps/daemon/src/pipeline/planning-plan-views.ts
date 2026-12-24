@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   FeaturePlanDatabase,
   KnowledgeViewExporter,
+  linkProductDoc,
   MemoryKnowledgeViewSource,
   PlanPreviewBuilder,
   planRequestFromMasterPlan,
@@ -19,6 +20,7 @@ import {
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
 import { countActiveChecks, repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
 import { draftFiles } from "./draft-files.js";
+import { readProductPlan } from "./product-plan-stage.js";
 import { authorDesignDocuments, needsAuthoredDocuments } from "./planning-doc-author.js";
 import type {
   CompiledTaskSummary,
@@ -188,6 +190,7 @@ export async function exportPlanViews(
   );
   fs.rmSync(args.plansExportDir, { recursive: true, force: true });
   await mkdir(args.plansExportDir, { recursive: true });
+  const productPlan = readProductPlan(self.stateDb);
   const goldInput: GoldPlanInput = {
     nodes: nodeRows.map((row) => ({
       id: String(row.id),
@@ -212,6 +215,7 @@ export async function exportPlanViews(
     })),
     traceabilityPassed: args.traceability.passed,
     masterPlan: args.masterPlan,
+    ...(productPlan ? { product: productPlan } : {}),
   };
   const written = renderGoldPlanPack(args.plansExportDir, goldInput);
   for (const filePath of written) self.emitCreatedFile(filePath);
@@ -235,6 +239,8 @@ export async function exportPlanViews(
       onLog: self.onLog,
       onPipelineActivity: self.onPipelineActivity,
     });
+    // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
+    linkProductDoc(args.plansExportDir);
   }
 
   const markdownFiles: string[] = [];

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { renderGoldPlanPack, type GoldPlanInput } from "@ef-harness/planner";
+import { readProductPlan } from "../pipeline/product-plan-stage.js";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
 import { parseJsonRecord, readCheckpointDraft } from "../pipeline/planning-stage-support.js";
 import { loadCheckpoint } from "./checkpoint-store.js";
@@ -37,7 +38,9 @@ export function rewritePlanFiles(args: {
   const dataDir = path.dirname(args.stateDb.databasePath);
   const loaded = loadCheckpoint(dataDir, args.workItemId);
   const completed = loaded.ok ? (loaded.checkpoint.stages.planning?.completedFeatures ?? {}) : {};
+  const productPlan = readProductPlan(args.stateDb);
   const input: GoldPlanInput = {
+    ...(productPlan ? { product: productPlan } : {}),
     nodes: rows.map((row) => ({
       id: String(row.id),
       kind: String(row.kind),
