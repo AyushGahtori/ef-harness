@@ -2722,7 +2722,26 @@ export class HarnessDaemon {
     if (!workspaceDir) {
       throw new RpcError(RPC_INVALID_REQUEST, "portability.import requires workspaceDir");
     }
-    const runtime = await this.requireProjectRuntime().openProject({ workspaceDir });
+    // A folder that is new or empty has no project yet: one is made there, under the exported name.
+    const fresh = !fs.existsSync(workspaceDir) || (fs.statSync(workspaceDir).isDirectory() && fs.readdirSync(workspaceDir).length === 0);
+    const title = typeof project.title === "string" && project.title.trim().length > 0 ? project.title.trim() : path.basename(workspaceDir);
+    const runtime = fresh
+      ? await this.requireProjectRuntime().createProject({ workspaceDir, title })
+      : await this.requireProjectRuntime().openProject({ workspaceDir });
+    // The conversation is brought over only into a project that has none, so importing twice adds nothing.
+    let restoredTurns = 0;
+    if (fresh && this.requireProjectRuntime().activeProjectSummary()?.turnCount === 0) {
+      for (const raw of Array.isArray(bundle.chatTurns) ? bundle.chatTurns : []) {
+        const turn = (raw ?? {}) as Record<string, unknown>;
+        if ((turn.role !== "user" && turn.role !== "assistant") || typeof turn.text !== "string") continue;
+        this.requireProjectRuntime().appendTurn({
+          role: turn.role,
+          text: turn.text,
+          ...(typeof turn.created_at === "number" ? { createdAt: turn.created_at } : {}),
+        });
+        restoredTurns += 1;
+      }
+    }
     const broker = this.requireBundle().broker;
     const links = Array.isArray(bundle.links) ? bundle.links : [];
     let restoredLinks = 0;
@@ -2743,7 +2762,13 @@ export class HarnessDaemon {
       );
       restoredLinks += 1;
     }
-    return { projectId: runtime.projectId, restoredLinks };
+    return {
+      projectId: runtime.projectId,
+      workspaceDir: runtime.workspaceDir,
+      restoredLinks,
+      restoredTurns,
+      ...(fresh ? { message: "The conversation was brought over. The plan and the app's files are not part of this export." } : {}),
+    };
   }
 
   private async resetSessionRpc(): Promise<unknown> {

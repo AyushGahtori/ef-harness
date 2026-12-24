@@ -76,7 +76,9 @@ git("commit", "-q", "-m", "sample");
 
 const profile = path.join(base, "profile");
 const pipe = `\\\\.\\pipe\\ef-installed-${crypto.randomUUID()}`;
-const child = spawn(node, [path.join(appDir, "harnessd-main.js")], { env: { ...process.env, EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: pipe }, stdio: "ignore", windowsHide: true });
+const serviceLog = path.join(base, "service.log");
+const serviceOut = fs.openSync(serviceLog, "w");
+const child = spawn(node, [path.join(appDir, "harnessd-main.js")], { env: { ...process.env, EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: pipe }, stdio: ["ignore", serviceOut, serviceOut], windowsHide: true });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 try {
   const ready = path.join(profile, "harnessd.ready.json");
@@ -93,12 +95,15 @@ try {
   }
   report("it reads a folder of code", xray !== null);
   report("it runs that code's tests", JSON.stringify(xray).includes('"broken_test"'));
+  if (failed) console.log(`last snapshot: ${JSON.stringify(await client.request("snapshot.get", {})).slice(0, 4000)}`);
   await client.close?.();
 } catch (error) {
   report("the service answers", false, String(error.message).split("\n")[0]);
 } finally {
   if (child.exitCode === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
   await sleep(2000);
+  fs.closeSync(serviceOut);
+  if (failed) console.log(`the service's output:\n${fs.readFileSync(serviceLog, "utf8").slice(-4000)}`);
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }
 process.exit(failed ? 1 : 0);
