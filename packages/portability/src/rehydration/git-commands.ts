@@ -47,3 +47,29 @@ export function readBlobAtPath(repoPath: string, ref: string, filePath: string):
   if (result.status !== 0) return null;
   return result.stdout ?? "";
 }
+
+/** The text of many files of one ref, read with one git process. A file the ref does not hold is left out. */
+export function readBlobsAtPaths(repoPath: string, ref: string, filePaths: readonly string[]): Record<string, string> {
+  const found: Record<string, string> = {};
+  if (filePaths.length === 0) return found;
+  const result = spawnSync("git", ["cat-file", "--batch"], {
+    cwd: repoPath,
+    input: filePaths.map((filePath) => `${ref}:${filePath}\n`).join(""),
+    windowsHide: true,
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  if (result.status !== 0) throw new Error(`git cat-file failed: ${result.stderr?.toString("utf8") ?? String(result.error)}`);
+  const output = result.stdout;
+  let at = 0;
+  for (const filePath of filePaths) {
+    // Each answer is "<id> <type> <size>", the content, and a newline; or "<name> missing".
+    const end = output.indexOf(10, at);
+    const header = output.toString("utf8", at, end);
+    at = end + 1;
+    const size = / blob (\d+)$/.exec(header)?.[1];
+    if (size === undefined) continue;
+    found[filePath] = output.toString("utf8", at, at + Number(size));
+    at += Number(size) + 1;
+  }
+  return found;
+}
