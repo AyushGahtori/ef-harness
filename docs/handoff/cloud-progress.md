@@ -94,6 +94,7 @@ can show the first one again until a reload.
 
 38. "They pay in the shop. No online payment." still brought four questions about card payments.
 39. The model never saw the question that a reply answered, so a clear answer could not be matched to it.
+40. The feature planner was never told which pages its feature has, and a plan with no page and nothing that saves data was accepted. The bakery plan had 31 tasks and not one page. The planner now gets its pages, and a plan that misses a page, never opens it in the journey, or never saves a table is refused with all three named at once.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

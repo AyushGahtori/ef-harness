@@ -17,8 +17,9 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
   "Required top-level keys: product, quality_targets, screens, operations, open_questions, components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites (plus optional flows).",
   "Include both context and data_flow Mermaid diagrams.",
+  "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.1.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.2.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

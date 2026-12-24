@@ -257,6 +257,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
     for (const task of all) assertWithinFeatureRoot(task, root, nextRoutes);
   }
   assertRequiredRouteFiles(all, architecture);
+  assertScreensAndData(document, context, architecture);
   const endpoints: EndpointInput[] = [...(architecture.ownedEndpoints ?? []), ...(architecture.consumedEndpoints ?? [])];
   if (endpoints.length === 0) return;
   const responseTypes = new Map<string, string>();
@@ -289,6 +290,48 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
       );
     }
   }
+}
+
+const UI_FILE = /\.(?:tsx|jsx|vue|svelte|html)$/i;
+
+/**
+ * Every page the architecture gives this feature is built by a task and used in the journey, and every table is read and
+ * written by one. Without this a plan of pure functions and API handlers passed, and the finished app had nothing to look
+ * at and saved nothing. All that is missing is said at once, so one repair can add it all.
+ */
+function assertScreensAndData(document: FeaturePlanDocument, context: PlanContext, architecture: ArchitectureContext): void {
+  const found: { readonly code: string; readonly text: string }[] = [];
+  // Next.js pages are asked for by file (`route_file_missing`).
+  const screens = isNextStack(architecture.stack?.map((item) => item.name)) || architecture.requiredRouteFiles?.length ? [] : (architecture.screens ?? []);
+  const missing = screens.filter(
+    (screen) =>
+      !document.tasks.some(
+        (task) => task.files.some((file) => UI_FILE.test(file)) && (task.wiringNeeds ?? []).some((need) => need.kind === "route" && routeMatches(screen.route, need.path)),
+      ),
+  );
+  if (missing.length > 0) {
+    found.push({
+      code: "screen_missing",
+      text: `No task builds ${missing.map((screen) => `the page ${screen.route} (${screen.purpose})`).join(", ")}. For each page add a task that writes a component file (.tsx) under the feature root, which loads and changes its data through the endpoints, and give that task wiring_needs [{"kind":"route","path":"<the page address>","symbol":"<the component>"}].`,
+    });
+  }
+  const opened = (document.journey ?? []).flatMap((step) => (step.do === "goto" ? [step.path.split(/[?#]/)[0] || "/"] : []));
+  const untried = screens.filter((screen) => !opened.some((path) => routeMatches(screen.route, path)));
+  if (untried.length > 0) {
+    found.push({
+      code: "screen_not_tried",
+      text: `The journey never opens ${untried.map((screen) => screen.route).join(", ")}. Add {"do":"goto","path":"<the page address>"} for each, use what is on the page, and expect what it shows.`,
+    });
+  }
+  const used = new Set(document.tasks.flatMap((task) => task.entityIds));
+  const unused = context.entities.filter((entity) => !used.has(entity.id));
+  if (unused.length > 0) {
+    found.push({
+      code: "entity_not_stored",
+      text: `No task saves ${unused.map((entity) => entity.id).join(", ")}. Add a task (or widen one) whose code reads and writes that table in the app's database, whose entity_ids name it, and let the endpoints use it.`,
+    });
+  }
+  if (found.length > 0) throw new FeaturePlanError(found[0]!.code, found.map((item) => item.text).join(" "), { codes: found.map((item) => item.code) });
 }
 
 function assertRequiredRouteFiles(all: readonly PlannedTask[], architecture: ArchitectureContext): void {

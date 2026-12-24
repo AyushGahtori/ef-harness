@@ -17,6 +17,7 @@ import {
   type FeaturePlanModelRoster,
   type OwnershipMap,
   type RequiredRouteFile,
+  type ScreenInput,
   type SealReceipt,
 } from "@ef-harness/planner";
 
@@ -192,6 +193,7 @@ export function buildFeatureArchitectureContext(input: {
   readonly upstream: readonly string[];
   readonly exportsByFeature: ReadonlyMap<string, readonly string[]>;
   readonly databaseExists?: boolean;
+  readonly screens?: readonly ScreenInput[];
 }): ArchitectureContext {
   const owned = input.contracts
     .filter((c) => c.featureId === input.feature.id)
@@ -221,7 +223,22 @@ export function buildFeatureArchitectureContext(input: {
     upstreamExports,
     adrs: input.facts.adrs,
     requiredRouteFiles: requiredRouteFilesFor(input.feature, input.facts),
+    ...(input.screens?.length ? { screens: input.screens } : {}),
   };
+}
+
+/** The pages the accepted architecture gives each feature (`screen:` nodes). */
+export function readScreensByFeature(db: { readonly writer: { all: (sql: string) => readonly unknown[] } }): Map<string, ScreenInput[]> {
+  const screens = new Map<string, ScreenInput[]>();
+  const rows = db.writer.all("SELECT fields FROM nodes WHERE id LIKE 'screen:%' AND kind = 'arch_node' AND status = 'active' ORDER BY id") as readonly { fields?: unknown }[];
+  for (const row of rows) {
+    const fields = JSON.parse(String(row.fields ?? "{}")) as { route?: unknown; purpose?: unknown; screen_owner?: unknown; calls?: unknown };
+    if (typeof fields.route !== "string" || typeof fields.screen_owner !== "string") continue;
+    const list = screens.get(fields.screen_owner) ?? [];
+    list.push({ route: fields.route, purpose: String(fields.purpose ?? ""), calls: Array.isArray(fields.calls) ? fields.calls.map(String) : [] });
+    screens.set(fields.screen_owner, list);
+  }
+  return screens;
 }
 
 /**

@@ -4,8 +4,8 @@
     "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
   },
   "feature-planner.schema-guide": {
-    "version": "1.9.0",
-    "sha256": "89ea76cf54d4821ae216265f0501cbcbc14d0b94be09c98ce8f01eaafa2bb2b5"
+    "version": "1.10.0",
+    "sha256": "0bd64f416807def4195a45e0f01cd1b9ab83fdda09844fb6e1cc850878bbd2ab"
   },
   "final-audit.review": {
     "version": "1.0.0",
@@ -48,8 +48,8 @@
     "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
   },
   "system-architect.role": {
-    "version": "1.1.0",
-    "sha256": "7c11e99945d3933ab5a73b3f7b570da5a671f15747eac315ad7a2a150a2a6afa"
+    "version": "1.2.0",
+    "sha256": "90fb86c837b53d42b0e7e68c85a78444aab68ab7c4db3b012a2de2859004cc6d"
   },
   "system-architect.zone2": {
     "version": "1.0.0",

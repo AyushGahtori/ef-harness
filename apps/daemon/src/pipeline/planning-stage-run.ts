@@ -32,6 +32,7 @@ import type {
 } from "./planning-stage.js";
 import {
   buildFeatureArchitectureContext,
+  readScreensByFeature,
   cachedFeatureStillMatches,
   collectSettled,
   DEFAULT_ROSTER,
@@ -378,6 +379,7 @@ export async function run(
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
   const groupRegistry = new RequirementGroupRegistry();
   const architectureFacts = self.readArchitectureFacts();
+  const screensByFeature = readScreensByFeature(self.stateDb);
   const featureInputs = new Map(
     wave1Specs.map((feature) => {
       const leaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
@@ -388,6 +390,7 @@ export async function run(
         contracts: own(input.contracts),
         entities: own(input.entities),
         stack: architectureFacts.stack,
+        screens: screensByFeature.get(feature.id) ?? [],
       });
       return [feature.id, { hash, groups: leaves.length }] as const;
     }),
@@ -468,6 +471,7 @@ export async function run(
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
             databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
+            screens: screensByFeature.get(feature.id) ?? [],
           });
           const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
           return { feature, reqs, contracts, entities, architectureContext, saved };
