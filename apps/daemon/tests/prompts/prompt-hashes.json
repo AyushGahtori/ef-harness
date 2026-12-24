@@ -4,8 +4,8 @@
     "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
   },
   "feature-planner.schema-guide": {
-    "version": "1.11.0",
-    "sha256": "b1df24b63434cb6d0c416692a20b5062cc28d95a3dea07b7923fcb7c3b9d6d9d"
+    "version": "1.12.0",
+    "sha256": "e41158531a2dbac8ead484f637591d3e89476f7df1c1d98943165f75e091b4bf"
   },
   "final-audit.review": {
     "version": "1.0.0",

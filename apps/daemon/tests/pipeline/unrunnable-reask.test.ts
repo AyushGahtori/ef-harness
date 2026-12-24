@@ -52,3 +52,16 @@ describe("examples the planner wrote as prose", () => {
     expect((await planned([plan(false)])).asked).toHaveLength(1);
   });
 });
+
+describe("a journey step that can never pass", () => {
+  const journey = (id: string) => [
+    { do: "request", method: "POST", path: "/api/loans", body: `{"toolId":"${id}"}` },
+    { do: "expectStatus", status: 201 },
+  ];
+
+  it("is named in the same second ask", async () => {
+    const run = await planned([{ ...plan(false), journey: journey("t-1") }, { ...plan(false), journey: journey("x") }]);
+    expect(run.asked).toHaveLength(2);
+    expect(JSON.stringify(run.asked[1])).toContain("nothing in this journey created");
+  });
+});

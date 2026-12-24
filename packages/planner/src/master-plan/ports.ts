@@ -12,6 +12,9 @@ export interface LockedSystemArchitecture {
   readonly featureIds: readonly string[];
   readonly database?: boolean;
   readonly auth?: boolean;
+  /** Settled answers that shape the shared access task. */
+  readonly oneSpace?: boolean;
+  readonly noSignIn?: boolean;
   /** The project folder already held code when it was opened. Phase 0 then never scaffolds. */
   readonly brownfield?: boolean;
   /** F-SB-08: When true in brownfield mode, schedules `P0.B-Stabilize` in Phase 0. */

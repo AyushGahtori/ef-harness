@@ -32,6 +32,9 @@ export const VIOLATION_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "session_not_kept",
+  "protected_routes_unchecked",
+  "route_method_disagrees",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
@@ -67,6 +70,9 @@ export const REPAIRABLE_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "session_not_kept",
+  "protected_routes_unchecked",
+  "route_method_disagrees",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];

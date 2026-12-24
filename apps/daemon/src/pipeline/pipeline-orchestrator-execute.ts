@@ -58,6 +58,7 @@ import { activityText, type PipelineActivity } from "./pipeline-activity.js";
 import { isTaskInstruction } from "@ef-harness/discovery";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { draftFiles } from "./draft-files.js";
+import { settledAccess } from "./settled-access.js";
 
 export interface BriefTurnSource {
   readonly projectUserTurns: () => readonly { readonly text: string }[];
@@ -819,6 +820,7 @@ export async function executePipeline(
       projectKind,
       ...(existingRepo ? { existingRepo: { names: existingRepo.brownfieldNames } } : {}),
       architecture: archResult.lockedSkeleton,
+      access: settledAccess(specResult.expandedSpec.decisions, specResult.expandedSpec.productPlan),
       features: planningInputs.features,
       requirements: planningInputs.requirements,
       contracts: repairContracts,

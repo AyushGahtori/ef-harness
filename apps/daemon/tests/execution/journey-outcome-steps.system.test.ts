@@ -46,6 +46,7 @@ http.createServer((req, res) => {
   if (req.url === "/api/logout") { if (process.env.KEEP !== "1") {} res.setHeader("set-cookie", "sid=; Path=/; Max-Age=0"); return res.end("{}"); }
   if (req.url === "/api/things" && req.method === "POST") return res.end(JSON.stringify({ id: next++ }));
   if (req.url.startsWith("/api/things/")) return res.end("thing " + req.url.split("/").pop());
+  if (req.url === "/api/echo") { let sent = ""; req.on("data", (part) => { sent += part; }); return req.on("end", () => res.end(sent)); }
   if (req.url === "/api/me") { res.statusCode = open.has(sid) ? 200 : 401; return res.end("me"); }
   res.end("<p>up</p>");
 }).listen(Number(process.env.PORT), "127.0.0.1");
@@ -95,6 +96,8 @@ describe("outcome steps", () => {
       { do: "request", method: "GET", path: "/api/things/{id}" },
       { do: "expectBody", contains: "thing 1" },
       { do: "expectNoBody", contains: "thing 2" },
+      { do: "request", method: "POST", path: "/api/echo", body: '{"thingId":"{id}"}' },
+      { do: "expectBody", contains: '"thingId":"1"' },
       { do: "request", method: "POST", path: "/api/login" },
       { do: "request", method: "POST", path: "/api/logout" },
       { do: "request", method: "GET", path: "/api/me" },

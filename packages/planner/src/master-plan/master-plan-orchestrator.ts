@@ -259,6 +259,8 @@ export class MasterPlanOrchestrator {
         ? {}
         : { capabilityGaps: request.architecture.capabilityGaps }),
       ...(request.architecture.stack === undefined ? {} : { stack: request.architecture.stack }),
+      ...(request.architecture.oneSpace === true ? { oneSpace: true } : {}),
+      ...(request.architecture.noSignIn === true ? { noSignIn: true } : {}),
     });
     const costPerLeafUnits = request.budget.costPerLeafUnits ?? defaultCostPerLeaf(request.budget.currency);
     if (costPerLeafUnits < 0n) {
