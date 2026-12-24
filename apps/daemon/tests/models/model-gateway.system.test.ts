@@ -322,6 +322,34 @@ describe("ModelGateway", () => {
     expect(ledger.count({ currency: "micro_usd", search: "" })).toBe(3);
   });
 
+  it("runs the Anthropic web search and hands back the pages it returned; other providers have none here", async () => {
+    const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+    const bodies: string[] = [];
+    const gateway = createModelGateway({
+      providerOverride: { provider: "anthropic", apiKey: testApiKey("anthropic-search") },
+      transport: {
+        async post(request) {
+          bodies.push(request.body);
+          return {
+            status: 200,
+            body:
+              event("message_start", { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } }) +
+              event("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://example.org/a", title: "A" }] } }) +
+              event("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }) +
+              event("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: '{"facts":[]}' } }) +
+              event("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }) +
+              event("message_stop", { type: "message_stop" }),
+          };
+        },
+      },
+    });
+    expect(await gateway.webSearchAvailable("architect")).toBe(true);
+    const reply = await gateway.adapterForRole("architect").completeJson({ messages: [{ role: "user", text: "look" }], webSearch: 3 });
+    expect(bodies[0]).toContain("web_search_20250305");
+    expect(reply.searchResults).toEqual([{ url: "https://example.org/a", title: "A" }]);
+    expect(await createModelGateway({ providerOverride: { provider: "openai", apiKey: testApiKey("no-search") } }).webSearchAvailable("architect")).toBe(false);
+  });
+
   it("enforces $10 default cap and custom project budget caps before transport dispatch", async () => {
     const telemetry = openTempTelemetry();
     const defaultGateway = new ModelGateway({

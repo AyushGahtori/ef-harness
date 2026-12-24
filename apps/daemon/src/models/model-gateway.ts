@@ -242,6 +242,8 @@ export interface GatewayTurnInput {
   readonly conversation?: string;
   readonly messages: readonly ConversationMessage[];
   readonly tools?: readonly ToolDefinition[];
+  /** Searches the provider may run itself, at most this many. Only where `webSearchAvailable` says so. */
+  readonly webSearch?: number;
   readonly responseSchema?: Readonly<Record<string, unknown>>;
   readonly expectJson?: boolean;
   readonly allowUnparsedJson?: boolean;
@@ -275,6 +277,8 @@ export interface GatewayTurnResult {
   readonly model: string;
   readonly text: string;
   readonly parsed?: Record<string, unknown>;
+  /** The pages the provider's own search returned, when the call searched. */
+  readonly searchResults?: readonly { readonly url: string; readonly title: string }[];
   readonly usage: TokenUsage;
   readonly costMicroUsd: number;
   readonly finishReason?: string;
@@ -782,6 +786,21 @@ export class ModelGateway {
         });
       },
     };
+  }
+
+  /**
+   * Whether a call for this role can use the provider's own web search: only with an Anthropic API key, the one
+   * path here that sends the search and reads the pages it returned.
+   */
+  async webSearchAvailable(role: GatewayRole): Promise<boolean> {
+    if (this.overrideAdapters[role]) return false;
+    const route = this.resolveConfiguredRouteForRole(role);
+    if (route ? route.kind !== "api" : parseOpenCodeHostModel(this.roleModelsOverride[role] ?? this.settingsRoleModel(role)) !== null) return false;
+    try {
+      return (await this.resolveCredentials(route ? (route.id as ApiKeyProviderId) : undefined)).provider === "anthropic";
+    } catch {
+      return false;
+    }
   }
 
   adapterForRole(role: GatewayRole): GatewayRoleAdapter {
@@ -1541,6 +1560,7 @@ export class ModelGateway {
         },
       });
 
+      const searched: { url: string; title: string }[] = [];
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
         currentAttempt = attempt;
         const requestId = `gw-${role}-${crypto.randomUUID()}`;
@@ -1560,6 +1580,7 @@ export class ModelGateway {
           ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
           ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
           ...(input.expectJson ? { expectJson: true } : {}),
+          ...(input.webSearch ? { webSearch: { maxUses: input.webSearch } } : {}),
           ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
         };
         executedRequest = turnRequest;
@@ -1578,6 +1599,7 @@ export class ModelGateway {
           ),
         };
 
+        searched.length = 0;
         collectedText = "";
         lastOutputChars = 0;
         structuredText = "";
@@ -1589,6 +1611,8 @@ export class ModelGateway {
               noteOutput(this.now());
             } else if (event.type === "reasoning_delta") {
               noteReasoning(event.text);
+            } else if (event.type === "search_result") {
+              searched.push({ url: event.url, title: event.title });
             } else if (event.type === "structured_output") {
               structuredText = event.jsonText;
             } else if (event.type === "usage") {
@@ -1774,6 +1798,7 @@ export class ModelGateway {
         model,
         text: cleanedText,
         ...(parsed ? { parsed } : {}),
+        ...(searched.length > 0 ? { searchResults: searched } : {}),
         usage: resolvedUsage,
         costMicroUsd,
         finishReason: stopReason ?? "unknown",

@@ -1,7 +1,7 @@
 {
   "domain-spec.system": {
-    "version": "1.1.0",
-    "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
+    "version": "1.2.0",
+    "sha256": "0d49ad7b2d3e2873ac54ad4ff92e58cdcf3d89f4db683b72379132079edf2ec5"
   },
   "feature-planner.schema-guide": {
     "version": "1.13.0",
@@ -24,8 +24,12 @@
     "sha256": "ee07c0beea2e9de93fd9ab29c6446d30d0a1256f3b0a8ad17e3b20118bd2e7e9"
   },
   "product-plan.role": {
-    "version": "1.5.0",
-    "sha256": "439a24efdafa59e7f61018c72f4cde7ea2dc32ec63f9a5d917d5f32619c53786"
+    "version": "1.6.0",
+    "sha256": "30e863a45763d3aa4db027de5729280224dda93b9bda454accacf827d8634920"
+  },
+  "product-research.role": {
+    "version": "1.0.0",
+    "sha256": "ec28199cdaf545144c01ef5f90c9d669aec67ecb292ca73219e3cda05637bd4c"
   },
   "role.architect": {
     "version": "1.0.0",

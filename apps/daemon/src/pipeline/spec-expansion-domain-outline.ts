@@ -50,6 +50,8 @@ export interface DomainEndpointSpec {
 
 export interface DomainExpansionOutline {
   readonly projectTitle: string | null;
+  /** The kind of product in common words, without names; what a web search may be told. */
+  readonly productKind?: string;
   readonly profile: ProjectProfile | null;
   readonly roles: readonly DomainRoleSpec[];
   readonly entities: readonly DomainEntitySpec[];
@@ -246,6 +248,7 @@ function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
   }
 
   return {
+    ...(typeof obj.product_kind === "string" ? { productKind: obj.product_kind.slice(0, 80) } : {}),
     projectTitle,
     profile,
     roles,

@@ -151,7 +151,7 @@ export interface ExpandedSpecArtifact {
   readonly z3Backend: ScheduleSolveResult["backend"];
   readonly z3Status: ScheduleSolveResult["status"];
   /** Roles, records, screens and states the domain outline found, for the product plan. */
-  readonly domainOutline?: Pick<DomainExpansionOutline, "roles" | "entities" | "screens" | "states">;
+  readonly domainOutline?: Pick<DomainExpansionOutline, "projectTitle" | "productKind" | "roles" | "entities" | "screens" | "states">;
   /** Set by the orchestrator after spec expansion. With it, requirements come from the plan. */
   readonly productPlan?: ProductPlan;
 }
@@ -469,7 +469,7 @@ export class SpecExpansionStage {
       z3Backend: contradictionCheck.z3Result.backend,
       z3Status: contradictionCheck.z3Result.status,
       ...(domainOutline
-        ? { domainOutline: { roles: domainOutline.roles, entities: domainOutline.entities, screens: domainOutline.screens, states: domainOutline.states } }
+        ? { domainOutline: { projectTitle: domainOutline.projectTitle, ...(domainOutline.productKind ? { productKind: domainOutline.productKind } : {}), roles: domainOutline.roles, entities: domainOutline.entities, screens: domainOutline.screens, states: domainOutline.states } }
         : {}),
     };
 

@@ -32,6 +32,7 @@ import { ownerSources, type OwnerSource } from "../discovery/owner-text.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
 import { runStopSignal } from "./run-stop.js";
+import { researchProduct } from "./product-research.js";
 import { hasScreens } from "./pipeline-planning-inputs.js";
 import type { ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 
@@ -121,6 +122,8 @@ export interface ProductPlanInput {
   readonly ownerWords: string;
   readonly changes: readonly { readonly id: string; readonly text: string }[];
   readonly exclusions: readonly string[];
+  /** "denied" offline: nothing is looked up on the web. */
+  readonly network?: "enabled" | "denied";
   /** Ends the call at shutdown; a person's Stop reaches it through the run's own stop signal. */
   readonly signal?: AbortSignal;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
@@ -163,6 +166,12 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const cut = [...(messagesGiven.cut ? ["the oldest messages"] : []), ...documentsGiven.cut.map((from) => `the end of ${from}`)];
   const built = stored === null ? builtFeatures(input.stateDb) : [];
   const before = stored ? renameDecisions(stored.plan, short) : null;
+  const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
+  const stop = AbortSignal.any(stops);
+  // Looked up once; a changed plan of the same project uses the same facts.
+  const research = stored?.research?.length
+    ? stored.research
+    : await endOnStop(stop, researchProduct({ modelGateway: input.modelGateway, outline: input.expandedSpec.domainOutline, signal: stop, ...(input.network ? { network: input.network } : {}), ...(input.onLog ? { onLog: input.onLog } : {}) }));
   const request = {
     title: input.expandedSpec.title,
     owner_messages: messagesGiven.text,
@@ -173,6 +182,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     ruled_out: input.exclusions,
     domain_outline: input.expandedSpec.domainOutline ?? null,
     ...(before ? { earlier_plan: before } : {}),
+    ...(research.length > 0 ? { web_research: research } : {}),
     ...(input.changes.length > 0 ? { changes_asked: input.changes.map((item) => item.text) } : {}),
   };
   const facts = { decisions: asked, exclusions: input.exclusions };
@@ -187,8 +197,6 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const permitted = [...(before?.permissions ?? [])];
 
   let best: { plan: ProductPlan; problems: string[] } | null = null;
-  const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
-  const stop = AbortSignal.any(stops);
   try {
     const adapter = input.modelGateway.adapterForRole("architect");
     const first = { role: "user" as const, text: `<data source="product">\n${escapeData(JSON.stringify(request))}\n</data>` };
@@ -211,7 +219,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
       } catch (error) {
         if ((error as { code?: unknown }).code !== "invalid_json") throw error;
       }
-      const plan = parseProductPlan(answer);
+      const plan = parseProductPlan(answer, new Set(research.map((fact) => fact.url)));
       let problems = ['The answer was not a usable plan. Return one JSON object with "actors" and at least one "must" capability with id, title, actor and story.'];
       if (isUsableProductPlan(plan)) {
         const settled = settleIds(plan, taken);
@@ -259,6 +267,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     inputHash,
     plan: withRetentionAssumption(renameDecisions(whole, real), decisions.map((item) => item.value)),
     problems,
+    ...(research.length > 0 ? { research } : {}),
     sources: Object.fromEntries(decisions.map((item) => [item.id, item.value.slice(0, 160)])),
   };
   // The items first: a record without them would be taken as done and never stored again.

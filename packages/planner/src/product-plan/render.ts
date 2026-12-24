@@ -55,6 +55,12 @@ export function renderProductMd(record: ProductPlanRecord): string {
         return `- ${item.pattern} (${item.use}): ${item.reason}${item.mistake === "" ? "" : ` Usual mistake: ${item.mistake}`} (${source})`;
       }),
     ),
+    ...section(
+      "Sources",
+      (record.research ?? []).length === 0
+        ? ["No source was looked up. What this says about apps of this kind is general knowledge."]
+        : (record.research ?? []).map((fact) => `- ${fact.claim} "${fact.quote}" <${fact.url}>`),
+    ),
   ].join("\n");
 }
 

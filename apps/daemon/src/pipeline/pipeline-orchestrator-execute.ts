@@ -262,6 +262,7 @@ export async function executePipeline(
           ...productInput,
           modelGateway: self.modelGateway,
           signal: planStop.signal,
+          network: self.researchNetwork,
           ...(self.onLog ? { onLog: self.onLog } : {}),
           onNote: (text) => {
             if (!self.stopRequested) activity({ stage: "spec_expansion", kind: "step", status: "done", text });
