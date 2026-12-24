@@ -119,7 +119,7 @@ async function replay(entries: readonly CassetteEntry[], recording: boolean) {
     entities: world.entities.map((entity) => entity.table),
     ruleIds: [...world.rules.map((rule) => rule.id), "arch:conventions", "arch:topology"],
   });
-  return { gateway, tasks, score, tasksParsed: parseTaskMarkdown(md).length };
+  return { gateway, tasks, starterTasks: world.tasks.filter((task) => task.type === "phase0").length, score, tasksParsed: parseTaskMarkdown(md).length };
 }
 
 function ratioOf(row: { hit: number; miss: number } | undefined): number {
@@ -158,9 +158,11 @@ describe("swipematch replay (offline)", () => {
     const replayed = await replay(entries, false);
     const report = replayed.gateway.report();
     expect(report.missing).toEqual([]);
-    expect(report.stages.taskAuthor?.calls).toBe(replayed.tasks.size);
+    // The starter-file task is written from its recipe, without a model call; every other task is asked for once.
+    const asked = [...replayed.tasks.values()].filter((item) => item.basis === "model");
+    expect(asked).toHaveLength(replayed.tasks.size - replayed.starterTasks);
+    expect(report.stages.taskAuthor?.calls).toBe(asked.length);
     expect(report.stages.narrativeWriter?.calls).toBeGreaterThan(0);
-    expect([...replayed.tasks.values()].every((item) => item.basis === "model")).toBe(true);
 
     const row = report.stages.taskAuthor!;
     const hitRatio = row.hit / (row.hit + row.miss);

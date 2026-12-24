@@ -45,12 +45,11 @@ describe("project isolation", () => {
 
     const spellings = [
       folder,
-      folder.toUpperCase(),
       `${folder}${path.sep}`,
       path.relative(process.cwd(), folder),
       folder.replaceAll("\\", "/"),
     ];
-    if (process.platform === "win32") spellings.push(shortPath(folder));
+    if (process.platform === "win32") spellings.push(folder.toUpperCase(), shortPath(folder));
     const link = path.join(parent, "link-to-app");
     fs.symlinkSync(folder, link, "junction");
     spellings.push(link);

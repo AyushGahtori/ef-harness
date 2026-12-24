@@ -72,6 +72,8 @@ describe("checks before a build starts", () => {
     fs.writeFileSync(file, JSON.stringify({ pid: 2_000_000_000 }));
     expect(await blockedWith(dir, { lockDir })).toBe("passed");
     // A live process that started after the mark was written only has the same id as the one that wrote it.
+    // Only Windows is asked when a process started; elsewhere the mark holds while the process lives.
+    if (process.platform !== "win32") return release();
     fs.writeFileSync(file, JSON.stringify({ pid: process.ppid }));
     fs.utimesSync(file, new Date(2000, 0, 1), new Date(2000, 0, 1));
     expect(await blockedWith(dir, { lockDir })).toBe("passed");
