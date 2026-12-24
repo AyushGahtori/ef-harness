@@ -53,6 +53,10 @@ jobs:
           $roaming = Join-Path $account 'AppData\Roaming'
           $temp = Join-Path $local 'Temp'
           New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
+          # A real profile folder grants its owner by name. D:\ grants only groups, which a sandboxed (restricted) process
+          # does not carry: without this line the guard refused writes inside its own worktree.
+          icacls $account /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
       - name: Enable long paths
         run: git config --global core.longpaths true

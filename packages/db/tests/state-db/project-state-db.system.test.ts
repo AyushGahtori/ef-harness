@@ -407,7 +407,11 @@ describe("state-db bootstrap", () => {
       const db = open();
       const createdDir = path.dirname(db.databasePath);
       expect(createdDir.toLowerCase().startsWith(os.homedir().toLowerCase())).toBe(true);
-      expect(windowsAccount(createdDir)).toBe(windowsAccount());
+      // Compared with a folder this process makes beside it, not with the user's name: an elevated process (CI) has its
+      // folders owned by the Administrators group.
+      const beside = fs.mkdtempSync(path.join(os.tmpdir(), "ef013-owner-"));
+      expect(windowsAccount(createdDir)).toBe(windowsAccount(beside));
+      fs.rmSync(beside, { recursive: true, force: true });
       return;
     }
     const root = tempRoot();
