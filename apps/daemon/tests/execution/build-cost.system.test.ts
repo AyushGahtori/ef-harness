@@ -8,6 +8,7 @@ import { GitWorkspace } from "@ef-harness/planner";
 import { tempDir } from "@ef-harness/test-kit";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
+import { readFeatureJourneys } from "../../src/execution/journey-check.js";
 import { BuildCoordinator } from "../../src/execution/build-coordinator.js";
 import { proveRedOnce } from "../../src/execution/build-coordinator-task.js";
 import { wireSharedFiles } from "../../src/execution/merge-agent.js";
@@ -107,6 +108,19 @@ describe("the final check's model calls", () => {
   it("sends a feature its folder's files, not the whole project", async () => {
     const inputs = await shardsOf(await project());
     expect(inputs.features.find((slice) => slice.id === "feat-books")!.files.map((file) => file.path)).toEqual(["src/books/list.ts"]);
+  });
+
+  it("reviews a feature asked for in chat against the person's words, and forgets one taken back", async () => {
+    const made = await project();
+    const db = made.runtime.stateDb;
+    db.writer.prepare("UPDATE nodes SET text = 'Add books I own', fields = '{\"source\":\"mid_build_steering\"}', version = version + 1 WHERE id = 'feat-books'").run([]);
+    db.writer.prepare("UPDATE nodes SET status = 'retired', version = version + 1 WHERE kind IN ('requirement','spec_item')").run([]);
+    const books = (await shardsOf(made)).features.find((slice) => slice.id === "feat-books")!;
+    expect(books.requirements).toEqual([{ id: "feat-books", text: "Add books I own" }]);
+    expect(made.coordinator.readCanonicalCatalog(db).requirementIds).toContain("feat-books");
+    expect(readFeatureJourneys(db).map((journey) => journey.featureId)).toEqual(["feat-books", "feat-lists"]);
+    db.setMeta("build_left_out_tasks", JSON.stringify(["task-books"]));
+    expect(readFeatureJourneys(db).map((journey) => journey.featureId)).toEqual(["feat-lists"]);
   });
 
   it("does not ask the same question about the same code twice", async () => {
