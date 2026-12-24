@@ -49,10 +49,14 @@ describe("crash safety", () => {
         const pid = child.pid;
         expect(pid).toBeTypeOf("number");
         await new Promise((resolve) => setTimeout(resolve, 40));
-        const killed = spawnSync("taskkill.exe", ["/F", "/PID", String(pid)], { windowsHide: true });
-        expect(killed.status === 0 || killed.status === 128).toBe(true);
+        if (process.platform === "win32") {
+          const killed = spawnSync("taskkill.exe", ["/F", "/PID", String(pid)], { windowsHide: true });
+          expect(killed.status === 0 || killed.status === 128).toBe(true);
+        } else {
+          child.kill("SIGKILL");
+        }
         await new Promise<void>((resolve) => {
-          if (child.exitCode !== null) resolve();
+          if (child.exitCode !== null || child.signalCode !== null) resolve();
           else child.once("exit", () => resolve());
         });
         expect(integrity(dbPath)).toBe("ok");

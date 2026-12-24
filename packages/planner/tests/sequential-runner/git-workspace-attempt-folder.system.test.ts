@@ -48,7 +48,9 @@ describe("GitWorkspace.checkout (ACP and task worktrees are sealed attempt folde
     runGit(env.repo, ["branch", "-f", "harness/integration", "HEAD"]);
 
     // Pad slotRoot so worktreePath stays under 240 chars while worktreePath + relPath exceeds Windows MAX_PATH (260 chars).
-    const deepSlotRoot = path.join(env.git.slotRoot, "a".repeat(45), "b".repeat(45));
+    // The temp folder is short on some machines.
+    const more = Math.max(0, 140 - env.git.slotRoot.length - 91);
+    const deepSlotRoot = path.join(env.git.slotRoot, "a".repeat(45 + more), "b".repeat(45));
     const deepGit = new GitWorkspace(env.repo, deepSlotRoot);
     try {
       const worktree = await deepGit.checkout("harness/integration", "task-sqlite-store-att-1");

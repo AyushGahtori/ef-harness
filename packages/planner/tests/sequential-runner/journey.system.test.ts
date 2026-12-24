@@ -9,7 +9,8 @@ import { feature, lab, passingSmoke, task, writingWorker } from "./helpers.js";
  * the real slot removal at dispose. The post-merge smoke is passing here because the real smoke is a release check.
  */
 describe("sequential-runner journey, real git", () => {
-  it("lands one task on a real branch and leaves no slot behind", async () => {
+  // The sandbox exists on Windows only. Elsewhere the runner holds the task instead of running its check unprotected.
+  it.runIf(process.platform === "win32")("lands one task on a real branch and leaves no slot behind", async () => {
     const env = lab();
     try {
       env.db.ensureProject({ wave: 1, gate0: "PASSED" });
