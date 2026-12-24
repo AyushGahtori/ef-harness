@@ -97,13 +97,18 @@ function droppedFeatures(state: ProjectStateDb): ReadonlySet<string> {
   return new Set(rows.map((row) => row.id));
 }
 
-/** Endpoints EF once guessed (`EP-…`) for a path the architect has a contract for: the contract says what the path takes. */
+/**
+ * Endpoints EF once guessed (`EP-…`) for a path the architect has a contract for: the contract says what the path takes.
+ * One that a started task reads stays: its brief, and a repair of it, would otherwise lose the endpoint.
+ */
 function guessedEndpoints(state: ProjectStateDb): string[] {
   const rows = state.writer.all(
     `SELECT e.id AS id FROM nodes e
       WHERE e.kind = 'contract' AND e.status = 'active' AND e.id LIKE 'EP-%' AND json_extract(e.fields, '$.basis') = 'derived'
         AND EXISTS (SELECT 1 FROM nodes c WHERE c.kind = 'contract' AND c.status = 'active' AND c.id LIKE 'contract:%'
-          AND json_extract(c.fields, '$.route') = json_extract(e.fields, '$.path'))`,
+          AND json_extract(c.fields, '$.route') = json_extract(e.fields, '$.path'))
+        AND NOT EXISTS (SELECT 1 FROM edges l JOIN task_runtime tr ON tr.task = CASE WHEN l.src = e.id THEN l.dst ELSE l.src END
+          WHERE l.valid_to_rev IS NULL AND (l.src = e.id OR l.dst = e.id) AND tr.state NOT IN ('DRAFTED', 'READY'))`,
   ) as readonly { readonly id: string }[];
   return rows.map((row) => row.id);
 }

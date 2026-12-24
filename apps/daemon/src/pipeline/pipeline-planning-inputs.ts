@@ -412,14 +412,15 @@ export function buildPlanningInputs(
 
   const topologyDirs = readTopologyDirectories(arch);
   const routesByFeature = collectRoutesByFeature(arch, expandedSpec);
-  // The route list names a path only; the contract knows whether it is a GET, a POST or both.
-  const methodsOf = (route: string): string[] => {
+  // The route list names a path only; the contract knows whether it is a GET, a POST or both. The feature's own
+  // contracts say it; only a feature with none goes by what others declare on the path.
+  const methodsOf = (route: string, featureId: string): string[] => {
     if (!route.startsWith("/")) return [route];
-    const declared = arch.nodes.flatMap((node) =>
-      node.kind === "contract" && node.status === "active" && typeof node.fields.method === "string" && realHttpRoute(node.fields, node.text) === route
-        ? [`${node.fields.method.toUpperCase()} ${route}`]
-        : [],
+    const onPath = arch.nodes.filter(
+      (node) => node.kind === "contract" && node.status === "active" && typeof node.fields.method === "string" && realHttpRoute(node.fields, node.text) === route,
     );
+    const own = onPath.filter((node) => (node.fields.producer ?? node.fields.feature) === featureId);
+    const declared = (own.length > 0 ? own : onPath).map((node) => `${String(node.fields.method).toUpperCase()} ${route}`);
     return declared.length > 0 ? [...new Set(declared)] : [route];
   };
   // When a web project's architecture explicitly assigns page routes to specific features, an
@@ -438,7 +439,7 @@ export function buildPlanningInputs(
               .toLowerCase()
               .replace(/[^a-z0-9-]+/g, "-") || `feat-${index + 1}`;
           const featureRoutes = routesByFeature.get(node.id);
-          const endpoints = [...new Set((featureRoutes?.endpoints ?? []).flatMap(methodsOf))].map((route, epIdx) =>
+          const endpoints = [...new Set((featureRoutes?.endpoints ?? []).flatMap((route) => methodsOf(route, node.id)))].map((route, epIdx) =>
             buildPlannedEndpoint(slug, route, epIdx),
           );
           const screenPaths = featureRoutes?.screens ?? [];

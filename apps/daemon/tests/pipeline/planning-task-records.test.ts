@@ -121,10 +121,35 @@ describe("recordPlannedTasks", () => {
           contract("EP-shell-1", { path: "/api/orders", method: "GET", basis: "derived" }),
           contract("EP-shell-2", { path: "/api/other", method: "GET", basis: "derived" }),
         ],
-        edges: [{ op: "add", src: "F-Shell", type: "produces_contract", dst: "EP-shell-1" }],
+        edges: [{ op: "create", src: "F-Shell", type: "produces_contract", dst: "EP-shell-1" }],
       });
       expect(recordPlannedTasks(state, records, [plan([task("shell-nav")], [])], []).replaced).toEqual(["EP-shell-1"]);
       expect(rows(state, "SELECT id AS value FROM nodes WHERE kind = 'contract' AND status = 'active'")).toEqual(["EP-shell-2", "contract:place-order"]);
+    } finally {
+      state.close();
+    }
+  });
+
+  it("leaves a guessed endpoint and its links alone once a task that reads it was started", () => {
+    const { state, records } = seeded();
+    try {
+      recordPlannedTasks(state, records, [plan([task("shell-nav")], [])], []);
+      const contract = (id: string, fields: Record<string, unknown>) => ({ op: "create" as const, id, kind: "contract" as const, title: id, text: id, status: "active" as const, fields });
+      bindKnowledgeGraph(state).commitChangeSet({
+        origin: "planner",
+        author: "seed",
+        summary: "contracts",
+        nodes: [contract("contract:place-order", { route: "/api/orders", method: "POST" }), contract("EP-shell-1", { path: "/api/orders", method: "GET", basis: "derived" })],
+        edges: [
+          { op: "create", src: "F-Shell", type: "produces_contract", dst: "EP-shell-1" },
+          { op: "create", src: "shell-nav", type: "consumes_contract", dst: "EP-shell-1" },
+        ],
+      });
+      state.writer.run("UPDATE task_runtime SET state = 'ACCEPTED' WHERE task = 'shell-nav'");
+      expect(recordPlannedTasks(state, records, [], []).replaced).toEqual([]);
+      expect(rows(state, "SELECT src AS value FROM edges WHERE dst = 'EP-shell-1' AND valid_to_rev IS NULL")).toEqual(["F-Shell", "shell-nav"]);
+      state.writer.run("UPDATE task_runtime SET state = 'READY' WHERE task = 'shell-nav'");
+      expect(recordPlannedTasks(state, records, [], []).replaced).toEqual(["EP-shell-1"]);
     } finally {
       state.close();
     }

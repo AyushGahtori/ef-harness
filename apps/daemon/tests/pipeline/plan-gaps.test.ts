@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { FeaturePlanDocument } from "@ef-harness/planner";
 import { exportThroughIndex } from "../../src/pipeline/feature-exports.js";
-import { sharedRuleLines } from "../../src/pipeline/pipeline-planning-inputs.js";
+import { buildPlanningInputs, sharedRuleLines } from "../../src/pipeline/pipeline-planning-inputs.js";
 
 const task = (id: string, extra: object = {}) => ({ id, goal: "", behaviors: [], contractIds: [], dependsOn: [], exports: [], consumes: [], ...extra });
 const plan = (featureId: string, tasks: object[], exports: string[]) => ({ featureId, tasks, integration: task(`${featureId}-index`, { exports }) }) as unknown as FeaturePlanDocument;
@@ -37,5 +37,22 @@ describe("what every task is told", () => {
 
   it("is nothing for an app with neither", () => {
     expect(sharedRuleLines([{ ...todos, columns: [{ name: "title", type: "text", nullable: false }] }], [{ ...add, requestType: "{ title: string }" }])).toEqual([]);
+  });
+});
+
+describe("the methods of a feature's routes", () => {
+  const feature = (id: string) => ({ id, kind: "feature", status: "active", title: id, text: id, fields: { names: [{ kind: "api_route", value: "/api/orders" }] } });
+  const contract = (id: string, producer: string, method: string) => ({ id, kind: "contract", status: "active", title: id, text: id, fields: { route: "/api/orders", method, producer, feature: producer } });
+  const methods = (nodes: object[], featureId: string) => {
+    const arch = { nodes, edges: [] } as never;
+    const spec = { profile: "web_saas", cells: [], requirements: [], decisions: [], rules: [], touches: [], title: "Shop" } as never;
+    return buildPlanningInputs(spec, arch).features.find((item) => item.id === featureId)!.endpoints.map((item) => item.method).sort();
+  };
+
+  it("are those of its own contracts, and of others only when it has none", () => {
+    const nodes = [feature("F-Shop"), feature("F-Admin"), feature("F-Look"), contract("contract:place", "F-Shop", "POST"), contract("contract:list", "F-Admin", "GET")];
+    expect(methods(nodes, "F-Shop")).toEqual(["POST"]);
+    expect(methods(nodes, "F-Admin")).toEqual(["GET"]);
+    expect(methods(nodes, "F-Look")).toEqual(["GET", "POST"]);
   });
 });
