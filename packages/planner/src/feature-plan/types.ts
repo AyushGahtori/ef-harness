@@ -136,6 +136,8 @@ export interface ArchitectureContext {
   readonly requiredRouteFiles?: readonly RequiredRouteFile[];
   readonly upstreamExports?: readonly UpstreamExportInput[];
   readonly adrs?: readonly { readonly id: string; readonly title: string }[];
+  /** The app was built before, so Phase 0 does not run again: this feature adds the tables and columns it needs itself. */
+  readonly databaseExists?: true;
 }
 
 export interface EntityColumnInput {

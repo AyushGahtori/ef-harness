@@ -467,6 +467,7 @@ export async function run(
             facts: architectureFacts,
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
+            databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
           });
           const saved = { inputsHash: featureInputs.get(feature.id)?.hash ?? "", groupIds: reqs.map((requirement) => requirement.id) };
           return { feature, reqs, contracts, entities, architectureContext, saved };

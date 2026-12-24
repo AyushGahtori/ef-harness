@@ -98,7 +98,7 @@ export function phase0Catalog(
       stage: "parallel",
       dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
-      writeScope: ["db/schema.sql", "db/migrations/**", "db/template/**"],
+      writeScope: ["db/.gitignore", "db/schema.sql", "db/migrations/**", "db/template/**"],
       steps: [
         "Write the skeleton schema with primary keys, ownership, and the relations other features share.",
         "Add a migration harness that applies and rolls back the skeleton on an empty database.",

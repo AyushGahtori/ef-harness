@@ -53,6 +53,11 @@ it is not the proof. The proof is a new run on the final code without any patch.
 18. An example on a fixed value, or on one part of the answer (`result['x']`, `result.map(...)`), could never pass.
 19. "Tasks builds on Storage" was ignored when the plan named no link between their tasks, so a task called code that was
     not there yet.
+20. No task was told where the finished parts it builds on are; only the last wiring task was.
+21. A worker's `tsc` was the compiler on the computer, not the project's own, so it reported Node types as missing.
+22. The app had no tables: planners are told Phase 0 writes them, but Phase 0 wrote only a placeholder. EF's final check
+    found this itself ("the answer was 500"). Phase 0 now writes the planned tables, and the wiring task is told to run
+    them and to work without any settings.
 
 A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between
 journeys, stale "known failing" list, a used helper counted as an opened page, "no soft delete" read as soft delete, a

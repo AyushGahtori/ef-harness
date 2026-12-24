@@ -21,15 +21,19 @@ export class LocalTemplateDbSeeder implements TemplateDbSeederPort {
     const clone = path.join(dir, "clone.sqlite");
     try {
       applySql(template, up);
+      const created = tablesIn(template);
+      if (created.length === 0) return { ok: false, templateDbHash: "", error: "the first migration creates no table" };
       const before = sha256(fs.readFileSync(template));
       fs.copyFileSync(template, clone);
       applySql(clone, down);
-      if (tableExists(clone, "phase0_skeleton")) {
-        return { ok: false, templateDbHash: before, error: "down migration left phase0_skeleton" };
+      const left = tablesIn(clone);
+      if (left.length > 0) {
+        return { ok: false, templateDbHash: before, error: `down migration left ${left.join(", ")}` };
       }
       applySql(clone, up);
-      if (!tableExists(clone, "phase0_skeleton")) {
-        return { ok: false, templateDbHash: before, error: "fresh apply did not create phase0_skeleton" };
+      const missing = created.filter((name) => !tablesIn(clone).includes(name));
+      if (missing.length > 0) {
+        return { ok: false, templateDbHash: before, error: `fresh apply did not create ${missing.join(", ")}` };
       }
       const after = sha256(fs.readFileSync(template));
       if (before !== after) {
@@ -54,13 +58,11 @@ function applySql(file: string, sql: string): void {
   }
 }
 
-function tableExists(file: string, name: string): boolean {
+function tablesIn(file: string): string[] {
   const db = new DatabaseSync(file);
   try {
-    const row = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) as
-      | { name: string }
-      | undefined;
-    return Boolean(row);
+    const rows = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all();
+    return rows.map((row) => String(row["name"]));
   } finally {
     db.close();
   }

@@ -3,16 +3,21 @@
  * when it stays inside them and the finished tasks' checks still pass. Then the check runs again. Two rounds at most,
  * and no task starts once a spending cap is reached.
  */
+import path from "node:path";
 import { isSharedRegistryFile, type GitWorkspace } from "@ef-harness/planner";
 import { redactChatText } from "../chat/send-chat.js";
 import { git as runGit } from "./attempt-base.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
-import { randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { SERVER_OUTPUT_KEPT } from "./build-coordinator-final-audit.js";
+import { projectDataDirOf, randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { readFeatureJourneys, runJourneys } from "./journey-check.js";
+import { checkoutForChecks } from "./project-setup.js";
 import { failingCheck, finishMergeAttempt, recordMergeAttempt, runMergeWorker, snapshot } from "./merge-agent.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 
 export const MAX_REPAIR_ROUNDS = 2;
 const MAX_FINDINGS_PER_ROUND = 10;
+const MAX_MORE_LAYERS = 2;
 const REF = "refs/heads/harness/integration";
 const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
 
@@ -39,19 +44,28 @@ export async function repairAuditFindings(
     if (!audit.ran || (audit.blockingFindings?.length ?? 0) === 0 || self.paused || self.stopped) break;
     let changed: string | null = null;
     // One broken address shows up on every page and screen size: repaired once, then the check runs again.
-    const mended = new Set<string>();
+    const mended = new MendedErrors();
     for (const finding of audit.blockingFindings!.slice(0, MAX_FINDINGS_PER_ROUND)) {
       if (self.paused || self.stopped) break;
       if (!self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) {
         self.emit([{ type: "build.repair_skipped", payload: { round, reason: "spending_cap_reached" } }]);
         break;
       }
-      const address = brokenAddress(finding.detail);
-      if (address !== null && mended.has(address)) continue;
-      const commit = await repairOne(self, runtime, git, finding, round);
-      if (commit === null) continue;
-      changed = commit;
-      if (address !== null) mended.add(address);
+      if (mended.covers(finding.detail)) continue;
+      let commit = await repairOne(self, runtime, git, finding, round);
+      // A fault can have more than one layer: no data file, and behind that no table. The feature is used again at once,
+      // so the next layer is repaired now instead of using up a whole round.
+      for (let layer = 1; commit !== null && layer <= MAX_MORE_LAYERS; layer += 1) {
+        if (self.paused || self.stopped || !self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) break;
+        const still = await stillFails(self, runtime, git, finding, commit, input.options);
+        if (still === null) break;
+        changed = commit;
+        commit = (await repairOne(self, runtime, git, { ...finding, detail: still }, round)) ?? commit;
+        if (commit === changed) break;
+      }
+      // Refused after an earlier repair landed: most likely that one fixed it. The next check tells.
+      if (commit !== null || changed !== null) mended.add(finding.detail);
+      if (commit !== null) changed = commit;
     }
     if (changed === null) break;
     const last = Object.keys(input.integrationCommits).at(-1);
@@ -64,14 +78,74 @@ export async function repairAuditFindings(
   return audit;
 }
 
+/** "X is read in a.ts but missing from .env.example" is repaired in the file it is missing from, which no task owns. */
+export const fileToExtend = (detail: string): readonly string[] => /\bmissing from (\.env\.example)\b/.exec(detail)?.slice(1) ?? [];
+
+/** No feature task may write the tables, so when they are what is wrong only a repair of the whole app can do it. */
+export const databaseScope = (files: readonly string[]): readonly string[] => (files.some((file) => file.startsWith("db/")) ? ["db/**"] : []);
+
 /** The address that answered with a server error, or null when the finding is about something else. */
 export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
+
+/**
+ * The server errors one round has already worked on. One cause makes every page that needs the server fail, and each
+ * repair is a paid call: what is left after the first one is judged by the next check, not repaired blind.
+ */
+export class MendedErrors {
+  private readonly addresses = new Set<string>();
+  private anyAddress = false;
+
+  add(detail: string): void {
+    const address = brokenAddress(detail);
+    if (address !== null) this.addresses.add(address);
+    // "The answer was 500" does not say where, so it may be behind any of the others.
+    else if (/\banswer was 5\d\d\b/.test(detail)) this.anyAddress = true;
+  }
+
+  covers(detail: string): boolean {
+    const address = brokenAddress(detail);
+    return address !== null && (this.anyAddress || this.addresses.has(address));
+  }
+}
 
 /** A server error is found in what the server printed. When it printed nothing, that is the first thing to repair. */
 export function serverSaid(output: string): string {
   return /error|exception|cannot|failed/i.test(output)
     ? `The app's server printed this while it was checked:\n${redactChatText(output)}`
     : "The app's server printed no error, so some code catches it and hides it. Find where, and make it print the error with console.error as well.";
+}
+
+/** Uses the repaired feature again. Returns what is still wrong with it, or null when it works or could not be tried. */
+async function stillFails(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  finding: Finding,
+  commit: string,
+  options: BuildRunOptions,
+): Promise<string | null> {
+  if (!finding.detail.startsWith("Using ") || finding.featureId === undefined) return null;
+  const journeys = readFeatureJourneys(runtime.stateDb).filter((journey) => journey.featureId === finding.featureId);
+  if (journeys.length === 0) return null;
+  const slot = await checkoutForChecks(self, runtime, git, commit, `repair-check-${randomHex(4)}`);
+  try {
+    let output = "";
+    const [result] = await runJourneys({
+      journeys,
+      checkoutPath: slot,
+      stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
+      ports: options.finalAuditPorts,
+      onOutput: (text) => (output = text),
+    });
+    if (result?.status !== "failed") return null;
+    self.auditServerOutput = output.trim().slice(-SERVER_OUTPUT_KEPT);
+    return `Using "${result.title}" failed at ${result.detail}`;
+  } catch {
+    // The next final check uses it again and says what stopped it.
+    return null;
+  } finally {
+    git.removeSlot(slot);
+  }
 }
 
 /** One finding, one coding task on `harness/integration`. Returns the new commit, or null when nothing was kept. */
@@ -92,8 +166,9 @@ async function repairOne(
   const related = stuck === null ? near : done;
   if (owner === undefined) return null;
   const base = git.head(REF);
-  const shared = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/).filter(isSharedRegistryFile);
-  const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...related.flatMap((task) => task.writeScope), ...shared])];
+  const tree = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/);
+  const shared = [...tree.filter(isSharedRegistryFile), ...(stuck === null ? [] : databaseScope(tree))];
+  const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...fileToExtend(finding.detail), ...related.flatMap((task) => task.writeScope), ...shared])];
   const attemptId = `att-repair-${randomHex(4)}`;
   const slot = await git.checkout(base, `repair-${attemptId}`);
   const reject = (problem: string): null => {
