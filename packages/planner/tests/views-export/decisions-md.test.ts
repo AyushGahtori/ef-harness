@@ -43,10 +43,10 @@ const input = (): GoldPlanInput => ({
   tasks: [],
 });
 
-function render(): string {
+function render(extra: ReturnType<typeof decision>[] = []): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-decisions-"));
   dirs.push(dir);
-  renderGoldPlanPack(dir, input());
+  renderGoldPlanPack(dir, { ...input(), nodes: [...input().nodes, ...extra] });
   return fs.readFileSync(path.join(dir, "DECISIONS.md"), "utf8");
 }
 
@@ -62,6 +62,18 @@ describe("DECISIONS.md", () => {
     expect(section("Platform")).toContain("What privacy, compliance, or personal-data class applies?");
     expect(section("Architecture")).toContain("| Use hosted Stripe Checkout |");
     expect(section("Other")).toContain("| Deployment target |");
+  });
+
+  it("puts the owner's answers first, groups EF's choices after them and leaves out what does not apply", () => {
+    const md = render([
+      decision("D-corpus-data-backup", "Backups", "copy_the_file", "delegated"),
+      decision("D-corpus-billing-refunds", "How are refunds applied?", "not_applicable"),
+    ]);
+    const headings = md.split("\n").filter((line) => line.startsWith("## "));
+    expect(headings.at(-1)).toBe("## Chosen by EF, because you did not say");
+    expect(md.slice(md.indexOf("## Chosen by EF"))).toContain("| Backups |");
+    expect(md).not.toContain("not_applicable");
+    expect(md).not.toContain("refunds");
   });
 
   it("drops rows whose answer only repeats the id or the question", () => {

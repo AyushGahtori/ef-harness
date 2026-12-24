@@ -4,8 +4,8 @@
     "sha256": "a57d22e16f6328bdc8cb7d29694dfd64c6f8b48c17d6a3977ac140078dcfb783"
   },
   "feature-planner.schema-guide": {
-    "version": "1.12.0",
-    "sha256": "e41158531a2dbac8ead484f637591d3e89476f7df1c1d98943165f75e091b4bf"
+    "version": "1.13.0",
+    "sha256": "b7d0868684f03da935ddf489bee9f0547a11aec5302aee250b0b6544351eb07b"
   },
   "final-audit.review": {
     "version": "1.0.0",
@@ -24,8 +24,8 @@
     "sha256": "ee07c0beea2e9de93fd9ab29c6446d30d0a1256f3b0a8ad17e3b20118bd2e7e9"
   },
   "product-plan.role": {
-    "version": "1.1.0",
-    "sha256": "ec0a4c758b00e4a3626651e4902a08e75d771f4c07bf29570672454f76e63bf3"
+    "version": "1.4.0",
+    "sha256": "15f0d724e81ee041793256a3d55e8f0ca6b52fda0fd3c5405ae8faada397b22a"
   },
   "role.architect": {
     "version": "1.0.0",

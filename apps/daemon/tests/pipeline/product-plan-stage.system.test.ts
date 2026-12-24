@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { bindKnowledgeGraph } from "@ef-harness/db";
 import { bakeryPlan, BAKERY_WORDS } from "../../../../packages/planner/tests/product-plan/bakery.js";
 import { readCanonicalCatalog } from "../../src/execution/build-coordinator-final-audit.js";
+import type { ModelGateway } from "../../src/models/model-gateway.js";
+import { runStoppable } from "../../src/pipeline/run-stop.js";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { makeProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
@@ -129,7 +131,7 @@ describe("the product plan step", () => {
     const made = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "dec-accounts-2", text: "No orders page for now" }] }));
     expect(model.asked[0]![0]).toContain("earlier_plan");
     expect(model.asked[0]![0]).toContain("CAP-mark-ready");
-    expect(made!.plan.capabilities.map((item) => item.id)).toEqual(["CAP-see-products", "CAP-place-order", "CAP-pay-online"]);
+    expect(made!.plan.capabilities.map((item) => item.id)).toEqual(["CAP-see-products", "CAP-place-order", "CAP-order-history", "CAP-pay-online"]);
     expect(items(stateDb, "retired")).toEqual(["CAP-mark-ready"]);
     expect(items(stateDb, "active")).toContain("CAP-place-order");
     // It comes back when the owner wants it again.
@@ -166,5 +168,18 @@ describe("the product plan step", () => {
     expect(catalog.requirementIds).toContain("CAP-place-order");
     expect(catalog.ruleIds).toEqual([]);
     expect(items(stateDb, "retired")).toEqual(["cell:M01:a:b", "expanded:w:cell-1", "spec:w:product.purpose"]);
+  });
+
+  it.each(["stop", "shutdown"] as const)("ends the call at once on %s, and keeps nothing", async (how) => {
+    const stateDb = project();
+    const hanging = { adapterForRole: () => ({ completeJson: () => new Promise<never>(() => undefined) }) } as unknown as ModelGateway;
+    const stop = new AbortController();
+    const notes: string[] = [];
+    const given = input(stateDb, hanging as never, { onNote: (text) => notes.push(text), ...(how === "shutdown" ? { signal: stop.signal } : {}) });
+    const made = how === "stop" ? runStoppable(stop.signal, () => makeProductPlan(given)) : makeProductPlan(given);
+    stop.abort(new Error("Planning was stopped."));
+    await expect(made).rejects.toThrow("Planning was stopped.");
+    expect(readProductPlan(stateDb)).toBeNull();
+    expect(notes).toEqual([]);
   });
 });

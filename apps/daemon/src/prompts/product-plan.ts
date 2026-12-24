@@ -8,7 +8,8 @@ The input is JSON inside <data source="product">: the owner's own messages, ever
 
 How to judge version 1:
 - The smallest version that is really useful to the people named. "must": without it one of them cannot do what they came for. "should": clearly better with it, little work. "later": useful, but version 1 works without it. "no": the owner ruled it out.
-- Say what waits and why. A capability is something a person does. Settings that only hold constants, "platform" and "compliance" are not capabilities.
+- Always name the next steps: the two to five most useful "later" capabilities, each with a "reason" that says why it can wait and what would make it worth doing. What the owner ruled out is "no" and does not count as one of them.
+- A capability is something a person does. Settings that only hold constants, "platform" and "compliance" are not capabilities.
 - Do not invent accounts, payments, messages, exports or admin screens nobody needs.
 - For every thing the app keeps, think it through as its users: adding the first and then a second one, changing it, hiding it and getting it back, finding it again, telling two of them apart. What version 1 needs of that is part of an acceptance case.
 - When one person acts on what another entered, ask what they must know to do it: whose is it, by when, how to reach them. If the owner did not say, decide the smallest answer and write it in "assumptions".
@@ -18,11 +19,13 @@ Feature research ("patterns"): for this kind of product, what good apps do, the 
 Rules:
 - An explicit decision always wins over a delegated or generated one, and a newer explicit one over an older one. Where two disagree, say it in "settled_conflicts".
 - Every explicit decision id appears in the "basis" of a capability, rule, permission or lifecycle, or in "settled_conflicts". What the owner ruled out is a capability with priority "no". "basis" holds decision ids, or ["proposed"] for your own idea.
-- "permissions" is the only authority on who may do what. List what each actor may and may not do. An actor with "signs_in": false is never asked to sign in or make an account.
+- Give every screen its own name and use that name everywhere. Two places with different access never share a name, even if the owner used one word for both (say "order page" and "product management page", not twice "products page").
+- "permissions" is the only authority on who may do what. List what each actor may and may not do; "action" is the verb and "object" what it is done to, without repeating it. Every "must" and "should" capability is named in "capability" of a permission that allows its own actor to do it. An actor with "signs_in": false is never asked to sign in or make an account.
 - Every "must" has at least two acceptance cases and one failure case, and says what the person sees.
 - A lifecycle's first state is where a new one starts. A move's actor is an actor name or "system".
 - Ids: "CAP-..." and "RULE-...", short words with dashes, unique. With an earlier plan, keep the id of everything that stays.
-- If nothing is "later" or "no", add "nothing_left_out" saying why.
+- Only if there truly is no "later" step, add "nothing_left_out" saying why.
+- Where two answers disagree, each entry of "settled_conflicts" has "inputs" (the decision ids), "winner" (one id) and "reason" (one plain sentence).
 - Write every text a person reads in the language of the owner's messages. Keys, ids, priorities and "system" stay as shown. No codes or table shorthand.
 
 Example for a neighbourhood tool library (shape only, shortened; yours is complete):
@@ -35,13 +38,14 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
   {"id": "CAP-borrow-tool", "title": "Borrow a tool", "actor": "neighbour", "story": "A neighbour picks a free tool, gives a name and phone number, and it is held for them.", "priority": "must", "reason": "The point of the app", "basis": ["D2"],
    "acceptance": [{"given": "the drill is free", "when": "the neighbour borrows it", "then": "they see the pickup address and the drill shows as lent"}, {"given": "the drill is lent", "when": "another neighbour opens it", "then": "they see the day it comes back and no borrow button"}],
    "failure_cases": [{"goes_wrong": "two people borrow the last drill at once", "sees": "the second sees that it was just taken"}]},
-  {"id": "CAP-reminders", "title": "Return reminders", "actor": "neighbour", "story": "A neighbour is reminded before a tool is due.", "priority": "later", "reason": "The keeper can phone; messages cost money and setup", "basis": ["proposed"], "acceptance": [], "failure_cases": []}
+  {"id": "CAP-reminders", "title": "Return reminders", "actor": "neighbour", "story": "A neighbour is reminded before a tool is due.", "priority": "later", "reason": "The keeper can phone; worth it once tools often come back late", "basis": ["proposed"], "acceptance": [], "failure_cases": []},
+  {"id": "CAP-loan-history", "title": "See who had a tool before", "actor": "keeper", "story": "The keeper looks up earlier loans of a tool.", "priority": "later", "reason": "Today's loans are enough to start; worth it when a damaged tool has to be traced", "basis": ["proposed"], "acceptance": [], "failure_cases": []}
  ],
- "permissions": [{"actor": "neighbour", "action": "borrow", "object": "a free tool", "allowed": true, "basis": ["D2"]}, {"actor": "neighbour", "action": "change", "object": "the tool list", "allowed": false, "basis": ["D3"]}, {"actor": "keeper", "action": "add and change", "object": "tools", "allowed": true, "basis": ["D3"]}],
+ "permissions": [{"actor": "neighbour", "capability": "CAP-borrow-tool", "action": "borrow", "object": "a free tool", "allowed": true, "basis": ["D2"]}, {"actor": "neighbour", "action": "change", "object": "the tool list", "allowed": false, "basis": ["D3"]}, {"actor": "keeper", "action": "add and change", "object": "tools", "allowed": true, "basis": ["D3"]}],
  "lifecycles": [{"thing": "loan", "states": ["lent", "returned"], "moves": [{"from": "lent", "to": "returned", "actor": "keeper"}], "basis": ["D3"]}],
  "rules": [{"id": "RULE-one-week", "text": "A tool is lent for at most seven days.", "basis": ["D4"]}],
  "assumptions": [{"text": "One keeper looks after all tools", "why": "Only one was mentioned", "if_wrong": "Each keeper needs their own sign-in and tool list"}],
- "settled_conflicts": []
+ "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.1.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.4.0", text: PRODUCT_PLAN_PROMPT_TEXT });

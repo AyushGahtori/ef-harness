@@ -670,7 +670,7 @@ function commonLead(texts: readonly string[]): string[] {
  * Requirements grouped by kind and subject. A group states its shared lead-in once in a header and then
  * lists `id: delta`. A title that only repeats the start of the text is not printed.
  */
-export function buildRequirementSection(requirements: readonly SettledRequirement[], budget: number): string[] {
+export function buildRequirementSection(requirements: readonly SettledRequirement[], budget: number, whole = false): string[] {
   const entries = requirements.map((item, order): Entry & { kind: string } => {
     const text = oneLine(item.text);
     const title = oneLine(item.title);
@@ -678,6 +678,8 @@ export function buildRequirementSection(requirements: readonly SettledRequiremen
     return { id: item.id, text: body, kind: item.kind, rank: (KIND_RANK[item.kind] ?? 1) * 10 + (BASIS_RANK[item.basis] ?? 2), order };
   });
   const { kept, omitted } = fitBudget(entries, budget, (entry) => countTokens(entry.text) + 2);
+  // A product plan's items are sentences with an order of their own: printed whole, as given.
+  if (whole) return [...kept.map((entry) => `- ${entry.id}: ${entry.text}`), ...omittedLine(omitted)];
   const byKind = new Map<string, (Entry & { kind: string })[]>();
   for (const entry of kept) {
     const list = byKind.get(entry.kind) ?? [];
@@ -724,6 +726,32 @@ function buildListSection<T extends { readonly id: string }>(
   return [...kept.map((entry) => entry.text), ...omittedLine(omitted)];
 }
 
+/**
+ * The owner's answers apart from the ones EF chose, so the two are not read as equal facts. An answer that a question
+ * does not apply says nothing to build and is left out; what the owner ruled out is its own line among theirs.
+ */
+function decisionLines(decisions: SynthesisInput["decisions"], product: boolean): string[] {
+  const applies = decisions.filter((item) => oneLine(item.text) !== "not_applicable");
+  const owners = applies.filter((item) => item.basis === "explicit");
+  const chosen = applies.filter((item) => item.basis !== "explicit");
+  const lines = (items: SynthesisInput["decisions"], budget: number): string[] =>
+    buildListSection(
+      items,
+      budget,
+      (item) => `- ${item.id} (${item.basis}): ${oneLine(item.title)} — ${oneLine(item.text)}`,
+      (item) => BASIS_RANK[item.basis] ?? 2,
+    );
+  if (owners.length === 0 || chosen.length === 0) return lines(applies, ARCHITECT_PROMPT_BUDGET.decisions);
+  const above = product ? "the product section and the owner's answers" : "the owner's answers";
+  const first = lines(owners, ARCHITECT_PROMPT_BUDGET.decisions);
+  return [
+    "answered by the owner:",
+    ...first,
+    `chosen by EF because the owner did not say (${above} win where they differ):`,
+    ...lines(chosen, Math.max(0, ARCHITECT_PROMPT_BUDGET.decisions - countTokens(first.join("\n")))),
+  ];
+}
+
 /** The stable part of every request of one run: guide, decisions, requirements, research, rules. */
 export function buildSynthesisInput(input: SynthesisInput): string {
   const lines = [
@@ -735,14 +763,9 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     `mode: ${input.mode}`,
     ...(input.product ? ["product:", ...input.product] : []),
     "decisions:",
-    ...buildListSection(
-      input.decisions,
-      ARCHITECT_PROMPT_BUDGET.decisions,
-      (item) => `- ${item.id} (${item.basis}): ${oneLine(item.title)} — ${oneLine(item.text)}`,
-      (item) => BASIS_RANK[item.basis] ?? 2,
-    ),
+    ...decisionLines(input.decisions, input.product !== undefined),
     `requirements (${input.requirements.length}):`,
-    ...buildRequirementSection(input.requirements, ARCHITECT_PROMPT_BUDGET.requirements),
+    ...buildRequirementSection(input.requirements, ARCHITECT_PROMPT_BUDGET.requirements, input.product !== undefined),
     "research:",
     ...buildListSection(
       input.researchFacts,

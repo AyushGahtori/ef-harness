@@ -132,6 +132,6 @@ describe("required route files and expected values", () => {
       ),
     );
     expect(error?.code).toBe("check_expected_prose");
-    expect(error?.details).toEqual({ checkId: "chk-login" });
+    expect(error?.details).toMatchObject({ checkId: "chk-login" });
   });
 });

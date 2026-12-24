@@ -28,11 +28,12 @@ export const FEATURE_PLANNER_ERROR_LINES: readonly { readonly code: string; read
 
 const ROUTE_BLOCK = [
   "Required route files",
-  "input.architectureContext.requiredRouteFiles lists each route and the file a task must write. Every listed file must be in exactly one task's files and write_scope. The file is a thin adapter: a page renders the feature component; a route handler parses input, calls the feature service, and returns the envelope. The logic lives in the feature root. An empty list means this feature has no required route files.",
-  "Example: a page task has files [\"src/app/login/page.tsx\"] and the page renders the feature's LoginForm. A route task has files [\"src/app/api/orders/[id]/route.ts\"] for route /api/orders/:id; the handler parses input, calls the feature service, and returns the envelope. A :id segment is written [id], the same spelling nextRouteFile uses.",
+  "input.architectureContext.requiredRouteFiles lists each route and the file a task must write. Every listed file must be in exactly one task's files and write_scope. The file is a thin adapter: a page renders the feature component; a route handler parses input, calls the feature service, and returns the envelope. The logic lives in the feature root. ",
+  "An empty list means this app has no such files: then every file of every task, API handlers and pages too, is under input.architectureContext.featureRoot or tests/<slug>/, never under src/app/. A page or handler is registered through wiring_needs.",
+  "Example for a listed file (only when requiredRouteFiles names it): a page task has files [\"src/app/login/page.tsx\"] and the page renders the feature's LoginForm. A route task has files [\"src/app/api/orders/[id]/route.ts\"] for route /api/orders/:id; the handler parses input, calls the feature service, and returns the envelope. A :id segment is written [id], the same spelling nextRouteFile uses.",
   "example.expected is a value or shape (`{ ok: true, orderId: string }`, `200`, `[]`, `throws BudgetError`), never a sentence.",
   "A repair may return a patch instead of a full plan: { \"addTasks\": [], \"changeTasks\": [], \"removeTaskIds\": [], \"reasons\": [] }.",
-  "Example patch: { \"addTasks\": [{ \"id\": \"login-page\", \"files\": [\"src/app/login/page.tsx\"], \"goal\": \"Render the login page as a thin adapter that calls this feature's LoginForm.\" }], \"changeTasks\": [], \"removeTaskIds\": [], \"reasons\": [\"Add the /login page adapter.\"] }",
+  "Example patch: { \"addTasks\": [{ \"id\": \"login-page\", \"files\": [\"<featureRoot>/ui/login-page.tsx\"], \"goal\": \"Render the login page with this feature's LoginForm.\" }], \"changeTasks\": [], \"removeTaskIds\": [], \"reasons\": [\"Add the /login page.\"] }",
 ].join("\n");
 
 export const FEATURE_PLANNER_RULES_TEXT = [

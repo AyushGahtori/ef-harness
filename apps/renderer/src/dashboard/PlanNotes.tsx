@@ -1,6 +1,7 @@
 // What the owner asked to change while planning, and what EF read out of their own text.
 import { useState } from "react";
 import { ActionButton } from "./ActionButton.js";
+import { PlanProduct } from "./PlanProduct.js";
 import { control } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -61,6 +62,7 @@ export function PlanNotes({ view, onCommand }: Props) {
   const taken = view.discovery?.takenFromText ?? [];
   return (
     <>
+      <PlanProduct view={view} />
       {changes.length > 0 ? (
         <section className="ef-card ef-notes" aria-label="Your changes to the plan">
           <h3 className="ef-section-title">Your changes to the plan</h3>

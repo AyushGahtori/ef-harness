@@ -48,6 +48,7 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
     })),
     permissions: records(raw["permissions"]).map((item) => ({
       actor: text(item["actor"]),
+      capability: texts(item["capability"] ?? item["capabilities"]),
       action: text(item["action"]),
       object: text(item["object"]),
       allowed: truth(item["allowed"], true),
@@ -66,9 +67,9 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       if_wrong: text(item["if_wrong"]),
     })),
     settled_conflicts: records(raw["settled_conflicts"]).map((item) => ({
-      inputs: texts(item["inputs"]),
+      inputs: texts(item["inputs"] ?? item["basis"]),
       winner: text(item["winner"]),
-      reason: text(item["reason"]),
+      reason: text(item["reason"] ?? item["text"]),
     })),
   };
 }

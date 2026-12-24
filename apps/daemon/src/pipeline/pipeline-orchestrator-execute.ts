@@ -27,6 +27,8 @@ import type {
 import {
   buildArchitectureRequirements,
   buildPlanningInputs,
+  existingFeaturesNote,
+  hasScreens,
   workerRuleLines,
   readLeftOutFeatures,
   readNegativeConstraints,
@@ -37,6 +39,7 @@ import {
   META_PIPELINE_THREAD,
   emptyPlanSnapshot,
   estimateCostMicroUsd,
+  productText,
   toPersistedPlanSnapshot,
 } from "./pipeline-plan-snapshot.js";
 import { markPlanChangesUsed, readPlanChanges } from "../chat/plan-revision.js";
@@ -72,7 +75,7 @@ export interface BriefTurnSource {
  * The product brief the spec stage reads: the developer's own words from the triggering chat thread only, minus task
  * instructions ("run the tests" is not a product brief). A null thread keeps the older all-user-turns behaviour.
  */
-export function pipelineUserBrief(source: BriefTurnSource, threadId: string | null): string {
+export function pipelineUserBrief(source: BriefTurnSource, threadId: string | null, newestChange = ""): string {
   const texts =
     threadId === null
       ? source.projectUserTurns().map((turn) => turn.text)
@@ -80,7 +83,12 @@ export function pipelineUserBrief(source: BriefTurnSource, threadId: string | nu
           .threadTurns(threadId)
           .filter((turn) => turn.author === "developer")
           .map((turn) => turn.text);
-  return texts.filter((text) => !isTaskInstruction(text)).join("\n").slice(0, 4_000);
+  // Each message once, where it was said last; the newest change is marked.
+  const said = texts.filter((text) => !isTaskInstruction(text)).map((text) => text.trim());
+  const once = said.filter((text, index) => text !== "" && said.lastIndexOf(text) === index);
+  const change = newestChange.trim();
+  const newest = change === "" ? -1 : once.findLastIndex((text) => text.includes(change));
+  return once.map((text, index) => (index === newest ? `Newest change (wins over what was said before): ${text}` : text)).join("\n").slice(0, 4_000);
 }
 
 /** Longest a stalled planning run is given to exit after cancel, before its retry starts. */
@@ -223,11 +231,14 @@ export async function executePipeline(
       threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
     },
     runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
+    readPlanChanges(stateDb).at(-1)?.text,
   );
   // A saved architecture that is used again was designed from the saved plan (or from none): nothing new is made then.
   const architectureKept = dev.reuseArchitecture && dev.checkpoint?.stages.architecture?.accepted && stateDb.getMeta("skeleton_locked") === "true";
   let productRecord = readProductPlan(stateDb);
   if (!architectureKept) {
+    const planStop = new AbortController();
+    self.stopActiveStage = () => planStop.abort();
     try {
       const planWatchdog = new StageWatchdog({ stage: "spec_expansion", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "spec_expansion") });
       planWatchdog.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
@@ -239,6 +250,7 @@ export async function executePipeline(
           ownerWords: userBrief,
           changes: readPlanChanges(stateDb),
           exclusions: readNegativeConstraints(stateDb),
+          signal: planStop.signal,
           ...(self.onLog ? { onLog: self.onLog } : {}),
           onNote: (text) => {
             if (!self.stopRequested) activity({ stage: "spec_expansion", kind: "step", status: "done", text });
@@ -246,6 +258,8 @@ export async function executePipeline(
         }),
       );
     } catch (error) {
+      if (self.stopRequested) return { status: "rejected", stage: "spec_expansion", reason: "cancelled", errors: ["cancelled"] };
+      if (planStop.signal.aborted) return { status: "rejected", stage: "spec_expansion", reason: "daemon_stopped", errors: ["Daemon stopped during spec expansion."] };
       self.noteDevFailure(dev, "spec_expansion", error);
       return self.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
     }
@@ -573,7 +587,7 @@ export async function executePipeline(
                   id: "D-continuation-reconciliation",
                   title: "Existing workspace & architecture continuation map",
                   text: continuationContext.slice(0, 2_500),
-                  basis: "explicit" as const,
+                  basis: "derived" as const,
                 },
               ]
             : []),
@@ -582,8 +596,8 @@ export async function executePipeline(
                 {
                   id: "D-existing-features",
                   title: "Features already designed",
-                  text: `Keep the id and title of every feature the change does not touch: ${carried.map(([id]) => id).join(", ")}.`.slice(0, 2_000),
-                  basis: "explicit" as const,
+                  text: existingFeaturesNote(carried.map(([id]) => id), specResult.expandedSpec.productPlan !== undefined),
+                  basis: "derived" as const,
                 },
               ]
             : []),
@@ -593,13 +607,13 @@ export async function executePipeline(
                   id: "D-dev-context-bundle",
                   title: "Dev resume context bundle",
                   text: dev.bundleText.slice(0, 4_000),
-                  basis: "explicit" as const,
+                  basis: "derived" as const,
                 },
               ]
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
-        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan) } : {}),
+        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan, { screens: hasScreens(specResult.expandedSpec.profile), answers: specResult.expandedSpec.decisions.map((item) => item.value) }) } : {}),
         keepExistingFeatures: dev.bundleText.length > 0,
         ...(dev.useDraftRepair &&
         cachedArchitecture?.lastDraftRaw &&
@@ -985,13 +999,21 @@ export async function executePipeline(
     };
   }
 
+  // A stop or a shutdown ends the walk's own calls too.
+  const walking = new AbortController();
+  self.stopActiveStage = () => {
+    walking.abort();
+    cancelPlanning();
+  };
   try {
-    planResult = await reviewTasks({ gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
-    self.noteDevFailure(dev, "planning", error);
-    return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
+    if (!self.stopRequested && !walking.signal.aborted) {
+      self.noteDevFailure(dev, "planning", error);
+      return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
+    }
   }
-  if (self.stopRequested) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
+  if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
 
   const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
@@ -1022,10 +1044,11 @@ export async function executePipeline(
   if (approval.decision.waitingForExplicitStart) {
     const tasks = planResult.compiledTasks.length;
     const inPlan = planChanges.length > 0 ? ` It has your change${planChanges.length === 1 ? "" : "s"}: ${planChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
+    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
     const promptText = isPlanOnly(stateDb)
-      ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}`
+      ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}${product}`
       : `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}.${inPlan} ` +
-        "Nothing is built until you press Start build. Read the plan first if you like, or type a change here.";
+        `Nothing is built until you press Start build. Read the plan first if you like, or type a change here.${product}`;
     const turns = self.projectRuntime.listTurns();
     const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
     if (!lastAssistant || lastAssistant.text !== promptText) {

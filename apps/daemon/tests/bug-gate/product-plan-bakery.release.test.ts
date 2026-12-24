@@ -50,18 +50,22 @@ describe("planning with a product plan", () => {
       // The audit counts the plan's items; no generated matrix record is an active requirement or rule.
       const profile = path.join(path.dirname(run.workspaceDir), "profile");
       const found = fs.readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((name) => path.basename(name) === "state.db");
+      let said = "";
       const active = found.flatMap((name) => {
         const db = new DatabaseSync(path.join(profile, name), { readOnly: true });
+        said += (db.prepare("SELECT text FROM chat_turns").all() as { text: string }[]).map((turn) => turn.text).join("\n");
         const rows = db.prepare("SELECT id, text FROM nodes WHERE kind IN ('spec_item', 'rule') AND status = 'active'").all() as { id: string; text: string }[];
         db.close();
         return rows;
       });
+      for (const part of ["Version 1 does this:", "This comes later:\n- Look up older orders: Today's orders", "I assumed:", "Tell me if one of these is wrong."]) expect(said).toContain(part);
       expect(active.map((row) => row.id)).toContain("CAP-place-order");
       expect(active.filter((row) => /^(?:cell|expanded|spec):|^rule:M\d|^ALL /.test(row.id) || /^ALL /.test(row.text))).toEqual([]);
 
       const preview = (await snapshot(run)).planPreview;
       expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });
       expect(preview.product.assumptions).toHaveLength(1);
+      expect(preview.product.later).toEqual([{ title: "Look up older orders", reason: expect.stringContaining("Today's orders are enough") }]);
       expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);
 
       // Both walks ran: one over the design, one for each feature, and they found nothing to say.

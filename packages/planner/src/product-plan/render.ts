@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { inVersionOne } from "./parse.js";
+import { permissionWords } from "./requirements.js";
 import type { ProductPlan, ProductPlanRecord } from "./types.js";
 
 export const PRODUCT_DOC = "PRODUCT.md";
@@ -41,12 +42,12 @@ export function renderProductMd(record: ProductPlanRecord): string {
       "Who may do what",
       plan.permissions.length === 0
         ? []
-        : ["| Who | What | Allowed |", "| --- | --- | --- |", ...plan.permissions.map((item) => `| ${cell(item.actor)} | ${cell(`${item.action} ${item.object}`)} | ${item.allowed ? "yes" : "no"} |`)],
+        : ["| Who | What | Allowed |", "| --- | --- | --- |", ...plan.permissions.map((item) => `| ${cell(item.actor)} | ${cell(permissionWords(item))} | ${item.allowed ? "yes" : "no"} |`)],
     ),
     ...section("States", plan.lifecycles.map((life) => `- **${life.thing}**: ${life.states.join(", ")}. ${life.moves.map((move) => `${move.from} to ${move.to} (${move.actor})`).join("; ")}`)),
     ...section("Rules", plan.rules.map((item) => `- ${item.text} (${from(item.basis)})`)),
     ...section("Assumptions", plan.assumptions.map((item) => `- ${item.text} Why: ${item.why} If this is wrong: ${item.if_wrong}`)),
-    ...section("Where two answers disagreed", plan.settled_conflicts.map((item) => `- ${item.reason}`)),
+    ...section("Where two answers disagreed", plan.settled_conflicts.filter((item) => item.reason !== "").map((item) => `- ${item.reason}`)),
     ...section(
       "What apps of this kind need",
       plan.patterns.map((item) => {

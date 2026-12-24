@@ -6,6 +6,9 @@ export {
   featureProductView,
   permissionLines,
   productRequirements,
+  workerQualityLines,
+  withRetentionAssumption,
+  permissionWords,
   type FeatureProductView,
   type ProductRequirement,
 } from "./requirements.js";

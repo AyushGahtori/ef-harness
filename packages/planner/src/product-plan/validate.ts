@@ -35,9 +35,10 @@ export function validateProductPlan(plan: ProductPlan, facts: ProductPlanFacts):
   checkCapabilities(plan, facts, say);
   checkPeople(plan, say);
   checkLifecycles(plan, say);
+  checkNames(plan, say);
   const leftOut = plan.capabilities.filter((item) => item.priority === "later" || item.priority === "no");
-  if (leftOut.length === 0 && plan.nothing_left_out === "") {
-    say('capabilities: nothing is "later" or "no". Add what waits or will not be done, with a reason, or add the key "nothing_left_out" saying why nothing was left out.');
+  if (!leftOut.some((item) => item.priority === "later") && plan.nothing_left_out === "") {
+    say('capabilities: nothing is "later". Add the two to five most useful next steps as capabilities with priority "later", each with a "reason": why it can wait and what would make it worth doing. Ruled out ("no") items do not count. If there truly is none, add the key "nothing_left_out" saying why.');
   }
   for (const item of leftOut) if (item.reason === "") say(`capability ${item.id}: add "reason", why it is "${item.priority}".`);
   return [...new Set(problems)];
@@ -67,6 +68,7 @@ function checkTexts(plan: ProductPlan, say: (message: string) => void): void {
     need(`permissions[${String(i)}].object`, item.object);
   });
   for (const item of plan.rules) need(`rule ${item.id}: text`, item.text);
+  plan.settled_conflicts.forEach((item, i) => need(`settled_conflicts[${String(i)}].reason`, item.reason));
   plan.assumptions.forEach((item, i) => {
     need(`assumptions[${String(i)}].text`, item.text);
     need(`assumptions[${String(i)}].if_wrong`, item.if_wrong);
@@ -150,10 +152,14 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
   const actor = (name: string) => plan.actors.find((item) => sameName(item.name, name));
   for (const item of plan.capabilities) {
     if (!actor(item.actor)) say(`capability ${item.id}: actor "${item.actor}" is not in actors. Use one of them or add it.`);
-    else if (inVersionOne(item.priority) && !plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor))) {
-      say(`capability ${item.id}: no permission allows the ${item.actor} anything. Add a permissions entry with allowed true.`);
+    else if (inVersionOne(item.priority) && !plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor) && one.capability.some((id) => sameName(id, item.id)))) {
+      say(`capability ${item.id}: no permission lets the ${item.actor} do it. Add "capability": "${item.id}" to the permissions entry of the ${item.actor} that allows it, or add one with allowed true.`);
     }
   }
+  const known = new Set(plan.capabilities.map((item) => item.id.toLowerCase()));
+  plan.permissions.forEach((item, i) => {
+    for (const id of item.capability.filter((one) => !known.has(one.toLowerCase()))) say(`permissions[${String(i)}]: "capability" names "${id}", which is not a capability id.`);
+  });
   plan.permissions.forEach((item, i) => {
     if (!actor(item.actor)) say(`permissions[${String(i)}]: actor "${item.actor}" is not in actors.`);
   });
@@ -172,6 +178,22 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
     for (const rule of plan.rules) {
       if (rule.text.toLowerCase().includes(person.name.toLowerCase()) && asksToSignIn(rule.text)) {
         say(`rule ${rule.id}: ${never} no rule may ask them to sign in.`);
+      }
+    }
+  }
+}
+
+/**
+ * Two places with different access need different names. Only the sure case: a capability's story has its actor use
+ * the very words a permission forbids that actor. Short words ("an account") are not names of places.
+ */
+function checkNames(plan: ProductPlan, say: (message: string) => void): void {
+  for (const permission of plan.permissions.filter((item) => !item.allowed)) {
+    const places = permission.object.toLowerCase().split(/\s+(?:or|and)\s+|\s*,\s*/).filter((part) => part.split(/\s+/).length >= 3);
+    for (const item of plan.capabilities.filter((one) => inVersionOne(one.priority) && sameName(one.actor, permission.actor))) {
+      const story = item.story.replace(DENIED, " ").toLowerCase();
+      for (const place of places.filter((part) => story.includes(part))) {
+        say(`permissions: the ${permission.actor} may not ${permission.action} "${place}", but capability ${item.id} has the ${permission.actor} use it. Give every screen its own name and use it everywhere: two places with different access never share a name.`);
       }
     }
   }

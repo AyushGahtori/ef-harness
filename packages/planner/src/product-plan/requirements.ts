@@ -17,7 +17,15 @@ export interface ProductRequirement {
 const sentence = (value: string): string => (/[.!?]$/.test(value) ? value : `${value}.`);
 const slug = (value: string, fallback: string): string =>
   value.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || fallback;
-const what = (item: ProductPermission): string => `${item.action} ${item.object}`;
+const singular = (value: string): string[] => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "").map((word) => word.replace(/s$/, ""));
+
+/** What a permission is about, in words. An action that already names the object ("hide and show products") is not given it twice. */
+export function permissionWords(item: Pick<ProductPermission, "action" | "object">): string {
+  const action = singular(item.action);
+  const thing = singular(item.object).at(-1);
+  return action.length > 1 && thing !== undefined && action.includes(thing) ? item.action : `${item.action} ${item.object}`;
+}
+const what = permissionWords;
 
 /** The fixed quality requirements. A command line app has no screens. */
 function quality(screens: boolean): readonly (readonly [string, string, string])[] {
@@ -92,14 +100,84 @@ export function productRequirements(
   return out;
 }
 
+const PERSONAL = /contact_data|personal (?:data|details|information)|\b(?:phone|e-?mail|postal address|home address|date of birth)\b/i;
+const KEPT_FOR = /\b(?:keep|kept|delete|deleted|remove|removed|retain|retained|erase|erased)\b[^.\n]*\b(?:days?|weeks?|months?|years?)\b|\bafter \d+ (?:days?|weeks?|months?|years?)\b[^.\n]*(?:delete|remove|erase)/i;
+
+/** Whether the app keeps details about people, as far as the answers and the plan say. */
+export function keepsPersonalDetails(plan: ProductPlan, answers: readonly string[] = []): boolean {
+  const said = [...answers, ...plan.rules.map((rule) => rule.text), ...plan.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => item.story)];
+  return said.some((line) => PERSONAL.test(line));
+}
+
+/** What the owner or the plan said about how long personal details are kept, or undefined. */
+function keptFor(plan: ProductPlan, answers: readonly string[]): string | undefined {
+  return [...plan.rules.map((rule) => rule.text), ...answers].find((line) => KEPT_FOR.test(line) && /personal|details|name|phone|e-?mail|address|order|record|data/i.test(line));
+}
+
+/** How long personal details are kept is told to the owner as an assumption when nobody said it. */
+export function withRetentionAssumption(plan: ProductPlan, answers: readonly string[]): ProductPlan {
+  const covered = keptFor(plan, answers) !== undefined || plan.assumptions.some((item) => /personal|details|name|phone|e-?mail/i.test(item.text) && /\b(?:kept|keep|delet|remov)/i.test(item.text));
+  if (covered || !keepsPersonalDetails(plan, answers)) return plan;
+  const assumption = {
+    text: "Names and contact details people give are kept until you remove them; nothing is deleted on a timer.",
+    why: "You did not say how long to keep them",
+    if_wrong: "They would be removed after the time you choose",
+  };
+  return { ...plan, assumptions: [...plan.assumptions, assumption] };
+}
+
+/** What holds in every part, said plainly. Each line stands for one kind of generated matrix line it replaces. */
+function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly string[] = []): [string, string][] {
+  // A fixed line never says the opposite of what was settled for this app.
+  const settled = [...answers, ...plan.rules.map((rule) => rule.text)].join("\n");
+  const lastSaveWins = /last[ _-](?:save|write|change)[ _-]wins|last (?:save|change) is kept/i.test(settled);
+  const said = [settled, ...plan.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => `${item.title}. ${item.story}`)].join("\n");
+  const sampleData = /sample_(?:plus_add|only)|\b(?:sample|example|demo|seed) (?:data|entries|items|records|content)\b|with a few examples/i.test(said);
+  const personal = keepsPersonalDetails(plan, answers);
+  const hiddenNotRemoved = /soft[ _-]delete|(?:deleted|removed)[^.\n]*(?:is hidden|are hidden|stays?\b|kept)|(?:is|are) hidden, (?:not|never) (?:deleted|removed)/i.test(settled);
+  const signIn = plan.actors.some((actor) => actor.signs_in);
+  return [
+    ...(signIn
+      ? ([
+          ["QUAL-signed-in", "What needs a sign-in is refused without one, checked on the server, and repeated wrong sign-ins are slowed down."],
+          ["QUAL-own-records", "A person sees and changes only what their permissions allow; asking for another person's record by its address is answered as not found."],
+        ] as [string, string][])
+      : []),
+    ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
+    ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),
+    [
+      "QUAL-two-at-once",
+      lastSaveWins
+        ? "When two people take the same thing at once, it is not given out twice."
+        : "When two people change or take the same thing at once, one of them is told; nothing is overwritten without a word or given out twice.",
+    ],
+    ["QUAL-personal-details", `Personal details are kept only where they are needed${hiddenNotRemoved ? " and are never written to logs." : ", are never written to logs, and are removed when their record is deleted."}`],
+    ...(personal ? ([["QUAL-kept-how-long", keptFor(plan, answers) ?? "Personal details are kept until the owner removes them; nothing deletes them on a timer."]] as [string, string][]) : []),
+    ...(sampleData ? ([["QUAL-sample-data", "Sample data is marked as sample data and never mixes with or overwrites what people saved."]] as [string, string][]) : []),
+    ["QUAL-keeps-data", "A new version of the app never loses what people saved."],
+    ["QUAL-outside-failure", "When another service fails or is slow, the person is told and nothing is left half done."],
+    ...(screens ? ([["QUAL-small-screens", "Every screen can be used on a narrow phone screen."]] as [string, string][]) : []),
+  ];
+}
+
+/** The quality lines every worker is told when there is a product plan: the fixed requirements and what holds everywhere. */
+export function workerQualityLines(plan: ProductPlan, options: { readonly screens: boolean; readonly answers?: readonly string[] }): string[] {
+  return [...quality(options.screens).map(([id, , body]) => [id, body] as const), ...alwaysLines(plan, options.screens, options.answers)].map(
+    ([id, body]) => `${id}: ${body}`,
+  );
+}
+
 /** Who may do what, one line each: what every worker is told in place of the generated matrix. */
 export function permissionLines(plan: ProductPlan): string[] {
   return plan.permissions.map((item, i) => `PERMISSION-${String(i + 1)}: The ${item.actor} ${item.allowed ? "may" : "may not"} ${what(item)}.`);
 }
 
 /** The `product:` section of the architect's input. Capabilities are not repeated: they are requirements. */
-export function architectProductLines(plan: ProductPlan): string[] {
-  const list = (title: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${title}:`, ...lines.map((line) => `- ${line}`)]);
+export function architectProductLines(plan: ProductPlan, options: { readonly screens: boolean; readonly answers?: readonly string[] } = { screens: true }): string[] {
+  const list = (title: string, lines: readonly string[]): string[] => {
+    const said = lines.filter((line) => line.trim() !== "");
+    return said.length === 0 ? [] : [`${title}:`, ...said.map((line) => `- ${line}`)];
+  };
   const waits = (priority: "later" | "no"): string[] =>
     plan.capabilities.filter((item) => item.priority === priority).map((item) => `${item.title}: ${item.reason}`);
   return [
@@ -114,6 +192,7 @@ export function architectProductLines(plan: ProductPlan): string[] {
     ),
     ...list("assumptions", plan.assumptions.map((item) => `${item.text} (if wrong: ${item.if_wrong})`)),
     ...list("settled conflicts", plan.settled_conflicts.map((item) => item.reason)),
+    ...list("true in every part (design contracts and statuses for it)", alwaysLines(plan, options.screens, options.answers).map(([, body]) => body)),
   ];
 }
 
@@ -136,11 +215,12 @@ export function featureProductView(plan: ProductPlan, requirementIds: ReadonlySe
   const own = plan.capabilities.filter((item) => requirementIds.has(item.id));
   const actors = new Set(own.map((item) => item.actor.toLowerCase()));
   const objects = new Set(plan.permissions.filter((item) => actors.has(item.actor.toLowerCase())).map((item) => item.object.toLowerCase()));
+  const linked = (item: ProductPermission): boolean => item.capability.some((id) => own.some((one) => one.id === id));
   return {
     owner_brief: ownerBrief.slice(0, 4_000),
     capabilities: own.map(({ id, title, actor, story, acceptance, failure_cases }) => ({ id, title, actor, story, acceptance, failure_cases })),
     permissions: plan.permissions
-      .filter((item) => actors.has(item.actor.toLowerCase()) || objects.has(item.object.toLowerCase()))
+      .filter((item) => linked(item) || actors.has(item.actor.toLowerCase()) || objects.has(item.object.toLowerCase()))
       .map((item) => ({ actor: item.actor, may: item.allowed, what: what(item) })),
   };
 }

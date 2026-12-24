@@ -2,6 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   architectProductLines,
+  permissionWords,
+  workerQualityLines,
+  withRetentionAssumption,
   featureProductView,
   isUsableProductPlan,
   parseProductPlan,
@@ -70,7 +73,7 @@ describe("the checks", () => {
 
   it("3: the actor exists and may do something, and nobody without an account is asked to sign in", () => {
     has(problems((plan) => (plan.capabilities[0].actor = "guest")), /actor "guest" is not in actors/);
-    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission allows the owner/);
+    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission lets the owner do it/);
     has(problems((plan) => (plan.permissions[1].action = "sign in and place")), /permissions\[1\]: the customer has no account/);
     has(problems((plan) => (plan.capabilities[1].acceptance[0].given = "the customer is logged in")), /CAP-place-order.*no acceptance case may ask them to sign in/);
     has(problems((plan) => (plan.rules[0].text = "A customer must register before ordering.")), /no rule may ask them to sign in/);
@@ -90,10 +93,10 @@ describe("the checks", () => {
   });
 
   it("6: something waits with a reason, or it is said why nothing does, and platform work is no capability", () => {
-    has(problems((plan) => plan.capabilities.pop()), /nothing is "later" or "no"/);
+    has(problems((plan) => plan.capabilities.splice(3, 1)), /nothing is "later"/);
     expect(
       problems((plan) => {
-        plan.capabilities.pop();
+        plan.capabilities.splice(3, 1);
         plan.nothing_left_out = "Everything asked for is small.";
       }),
     ).toEqual([]);
@@ -107,6 +110,84 @@ describe("the checks", () => {
     has(problems((plan) => (plan.problem = "")), /problem is empty/);
     has(problems((plan) => (plan.rules[0].text = "ALL ea|admin|normal => allow")), /rules\.0\.text.*machine text/);
     has(problems((plan) => (plan.capabilities[0].story = "M01 role.customer")), /machine text/);
+  });
+});
+
+describe("what the first real run showed", () => {
+  it("reads a conflict written as text and basis, and never prints an empty line", () => {
+    const raw = bakeryPlan() as unknown as Record<string, unknown>;
+    raw["settled_conflicts"] = [{ text: "The newer answer wins.", basis: ["D1"] }, {}];
+    const parsed = parseProductPlan(raw)!;
+    expect(parsed.settled_conflicts[0]).toMatchObject({ reason: "The newer answer wins.", inputs: ["D1"] });
+    expect(validateProductPlan(parsed, facts).join("\n")).toContain("settled_conflicts[1].reason is empty");
+    expect(architectProductLines(parsed).filter((line) => /^-\s*$/.test(line))).toEqual([]);
+  });
+
+  it("asks for later steps even when something was ruled out", () => {
+    const raw = bakeryPlan();
+    raw.capabilities = raw.capabilities.filter((item) => item.priority !== "later");
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('nothing is "later". Add the two to five most useful next steps');
+    raw.permissions = [...raw.permissions];
+    expect(validateProductPlan(parseProductPlan({ ...raw, nothing_left_out: "Nothing more is useful yet." })!, facts)).toEqual([]);
+  });
+
+  it("names two places with different access apart", () => {
+    const raw = bakeryPlan();
+    raw.capabilities[0]!.story = "A customer opens the products page and sees every bread.";
+    raw.permissions.push({ actor: "customer", action: "see", object: "the orders page or the products page", allowed: false, basis: ["D1"] });
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('may not see "the products page", but capability CAP-see-products');
+    raw.capabilities[0]!.story = "A customer opens the shop page and sees every bread, without making an account.";
+    raw.permissions.push({ actor: "customer", action: "make", object: "an account", allowed: false, basis: ["D1"] });
+    expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([]);
+  });
+});
+
+describe("a capability and its permission", () => {
+  it("are linked by id, not by any allowed one of the same actor", () => {
+    const raw = bakeryPlan();
+    raw.permissions[1]!.capability = "CAP-see-products";
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('capability CAP-place-order: no permission lets the customer do it. Add "capability": "CAP-place-order"');
+    (raw.permissions[1] as { capability: unknown }).capability = ["CAP-place-order", "CAP-nothing"];
+    expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([expect.stringContaining('names "CAP-nothing"')]);
+  });
+});
+
+describe("sample data and how long details are kept", () => {
+  const plan = parseProductPlan(bakeryPlan())!;
+  const lines = (answers: string[]) => workerQualityLines(plan, { screens: true, answers }).join("\n");
+
+  it("say something only when they apply", () => {
+    expect(lines([])).not.toMatch(/QUAL-sample-data|QUAL-kept-how-long/);
+    expect(lines(["sample_plus_add"])).toContain("QUAL-sample-data:");
+    expect(lines(["basic_contact_data"])).toContain("QUAL-kept-how-long: Personal details are kept until the owner removes them");
+    expect(lines(["basic_contact_data", "Orders are deleted after 30 days."])).toContain("QUAL-kept-how-long: Orders are deleted after 30 days.");
+  });
+
+  it("tell the owner the assumption when they did not say", () => {
+    expect(withRetentionAssumption(plan, [])).toBe(plan);
+    expect(withRetentionAssumption(plan, ["basic_contact_data"]).assumptions.at(-1)!.text).toContain("kept until you remove them");
+    expect(withRetentionAssumption(plan, ["basic_contact_data", "We delete orders after 30 days."])).toBe(plan);
+  });
+});
+
+describe("fixed lines and permission sentences", () => {
+  const plan = parseProductPlan(bakeryPlan())!;
+
+  it("say nothing against what was settled", () => {
+    const usual = workerQualityLines(plan, { screens: true }).join("\n");
+    expect(usual).toContain("nothing is overwritten without a word");
+    expect(usual).toContain("removed when their record is deleted");
+    const settled = workerQualityLines(plan, { screens: true, answers: ["last_save_wins", "owner_soft_delete"] }).join("\n");
+    expect(settled).toContain("QUAL-two-at-once: When two people take the same thing at once, it is not given out twice.");
+    expect(settled).not.toMatch(/overwritten|removed when/);
+    expect(architectProductLines(plan, { screens: true, answers: ["last_save_wins"] }).join("\n")).not.toContain("overwritten");
+  });
+
+  it("name the object once", () => {
+    expect(permissionWords({ action: "hide and show products", object: "products" })).toBe("hide and show products");
+    expect(permissionWords({ action: "open the order board or the product management page", object: "owner pages" })).toBe("open the order board or the product management page");
+    expect(permissionWords({ action: "place", object: "an order" })).toBe("place an order");
+    expect(permissionWords({ action: "sign in with a password to", object: "the orders page" })).toBe("sign in with a password to the orders page");
   });
 });
 

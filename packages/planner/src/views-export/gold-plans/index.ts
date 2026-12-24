@@ -119,13 +119,17 @@ function questionOf(title: string): string {
 function renderDecisions(decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[]): string {
   const cell = (value: string): string => value.trim().replaceAll("|", "\\|").replace(/\r?\n/g, "<br>");
   const lines = ["# Settled decisions", ""];
-  for (const group of DECISION_GROUPS) {
-    const rows = decisions.filter((decision) => group.belongs(decision.id) && !repeatsItsId(decision));
-    if (rows.length === 0) continue;
-    lines.push(`## ${group.heading}`, "", "| Question | Answer | Basis |", "| --- | --- | --- |");
+  const table = (heading: string, rows: typeof decisions): void => {
+    if (rows.length === 0) return;
+    lines.push(`## ${heading}`, "", "| Question | Answer | Basis |", "| --- | --- | --- |");
     for (const decision of rows) lines.push(`| ${cell(questionOf(decision.title))} | ${cell(decision.text)} | ${cell(decision.basis)} |`);
     lines.push("");
-  }
+  };
+  // Questions that do not fit this app are not listed. The owner's own answers come first; a design record is its own group.
+  const kept = decisions.filter((decision) => decision.text.trim() !== "not_applicable" && !repeatsItsId(decision));
+  const owners = kept.filter((decision) => decision.basis === "explicit" || decision.id.startsWith("adr:"));
+  for (const group of DECISION_GROUPS) table(group.heading, owners.filter((decision) => group.belongs(decision.id)));
+  table("Chosen by EF, because you did not say", DECISION_GROUPS.flatMap((group) => kept.filter((decision) => !owners.includes(decision) && group.belongs(decision.id))));
   return lines.join("\n") + "\n";
 }
 
