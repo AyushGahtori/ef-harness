@@ -228,6 +228,8 @@ export const SteeringSnapshotSectionSchema = z
     recentRoutes: z.array(SteeringRouteSummarySchema),
     pausedBySteering: z.boolean(),
     stoppedBySteering: z.boolean(),
+    /** Where the build stands, in plain words. Absent before there is one. */
+    statusLine: z.string().max(1_000).optional(),
   })
   .strict();
 export type SteeringSnapshotSection = z.infer<typeof SteeringSnapshotSectionSchema>;

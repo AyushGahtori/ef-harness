@@ -449,6 +449,8 @@ export class SteeringHandler {
 
     let pausedNow = false;
     let stoppedNow = false;
+    /** A task was added, changed or held back by this message. */
+    let changed = false;
     const replies: string[] = [];
     const targetIds: string[] = [];
     if (target) targetIds.push(target);
@@ -469,6 +471,7 @@ export class SteeringHandler {
     };
     const addTask = (words: string, lead: string): { ok: true; detail: string } => {
       const created = this.addFeatureToScope(runtime.stateDb, words);
+      changed = true;
       if (!targetIds.includes(created.taskId)) targetIds.push(created.taskId);
       // Held until its short planning step is done, so a running build does not start it half-described.
       this.placeTaskHold(runtime.stateDb, created.taskId, "requirement_change", msgId);
@@ -478,6 +481,7 @@ export class SteeringHandler {
     };
     /** A change to tasks that exist: each is named, with what happens to it. */
     const changeTasks = (affected: readonly string[], words: string): { ok: true; detail: string } => {
+      changed = true;
       const lines = affected.map((taskId) => {
         if (!targetIds.includes(taskId)) targetIds.push(taskId);
         const followUp = `task-steer-${randomSuffix()}`;
@@ -546,6 +550,7 @@ export class SteeringHandler {
           if (!targetIds.includes(taskId)) targetIds.push(taskId);
           this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
           held.push(taskId);
+          changed = true;
         }
         if (held.length > 0) say(`Held back, so it will not be built: ${held.map(titled).join(", ")}.`);
         if (built.length > 0) changeTasks(built, words);
@@ -584,7 +589,8 @@ export class SteeringHandler {
       const checked = plan
         ? `It is planned: ${String(plan.files.length)} file${plan.files.length === 1 ? "" : "s"} and ${String(plan.checks)} check${plan.checks === 1 ? "" : "s"}.`
         : "I could not plan it just now, so it is only checked that its files are written.";
-      replies[item.reply] = `${replies[item.reply] ?? ""} ${checked}${runtime.phase === "complete" ? " Press Start build to make it." : " The running work is not held."}`;
+      const running = runtime.phase === "building" || runtime.phase === "verifying";
+      replies[item.reply] = `${replies[item.reply] ?? ""} ${checked}${runtime.phase === "complete" ? " Press Start build to make it." : running ? " The running work is not held." : ""}`;
     }
 
     if (stoppedNow) {
@@ -595,6 +601,10 @@ export class SteeringHandler {
       this.emit([{ type: "steering.paused", payload: { messageId: msgId } }]);
     }
 
+    // A change saved while the build waits is not being built: say so, and how to carry on. Nothing restarts by
+    // itself, because a build may be waiting on a key or a spending cap that only the person can put right.
+    const waiting = !pausedNow && !stoppedNow ? this.waitingBuild(runtime) : null;
+    if (waiting !== null && changed) replies.push(waiting);
     const replyText = replies.join(" ").trim() || "Nothing was changed.";
     const intents = routedReceipt.clauses.map((c) => c.intentType);
     this.appendRouteHistory(runtime.stateDb, {
@@ -622,6 +632,7 @@ export class SteeringHandler {
           targetIds,
           paused: pausedNow,
           stopped: stoppedNow,
+          buildState: waiting !== null || pausedNow || stoppedNow ? "waiting" : runtime.phase,
         },
       },
     ]);
@@ -639,6 +650,16 @@ export class SteeringHandler {
       stopped: stoppedNow,
       turnId: begun.assistant.id,
     };
+  }
+
+  /** Why a change will not be built yet, or null when a build is running or none was interrupted. */
+  private waitingBuild(runtime: ActiveProjectRuntime): string | null {
+    const coordinator = this.opts.buildCoordinator;
+    if (runtime.phase === "stopped") return "The work is stopped, so this waits. Say /resume to go on.";
+    if (runtime.phase !== "paused" && !coordinator.isPaused) return null;
+    const why = coordinator.latestRunResult?.message ?? "";
+    const reason = why.startsWith("Build paused:") ? ` ${why}` : "";
+    return `The build is paused, so this waits. Say /resume to go on.${reason}`;
   }
 
   /** The recorded outcome of a steering message, if routing finished before a crash. */
@@ -676,7 +697,9 @@ export class SteeringHandler {
       });
 
     const recentRoutes = this.readRouteHistory(runtime.stateDb);
+    const started = ["building", "verifying", "paused", "stopped", "complete"].includes(runtime.phase);
     return {
+      ...(started ? { statusLine: this.answerReadOnlyStatus(runtime).slice(0, 1_000) } : {}),
       activeHolds,
       pendingClarifications: [],
       recentRoutes,
@@ -802,12 +825,22 @@ export class SteeringHandler {
     ].filter((part): part is string => part !== null);
     const state: Readonly<Record<string, string>> = {
       building: "The build is running.",
+      verifying: "The build is running its checks.",
       paused: "The build is paused. Say /resume to go on.",
       stopped: "The work is stopped. Say /resume to go on.",
       complete: "The build is finished.",
     };
     const spent = (this.opts.modelGateway.spentMicroUsd() / 1_000_000).toFixed(2);
-    return [state[runtime.phase] ?? "No build is running yet.", parts.length > 0 ? `${parts.join(", ")}.` : "No tasks are planned yet.", `Spent so far: $${spent}.`].join(" ");
+    const now = sqlAll(
+      runtime.stateDb,
+      "SELECT n.title AS title FROM task_runtime t JOIN nodes n ON n.id = t.task WHERE t.state IN ('LEASED', 'CODING', 'STATIC_AUDIT', 'CLEAN_VERIFY') ORDER BY t.task LIMIT 3",
+    ).map((row) => `"${String(row.title).slice(0, 80)}"`);
+    return [
+      state[runtime.phase] ?? "No build is running yet.",
+      parts.length > 0 ? `${parts.join(", ")}.` : "No tasks are planned yet.",
+      ...(now.length > 0 ? [`Now: ${now.join(", ")}.`] : []),
+      `Spent so far: $${spent}.`,
+    ].join(" ");
   }
 
   private resolveInboxQuestion(db: ProjectStateDb, span: string, fallbackText: string): string {
