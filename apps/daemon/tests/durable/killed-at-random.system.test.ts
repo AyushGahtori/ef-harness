@@ -67,7 +67,7 @@ describe("a backend that is killed", () => {
 
         live = await start(profileDir, pipePath);
         const asked = Date.now();
-        const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).catch((error: unknown) => {
+        const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).catch(async (error: unknown) => {
           // Say where the backend was when it did not answer: its log is in a profile the run deletes.
           const log = path.join(profileDir, "logs", "harnessd.jsonl");
           const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-40).join("\n") : "(no log)";
