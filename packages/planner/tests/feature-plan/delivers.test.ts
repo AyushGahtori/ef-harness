@@ -100,20 +100,35 @@ describe.each(SHAPES)("what each task delivers: $name", (shape) => {
 });
 
 describe("what a task is told", () => {
-  const catalog = new Map(
-    [["CAP-browse", "See: customers see breads."], ["CAP-manage", "Manage: the owner changes breads."], ["RULE-euros", "Prices are in euros."]].map(([id, text]) => [id!, { id: id!, text: text! }]),
-  );
-  const groups = new Map([["LEAFGROUP-002", [...catalog.keys()]]]);
+  // The bakery's catalogue group: two capabilities, a rule, the states of a product and, to overflow the cap, more rules.
+  const members = [
+    { id: "CAP-browse-products", title: "See breads and cakes", text: "See breads and cakes: customers see them. If they cannot be loaded, the customer sees a retry button." },
+    { id: "CAP-manage-products", title: "Keep the product list up to date", text: "Keep the list: the owner changes breads. If saving fails, the owner sees why." },
+    { id: "RULE-euros", title: "Every price is shown in euros.", text: "Every price is shown in euros." },
+    { id: "LIFE-product", title: "The states of product", text: "The states of product: available, hidden." },
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `RULE-${String(i)}`, title: `Rule ${String(i)}`, text: `Rule ${String(i)} holds.` })),
+  ];
+  const catalog = new Map(members.map((member) => [member.id, member]));
+  const groups = new Map([["LEAFGROUP-002", members.map((member) => member.id)]]);
   const facts = { requirementIds: ["LEAFGROUP-002"], entityIds: [], touches: [], exports: [], goal: "list", files: [] };
 
-  it("is the text of what it delivers, not the whole group", () => {
-    const focused = focusRequirements({ ...facts, delivers: ["CAP-manage"] }, groups, catalog);
-    expect(focused.must).toEqual([{ id: "CAP-manage", text: "Manage: the owner changes breads." }]);
-    expect(focused.other).toBeNull();
+  it("is the text of what it delivers and the states of things, with the rest of the feature named in one line", () => {
+    const focused = focusRequirements({ ...facts, delivers: ["CAP-manage-products"] }, groups, catalog);
+    expect(focused.must.map((item) => item.id)).toEqual(["CAP-manage-products", "LIFE-product"]);
+    expect(focused.must[0]!.text).toContain("If saving fails");
+    expect(focused.other).toMatch(/^Also in this feature: See breads and cakes; Every price is shown in euros; Rule 0; .*Rule 7\.$/);
+    expect(focused.other).not.toMatch(/CAP-|RULE-|retry button/);
   });
 
-  it("is the whole group for a task from before this change", () => {
-    expect(focusRequirements(facts, groups, catalog).must).toHaveLength(3);
+  it("keeps every item it delivers, however many", () => {
+    const delivers = members.filter((member) => member.id !== "CAP-browse-products").map((member) => member.id);
+    expect(focusRequirements({ ...facts, delivers }, groups, catalog).must.map((item) => item.id)).toEqual(delivers);
+  });
+
+  it("is the whole group, as far as it fits, for a task from before this change", () => {
+    const focused = focusRequirements(facts, groups, catalog);
+    expect(focused.must).toHaveLength(8);
+    expect(focused.other).toContain("Also covered by this task");
   });
 });
 
