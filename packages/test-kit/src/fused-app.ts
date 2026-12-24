@@ -25,12 +25,16 @@ export function fusedConfigDir(profileDir: string): string {
   return path.join(profileDir, "xdg-config", "ef-harness");
 }
 
-/** The fork's desktop package, a sibling checkout of this repo (the same layout scripts/bin/ef.mjs uses). */
+/** The app's own source, in this repo. */
+const APP_SOURCE = path.join(repoRoot(), "opencode");
+
+/** The app's desktop package. */
 export function forkDesktopDir(): string {
-  return path.join(path.dirname(repoRoot()), "ef-harness-app", "packages", "desktop");
+  return path.join(APP_SOURCE, "packages", "desktop");
 }
 
-export const FUSED_BUILD_COMMAND = "cd ../ef-harness-app/packages/desktop && bun run build";
+export const FUSED_BUILD_COMMAND =
+  "cd opencode && bun install && (cd packages/cli && bun run script/build.ts --single --skip-install) && (cd packages/desktop && bun run build)";
 export const PLUGIN_BUILD_COMMAND = "pnpm --filter @ef-harness/opencode-plugin build";
 
 const CLOSE_GRACE_MS = 10_000;
@@ -155,7 +159,8 @@ function writeOpenCodeConfig(dir: string, pluginDir: string): string {
 
 /** The compiled CLI the desktop should run. Source `bun run src/index.ts` is the slow path ef's dev script uses. */
 function builtCliPath(): string {
-  return path.join(path.dirname(repoRoot()), "ef-harness-app", "packages", "cli", "dist", "cli-windows-x64", "bin", "ef-cli.exe");
+  const os = process.platform === "win32" ? "windows" : process.platform;
+  return path.join(APP_SOURCE, "packages", "cli", "dist", `cli-${os}-${process.arch}`, "bin", process.platform === "win32" ? "ef-cli.exe" : "ef-cli");
 }
 
 /**
@@ -278,7 +283,7 @@ function foreignHarnessElectron(): Promise<number[]> {
   const script =
     "Get-CimInstance Win32_Process | Where-Object { " +
     "$_.ProcessId -ne $PID -and $_.CommandLine -and (" +
-    "($_.Name -eq 'electron.exe' -and ($_.CommandLine -like '*ef-harness-app*' -or $_.CommandLine -like '*com.efharness*')) -or " +
+    "($_.Name -eq 'electron.exe' -and ($_.CommandLine -like '*packages?desktop?out?main*' -or $_.CommandLine -like '*com.efharness*')) -or " +
     "$_.Name -like '*EF Harness*' ) } | ForEach-Object { $_.ProcessId }";
   return new Promise((done) => {
     execFile(
@@ -353,7 +358,7 @@ async function launch(): Promise<FusedApp> {
   }
   const desktop = forkDesktopDir();
   const main = path.join(desktop, "out", "main", "index.js");
-  const electronExe = path.join(desktop, "node_modules", "electron", "dist", "electron.exe");
+  const electronExe = path.join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
   const plugin = path.join(repoRoot(), "apps", "opencode-plugin");
   if (!existsSync(main) || !existsSync(electronExe)) {
     throw new Error(`fused app not built — run ${FUSED_BUILD_COMMAND} (missing ${main})`);
@@ -443,7 +448,8 @@ async function launch(): Promise<FusedApp> {
     delete env.OPENAI_API_KEY;
     app = await electron.launch({
       executablePath: electronExe,
-      args: [main, "--project", projectDir],
+      // Chromium refuses its own sandbox when it runs as root, as it does in a Linux build container.
+      args: [...(process.platform === "linux" && process.getuid?.() === 0 ? ["--no-sandbox"] : []), main, "--project", projectDir],
       // Playwright wants no unset values.
       env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
       timeout: LAUNCH_CONNECT_MS,

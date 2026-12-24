@@ -1,5 +1,6 @@
 /** BuildCoordinator: state.db reads and writes for tasks, attempts, holds and control meta. */
 
+import { linkFeatures } from "./feature-order.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { sha256Hex } from "@ef-harness/verifier";
 import type { BuildCoordinator } from "./build-coordinator.js";
@@ -146,7 +147,7 @@ export function loadWaveTasks(
   // Ensure final full-application wiring task (FI-APP) runs strictly after all other tasks if it has no explicit edges.
   const otherTaskIds = tasks.filter((t) => t.taskId.toUpperCase() !== "FI-APP").map((t) => t.taskId);
   if (otherTaskIds.length > 0) {
-    return tasks.map((task) =>
+    return linkFeatures(tasks, depsMap).map((task) =>
       task.taskId.toUpperCase() === "FI-APP" && task.dependsOn.length === 0
         ? { ...task, dependsOn: otherTaskIds }
         : task,
