@@ -431,10 +431,14 @@ export async function runSilentBatchLoop(
         round,
         errorMessage: error instanceof Error ? error.message : String(error),
       });
+      self.answersUnusable = true;
       break;
     }
 
-    if (!batchResult.ok) break;
+    if (!batchResult.ok) {
+      self.answersUnusable = true;
+      break;
+    }
 
     let settledInRound = round === 0 ? settleTypedAnswer(runtime, batchResult.unsettled, turns, askedQuestionId) : 0;
     for (const settled of batchResult.settled) {

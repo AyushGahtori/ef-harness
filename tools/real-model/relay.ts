@@ -274,7 +274,9 @@ function readAnswerIfReady(answerPath: string): RelayAnswerFile | null {
     if (raw.length === 0) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed as RelayAnswerFile;
+    // The reply itself, written without its envelope: an empty answer would reach EF instead of what was said.
+    const known = ["content", "text", "tool_calls", "error", "reasoning", "abort"].some((key) => key in parsed);
+    return known ? (parsed as RelayAnswerFile) : { content: raw };
   } catch {
     // Still being written; retry on next poll tick.
     return null;

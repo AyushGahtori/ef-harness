@@ -343,6 +343,7 @@ export class DiscoveryController {
         startedAt,
       });
       this.connectionDown = false;
+      this.answersUnusable = false;
       const openingReview = await this.runOpeningStep(
         runtime,
         orchestrator,
@@ -436,7 +437,9 @@ export class DiscoveryController {
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
       const offlineLine = this.connectionDown
         ? "I could not reach your AI connection, so I have not reviewed this yet. Check your internet or the connection, then send it again."
-        : null;
+        : this.answersUnusable && openingReview?.ok !== true
+          ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model in Settings."
+          : null;
       const reply = [offlineLine, folderAnswer.line, textLine(read, snapshot.takenFromText ?? []), planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)
         .join(" ");
@@ -672,6 +675,9 @@ export class DiscoveryController {
 
   /** The last message's first model call could not connect: its later steps are not tried either. */
   connectionDown = false;
+
+  /** The step that reads the last message for answers got nothing it could use from the model. */
+  answersUnusable = false;
 
   private runOpeningStep(
     runtime: ActiveProjectRuntime,
