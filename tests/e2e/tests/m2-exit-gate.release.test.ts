@@ -20,6 +20,9 @@ import {
   runLiveCertification,
 } from "../m2-exit-gate/runner.js";
 
+/** Building the kitchen app runs its commands in the sandbox. Only Windows has one EF can use, so elsewhere the build is held. */
+const onWindows = it.skipIf(process.platform !== "win32");
+
 const passingGate = {
   hiddenPassCount: 29,
   hiddenTotalCount: 29,
@@ -38,7 +41,7 @@ afterAll(async () => {
   await releaseSpecExpansionZ3();
 });
 
-it("keeps ci-replay gate math, ports, and prompt isolation deterministic", async () => {
+onWindows("keeps ci-replay gate math, ports, and prompt isolation deterministic", async () => {
   expect(canonical({ b: 1, a: { d: 1, c: 2 } })).toBe('{"a":{"c":2,"d":1},"b":1}');
   expect(paperworkPct({ discovery: 1000, spec: 3000, research: 5000, architecture: 5000, planning: 3000, audit: 1000, coding: 82000 })).toBe(0.18);
   expect(evaluateExitGate(passingGate).exitCode).toBe(0);
@@ -143,7 +146,7 @@ it("keeps ci-replay gate math, ports, and prompt isolation deterministic", async
   }
 }, 120_000);
 
-it("certifies the scripted M2 kitchen exit gate in ci-replay", async () => {
+onWindows("certifies the scripted M2 kitchen exit gate in ci-replay", async () => {
   const report = await runCertifiedReplay();
   expect(report.gate.exitCode).toBe(0);
   const failed = report.checks.filter((check) => !check.pass).map((check) => `${check.id} ${check.detail}`);
@@ -165,7 +168,7 @@ it("certifies the scripted M2 kitchen exit gate in ci-replay", async () => {
   expect(report.stages).toContain("completion-audit");
 }, 120_000);
 
-it("catches a removed server-side 11:01 cutoff and an email total mismatch", async () => {
+onWindows("catches a removed server-side 11:01 cutoff and an email total mismatch", async () => {
   const cutoff = await runDefectCutoff();
   expect(cutoff.find((check) => check.id === "H-M2-05")?.pass).toBe(false);
   expect(cutoff.find((check) => check.id === "H-M2-29")?.pass).toBe(false);
@@ -175,7 +178,7 @@ it("catches a removed server-side 11:01 cutoff and an email total mismatch", asy
   expect(oracleAuthorVisibleExample(1).id).toBe("OR-email-visible");
 }, 60_000);
 
-it("writes failure forensics when the hidden pass rate drops under 90%", async () => {
+onWindows("writes failure forensics when the hidden pass rate drops under 90%", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m2-artifacts-"));
   try {
     const drill = await runForensicsDrill(dir);

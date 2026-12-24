@@ -14,6 +14,9 @@ import { mergesOverlap, scheduleKitchen, scheduleKitchenOn, scheduleWithRetry, s
 import type { GateInput } from "../m3-exit-gate/report.js";
 import type { QueueFeature } from "../m3-exit-gate/types.js";
 
+/** Building the kitchen app runs its commands in the sandbox. Only Windows has one EF can use, so elsewhere the build is held. */
+const onWindows = it.skipIf(process.platform !== "win32");
+
 const fixtures = loadM3Fixtures();
 
 function healthyInput(overrides: Partial<GateInput> = {}): GateInput {
@@ -146,7 +149,7 @@ it("serializes same-second merges and bisects a failing half", async () => {
   }
 });
 
-it("fails closed on a slow task_holds trace, a 22 ms board burst, a leaked pid, and a pre-resume claim", async () => {
+onWindows("fails closed on a slow task_holds trace, a 22 ms board burst, a leaked pid, and a pre-resume claim", async () => {
   const certifier = new M3ScaleAndLatencyCertifier();
   const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-db-"));
   try {
@@ -195,7 +198,7 @@ it("passes the five steering, undo, and governor scenarios on their own", async 
   expect((await runGovernorStress(fixtures.profile)).pass).toBe(true);
 });
 
-it("certifies the parallel kitchen exit gate in ci-replay", async () => {
+onWindows("certifies the parallel kitchen exit gate in ci-replay", async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-report-"));
   try {
     const report = await new M3ParallelBenchmarkRunner().run({ outDir });
