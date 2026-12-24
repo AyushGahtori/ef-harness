@@ -111,9 +111,9 @@ describe("CLI turns against a stand-in CLI", () => {
     ).rejects.toMatchObject({ message: expect.stringContaining("sent no answer") });
   });
 
-  it("tells a Gemini CLI user that personal Google sign-in moved to Antigravity", async () => {
+  it("tells a Gemini CLI user that personal Google sign-in no longer works there", async () => {
     await expect(
-      turn("gemini", [{ type: "result", status: "error", error: { type: "Error", message: "Please migrate to Antigravity." } }], 1),
+      turn("gemini", [{ type: "result", status: "error", error: { type: "Error", message: "Please migrate to another product." } }], 1),
     ).rejects.toMatchObject({ failureClass: "auth_required", message: expect.stringContaining("Gemini API key") });
   });
 

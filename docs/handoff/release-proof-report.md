@@ -26,7 +26,7 @@ All 152 included files ran once, sequentially, with `--maxWorkers=1`; each first
 ## Missing prerequisites and timing
 
 - **C — files 56–60:** each solo rerun still failed because `OPENCODE_V245_EXE` is unset. These tests need the OpenCode v2.4.5 executable at that environment variable.
-- **C — files 108, 109, 111:** each solo rerun still failed because `C:\Users\Ayush\Desktop\ef-wt\ef-harness-app` is absent. The task prohibited touching that sibling folder.
+- **C — files 108, 109, 111:** each solo rerun still failed because the sibling folder `ef-harness-app` is absent. The task prohibited touching that sibling folder.
 - **C — files 110:** root `pnpm build` did not create `apps/opencode-plugin/dist/gui-experimental.cjs`. I ran `pnpm --filter @ef-harness/opencode-plugin build`, which completed. The post-build test rerun was interrupted before it returned a result.
 - **C — files 118, 124, 148:** tests reported that PowerShell found `Get-Acl` in `Microsoft.PowerShell.Security` but could not load that module. This needs a working PowerShell Security module on this PC. `VaultSvc` was running; I did not change it.
 - **D — file 22:** the existing-manifest case initially could not import `greet` (125.0 seconds). Solo, both cases passed in 164.4 seconds. No code change was made.

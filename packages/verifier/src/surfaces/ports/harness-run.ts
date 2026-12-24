@@ -26,6 +26,13 @@ export interface HarnessRunEngine {
   executeSandboxedCommand(request: SandboxedCommandRequest): Promise<SandboxedCommandResult>;
 }
 
+/** The checked program is code the AI wrote: it gets a normal environment, but none of the keys in EF's own. */
+function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !/^EF_HARNESS_|API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(key)),
+  );
+}
+
 export class LocalHarnessRunEngine implements HarnessRunEngine {
   async executeSandboxedCommand(request: SandboxedCommandRequest): Promise<SandboxedCommandResult> {
     const [executable, ...args] = request.command;
@@ -36,7 +43,7 @@ export class LocalHarnessRunEngine implements HarnessRunEngine {
     return new Promise((resolve, reject) => {
       const child = spawn(executable, [...args], {
         cwd: request.cwd,
-        env: { ...process.env, ...request.env },
+        env: { ...withoutSecrets(process.env), ...request.env },
         shell: false,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],

@@ -187,7 +187,8 @@ export function classifyCliFailure(input: {
   const combined = `${input.stderr}\n${input.stdout}`;
   const lower = combined.toLowerCase();
 
-  if (/antigravity/.test(lower)) {
+  // What the Gemini CLI prints when Google has moved a personal account to another product.
+  if (/\bmigrate to\b/.test(lower)) {
     return {
       failureClass: "auth_required",
       hint: `Google no longer lets personal Google accounts (also AI Pro and Ultra) use ${input.cliDisplayName}. Sign in to it with a Gemini API key or a Code Assist seat, or pick another connection.`,

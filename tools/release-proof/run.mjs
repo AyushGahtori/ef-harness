@@ -143,6 +143,8 @@ function runOne(n, file, logPath) {
       env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      // Elsewhere the whole group is ended by its leader, so the child has to lead one.
+      detached: process.platform !== "win32",
     });
 
     let timedOut = false;

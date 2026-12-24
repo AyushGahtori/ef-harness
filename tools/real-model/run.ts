@@ -697,7 +697,7 @@ async function main(): Promise<void> {
     const data = await httpJson(`${session.controlUrl}/action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ method, params, sync: flags.sync === true }),
+      body: JSON.stringify({ method, params, opId: `rpc-${String(Date.now())}`, sync: flags.sync === true }),
     });
     console.log(JSON.stringify(data, null, 2));
     return;
