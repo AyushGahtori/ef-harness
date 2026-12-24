@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nodeSpawn, signalProcess, type SpawnRequest } from "../../src/codex/process.js";
 import type { CodexConnection } from "../../src/codex/types.js";
+import { removeTree } from "@ef-harness/test-kit";
 
 export const appServerScript = fileURLToPath(new URL("./fake-app-server.mjs", import.meta.url));
 export const acpScript = fileURLToPath(new URL("./fake-codex-acp.mjs", import.meta.url));
@@ -53,9 +54,9 @@ export function makeWorkspace(): {
     userHome,
     codexHomeRoot,
     cleanup: () => {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(userHome, { recursive: true, force: true });
-      rmSync(codexHomeRoot, { recursive: true, force: true });
+      removeTree(root);
+      removeTree(userHome);
+      removeTree(codexHomeRoot);
     },
   };
 }
