@@ -687,4 +687,45 @@ describe("OpenAIResponsesAdapter", () => {
       },
     );
   });
+
+  it("sends the provider's web search with a limit and reads the pages it returned", async () => {
+    const searchCall = { id: "ws_1", type: "web_search_call", status: "completed", action: { type: "search", sources: [{ type: "url", url: "https://example.org/a" }] } };
+    const opened = { id: "ws_2", type: "web_search_call", status: "completed", action: { type: "open_page", url: "https://example.org/a" } };
+    const message = {
+      id: "msg_1",
+      type: "message",
+      content: [{ type: "output_text", text: "Slots help.", annotations: [{ type: "url_citation", url: "https://example.org/b", title: "B", start_index: 0, end_index: 11 }] }],
+    };
+    await withMock(
+      (res, captured) => {
+        const body = JSON.parse(captured.body) as { tools: unknown[]; include: string[]; max_tool_calls: number };
+        expect(body.tools).toEqual([{ type: "web_search", user_location: { type: "approximate" } }]);
+        expect(body.max_tool_calls).toBe(3);
+        expect(body.include).toContain("web_search_call.action.sources");
+        writeSse(
+          res,
+          sse("response.output_item.done", { type: "response.output_item.done", item: searchCall }) +
+            sse("response.completed", { type: "response.completed", response: { output: [searchCall, opened, message], usage: { input_tokens: 9, output_tokens: 2, total_tokens: 11 } } }),
+        );
+      },
+      async (origin) => {
+        const events = await collect(adapter.stream({ ...request({ model: "gpt-5", profile: roster["gpt-5"]!, route: "api_key", tools: [] }), webSearch: { maxUses: 3 } }, callOptions(origin)));
+        // No quote: a citation points into the model's own answer, not at words of the page.
+        expect(events.filter((event) => event.type === "search_result")).toEqual([
+          { type: "search_result", url: "https://example.org/a", title: "" },
+          { type: "search_result", url: "https://example.org/b", title: "B" },
+        ]);
+        expect(events.filter((event) => event.type === "usage").at(-1)).toMatchObject({ usage: { inputTokens: 9, webSearchRequests: 2 } });
+      },
+    );
+  });
+
+  it("fails the call when the provider reports the reply as failed", async () => {
+    await withMock(
+      (res) => writeSse(res, sse("response.failed", { type: "response.failed", response: { error: { code: "server_error", message: "the search could not run" } } })),
+      async (origin) => {
+        await expect(collect(adapter.stream(request({ model: "gpt-5", profile: roster["gpt-5"]!, route: "api_key" }), callOptions(origin)))).rejects.toThrow();
+      },
+    );
+  });
 });

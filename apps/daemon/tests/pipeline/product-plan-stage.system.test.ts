@@ -241,27 +241,45 @@ describe("the product plan step", () => {
     expect(md).not.toContain("No source was looked up");
   });
 
-  it.each(["no search", "offline", "failed"] as const)("plans as before with %s, and says no source was looked up", async (why) => {
+  it.each([
+    ["switched off", "switched off in Settings"],
+    ["no search", "no web search that EF can use"],
+    ["offline", "without the internet"],
+    ["failed", "did not work this time"],
+    ["refused", "did not work this time"],
+    ["no search done", "found no page it could use"],
+    ["no link", "found no page it could use"],
+  ] as const)("plans as before with %s, and says why no source was looked up", async (why, sentence) => {
     const stateDb = project();
     const plan = bakeryPlan();
     plan.patterns[0]!.source = URL;
     let calls = 0;
+    const script = "javascript:alert(1)";
     const gateway = {
-      ...(why === "no search" ? {} : { webSearchAvailable: async () => true }),
+      ...(why === "no search" ? {} : { webSearchAvailable: async () => why !== "switched off" }),
+      ...(why === "switched off" ? { webLookUpSwitchedOff: () => true } : {}),
       adapterForRole: () => ({
         completeJson: async (call: { webSearch?: number; messages: { text: string }[] }) => {
           calls += 1;
-          if (call.webSearch) throw new Error("search failed");
+          if (call.webSearch) {
+            if (why === "failed") throw new Error("search failed");
+            if (why === "refused") throw Object.assign(new Error("400: web_search is not supported"), { code: "provider_error" });
+            // A reply that never searched names a page from memory; one with a script address is not a page.
+            const url = why === "no link" ? script : URL;
+            return { parsed: { facts: [{ claim: "Slots help.", url, quote: "" }] }, searchResults: why === "no link" ? [{ url: script, title: "x" }] : [] };
+          }
           expect(call.messages[0]!.text).not.toContain("web_research");
           return { parsed: plan };
         },
       }),
     } as unknown as ModelGateway;
     const made = await makeProductPlan(withOutline(stateDb, gateway, why === "offline" ? { network: "denied" } : {}));
-    expect(calls).toBe(why === "failed" ? 2 : 1);
+    expect(calls).toBe(["switched off", "no search", "offline"].includes(why) ? 1 : 2);
     expect(made!.research).toBeUndefined();
     expect(made!.plan.patterns[0]!.source).toBe("general_knowledge");
-    expect(renderProductMd(made!)).toContain("No source was looked up");
+    const md = renderProductMd(made!);
+    expect(md).toContain("No source was looked up, because ");
+    expect(md).toContain(sentence);
   });
 });
 

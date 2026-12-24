@@ -12,6 +12,7 @@ interface ColumnExtras {
   readonly unique?: boolean;
   readonly default?: unknown;
   readonly enum?: readonly string[];
+  readonly max_length?: number;
   readonly references?: { readonly table: string; readonly column?: string; readonly on_delete?: string };
 }
 
@@ -25,6 +26,7 @@ function extrasOf(column: unknown): ColumnExtras {
   if (Array.isArray(record.enum) && record.enum.length > 0 && record.enum.every((v) => typeof v === "string")) {
     out.enum = record.enum as string[];
   }
+  if (Number.isInteger(record.max_length) && (record.max_length as number) > 0) out.max_length = record.max_length as number;
   const ref = record.references;
   if (typeof ref === "object" && ref !== null) {
     const r = ref as Record<string, unknown>;
@@ -141,6 +143,7 @@ export function renderSchemaSqlWithReport(entities: readonly GoldEntity[]): Sche
       if (extras.enum) check = ` CHECK (${column.name} IN (${extras.enum.map(quoteSql).join(", ")}))`;
       else if (states) check = ` CHECK (${column.name} IN (${states.map(quoteSql).join(", ")}))`;
       else if (isBooleanType(column.type)) check = ` CHECK (${column.name} IN (0,1))`;
+      else if (extras.max_length && sqlType(column.type) === "TEXT") check = ` CHECK (length(${column.name}) <= ${String(extras.max_length)})`;
       return `  ${column.name} ${sqlType(column.type)}${pk}${nullSql}${unique}${def}${ref}${check}`;
     });
     if (!entity.columns.some((column) => column.name === "id")) cols.unshift("  id TEXT PRIMARY KEY");

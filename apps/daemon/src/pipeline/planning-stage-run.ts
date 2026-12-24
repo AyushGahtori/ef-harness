@@ -20,6 +20,7 @@ import {
   type MasterPlanRequest,
   type SealReceipt,
 } from "@ef-harness/planner";
+import { deliveredSlice } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
 import type {
   CompiledTaskSummary,
@@ -1075,7 +1076,7 @@ export async function run(
       const expandBrief = allowBriefExpansion();
       if (!expandBrief) fallbackBriefCount += 1;
       const sliceBrief = expandBrief
-        ? await self.compileBriefSafe(sliceGraphBase, projectPrefix, task.id, task.level, task.writeScope)
+        ? await self.compileBriefSafe(deliveredSlice(sliceGraphBase, task.id, task.delivers), projectPrefix, task.id, task.level, task.writeScope)
         : null;
       if (isOversizeRefusal(sliceBrief)) {
         return {

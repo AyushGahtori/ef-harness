@@ -248,3 +248,34 @@ describe("what planning reads from it", () => {
     expect(md).toMatch(/\n- [^\n]+\n  - Why: [^\n]+\n  - If this is wrong: [^\n]+/);
   });
 });
+
+describe("facts from the web in PRODUCT.md", () => {
+  const used = "https://example.org/slots";
+  const unused = "https://example.org/other";
+  const research = [
+    { claim: "Pick-up times are chosen in slots.", url: used, quote: "" },
+    { claim: "Shops have opening hours.", url: unused, quote: "" },
+  ];
+  const withSource = () => {
+    const raw = bakeryPlan() as unknown as { capabilities: Record<string, unknown>[] };
+    raw.capabilities[0]!["source"] = used;
+    raw.capabilities[1]!["source"] = "https://invented.example/x";
+    return parseProductPlan(raw, new Set([used, unused]))!;
+  };
+
+  it("names a fact at the capability it shapes and leaves out one that changed nothing", () => {
+    const plan = withSource();
+    expect(plan.capabilities[0]!.source).toBe(used);
+    expect(plan.capabilities[1]!.source).toBeUndefined();
+    const md = renderProductMd({ plan, problems: [], sources: {}, research });
+    expect(md).toContain(`(looked up: <${used}>)`);
+    expect(md).toContain(`- Pick-up times are chosen in slots. <${used}>`);
+    expect(md).not.toContain(unused);
+  });
+
+  it("says so when nothing that was found changed the plan", () => {
+    const md = renderProductMd({ plan: parseProductPlan(bakeryPlan())!, problems: [], sources: {}, research });
+    expect(md).toContain("nothing found there changed this plan");
+    expect(md).not.toContain(used);
+  });
+});
