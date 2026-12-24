@@ -77,4 +77,4 @@ export type {
 } from "./types.js";
 export { FoundationGate0Verifier, readExports } from "./verifier.js";
 export type { Gate0Evaluation, Gate0VerifyInput } from "./verifier.js";
-export { DefaultPhase0Worker } from "./worker.js";
+export { DefaultPhase0Worker, plannedDatabaseFiles } from "./worker.js";

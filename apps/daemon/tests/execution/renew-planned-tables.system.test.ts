@@ -1,0 +1,77 @@
+// covers: AREA-EXEC — a plan that changes before anything is built brings its own tables; later the saved data is safe
+import fs from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { execGit } from "../../src/execution/git-exec.js";
+import { featureWorkLanded, renewPlannedTables } from "../../src/execution/project-setup.js";
+
+const table = (name: string, column: string): string =>
+  `PRAGMA foreign_keys = ON;\n\nCREATE TABLE IF NOT EXISTS ${name} (\n  id TEXT PRIMARY KEY NOT NULL,\n  ${column} INTEGER NOT NULL\n);\n`;
+const OLD = table("orders", "total_minor");
+const NEW = table("products", "price_cents");
+let repo = "";
+
+async function git(...args: string[]): Promise<string> {
+  const out = await execGit(["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args]);
+  if (out.status !== 0) throw new Error(out.stderr);
+  return out.stdout.trim();
+}
+const write = (file: string, text: string): void => {
+  fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+  fs.writeFileSync(path.join(repo, file), text);
+};
+const branchFile = (file: string): Promise<string> => git("show", `harness/integration:${file}`);
+async function commit(message: string): Promise<void> {
+  await git("add", "-A");
+  await git("commit", "--allow-empty", "-m", message);
+}
+
+/** The branch as the first setup leaves it for the old plan; the person's own folder then holds the new plan. */
+beforeEach(async () => {
+  repo = tempDir("ef-renew-tables");
+  await git("init", "-b", "main");
+  await commit("chore: baseline");
+  await git("checkout", "-b", "harness/integration");
+  write("db/schema.sql", OLD);
+  write("db/migrations/0001_up.sql", OLD);
+  write("db/migrations/0001_down.sql", "DROP TABLE IF EXISTS orders;\n");
+  await commit("phase0: P0.2 Database schema");
+});
+async function newPlan(sql = NEW): Promise<void> {
+  await git("checkout", "main");
+  write(".ef-harness/plans/schema.sql", sql);
+}
+
+describe("the tables of a changed plan", () => {
+  it("replace the old ones while no feature has landed, and leave the person's folder alone", async () => {
+    await newPlan();
+    expect(await renewPlannedTables(repo)).toBe(true);
+    expect(await branchFile("db/schema.sql")).toBe(NEW.trim());
+    expect(await branchFile("db/migrations/0001_up.sql")).toBe(NEW.trim());
+    expect(await branchFile("db/migrations/0001_down.sql")).toContain("DROP TABLE IF EXISTS products;");
+    expect(fs.existsSync(path.join(repo, "db"))).toBe(false);
+    expect(await renewPlannedTables(repo)).toBe(false);
+  });
+
+  it("wait for a task once a feature has landed", async () => {
+    await commit("Integrate F-Ordering");
+    await newPlan();
+    expect(await featureWorkLanded(repo)).toBe(true);
+    expect(await renewPlannedTables(repo)).toBe(false);
+    expect(await branchFile("db/schema.sql")).toBe(OLD.trim());
+  });
+
+  it("never replace a schema somebody changed by hand", async () => {
+    write("db/schema.sql", `${OLD}-- mine\n`);
+    await commit("my own change");
+    await newPlan();
+    expect(await featureWorkLanded(repo)).toBe(false);
+    expect(await renewPlannedTables(repo)).toBe(false);
+  });
+
+  it("does nothing for the same plan", async () => {
+    await newPlan(OLD);
+    expect(await renewPlannedTables(repo)).toBe(false);
+  });
+});
