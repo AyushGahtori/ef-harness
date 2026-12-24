@@ -11,6 +11,19 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 // The copy a release is built from.
 const installerNsh = fs.readFileSync(path.join(repo, "opencode", "packages", "desktop", "resources", "windows", "installer.nsh"), "utf8");
 
+describe("the installer's user Path entry", () => {
+  const nsh = buildFusionNsisInclude();
+  const macro = (name) => nsh.slice(nsh.indexOf(`!macro ${name} `), nsh.indexOf("!macroend", nsh.indexOf(`!macro ${name} `)));
+
+  // Uninstalling must give back the Path exactly: GitHub's Windows machine showed it did not.
+  it("keeps a closing ; when adding, and removes nothing but its own entry", () => {
+    expect(macro("efAddDirToUserPath")).toContain('StrCpy $0 "$0${dirValue};"');
+    const remove = macro("efRemoveDirFromUserPath");
+    expect(remove).toContain('${UnStrRep} $0 "$0" ";${dirValue};" ";"');
+    expect(remove).not.toContain('";;"');
+  });
+});
+
 describe("patchInstallerNsh", () => {
   it("applies every change to the installer script a release is built from", () => {
     const patched = patchInstallerNsh(installerNsh);
