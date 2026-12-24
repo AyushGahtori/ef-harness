@@ -3,16 +3,21 @@
  * when it stays inside them and the finished tasks' checks still pass. Then the check runs again. Two rounds at most,
  * and no task starts once a spending cap is reached.
  */
+import path from "node:path";
 import { isSharedRegistryFile, type GitWorkspace } from "@ef-harness/planner";
 import { redactChatText } from "../chat/send-chat.js";
 import { git as runGit } from "./attempt-base.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
-import { randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { SERVER_OUTPUT_KEPT } from "./build-coordinator-final-audit.js";
+import { projectDataDirOf, randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { readFeatureJourneys, runJourneys } from "./journey-check.js";
+import { checkoutForChecks } from "./project-setup.js";
 import { failingCheck, finishMergeAttempt, recordMergeAttempt, runMergeWorker, snapshot } from "./merge-agent.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 
 export const MAX_REPAIR_ROUNDS = 2;
 const MAX_FINDINGS_PER_ROUND = 10;
+const MAX_MORE_LAYERS = 2;
 const REF = "refs/heads/harness/integration";
 const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
 
@@ -47,7 +52,17 @@ export async function repairAuditFindings(
         break;
       }
       if (mended.covers(finding.detail)) continue;
-      const commit = await repairOne(self, runtime, git, finding, round);
+      let commit = await repairOne(self, runtime, git, finding, round);
+      // A fault can have more than one layer: no data file, and behind that no table. The feature is used again at once,
+      // so the next layer is repaired now instead of using up a whole round.
+      for (let layer = 1; commit !== null && layer <= MAX_MORE_LAYERS; layer += 1) {
+        if (self.paused || self.stopped || !self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) break;
+        const still = await stillFails(self, runtime, git, finding, commit, input.options);
+        if (still === null) break;
+        changed = commit;
+        commit = (await repairOne(self, runtime, git, { ...finding, detail: still }, round)) ?? commit;
+        if (commit === changed) break;
+      }
       // Refused after an earlier repair landed: most likely that one fixed it. The next check tells.
       if (commit !== null || changed !== null) mended.add(finding.detail);
       if (commit !== null) changed = commit;
@@ -98,6 +113,39 @@ export function serverSaid(output: string): string {
   return /error|exception|cannot|failed/i.test(output)
     ? `The app's server printed this while it was checked:\n${redactChatText(output)}`
     : "The app's server printed no error, so some code catches it and hides it. Find where, and make it print the error with console.error as well.";
+}
+
+/** Uses the repaired feature again. Returns what is still wrong with it, or null when it works or could not be tried. */
+async function stillFails(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  finding: Finding,
+  commit: string,
+  options: BuildRunOptions,
+): Promise<string | null> {
+  if (!finding.detail.startsWith("Using ") || finding.featureId === undefined) return null;
+  const journeys = readFeatureJourneys(runtime.stateDb).filter((journey) => journey.featureId === finding.featureId);
+  if (journeys.length === 0) return null;
+  const slot = await checkoutForChecks(self, runtime, git, commit, `repair-check-${randomHex(4)}`);
+  try {
+    let output = "";
+    const [result] = await runJourneys({
+      journeys,
+      checkoutPath: slot,
+      stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
+      ports: options.finalAuditPorts,
+      onOutput: (text) => (output = text),
+    });
+    if (result?.status !== "failed") return null;
+    self.auditServerOutput = output.trim().slice(-SERVER_OUTPUT_KEPT);
+    return `Using "${result.title}" failed at ${result.detail}`;
+  } catch {
+    // The next final check uses it again and says what stopped it.
+    return null;
+  } finally {
+    git.removeSlot(slot);
+  }
 }
 
 /** One finding, one coding task on `harness/integration`. Returns the new commit, or null when nothing was kept. */

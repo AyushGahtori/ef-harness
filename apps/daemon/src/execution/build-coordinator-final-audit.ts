@@ -56,7 +56,7 @@ import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec 
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
 
 /** Enough of what the app printed for the last few errors with their traces. */
-const SERVER_OUTPUT_KEPT = 3_000;
+export const SERVER_OUTPUT_KEPT = 3_000;
 
 /**
  * Runs the post-build completion audit against an immutable checkout of `harness/integration`:

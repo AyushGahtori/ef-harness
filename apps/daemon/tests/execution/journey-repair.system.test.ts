@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 /** A reading list. With `working` false the Add button is drawn and does nothing. */
-const server = (working: boolean): string => `const http = require("node:http");
+const server = (working: boolean, keeps = true): string => `const http = require("node:http");
 const { books: tag } = require("./src/index.ts");
 const books = [];
 http.createServer((req, res) => {
@@ -42,7 +42,7 @@ http.createServer((req, res) => {
   req.on("data", (chunk) => (body += chunk));
   req.on("end", () => {
     if (req.method === "POST") {
-      books.push(new URLSearchParams(body).get("title"));
+      ${keeps ? 'books.push(new URLSearchParams(body).get("title"));' : ""}
       res.writeHead(303, { location: "/" });
       return res.end();
     }
@@ -193,8 +193,10 @@ describe("feature journeys", () => {
         if (taskId.startsWith("repair:")) {
           expect(brief).toContain(FAILED_STEP);
           // The first one says it cannot, so a second one gets the whole app and the reason.
-          if (!brief.includes("the cause is in another part")) return "the cause is in another part";
-          fs.writeFileSync(path.join(worktreePath, "server.js"), server(true));
+          if (handoffs.filter((id) => id === "repair:feat-books").length === 1) return "the cause is in another part";
+          // Its button works now, but the book is not kept: the feature is used again at once, and that is repaired too.
+          const repairs = handoffs.filter((id) => id === "repair:feat-books").length;
+          fs.writeFileSync(path.join(worktreePath, "server.js"), server(true, repairs > 2));
           return;
         }
         fs.mkdirSync(path.join(worktreePath, "src"), { recursive: true });
@@ -223,7 +225,8 @@ describe("feature journeys", () => {
       expect(events.find((event) => event.type === "build.journey")?.payload).toMatchObject({ status: "not_tested", pending: true, detail: expect.stringContaining("not tried yet") });
 
       const second = await coordinator.startBuild(runtime, options);
-      expect(handoffs.filter((id) => id === "repair:feat-books")).toHaveLength(2);
+      expect(handoffs.filter((id) => id === "repair:feat-books")).toHaveLength(3);
+      expect(events.filter((event) => event.type === "build.repair_done").map((event) => event.payload["round"])).toEqual([1, 1]);
       expect(second.status, `${second.message} ${JSON.stringify(second.finalAudit)}`).toBe("completed");
       expect(second.behaviour).toMatchObject({ tested: [{ featureId: "feat-books" }], failed: [], notTested: [] });
     } finally {
