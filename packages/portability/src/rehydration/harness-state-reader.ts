@@ -2,7 +2,7 @@ import type { EntityKind, HarnessStateTree, HistoryRecord } from "./types.js";
 import { HARNESS_STATE_BRANCH, ENTITY_PATH_PREFIX } from "./types.js";
 import { RehydrationError } from "./errors.js";
 import { parseEntity, parseLease, parseManifest } from "./yaml-format.js";
-import { listTreePaths, readBlobAtPath } from "./git-commands.js";
+import { listTreePaths, readBlobsAtPaths } from "./git-commands.js";
 
 const ENTITY_PREFIXES = Object.values(ENTITY_PATH_PREFIX);
 
@@ -39,11 +39,7 @@ export class HarnessStateReader {
     const paths = listTreePaths(this.repoPath, this.ref).filter(
       (path) => !path.startsWith("views/") && path !== "views",
     );
-    const filesByPath: Record<string, string> = {};
-    for (const filePath of paths) {
-      const content = readBlobAtPath(this.repoPath, this.ref, filePath);
-      if (content !== null) filesByPath[filePath] = content;
-    }
+    const filesByPath = readBlobsAtPaths(this.repoPath, this.ref, paths);
 
     const manifestText = filesByPath["manifest.yaml"];
     const leaseText = filesByPath["lease.yaml"];

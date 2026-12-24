@@ -38,6 +38,42 @@ export function listTreePaths(repoPath: string, ref: string): readonly string[] 
     .filter(Boolean);
 }
 
+/**
+ * The text of many files at `ref`, by path; a path that is not there is left out. One git for all of them: one git per
+ * file took 40 seconds for 300 files on a Windows laptop.
+ */
+export function readBlobsAtPaths(repoPath: string, ref: string, filePaths: readonly string[]): Record<string, string> {
+  const found: Record<string, string> = {};
+  // The names go to git one per line, so a name with a line break in it is read on its own.
+  const listed = filePaths.filter((filePath) => !filePath.includes("\n"));
+  for (const filePath of filePaths) {
+    if (listed.includes(filePath)) continue;
+    const content = readBlobAtPath(repoPath, ref, filePath);
+    if (content !== null) found[filePath] = content;
+  }
+  if (listed.length === 0) return found;
+  const result = spawnSync("git", ["cat-file", "--batch"], {
+    cwd: repoPath,
+    input: listed.map((filePath) => `${ref}:${filePath}\n`).join(""),
+    maxBuffer: 1024 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (result.status !== 0) throw new Error(`git could not read the saved project: ${String(result.stderr ?? result.error ?? "")}`);
+  const output = result.stdout;
+  let at = 0;
+  for (const filePath of listed) {
+    const end = output.indexOf(10, at);
+    // "<id> <type> <size>", then the bytes and a line break; or "<name> missing" and nothing more.
+    const header = /^[0-9a-f]+ (\w+) (\d+)$/.exec(output.toString("utf8", at, end));
+    at = end + 1;
+    if (header === null) continue;
+    const size = Number(header[2]);
+    if (header[1] === "blob") found[filePath] = output.toString("utf8", at, at + size);
+    at += size + 1;
+  }
+  return found;
+}
+
 export function readBlobAtPath(repoPath: string, ref: string, filePath: string): string | null {
   const result = spawnSync("git", ["show", `${ref}:${filePath}`], {
     cwd: repoPath,
