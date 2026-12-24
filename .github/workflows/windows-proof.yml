@@ -125,6 +125,10 @@ jobs:
           $evidence = Join-Path $env:TEMP 'efh-l1-evidence'
           if (Test-Path $evidence) { Copy-Item $evidence test-results\desktop-smoke-evidence -Recurse }
           else { Write-Output 'the smoke test wrote no evidence: no step was blocked, or the app never started' }
+      # A test that runs out of time on this runner only: where its time goes, so no limit is changed on a guess.
+      - name: Where the slow merge-queue test spends its time
+        if: ${{ !cancelled() && matrix.part == '4/4' }}
+        run: node scripts/ci/trace-slow.mjs packages/integrator/tests/merge-queue/merge-queue.system.test.ts
       - name: The tooling self-tests
         if: ${{ !cancelled() && matrix.shard == 'fast' }}
         shell: bash
