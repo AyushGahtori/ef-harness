@@ -1,4 +1,5 @@
 /** How the rest of planning reads the product plan: requirements, worker rules, the architect and the feature planner. */
+import { fitOwnerWords } from "./owner-words.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPermission, ProductPlan } from "./types.js";
 import { sameName } from "./validate.js";
@@ -229,7 +230,7 @@ export function featureProductView(plan: ProductPlan, requirementIds: ReadonlySe
   const objects = new Set(plan.permissions.filter((item) => actors.has(item.actor.toLowerCase())).map((item) => item.object.toLowerCase()));
   const linked = (item: ProductPermission): boolean => item.capability.some((id) => own.some((one) => one.id === id));
   return {
-    owner_brief: ownerBrief.slice(0, 4_000),
+    owner_brief: fitOwnerWords(ownerBrief).text,
     capabilities: own.map(({ id, title, actor, story, acceptance, failure_cases }) => ({ id, title, actor, story, acceptance, failure_cases })),
     permissions: plan.permissions
       .filter((item) => linked(item) || actors.has(item.actor.toLowerCase()) || objects.has(item.object.toLowerCase()))

@@ -16,7 +16,7 @@ import {
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
 import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords } from "./product-plan-stage.js";
-import { architectProductLines } from "@ef-harness/planner";
+import { architectProductLines, fitOwnerWords, NEWEST_CHANGE } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
 import type {
@@ -89,7 +89,7 @@ export function pipelineUserBrief(source: BriefTurnSource, threadId: string | nu
   const once = said.filter((text, index) => text !== "" && said.lastIndexOf(text) === index);
   const change = newestChange.trim();
   const newest = change === "" ? -1 : once.findLastIndex((text) => text.includes(change));
-  return once.map((text, index) => (index === newest ? `Newest change (wins over what was said before): ${text}` : text)).join("\n").slice(0, limit);
+  return fitOwnerWords(once.map((text, index) => (index === newest ? `${NEWEST_CHANGE}${text}` : text)).join("\n"), limit).text;
 }
 
 /** Longest a stalled planning run is given to exit after cancel, before its retry starts. */

@@ -345,4 +345,21 @@ describe("nothing is lost on the way", () => {
     addReviewLaterItems(stateDb, found, plans);
     expect(readProductPlan(stateDb)!.plan.capabilities).toHaveLength(after.length);
   });
+
+  it("keeps the rules, the lifecycles and the review's later items through a remade plan", async () => {
+    const stateDb = project();
+    const first = await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    const plans = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plans-"));
+    cleanup.push(() => fs.rmSync(plans, { recursive: true, force: true }));
+    addReviewLaterItems(stateDb, [{ case: "x", problem: "No reminder is sent", change: "Send a reminder" }], plans);
+    const bare = bakeryPlan();
+    bare.rules = [];
+    bare.lifecycles = [];
+    const model = scripted(bare, structuredClone(bare));
+    const made = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "change-1", text: "Show the opening hours" }] }));
+    expect(model.asked[1]!.join(" ")).toContain("was in the plan before");
+    expect(made!.plan.rules.map((item) => item.id)).toEqual(first!.plan.rules.map((item) => item.id));
+    expect(made!.plan.lifecycles.map((item) => item.thing)).toEqual(first!.plan.lifecycles.map((item) => item.thing));
+    expect(made!.plan.capabilities.map((item) => item.title)).toContain("No reminder is sent");
+  });
 });

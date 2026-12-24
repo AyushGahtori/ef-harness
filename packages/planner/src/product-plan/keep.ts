@@ -1,7 +1,7 @@
 /** What code does to a plan the model wrote, so that nothing is dropped without a word. */
 import { inVersionOne } from "./parse.js";
-import type { ProductCapability, ProductDecision, ProductPermission, ProductPlan } from "./types.js";
-import { CAPABILITY_ID, EXCLUDED, PLATFORM_WORDS, RULE_ID, sameName } from "./validate.js";
+import type { ProductCapability, ProductDecision, ProductLifecycle, ProductPermission, ProductPlan, ProductRule } from "./types.js";
+import { CAPABILITY_ID, DENIED, EXCLUDED, PLATFORM_WORDS, RULE_ID, sameName } from "./validate.js";
 
 const words = (value: string): string[] =>
   value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3).map((word) => word.replace(/s$/, ""));
@@ -60,12 +60,40 @@ function explained(old: ProductCapability, now: ProductCapability | undefined, f
   const known = new Set(facts.decisions.map((item) => item.id));
   // Said openly: it is still in the plan, as later or no, and names an answer for it.
   if (now !== undefined && now.basis.some((id) => known.has(id))) return true;
+  return (
+    PLATFORM_WORDS.test(`${old.id} ${old.title}`) ||
+    goneForAReason(old.basis, `${old.title}. ${old.story}`, old.title, 1, facts)
+  );
+}
+
+/** True when what an item rested on changed, it was ruled out, or a change asks to remove what it is `about`. */
+function goneForAReason(basis: readonly string[], said: string, about: string, shared: number, facts: KeptFacts): boolean {
+  const known = new Set(facts.decisions.map((item) => item.id));
   // The answer it rested on is gone or says something else now.
-  if (old.basis.some((id) => id !== "proposed" && (!known.has(id) || facts.changed.has(id)))) return true;
-  const said = `${old.title}. ${old.story}`;
-  if (PLATFORM_WORDS.test(`${old.id} ${old.title}`) || facts.exclusions.some((exclusion) => EXCLUDED[exclusion]?.test(said))) return true;
-  const about = new Set(words(old.title));
-  return facts.decisions.some((item) => facts.changed.has(item.id) && REMOVES.test(item.value) && words(item.value).some((word) => about.has(word)));
+  if (basis.some((id) => id !== "proposed" && (!known.has(id) || facts.changed.has(id)))) return true;
+  if (facts.exclusions.some((exclusion) => EXCLUDED[exclusion]?.test(said.replace(DENIED, " ")))) return true;
+  return facts.decisions.some((item) => facts.changed.has(item.id) && REMOVES.test(item.value) && sharedWords(about, item.value) >= Math.min(shared, words(about).length));
+}
+
+function sharedWords(a: string, b: string): number {
+  const have = new Set(words(b));
+  return new Set(words(a).filter((word) => have.has(word))).size;
+}
+
+/** The rules in `earlier` that `plan` no longer has, under no id or wording, with nothing that says why. */
+export function lostRules(earlier: readonly ProductRule[], plan: ProductPlan, facts: KeptFacts): ProductRule[] {
+  return earlier.filter(
+    (old) =>
+      !plan.rules.some((item) => sameName(item.id, old.id) || sameName(item.text, old.text)) &&
+      // A newer answer that says it another way, or a settled conflict it lost.
+      !plan.rules.some((item) => item.basis.some((id) => facts.changed.has(id)) && sharedWords(old.text, item.text) > 0) &&
+      !plan.settled_conflicts.some((item) => old.basis.some((id) => id !== item.winner && item.inputs.includes(id))) &&
+      !goneForAReason(old.basis, old.text, old.text, 2, facts),
+  );
+}
+
+export function lostLifecycles(earlier: readonly ProductLifecycle[], plan: ProductPlan, facts: KeptFacts): ProductLifecycle[] {
+  return earlier.filter((old) => !plan.lifecycles.some((item) => sameName(item.thing, old.thing)) && !goneForAReason(old.basis, old.thing, old.thing, 1, facts));
 }
 
 /** The capabilities of version 1 in `earlier` that `plan` no longer has, with nothing that says why. */
@@ -131,6 +159,18 @@ export function keepBuilt(plan: ProductPlan, built: readonly string[]): ProductP
   return settleIds({ ...plan, capabilities: [...plan.capabilities, ...capabilities] }, new Set());
 }
 
+const FOUND_BY_REVIEW = "Found while walking through the plan; it needs something outside version 1";
+
+/** A remade plan keeps what a review put off: the model never saw the review, so it may drop or reword it. */
+export function keepReviewLater(before: ProductPlan, plan: ProductPlan): ProductPlan {
+  const put = before.capabilities.filter((item) => item.reason === FOUND_BY_REVIEW);
+  if (put.length === 0) return plan;
+  const same = (a: ProductCapability, b: ProductCapability): boolean => sameName(a.id, b.id) || sameName(a.title, b.title);
+  const capabilities = plan.capabilities.map((item) => (!inVersionOne(item.priority) && put.some((one) => same(one, item)) ? { ...item, reason: FOUND_BY_REVIEW } : item));
+  const missing = put.filter((one) => !capabilities.some((item) => same(one, item)));
+  return { ...plan, capabilities: [...capabilities, ...missing] };
+}
+
 /** What a walk-through found that version 1 does not cover: it is listed as later, not lost in a note. */
 export function addLaterItems(plan: ProductPlan, found: readonly { readonly problem: string; readonly change: string }[]): ProductPlan {
   const fresh = found.filter((item) => !plan.capabilities.some((one) => sameName(one.title, item.problem.slice(0, 120))));
@@ -138,7 +178,7 @@ export function addLaterItems(plan: ProductPlan, found: readonly { readonly prob
   const capabilities = fresh.map(
     (item): ProductCapability => ({
       id: "", title: item.problem.slice(0, 120), actor: plan.actors[0]?.name ?? "", story: item.change, priority: "later",
-      reason: "Found while walking through the plan; it needs something outside version 1", basis: ["proposed"], acceptance: [], failure_cases: [],
+      reason: FOUND_BY_REVIEW, basis: ["proposed"], acceptance: [], failure_cases: [],
     }),
   );
   return settleIds({ ...plan, capabilities: [...plan.capabilities, ...capabilities] }, new Set());

@@ -2,7 +2,7 @@
  * The walk through the accepted design (PRODUCT-PLAN-STAGE.md, section 5): a reviewer walks every case, what it
  * finds is patched by section once, and only those cases are walked again. It never stops planning.
  */
-import { applyRepairResponse, buildRepairInstruction, inVersionOne, violation, type ProductPlan } from "@ef-harness/planner";
+import { applyRepairResponse, buildRepairInstruction, fitOwnerWords, inVersionOne, violation, type ProductPlan } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { ARCHITECTURE_WALK_PROMPT } from "../prompts/plan-review.js";
@@ -62,7 +62,7 @@ export function designForWalk(draftRaw: string): Json | null {
 export function casesForWalk(deps: Pick<ArchitectureReviewDeps, "plan" | "brief" | "decisions">): Json {
   const plan = deps.plan;
   if (plan === undefined) {
-    return { owner_brief: deps.brief.slice(0, 4_000), settled_answers: deps.decisions.slice(0, 40).map((item) => `${item.title}: ${item.value}`.slice(0, 300)) };
+    return { owner_brief: fitOwnerWords(deps.brief).text, settled_answers: deps.decisions.slice(0, 40).map((item) => `${item.title}: ${item.value}`.slice(0, 300)) };
   }
   return {
     cases: plan.capabilities
