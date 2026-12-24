@@ -66,6 +66,9 @@ export async function repairAuditFindings(
 /** "X is read in a.ts but missing from .env.example" is repaired in the file it is missing from, which no task owns. */
 export const fileToExtend = (detail: string): readonly string[] => /\bmissing from (\.env\.example)\b/.exec(detail)?.slice(1) ?? [];
 
+/** No feature task may write the tables, so when they are what is wrong only a repair of the whole app can do it. */
+export const databaseScope = (files: readonly string[]): readonly string[] => (files.some((file) => file.startsWith("db/")) ? ["db/**"] : []);
+
 /** The address that answered with a server error, or null when the finding is about something else. */
 export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
 
@@ -115,7 +118,8 @@ async function repairOne(
   const related = stuck === null ? near : done;
   if (owner === undefined) return null;
   const base = git.head(REF);
-  const shared = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/).filter(isSharedRegistryFile);
+  const tree = (await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out.split(/\r?\n/);
+  const shared = [...tree.filter(isSharedRegistryFile), ...(stuck === null ? [] : databaseScope(tree))];
   const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...fileToExtend(finding.detail), ...related.flatMap((task) => task.writeScope), ...shared])];
   const attemptId = `att-repair-${randomHex(4)}`;
   const slot = await git.checkout(base, `repair-${attemptId}`);

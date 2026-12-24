@@ -1,6 +1,6 @@
 // covers: one server fault that shows on every page is repaired once per round
 import { expect, it } from "vitest";
-import { fileToExtend, MendedErrors } from "../../src/execution/audit-repair.js";
+import { databaseScope, fileToExtend, inScope, MendedErrors } from "../../src/execution/audit-repair.js";
 
 const JOURNEY = 'Using "Tasks" failed at step 2 of 14 (expect status 201): the answer was 500';
 const PHONE = "/ @ 375px HTTP 500 http://127.0.0.1:3000/api/tasks";
@@ -24,4 +24,9 @@ it("knows an address again, and leaves another one to its own repair", () => {
 it("lets the repair of a missing setting edit the settings example", () => {
   expect(fileToExtend("PORT is read in src/a.ts:3 but missing from .env.example")).toEqual([".env.example"]);
   expect(fileToExtend(PHONE)).toEqual([]);
+});
+
+it("opens the tables to a repair of the whole app, when the app has any", () => {
+  expect(inScope("db/migrations/0002_up.sql", databaseScope(["package.json", "db/schema.sql"]))).toBe(true);
+  expect(databaseScope(["package.json", "src/db/open.ts"])).toEqual([]);
 });
