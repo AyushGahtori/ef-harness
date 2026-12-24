@@ -76,7 +76,7 @@ jobs:
       - name: The tooling self-tests
         if: ${{ !cancelled() && matrix.shard == 'fast' }}
         shell: bash
-        run: node --test scripts/test-kit/*.test.mjs scripts/harmony.test.mjs
+        run: node --test scripts/test-kit/*.test.mjs
       - name: No secrets in what is uploaded
         id: secrets
         if: ${{ !cancelled() }}

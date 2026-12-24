@@ -3,12 +3,12 @@
 //   *.system.test.*           system  real git, one daemon and one browser per worker, 30 s per test
 //   *.release.test.*          release builds, conformance, live keys; run only by `pnpm gate:release`
 // Tests are run against source through workspaceAliases(); nothing needs a dist build.
+import os from "node:os";
 import { defineConfig } from "vitest/config";
 import { workspaceAliases } from "./packages/test-kit/src/aliases";
 
 // scripts/test-kit/** are node:test self-tests of the test tooling; scripts/run-tests.mjs runs them with node --test.
-// scripts/harmony.test.mjs is a node:test file that scripts/run-tests.mjs runs once with node --test (not in vitest).
-const NOT_TESTS = ["**/node_modules/**", "**/dist/**", "**/test-results/**", "**/.git/**", "scripts/test-kit/**", "scripts/harmony.test.mjs", "opencode/**"];
+const NOT_TESTS = ["**/node_modules/**", "**/dist/**", "**/test-results/**", "**/.git/**", "scripts/test-kit/**", "opencode/**"];
 const FAST = ["**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs"];
 const SYSTEM = ["**/*.system.test.ts", "**/*.system.test.tsx", "**/*.system.test.mjs"];
 const RELEASE = ["**/*.release.test.ts", "**/*.release.test.tsx", "**/*.release.test.mjs"];
@@ -41,7 +41,8 @@ export default defineConfig({
           exclude: NOT_FAST,
           // Forks, not threads: the native modules in intake and portability segfault (exit 139) in worker threads.
           pool: "forks",
-          maxWorkers: 10,
+          // Never more than the computer has: ten forks on a four-core runner push database tests past their 5 s.
+          maxWorkers: Math.min(10, os.availableParallelism()),
           sequence: { groupOrder: 1 },
           // One module graph per worker, shared by its files: the modules are imported once, not once per file.
           // Measured on db + providers + discovery (114 files): isolate true 45 s, isolate false 14 s, same 620 tests.
@@ -73,7 +74,8 @@ export default defineConfig({
           hookTimeout: 60_000,
           retry: 0,
           setupFiles: ["./packages/test-kit/src/system-setup.ts"],
-          globalSetup: ["./packages/test-kit/src/system-global-setup.ts"],
+          // The first one builds the daemon bundle: without it this tier only passes after the fast tier has run.
+          globalSetup: ["./packages/test-kit/src/fast-global-setup.ts", "./packages/test-kit/src/system-global-setup.ts"],
         },
       },
       {

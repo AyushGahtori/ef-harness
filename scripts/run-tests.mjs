@@ -1,6 +1,6 @@
 // The test runner (TEST-SPEED-PLAN 3.4). One vitest process per run, one root config (vitest.config.ts).
 //
-//   node scripts/run-tests.mjs                 all: lint, fast tier, then 4 balanced system shards, then harmony
+//   node scripts/run-tests.mjs                 all: lint, fast tier, then 4 balanced system shards
 //   node scripts/run-tests.mjs fast  [filters]  fast tier only
 //   node scripts/run-tests.mjs system [filters] system tier only (shards balanced by test-results/timings.json)
 //   node scripts/run-tests.mjs changed          tests related to the git-changed and untracked files
@@ -25,7 +25,6 @@ const LAST_RUN = path.join(RESULTS, "last-run.json");
 const TIMINGS = path.join(RESULTS, "timings.json");
 const BUDGET = path.join(ROOT, "tests", "system", "budget.json");
 const LINT = path.join(ROOT, "scripts", "test-kit", "lint-tests.mjs");
-const HARMONY = path.join(ROOT, "scripts", "harmony.test.mjs");
 const TOOLING_TESTS = path.join(ROOT, "scripts", "test-kit");
 
 const require = createRequire(path.join(ROOT, "package.json"));
@@ -242,11 +241,6 @@ async function main() {
   const system = await runSystem([]);
   rows.push({ label: "system tier (shards)", ms: system.ms, code: system.code });
   if (system.code !== 0) return finish(rows, 1);
-  if (fs.existsSync(HARMONY)) {
-    const harmony = runNode(["--test", HARMONY]);
-    rows.push({ label: "harmony (node --test)", ...harmony });
-    if (harmony.code !== 0) return finish(rows, 1);
-  }
   return finish(rows, 0);
 }
 
