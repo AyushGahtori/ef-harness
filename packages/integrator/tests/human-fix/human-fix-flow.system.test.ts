@@ -81,7 +81,7 @@ function buildEngine(
   return { engine, merge };
 }
 
-const DEV: DeveloperIdentity = { name: "Ayush Gahtori", email: "ayush@example.com" };
+const DEV: DeveloperIdentity = { name: "dev Gahtori", email: "dev@example.com" };
 
 describe("human-fix flow", () => {
   it("transitions all 3 entry points to HUMAN_OWNED and pauses only direct downstream tasks", () => {
@@ -147,7 +147,7 @@ describe("human-fix flow", () => {
       expect(result.author).toEqual(DEV);
       expect(git.parseTrailer(result.commitSha, HUMAN_FIX_TRAILER_AUTHOR_MODE)).toBe("human-fixed");
       const authorLine = git.ok(["log", "-1", "--format=%an <%ae>", result.commitSha]).stdout.trim();
-      expect(authorLine).toBe("Ayush Gahtori <ayush@example.com>");
+      expect(authorLine).toBe("dev Gahtori <dev@example.com>");
     } finally {
       engine.close();
     }

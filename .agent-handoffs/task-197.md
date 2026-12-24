@@ -61,7 +61,7 @@ Request root `package.json` script `verify:parity` pointing at `node scripts/ver
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-197-docs-diagram-consistency`:
+From `C:\Users\dev\Desktop\ef-wt\task-197-docs-diagram-consistency`:
 
 - `node scripts/verify-docs-diagrams.mjs` — pass (`docs-diagram-schema parity ok (~3s)`, exit 0).
 - `pnpm --filter @ef-harness/e2e exec vitest run --config docs-parity/parity.vitest.ts` — pass (Vitest v5.1.1, 6 tests, exit 0, ~11s wall; in-process positive gate < 5s).

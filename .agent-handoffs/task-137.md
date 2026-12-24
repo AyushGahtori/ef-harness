@@ -120,7 +120,7 @@ Vault names are `siwc/<connectionId>/tokens`. The value is one JSON object `{ ac
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-137-sign-in-with-chatgpt-oauth`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-137-sign-in-with-chatgpt-oauth`.
 
 - `pnpm --filter @ef-harness/providers typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/providers lint` — exit 0 (`eslint .`).

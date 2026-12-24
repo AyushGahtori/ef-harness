@@ -51,7 +51,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-177-github-connector-queue`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-177-github-connector-queue`.
 
 - `pnpm --filter @ef-harness/ship-deploy test -- github` — pass. Vitest v5.1.1: 9 files, 23 tests passed.
 - `pnpm --filter @ef-harness/ship-deploy typecheck` — pass (`tsc -b --pretty false`).

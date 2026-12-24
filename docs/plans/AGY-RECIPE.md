@@ -2,13 +2,13 @@
 
 - Model: ALWAYS `--model gemini-4-hydrogen-high`. NEVER any claude-*/Opus/Sonnet model inside agy.
 - Read-only: always `--mode plan`, and start every prompt with "READ-ONLY MODE".
-- Stay inside the workspace: tell agy "Only read files inside C:\Users\Ayush\Desktop\ef harness". A read outside it gets denied and ends the turn with an EMPTY answer.
+- Stay inside the workspace: tell agy "Only read files inside C:\Users\dev\Desktop\ef harness". A read outside it gets denied and ends the turn with an EMPTY answer.
 - Ask for a final report: end every prompt with "Your FINAL message in this turn must be the complete answer (no narration-only ending)."
 - One session per agent: the first call has no `--conversation`. Save `conversation_id`, then reuse it with `--conversation "<id>"` (keep `--model gemini-4-hydrogen-high` on EVERY call).
 
 ## Exact command (Bash tool, run_in_background: true)
 ```
-cd "C:/Users/Ayush/Desktop/ef harness/ef-harness" && agy --output-format json --mode plan --model gemini-4-hydrogen-high [--conversation "<id>"] -p "READ-ONLY MODE: Only read files inside C:\Users\Ayush\Desktop\ef harness. <your question>. Your FINAL message in this turn must be the complete answer (no narration-only ending)." > "<scratch>/agy-<agent>-<n>.json" 2>&1
+cd "C:/Users/dev/Desktop/ef harness/ef-harness" && agy --output-format json --mode plan --model gemini-4-hydrogen-high [--conversation "<id>"] -p "READ-ONLY MODE: Only read files inside C:\Users\dev\Desktop\ef harness. <your question>. Your FINAL message in this turn must be the complete answer (no narration-only ending)." > "<scratch>/agy-<agent>-<n>.json" 2>&1
 ```
 Then STOP and WAIT for the background-task completion notification. Do NOT poll, sleep, tail, or do other token-burning work while agy thinks. Deep thinking is agy's job; you just wait.
 

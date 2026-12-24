@@ -4,7 +4,7 @@ Paste everything below the line into the agent.
 
 ---
 
-You are working on **EF Harness** at `C:\Users\Ayush\Desktop\ef harness\ef-harness` (Windows 11; the path has a space, so always quote it). Read the whole prompt before touching anything. Your job has two parts:
+You are working on **EF Harness** at `C:\Users\dev\Desktop\ef harness\ef-harness` (Windows 11; the path has a space, so always quote it). Read the whole prompt before touching anything. Your job has two parts:
 - **Part A:** check the fixes already made.
 - **Part B:** run a **deep audit** of how projects, chats and databases are kept apart. Then fix every real bug you find, so the system survives anything a normal user does.
 
@@ -25,9 +25,9 @@ You are working on **EF Harness** at `C:\Users\Ayush\Desktop\ef harness\ef-harne
 ## 2. What went wrong (facts, already proven — don't re-investigate)
 
 **Incident 1. "Continue" opened a new, empty project.**
-- The owner's real project is `proj-779bd7685ef0af59`, in folder `C:\Users\Ayush\Desktop`, with phase `stopped` and plan `rejected`.
+- The owner's real project is `proj-779bd7685ef0af59`, in folder `C:\Users\dev\Desktop`, with phase `stopped` and plan `rejected`.
 - Reopening Desktop created a **new child project** instead: `proj-a831abb721ec23e1`, in `Desktop\ef-project`, and never registered it in `global.db`.
-- The same happened for the home folder, which created `proj-f965e20b97c200c1` in `C:\Users\Ayush\ef-project`.
+- The same happened for the home folder, which created `proj-f965e20b97c200c1` in `C:\Users\dev\ef-project`.
 - Chat ran in the empty child, so Continue started discovery from scratch (readiness 5/57, the product-purpose question asked again).
 - **Mistake:** `findProjectByPath` in `packages/db/src/auxiliary-dbs/global-broker-db.ts` compared paths with an exact SQL `=`. A row stored with different letter case was invisible to it, so `placeNewWorkspace` treated a registered project folder as new.
 - **Fixed by agent A9:**
@@ -84,7 +84,7 @@ Confirm that `grep 7258` across `apps/` and `packages/` `src` finds nothing.
 
 1. **One folder is exactly one project, forever.** Opening the same folder by any spelling must return the same project id and never create a second one:
    - letter case, `/` or `\`, a trailing slash;
-   - a relative path, a short 8.3 path (`C:\Users\AYUSH~1\…`), a junction or symlink.
+   - a relative path, a short 8.3 path (`C:\Users\dev~1\…`), a junction or symlink.
 2. **Projects never share data.** Each project's answers, decisions, chat turns, plan snapshot, phase, checkpoints, costs, live events and plan files belong to that project only. Opening project B must never show, change or resume project A's state. Two windows can have two projects open at once.
 3. **Chats inside one project stay separate where they should.** Each chat thread sees only its own discovery transcript. The project-level things are shared by design: decisions, plan, phase. A new chat in a folder that has a stopped plan must offer Continue/Retry for *that* plan.
 4. **Continue, Retry and Resume always act on the project shown in the window**, and resume from the checkpoint. They never start discovery over when a plan exists, whatever the phase spelling and after any restart.

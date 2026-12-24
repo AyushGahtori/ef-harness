@@ -98,7 +98,7 @@ Worktree was created with `--base 649773097c387ae534b686ea5825f449f843aa7c` beca
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-103-corpus-wave1-expanded-packs`:
+From `C:\Users\dev\Desktop\ef-wt\task-103-corpus-wave1-expanded-packs`:
 
 - `pnpm --filter @ef-harness/discovery test -- corpus-wave1` — pass, 13 tests. Covers 8/6/6/8 questions, 68 elaborations, closed 28 tags, five-positive and two-negative floors, irreversible must-ask ids, 72-question Prototype/MVP/Production coherence with the 44-id port unchanged, a forced Checkout-plus-redirect coherence failure, kitchen dormancy (0 Wave 1), expense CLI (0 payments and 0 AI), Stripe-only `+8 Payments questions unlocked`, paid SaaS (payments + notifications), RAG (AI + privacy), Prototype AI egress and quota, both layer-1 conflicts, the webhook idempotency oracle, and validator failures for a bad tag, four positive examples, a cycle, a dangling require, an asymmetric conflict, and `must_ask: false` on an irreversible question.
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b --pretty false`).

@@ -41,7 +41,7 @@ Please add both to `packages/mcp-server/package.json` `dependencies` when the in
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-048-attempt-mcp-server`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-048-attempt-mcp-server`:
 
 - `pnpm --filter @ef-harness/mcp-server typecheck` — passed
 - `pnpm --filter @ef-harness/mcp-server lint` — passed

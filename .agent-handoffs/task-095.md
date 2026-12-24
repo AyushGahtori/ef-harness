@@ -95,7 +95,7 @@ Infrastructure failures never call `record_hidden_failure`. Two consecutive fail
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-095-sequential-task-dispatcher`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-095-sequential-task-dispatcher`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

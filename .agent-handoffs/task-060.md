@@ -128,7 +128,7 @@ None. `state.db.check_results.status` stays inside `pass | fail | skip | missing
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-060-clean-verifier-harness`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-060-clean-verifier-harness`.
 
 - `pnpm --filter @ef-harness/verifier typecheck` — exit 0.
 - `pnpm --filter @ef-harness/verifier lint` — exit 0.

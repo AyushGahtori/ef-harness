@@ -1,7 +1,7 @@
 # EF backend plan: progress on `feat/backend-plan`
 
-Worktree: `C:\Users\Ayush\Desktop\ef-wt\backend-plan`. Base: `1a97ea83`. Untouched copy for comparison: `..\backend-base`.
-Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never touch the owner's folders or projects.
+Worktree: `C:\Users\dev\Desktop\ef-wt\backend-plan`. Base: `1a97ea83`. Untouched copy for comparison: `..\backend-base`.
+Plan: `C:\Users\dev\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never touch the owner's folders or projects.
 
 ## Done
 | Items | Commit | Notes |

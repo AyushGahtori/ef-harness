@@ -60,7 +60,7 @@ None yet.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-047-harness-run-engine`:
+From `C:\Users\dev\Desktop\ef-wt\task-047-harness-run-engine`:
 
 - `pnpm --filter @ef-harness/sandbox test -- harness-run` — pass, 2 files, 23 tests (allowlisted `node` and `git status`; denied `git push`, `pnpm add`, `curl | sh`, `pnpm test && git reset --hard`, and `cwd: "../.."`; 4000-line head/tail banner `3700 lines omitted; use harness.read_log(...)` plus Vitest/tsc summary and seekable `artifactId`; grandchild sleeper gone on return; synthetic secret absent from summary and CAS).
 - `pnpm --filter @ef-harness/sandbox typecheck` — pass.

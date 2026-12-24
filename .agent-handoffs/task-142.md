@@ -77,7 +77,7 @@ Wrapped mode keeps native file and shell tools inside the sandbox and denies unp
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-142-runtime-adapter-core-supervision`:
+From `C:\Users\dev\Desktop\ef-wt\task-142-runtime-adapter-core-supervision`:
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — exit 0
 - `pnpm --filter @ef-harness/runtime-adapters lint` — exit 0

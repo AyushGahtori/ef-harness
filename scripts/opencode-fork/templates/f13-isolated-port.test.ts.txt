@@ -3,7 +3,7 @@ import { isolatedServiceArgs, isolatedServicePort } from "./isolated-port"
 
 describe("isolated service port", () => {
   test("stays in the ephemeral range and is stable for one profile", () => {
-    const dir = "C:/Users/Ayush/AppData/Local/Temp/opencode-desktop-dev-1a2b3c4d"
+    const dir = "C:/Users/dev/AppData/Local/Temp/opencode-desktop-dev-1a2b3c4d"
     const port = isolatedServicePort(dir)
     expect(port).toBeGreaterThanOrEqual(49_152)
     expect(port).toBeLessThan(65_152)

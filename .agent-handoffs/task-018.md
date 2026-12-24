@@ -101,7 +101,7 @@ None. Schema tables `kb_words`, `kb_ident`, `nodes`, and `search_reads` are used
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-018-fts5-knowledge-search`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-018-fts5-knowledge-search`:
 
 - `pnpm --filter @ef-harness/db test -- search` — pass, 6 files, 16 tests. Covers `toPrintRows` / `print rows`, `C-01` substring via `kb_ident`, `cutoff_rule`, updated-node reindex, post-`VACUUM` nid stability and zero orphan FTS rows, 1,000 `fast-check` strings with no FTS5 syntax error, empty `search_reads` then a new match flagged stale, deduped repeat not burning the 50-read cap, and 1,200 nodes in three disjoint 500-row keyset pages. Also 5,000 requirements + 500 tasks searched and listed in under 200 ms.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`).

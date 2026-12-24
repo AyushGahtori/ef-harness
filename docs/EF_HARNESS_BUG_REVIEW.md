@@ -368,7 +368,7 @@ There are 49 `*Sync` child-process calls in daemon `src`.
 
 **How to verify:** No `loop.stall` entries above 2 s during a planning run.
 
-### BUG-008: `EF_HARNESS_PIPE` arrived with a missing backslash (`\.\pipe\efharness-dev-Ayush`)
+### BUG-008: `EF_HARNESS_PIPE` arrived with a missing backslash (`\.\pipe\efharness-dev-dev`)
 **Severity:** Low
 **Confidence:** SUSPECTED (the caller is unknown)
 **Symptoms:** backend-connect
@@ -1166,7 +1166,7 @@ Do these in this order.
 ### Manual smoke test (full user flow, about 20 min)
 
 1. Kill all `node`/`electron` processes, then delete `%LOCALAPPDATA%\EFHarness-dev\harnessd.ready.json`. Leave the dbs alone.
-2. Run `ef "C:\Users\Ayush\Documents\Default Project"`. **Expect** "EF · ready" in 30 s or less. `plugin.jsonl` has exactly **one** `launch.spawn`. `harnessd-fatal.log` gets no new lines.
+2. Run `ef "C:\Users\dev\Documents\Default Project"`. **Expect** "EF · ready" in 30 s or less. `plugin.jsonl` has exactly **one** `launch.spawn`. `harnessd-fatal.log` gets no new lines.
 3. Open 3 more tabs. **Expect** `launch.reused` in each, and no new spawn.
 4. Wait 5 min idle with the chat open. **Expect** the header to stay "EF · ready" (no flip to "Starting…").
 5. New session: paste the Tinder-app prompt. **Expect** discovery questions; Thinking shows header lines only (no `{"rubrics"`); turn ids start at `turn-0001`; no text from other sessions.

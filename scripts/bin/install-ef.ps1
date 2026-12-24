@@ -7,7 +7,7 @@
   Open a new terminal after it runs. Running it again does nothing if the folder is already on PATH.
 
   Run once from PowerShell:
-    powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Ayush\Desktop\ef harness\ef-harness\scripts\bin\install-ef.ps1"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dev\Desktop\ef harness\ef-harness\scripts\bin\install-ef.ps1"
 
 .PARAMETER DryRun
   Print what would change, and change nothing.

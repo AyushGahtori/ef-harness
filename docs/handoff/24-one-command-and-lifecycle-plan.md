@@ -4,7 +4,7 @@
 
 1. **Wrong data folder.**
    - Someone launched with a shell where `EF_HARNESS_PROFILE` pointed somewhere else.
-   - The backend opened the default pipe `efharness-dev-Ayush` but **another profile's** `global.db`.
+   - The backend opened the default pipe `efharness-dev-dev` but **another profile's** `global.db`.
    - Desktop's `proj-779` "needed repair" there, although its 16 MB `state.db` was safe in `EFHarness-dev`.
 2. **`global.db` corrupted** after force-kills, with two writers suspected. The backend then refused to start until it was repaired by hand.
 3. **Crash-loop.** Several `harnessd-main` processes started and died ("pipe already in use"); one started without logging anything.

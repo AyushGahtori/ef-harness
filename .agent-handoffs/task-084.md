@@ -46,7 +46,7 @@ None. `schema/state.sql` has no `screen_spec` node kind. Screen specs are stored
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-084-feature-architecture-wireframes`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-084-feature-architecture-wireframes`:
 
 - `pnpm --filter @ef-harness/planner test -- feature-arch` — 19 passed (wave 1 synthesis, premature wave 3, wave 2 fixture anchoring, phantom export, M03 states, raw styling, 1440/375 wireframes and mobile overflow, signoff diff, shard ceiling and single-owner shards, write-path collision, hoist and split, skeleton CCR, hoisted rule, gate fault classes, headless CLI/API with zero screens, 5% paperwork ceiling, feature-architect schema).
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.

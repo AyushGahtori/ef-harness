@@ -52,7 +52,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-184-sweep-ownership-engine`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-184-sweep-ownership-engine`.
 
 - `pnpm --filter @ef-harness/investigations test -- sweeps` — pass (Vitest v5.1.1: 10 tests).
 - `pnpm --filter @ef-harness/investigations typecheck` — pass (`tsc -b --pretty false`).

@@ -41,7 +41,7 @@ None for this integration. Task 012 owns the driver implementation under `packag
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-002-spike-node-sqlite-electron`:
+From `C:\Users\dev\Desktop\ef-wt\task-002-spike-node-sqlite-electron`:
 
 - `node --disable-warning=ExperimentalWarning spikes/node-sqlite-electron/run-spike.ts` — exit 0, `all checks passed`. Decision `go` on system Node 24.16.0 / SQLite 3.53.0 and Electron 45.3.4 / Node 24.22.3 / SQLite 3.54.1. Schema suite 67/67 on `:memory:` and on-disk WAL in both runtimes. Concurrent `VACUUM INTO` of the ~59 MB synthetic database passed `quick_check` and `integrity_check`. Chunked worker termination unblocked `wal_checkpoint(TRUNCATE)` in well under 500 ms and `fs.rmSync` removed the temp directory. Exact samples are in `REPORT.md`.
 - `pnpm --filter @ef-harness/spikes test -- node-sqlite-electron` — exit 0. Vitest 5.1.1: `Test Files 1 passed (1)`, `Tests 1 passed (1)`, duration 32.27s. A later harmony run repeats this test.

@@ -79,16 +79,16 @@ The laptop has had **21 unexpected shutdowns / BSODs in 30 days** (including har
 
 ```powershell
 # 1. Offline full-repo git bundles (copy both .bundle files to cloud/USB)
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness" bundle create "C:\Users\Ayush\Desktop\ef-harness-backup.bundle" --all
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" bundle create "C:\Users\Ayush\Desktop\ef-harness-app-backup.bundle" --all
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness" bundle create "C:\Users\dev\Desktop\ef-harness-backup.bundle" --all
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness-app" bundle create "C:\Users\dev\Desktop\ef-harness-app-backup.bundle" --all
 
 # 2. Permanently lock out accidental push to upstream OpenCode
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" remote set-url --push origin DISABLED_DO_NOT_PUSH_UPSTREAM
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness-app" remote set-url --push origin DISABLED_DO_NOT_PUSH_UPSTREAM
 
 # 3. Commit current WIP on feat/coding-engine (verify zero secrets in git diff first!)
 #    Then create two parallel branches from that exact base commit:
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness" branch track-a/core-pipeline feat/coding-engine
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness" branch track-b/ui-and-packaging feat/coding-engine
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness" branch track-a/core-pipeline feat/coding-engine
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness" branch track-b/ui-and-packaging feat/coding-engine
 ```
 
 ### 1.2 The 2-Person, 3+3 Task Assignment

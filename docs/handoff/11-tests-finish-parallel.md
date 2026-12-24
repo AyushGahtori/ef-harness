@@ -1,7 +1,7 @@
 # 11 — Finish tasks 07, 09 and 10 in parallel (6–7 agents, zero idle time)
 
 You are the **coordinator**. You run 6–7 composer agents at the same time, each in its own **lane** with its own files.
-Repo: `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, uncommitted work. Fork: `C:\Users\Ayush\Desktop\ef harness\ef-harness-app`.
+Repo: `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, uncommitted work. Fork: `C:\Users\dev\Desktop\ef harness\ef-harness-app`.
 Windows 11, PowerShell 5.1. Read first: `docs/handoff/00-START-HERE.md` (§3 rules + rule 11), `docs/TESTING.md`, `docs/plans/TEST-SPEED-PLAN.md`,
 and the four task files `docs/handoff/07..10-*.md` (09 has an **incident section**: read it before any Electron launch).
 

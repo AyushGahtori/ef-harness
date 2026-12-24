@@ -74,7 +74,7 @@ None. No schema, barrel, or root config changes.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-124-board-cockpit-seven-lanes`:
+From `C:\Users\dev\Desktop\ef-wt\task-124-board-cockpit-seven-lanes`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0.
 - `pnpm --filter @ef-harness/renderer lint` — exit 0.

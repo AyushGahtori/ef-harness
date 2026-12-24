@@ -74,7 +74,7 @@ None. No schema or root contract edits.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-061-red-before-green-blind-binder`:
+From `C:\Users\dev\Desktop\ef-wt\task-061-red-before-green-blind-binder`:
 
 - `pnpm --filter @ef-harness/verifier typecheck` — exit 0
 - `pnpm --filter @ef-harness/verifier lint` — exit 0

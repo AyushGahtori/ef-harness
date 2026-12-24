@@ -170,7 +170,7 @@ Sibling branches are not on this base. Local ports, and the swap when those bran
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-080-spec-cell-filler-proposed-review`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-080-spec-cell-filler-proposed-review`:
 
 - `pnpm --filter @ef-harness/spec-expansion test -- filler` — pass. Vitest 5.1.1: 1 file, 10 tests. Kitchen Pass 1 → Pass 2 → Pass 3, Pass 1 immutability when the model echoes a filled cell, deterministic share >= 70% with `deterministicTokens: 0`, zero model calls when Pass 1 and Pass 2 cover every active cell, risk floor promotes payments/PII/deletion/auth/external calls to a blocking must-ask, vague `handle gracefully` / `fast` repair once then `needs_review`, omitted 3 of 20 retried alone, approve 6 / reject 2 with explicit vs proposed basis, edit validation rollback, one requirement node for duplicate EARS text, and a 25-cell call cap.
 - `pnpm --filter @ef-harness/spec-expansion typecheck` — pass (`tsc -b --pretty false`).

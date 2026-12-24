@@ -88,7 +88,7 @@ Sibling branches are not on this base. These local ports should be swapped at in
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-101-completion-wave-final-audit`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-101-completion-wave-final-audit`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/integrator lint` — pass (`eslint .`, exit 0).

@@ -1,7 +1,7 @@
 # Test Speed Plan — every test in under 3 minutes, covering the whole app
 
 **Status:** PLAN ONLY, ready to hand to agents. Nothing has been implemented yet.
-**Repo:** `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`. The work is uncommitted. Do not commit or
+**Repo:** `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`. The work is uncommitted. Do not commit or
 push unless the owner says so.
 
 ## 0. The goal in one paragraph
@@ -61,7 +61,7 @@ research-engine 8, mcp-server 5, scripts 5, others ≤ 2.
 `apps/opencode-plugin/test/reef-command.test.ts`, `apps/opencode-plugin/test/supervisor.test.ts`,
 `scripts/bin/ef.test.mjs`, `scripts/packaging/phase7-release.test.mjs`, `spikes/node-sqlite-electron/*.test.ts`.
 
-**The new window** is the **fused app**: the OpenCode fork (`C:\Users\Ayush\Desktop\ef harness\ef-harness-app`) with
+**The new window** is the **fused app**: the OpenCode fork (`C:\Users\dev\Desktop\ef harness\ef-harness-app`) with
 our plugin (`apps/opencode-plugin`) loaded and the daemon running, launched by `pnpm fused:start` / `ef`.
 
 ## 2. Root causes

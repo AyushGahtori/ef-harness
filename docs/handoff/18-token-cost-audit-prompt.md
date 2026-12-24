@@ -8,7 +8,7 @@ You are auditing EF Harness for wasted model tokens and wrong cost accounting. T
 
 ## Context
 
-- Repo: `C:\Users\Ayush\Desktop\ef harness\ef-harness` (Windows 11, path has a space, quote it). It is a pnpm monorepo. The backend daemon is `apps/daemon`, the OpenCode plugin is `apps/opencode-plugin`, and the shared packages are in `packages/*`, especially `planner`, `discovery`, `spec-expansion`, `research-engine`, `providers`, `governor`.
+- Repo: `C:\Users\dev\Desktop\ef harness\ef-harness` (Windows 11, path has a space, quote it). It is a pnpm monorepo. The backend daemon is `apps/daemon`, the OpenCode plugin is `apps/opencode-plugin`, and the shared packages are in `packages/*`, especially `planner`, `discovery`, `spec-expansion`, `research-engine`, `providers`, `governor`.
 - The product takes a one-paragraph app idea, then:
   1. runs a discovery interview (questions and answers);
   2. runs four pipeline stages: spec expansion, research, architecture, planning (feature planner, task author, oracle author, gate/repair loops);

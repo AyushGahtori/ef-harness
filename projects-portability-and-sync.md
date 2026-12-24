@@ -61,7 +61,7 @@ The state branch contains a small lease file, `lease.yaml`, written and read by 
 
 ```yaml
 device_id: 7f3c…            # random per installation, stored in global.db
-holder: "DESKTOP-AYUSH"     # display name
+holder: "DESKTOP-dev"     # display name
 epoch: 12                   # increases on every takeover
 heartbeat: 2026-11-18T12:04:00Z
 revision: 214               # last revision this device exported
@@ -70,7 +70,7 @@ revision: 214               # last revision this device exported
 On import or open, the device compares `epoch` with the `writer_epoch` it holds in its project `meta`: equal and its own `device_id` means it is the writer; anything else opens read-only until a takeover.
 
 - The writing device refreshes the heartbeat when it pushes state.
-- Another device that opens the project sees “Active on DESKTOP-AYUSH (last seen 3 min ago) · Open read-only · Take over”.
+- Another device that opens the project sees “Active on DESKTOP-dev (last seen 3 min ago) · Open read-only · Take over”.
 - **Take over** increments the epoch and pushes the new lease. The old device's next push is rejected because the branch moved (non-fast-forward), it sees the takeover, parks its work and switches to read-only.
 - A stale lease (no heartbeat for a configurable time) can be taken over without warning.
 

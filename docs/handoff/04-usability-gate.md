@@ -1,7 +1,7 @@
 # 04 — Usability gate: prove the app works for the owner
 
 Read `00-START-HERE.md` first. **Start ONLY after tasks 01, 02, 03 report DONE.**
-Work in `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
+Work in `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
 
 ## Goal
 

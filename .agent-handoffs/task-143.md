@@ -75,7 +75,7 @@ Sibling branches are not on this base (`649773097c387ae534b686ea5825f449f843aa7c
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-143-generic-acp-adapter`:
+From `C:\Users\dev\Desktop\ef-wt\task-143-generic-acp-adapter`:
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — pass (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (`eslint .`).

@@ -89,7 +89,7 @@ Upstream binding, used because Task 013 is not on `harness/integration`:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-027-read-models-rollups-drift`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-027-read-models-rollups-drift`:
 
 - `pnpm --filter @ef-harness/db test -- read-models` — pass. Vitest 5.1.1: 2 files, 14 tests passed (trigger task rollups across create, state change, and feature move with no negative counts; fail-then-pass and check version bump back to pending; skip and missing counted as failing; monotonic `recorded_at` tie-break; approved, low-risk, unapproved, and risk-ceiling waivers; null-feature `X-01`/`X-02` bucket; retirement; traceability gaps; rollup authorizer; tampered task rollup, requirement rollup, and `requirement_status` detected, logged, and healed to 0 drift; 20 features, 500 tasks, 5,000 requirements, and 5,000 checks with `getBoardSummary()` under 10 ms and 0 drift rows).
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b --pretty false`).

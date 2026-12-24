@@ -58,7 +58,7 @@ Local ports stand in for dependencies not on this base:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-170-brownfield-baseline-test-health`:
+From `C:\Users\dev\Desktop\ef-wt\task-170-brownfield-baseline-test-health`:
 
 - `pnpm --filter @ef-harness/brownfield typecheck` — pass
 - `pnpm --filter @ef-harness/brownfield lint` — pass

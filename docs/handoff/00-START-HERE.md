@@ -13,7 +13,7 @@ AI coding agents in parallel, each in its own isolated git worktree, and shows t
 The end-user flow, step by step (this is what the owner will test):
 
 1. **Launch** — `pnpm fused:start` (dev) or `ef` / installed `EF Harness.exe`. The window is our fork of
-   OpenCode (`C:\Users\Ayush\Desktop\ef harness\ef-harness-app`), branded "EF Harness". On start it launches
+   OpenCode (`C:\Users\dev\Desktop\ef harness\ef-harness-app`), branded "EF Harness". On start it launches
    our background service, the **daemon** (`harnessd`, code in `apps/daemon`), and loads our **plugin**
    (`apps/opencode-plugin`) into the window.
 2. **Connect a model** — with no API key the app shows "Connect a model to start". The user saves a key
@@ -44,7 +44,7 @@ The end-user flow, step by step (this is what the owner will test):
 
 - Plans being executed: `VISION-TO-PRODUCT-PLAN.md` (P0–P4), `docs/plans/WAVE-PLAN.md`,
   `docs/plans/WORKTREE-ISOLATION-PLAN.md`. Almost everything is implemented.
-- All recent work is **UNCOMMITTED** in this checkout: `C:\Users\Ayush\Desktop\ef harness\ef-harness`,
+- All recent work is **UNCOMMITTED** in this checkout: `C:\Users\dev\Desktop\ef harness\ef-harness`,
   branch **`main`**. You edit files here, in place. **You do NOT create branches here and you do NOT commit here.**
   (Exception: task 06 works in a different place — read it.)
 - Owner's test checklist (written by the last worker, partly verified): `docs/OWNER-TEST-CHECKLIST.md`.
@@ -67,7 +67,7 @@ Task files and the ORDER to run them:
 1. Edit ONLY the files listed in your task file under "Files you may edit". If you think another file must change,
    STOP and write it in your report under "NEEDS OTHER FILE" — do not edit it.
 2. **No git commit, no git push, no new branch, no `git stash`, no `git checkout -- <file>`, no `git reset`**
-   in `C:\Users\Ayush\Desktop\ef harness\ef-harness`. (Task 06 has its own git rules.)
+   in `C:\Users\dev\Desktop\ef harness\ef-harness`. (Task 06 has its own git rules.)
 3. Never publish, upload, sign, or release anything. No `npm publish`, no GitHub release, no uploading the installer.
 4. Never download or run code from the internet. No `curl`, `iwr`, `npx <new-package>`, `pnpm add`, `npm install <pkg>`.
    Only use dependencies already in the lockfile. If you need something new: STOP and report.
@@ -107,8 +107,8 @@ LEFT RUNNING: none
 
 ## 5. Useful facts
 
-- Repo root (work here): `C:\Users\Ayush\Desktop\ef harness\ef-harness`
-- Fork (OpenCode app source): `C:\Users\Ayush\Desktop\ef harness\ef-harness-app` — change it ONLY via the kit
+- Repo root (work here): `C:\Users\dev\Desktop\ef harness\ef-harness`
+- Fork (OpenCode app source): `C:\Users\dev\Desktop\ef harness\ef-harness-app` — change it ONLY via the kit
   `scripts/opencode-fork/patches.mjs` (never hand-edit fork files).
 - Final OpenCode CLI binary: `C:\efc\staging\resources\ef-cli.exe` (build "f22c", built from
   `C:\efc\dist\patched-f22c\cli-windows-x64\bin\ef-cli.exe`).

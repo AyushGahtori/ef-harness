@@ -81,7 +81,7 @@ describe("CB-22 OrphanBranchPortabilityExporter combination handoff", () => {
       integrationHeadSha: mainSha,
       mainBranch: "main",
       mainSha,
-      originalWorktreeRoot: "C:\\Users\\Ayush\\Desktop\\ef-wt",
+      originalWorktreeRoot: "C:\\Users\\dev\\Desktop\\ef-wt",
       osPlatformStarted: "win32",
       lastDoneTaskCode: "C41",
       nextTaskCode: "C42",

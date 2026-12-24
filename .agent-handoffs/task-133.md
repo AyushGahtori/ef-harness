@@ -114,7 +114,7 @@ Swap these ports when the sibling branches land:
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-133-diagnostics-health-bundle-exporter`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-133-diagnostics-health-bundle-exporter`.
 
 - `pnpm --filter @ef-harness/daemon typecheck` — pass (`tsc -b`, exit 0).
 - `pnpm --filter @ef-harness/renderer typecheck` — pass (`tsc -b`, exit 0).

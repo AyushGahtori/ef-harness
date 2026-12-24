@@ -82,7 +82,7 @@ Same `op_id` with the same hash returns that result and does not insert another 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-069-discovery-core-opening-rubrics`:
+From `C:\Users\dev\Desktop\ef-wt\task-069-discovery-core-opening-rubrics`:
 
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b`, exit 0).
 - `pnpm --filter @ef-harness/discovery lint` — pass (`eslint .`, exit 0).

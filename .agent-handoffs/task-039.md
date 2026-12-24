@@ -71,7 +71,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-039-branch-ref-leases-cas`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-039-branch-ref-leases-cas`.
 
 - `pnpm --filter @ef-harness/git-engine test -- refs` — pass. Vitest v5.1.1, 2 files, 17 tests passed (`tests/refs/trailers.test.ts`, `tests/refs/ref-lease-manager.test.ts`). Covers lease acquire/renew/release, epoch fencing with no `update-ref` for a stale or expired holder, concurrent `cas_mismatch` plus `actualSha`, zero-OID create and reject, namespace refusal of `refs/heads/main` / `MAIN` / the developer base without `LandingAuthorization`, consented landing, one-parent squash and two-parent merge with `Worker A0014 <A0014@harness.local>` author and configured committer, stdin commit messages containing `"`, `$`, and `%`, human `GIT_AUTHOR_*` preservation with trailers, `MissingGitIdentityError` before `commit-tree`, `findAcceptedCommitsSince` task ids and check receipts, crash catch-up without a second commit, external advance retry, and attempt deletion only after `MERGED_TO_FEATURE` plus retention, including refusal of `wip/*`.
 - `pnpm --filter @ef-harness/git-engine typecheck` — pass (`tsc -b --pretty false`).

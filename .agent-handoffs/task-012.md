@@ -94,7 +94,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-012-sqlite-driver-wrapper`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-012-sqlite-driver-wrapper`:
 
 - `pnpm --filter @ef-harness/shared-contracts build` — exit 0 (needed so Vitest can resolve the package exports).
 - `pnpm --filter @ef-harness/db exec vitest run --config vitest.config.ts tests/driver` — 5 files, 24 tests, all passed. Covers writer/read-only/telemetry/code-index pragmas, `ef_search_text`, `WalModeRequiredError`, `ATTACH` rejection, deferred `BEGIN` rejection, safe and oversized integers, WAL truncate on close, the `better-sqlite3` adapter hook, `runImmediateTx` / `runSavepoint` / `runReadOnlyTx`, `SQLITE_BUSY` retry, commit-time foreign keys, every named query in `schema/queries.sql` prepared on `state` or `global`, parameter mismatch, an `state.sql` load with FTS `print AND rows` / `close AND 10`, checkpoint `PASSIVE` / `RESTART` / `TRUNCATE`, and `WorkerReaderPool` cancellation of `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c` under a 200 ms UI budget with `wal_checkpoint(TRUNCATE)` returning `busy = 0`.

@@ -79,7 +79,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-008-core-packet-schemas`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-008-core-packet-schemas`:
 
 - `pnpm --filter @ef-harness/shared-contracts test -- packets` — pass, 4 files, 23 tests.
 - `pnpm --filter @ef-harness/shared-contracts typecheck` — pass (`tsc -b`).

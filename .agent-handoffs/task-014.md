@@ -47,7 +47,7 @@ None. Canonical DDL is loaded from `schema/global.sql`, `schema/telemetry.sql`, 
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-014-global-telemetry-codeindex-dbs` on branch `task/014-global-telemetry-codeindex-dbs`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-014-global-telemetry-codeindex-dbs` on branch `task/014-global-telemetry-codeindex-dbs`.
 
 - `pnpm --filter @ef-harness/db test -- auxiliary-dbs` — pass. Vitest 5.1.1: 5 files, 20 tests passed. Covers canonical SQL bootstrap, `device_id` stability, broker lock, port range and exclusive lease/release, Windows path identity, offline pin/grant preservation, vault-ref rejection, 90-day research cache, 10,000-event telemetry shed, 200-row and 250 ms flushes, 14-day retention, and header-corruption quarantine of `telemetry.db` and `code-index.db` with `state.db` left intact.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b --pretty false`, exit 0).

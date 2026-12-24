@@ -70,7 +70,7 @@ Sibling swaps (Tasks 189–190 not on base `6497730`):
 
 ## Exact Verification Commands & Results
 
-Commands run from `C:\Users\Ayush\Desktop\ef-wt\task-191-metalab-eval-promotion`.
+Commands run from `C:\Users\dev\Desktop\ef-wt\task-191-metalab-eval-promotion`.
 
 - `pnpm --filter @ef-harness/meta-lab typecheck` — passed (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/meta-lab lint` — passed (`eslint .`, exit 0).

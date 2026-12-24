@@ -96,7 +96,7 @@ Local ports, because sibling branches are not on this base:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-052-template-db-synthetic-data`:
+From `C:\Users\dev\Desktop\ef-wt\task-052-template-db-synthetic-data`:
 
 - `pnpm --filter @ef-harness/test-env typecheck` — pass
 - `pnpm --filter @ef-harness/test-env lint` — pass

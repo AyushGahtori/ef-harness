@@ -28,7 +28,7 @@ Plan: "EF Harness: Plan to reach gold-standard plan output" (Dec 6, 2026) · Int
 - [x] W12: P03 done (five files split by method group; largest is 876 lines)
 
 ## Blockers and questions
-- SwipeMatch fixture (WI-PROJECT.json + .ef-harness/plans/) not in the repo yet; asked Ayush to push it. Q01 waits on it.
+- SwipeMatch fixture (WI-PROJECT.json + .ef-harness/plans/) not in the repo yet; asked dev to push it. Q01 waits on it.
 
 
 ## Deviations (for the PR)
@@ -43,5 +43,5 @@ Plan: "EF Harness: Plan to reach gold-standard plan output" (Dec 6, 2026) · Int
 - W5-W11 committed on the branch; each WP ran only its quick focused tests (planner tests/views-export, task-author, slicer, system-arch, prompts; daemon tests/pipeline, models, prompts, replay, diagnostics, discovery). Failures seen were only the baseline ones listed above.
 - W2 merged on branch: T03 (daemon tests/models 40/40), T05 (json-patch 8/8), Q02a (planner views-export+master-plan 54, new gold-plans-master-plan 6/6). arch-and-plan failure is the pre-existing "Master Plan" assertion.
 - W1: T01 (models 30/30 + worker-loop protocols), T02 (9/9), T09 (worker-loop 148+; new prefix property tests), Q02b (views-export 21), P05 (runtime-adapters opencode 29, git-engine worktrees 21). Pre-existing failures also seen on main: runtime-adapters codex/adapter + core/session (Linux process timing), daemon tests/execution (Windows DPAPI).
-- Per Ayush: only run quick (<2 min) focused tests while working; full gates once at the end.
+- Per dev: only run quick (<2 min) focused tests while working; full gates once at the end.
 - Q02a deviation: phase0-catalog.ts contains no `Task NNN` / test-environments.md refs in this repo, so it was not changed; scrubInternalTasks removed.

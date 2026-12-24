@@ -71,7 +71,7 @@ None to frozen `schema/`. When Task 008 lands `StaticAuditReportSchema`, include
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-058-static-audit-scanners-p1`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-058-static-audit-scanners-p1`.
 
 ### `pnpm --filter @ef-harness/completeness-gate typecheck`
 

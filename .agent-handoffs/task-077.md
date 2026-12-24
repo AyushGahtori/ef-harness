@@ -53,7 +53,7 @@ None for `schema/`, `.opencode/`, or `.githooks/`. Rule and seam documents live 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-077-cross-cutting-rules-seams-tags`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-077-cross-cutting-rules-seams-tags`:
 
 - `pnpm --filter @ef-harness/planner test -- tag-detector` — 19 passed (catalog inventory, scope language, token ceiling, diff tags, comment/fixture ignore, scope creep, entity inheritance, seam matching, stage coherence and both negative injections).
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.

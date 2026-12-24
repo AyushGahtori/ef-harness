@@ -89,7 +89,7 @@ None. Callers pass a Task 014 `PortLease` and may pass a Task 011 `SecretRedacto
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-044-loopback-allowlist-proxy`:
+From `C:\Users\dev\Desktop\ef-wt\task-044-loopback-allowlist-proxy`:
 
 - `pnpm --filter @ef-harness/sandbox test -- proxy` — passed, 4 files, 22 tests (vitest v5.1.1). Covers all five profiles, hostname spoofing, redirect escape, private-IP and mixed-answer DNS blocking, per-attempt token isolation, mid-tunnel revoke, secret redaction in the audit log, header overflow, idle header timeout, concurrency, and response byte cap.
 - `pnpm --filter @ef-harness/sandbox typecheck` — passed (`tsc -b`).

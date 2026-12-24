@@ -85,7 +85,7 @@ Center tab ids: `office`, `board`, `canvas`, `spec-plan`, `preview`, `ship`, `di
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-122-single-app-shell-framework`:
+From `C:\Users\dev\Desktop\ef-wt\task-122-single-app-shell-framework`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/renderer lint` — exit 0 (`eslint .`).

@@ -70,7 +70,7 @@ None. `schema/state.sql` is loaded verbatim and was not edited. `ef_search_text`
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-013-state-db-bootstrap-safemode`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-013-state-db-bootstrap-safemode`.
 
 ```text
 pnpm --filter @ef-harness/db test -- state-db

@@ -91,7 +91,7 @@ Sibling packages are not on this base. The adapter talks to them through local p
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-149-opencode-acp-runtime-adapter`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-149-opencode-acp-runtime-adapter`.
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (`eslint .`).

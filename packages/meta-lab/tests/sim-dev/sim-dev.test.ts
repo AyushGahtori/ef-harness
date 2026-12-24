@@ -106,7 +106,7 @@ describe("sim-dev harnesses", () => {
       turns: [
         {
           seq: 1,
-          userMessage: "Ship to ayush@acme.com from C:\\Users\\Ayush\\my-company\\secret.env",
+          userMessage: "Ship to dev@acme.com from C:\\Users\\dev\\my-company\\secret.env",
           uiActions: [{ kind: "click" as const, target: "approve" }],
         },
       ],
@@ -114,7 +114,7 @@ describe("sim-dev harnesses", () => {
     const replayer = new AnonymizedSessionReplayer(fixture);
     const exported = await replayer.exportRecordedSession();
     expect(exported.scrubPasses).toBe(2);
-    expect(exported.turns[0]?.userMessage).not.toMatch(/ayush@acme\.com/);
+    expect(exported.turns[0]?.userMessage).not.toMatch(/dev@acme\.com/);
     expect(exported.turns[0]?.userMessage).toMatch(/<USER>|<EMAIL|<PROJECT>/);
 
     const run1 = await replayer.driveDiscovery();
@@ -124,7 +124,7 @@ describe("sim-dev harnesses", () => {
 
   it("runs double-pass scrubbing with a fail-closed gate", () => {
     const scrubber = new AnonymizationScrubber();
-    const dirty = scrubber.scrub("C:\\Users\\Ayush\\my-company\\notes");
+    const dirty = scrubber.scrub("C:\\Users\\dev\\my-company\\notes");
     expect(dirty.passes).toBe(2);
     expect(dirty.survivedSecrets).toHaveLength(0);
     expect(() => scrubber.assertClean(dirty.text)).not.toThrow();

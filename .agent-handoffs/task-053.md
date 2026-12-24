@@ -102,7 +102,7 @@ Integrator notes that are not contract changes:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-053-worker-loop-provider-protocols`:
+From `C:\Users\dev\Desktop\ef-wt\task-053-worker-loop-provider-protocols`:
 
 - `pnpm --filter @ef-harness/worker-loop typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/worker-loop lint` — pass (`eslint .`, exit 0).

@@ -2,11 +2,11 @@
 import { describe, expect, it } from "vitest";
 import { classifyAppProcesses, newestPluginBuildMs, restartStaleApp, staleServices, stopAppGroup } from "./ef-app-group.mjs";
 
-const FORK = "C:\\Users\\Ayush\\Desktop\\ef harness\\ef-harness-app";
+const FORK = "C:\\Users\\dev\\Desktop\\ef harness\\ef-harness-app";
 const list = [
   { pid: 1, name: "electron.exe", created: 100, cmd: `"${FORK}\\node_modules\\.bun\\electron\\electron.exe" .` },
   { pid: 2, name: "bun.exe", created: 100, cmd: `bun ${FORK}\\packages\\desktop\\dev.ts` },
-  { pid: 3, name: "ef-cli.exe", created: 100, cmd: "C:\\Users\\Ayush\\AppData\\Roaming\\com.efharness.desktop.dev\\cli\\2.0.0\\ef-cli.exe serve" },
+  { pid: 3, name: "ef-cli.exe", created: 100, cmd: "C:\\Users\\dev\\AppData\\Roaming\\com.efharness.desktop.dev\\cli\\2.0.0\\ef-cli.exe serve" },
   { pid: 4, name: "electron.exe", created: 100, cmd: '"C:\\Program Files\\SomeOtherApp\\electron.exe"' },
   { pid: 5, name: "bun.exe", created: 100, cmd: "bun C:\\other\\project\\server.ts" },
   { pid: 6, name: "ef-cli.exe", created: 100, cmd: "C:\\tools\\ef-cli.exe serve" },

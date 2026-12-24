@@ -158,7 +158,7 @@ Local ports, because Tasks 053 and 055 are not on this base:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-056-worker-loop-edit-applier`:
+From `C:\Users\dev\Desktop\ef-wt\task-056-worker-loop-edit-applier`:
 
 - `pnpm --filter @ef-harness/worker-loop test -- edits` — passed, 4 files, 25 tests. Covers `apply_patch`, `str_replace`, `search_replace`, `write_new_file` existing-file rejection, all 4 match tiers, ambiguous line numbers, atomic multi-file abort, the 4-step ladder, stale `range_hash`, elision, external modification, and `fast-check` properties at 200 runs (CRLF preservation, indent shift, exact round-trip, no guessed duplicate).
 - `pnpm --filter @ef-harness/worker-loop typecheck` — passed (`tsc -b --pretty false`).

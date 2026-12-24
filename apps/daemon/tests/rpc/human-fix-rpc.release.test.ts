@@ -22,7 +22,7 @@ afterEach(() => {
   }
 });
 
-const IDENTITY = { name: "Ayush Test", email: "ayush-test@example.com" };
+const IDENTITY = { name: "dev Test", email: "dev-test@example.com" };
 
 function git(repo: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true }).trim();

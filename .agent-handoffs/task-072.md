@@ -84,7 +84,7 @@ No new package. `@ef-harness/discovery` already depends on `@ef-harness/shared-c
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-072-adaptive-question-selector`:
+From `C:\Users\dev\Desktop\ef-wt\task-072-adaptive-question-selector`:
 
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b`, exit 0).
 - `pnpm --filter @ef-harness/discovery lint` — pass (`eslint .`, exit 0).

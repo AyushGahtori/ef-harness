@@ -111,7 +111,7 @@ Paid API rows (`spendKind: "paid-api"`) are used only when `paidFallbackApproved
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-106-crew-levels-expected-cost`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-106-crew-levels-expected-cost`.
 
 - `pnpm --filter @ef-harness/planner typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/planner lint` — pass (`eslint .`, exit 0).

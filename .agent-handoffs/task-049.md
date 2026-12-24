@@ -49,7 +49,7 @@ None. `port_leases` and `env_processes` are used as already defined. No edit to 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-049-test-env-orchestrator-core`:
+From `C:\Users\dev\Desktop\ef-wt\task-049-test-env-orchestrator-core`:
 
 - `pnpm --filter @ef-harness/test-env test -- orchestrator` — 3 files, 21 tests passed. Covers two concurrent environments (disjoint ports, hosts, and database names; stopping one leaves the other healthy and releases only its `port_leases`), early crash in under 500ms with stderr, `AppIgnoresPortError` when the app binds port 3000, partial create rollback with zero leaked leases, idempotent destroy, Tier 0 allocating zero ports, admission denial, preview memory restart, secret redaction, and startup reconciliation.
 - `pnpm --filter @ef-harness/test-env test` — 4 files, 22 tests passed.

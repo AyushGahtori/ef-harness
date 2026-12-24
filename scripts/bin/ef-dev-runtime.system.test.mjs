@@ -72,20 +72,20 @@ function makeFork(base) {
 
 describe("profile, pipe and daemon stamp (same defaults as script/dev.ts and the plugin)", () => {
   it("names the dev profile under LOCALAPPDATA and a per-user dev pipe on Windows", () => {
-    const runtime = devRuntime({ env: { LOCALAPPDATA: "C:\\Users\\Ayush\\AppData\\Local" }, platform: "win32", username: "Ayush", homedir: "C:\\Users\\Ayush" });
-    expect(runtime.profileDir).toBe(path.join("C:\\Users\\Ayush\\AppData\\Local", "EFHarness-dev"));
-    expect(runtime.pipePath).toBe("\\\\.\\pipe\\efharness-dev-Ayush");
+    const runtime = devRuntime({ env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" }, platform: "win32", username: "dev", homedir: "C:\\Users\\dev" });
+    expect(runtime.profileDir).toBe(path.join("C:\\Users\\dev\\AppData\\Local", "EFHarness-dev"));
+    expect(runtime.pipePath).toBe("\\\\.\\pipe\\efharness-dev-dev");
   });
 
   it("falls back to the home AppData folder and honours overrides", () => {
-    const fallback = devRuntime({ env: {}, platform: "win32", username: "Ayush", homedir: "C:\\Users\\Ayush" });
-    expect(fallback.profileDir).toBe(path.join("C:\\Users\\Ayush", "AppData", "Local", "EFHarness-dev"));
-    const custom = devRuntime({ env: { EF_HARNESS_PROFILE: "D:\\p", EF_HARNESS_PIPE: "\\\\.\\pipe\\x" }, platform: "win32", username: "Ayush", homedir: "C:\\u" });
+    const fallback = devRuntime({ env: {}, platform: "win32", username: "dev", homedir: "C:\\Users\\dev" });
+    expect(fallback.profileDir).toBe(path.join("C:\\Users\\dev", "AppData", "Local", "EFHarness-dev"));
+    const custom = devRuntime({ env: { EF_HARNESS_PROFILE: "D:\\p", EF_HARNESS_PIPE: "\\\\.\\pipe\\x" }, platform: "win32", username: "dev", homedir: "C:\\u" });
     expect(custom).toEqual({ profileDir: "D:\\p", pipePath: "\\\\.\\pipe\\x" });
   });
 
   it("sanitises the user name for the pipe", () => {
-    expect(sanitizeName("Ayush Kumar")).toBe("Ayush_Kumar");
+    expect(sanitizeName("dev Kumar")).toBe("dev_Kumar");
     expect(sanitizeName("")).toBe("user");
   });
 
@@ -355,7 +355,7 @@ describe("prepareDevRun", () => {
       repoRoot: s.repo,
       forkDir: s.fork,
       homedir: "C:\\u",
-      username: "Ayush",
+      username: "dev",
       deps: { ...s.deps, ...extra },
     });
 
@@ -428,7 +428,7 @@ describe("prepareDevRun", () => {
       sourceHash: () => (order.push("hash"), "H"),
       spawnImpl: (command, args, options) => {
         order.push(`spawn:${path.basename(args[0])}`);
-        expect(options.env).toMatchObject({ EF_HARNESS_PROFILE: path.join(root, "local", "EFHarness-dev"), EF_HARNESS_PIPE: "\\\\.\\pipe\\efharness-dev-Ayush" });
+        expect(options.env).toMatchObject({ EF_HARNESS_PROFILE: path.join(root, "local", "EFHarness-dev"), EF_HARNESS_PIPE: "\\\\.\\pipe\\efharness-dev-dev" });
         return Object.assign(new EventEmitter(), { pid: 9, unref() {} });
       },
     });

@@ -89,7 +89,7 @@ None. No package.json changes. The official Copilot SDK and the `copilot` CLI ar
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-145-copilot-runtime-adapter`:
+From `C:\Users\dev\Desktop\ef-wt\task-145-copilot-runtime-adapter`:
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — passed (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — passed (`eslint .`).

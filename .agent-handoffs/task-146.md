@@ -91,7 +91,7 @@ None. No frozen foundation file was edited. Normalized events already use the Ta
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-146-cursor-runtime-adapter`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-146-cursor-runtime-adapter`.
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (`eslint .`, exit 0).

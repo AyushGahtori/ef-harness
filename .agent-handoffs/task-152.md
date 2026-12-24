@@ -83,7 +83,7 @@ Local ports live under `tests/e2e/m4-exit-gate/`. Swap the module. Keep the meth
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-152-m4-plans-conformance-exit-gate`:
+From `C:\Users\dev\Desktop\ef-wt\task-152-m4-plans-conformance-exit-gate`:
 
 - `pnpm --filter @ef-harness/e2e typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/e2e lint` — pass (`eslint .`, exit 0).

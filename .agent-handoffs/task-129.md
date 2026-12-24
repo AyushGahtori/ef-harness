@@ -78,7 +78,7 @@ Sibling task branches are not in this checkout. The engine calls local ports and
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-129-planned-feature-undo-engine`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-129-planned-feature-undo-engine`.
 
 - `pnpm --filter @ef-harness/integrator typecheck` — exit 0
 - `pnpm --filter @ef-harness/integrator lint` — exit 0

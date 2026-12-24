@@ -57,7 +57,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-199-security-privacy-audit`:
+From `C:\Users\dev\Desktop\ef-wt\task-199-security-privacy-audit`:
 
 - `pnpm --filter @ef-harness/e2e typecheck` — pass (`tsc -b`, exit 0).
 - `pnpm --filter @ef-harness/e2e lint` — pass (`eslint .`, exit 0).

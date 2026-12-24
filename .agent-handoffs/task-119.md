@@ -82,7 +82,7 @@ Sibling packages are not on this base. The scheduler talks to them through local
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-119-three-pool-capacity-scheduler`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-119-three-pool-capacity-scheduler`.
 
 - `pnpm --filter @ef-harness/governor typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/governor lint` — pass (`eslint .`).

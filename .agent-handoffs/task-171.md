@@ -58,7 +58,7 @@ None. Local ports stand in for upstream tasks until wired:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-171-editor-coexistence-watcher`:
+From `C:\Users\dev\Desktop\ef-wt\task-171-editor-coexistence-watcher`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass
 - `pnpm --filter @ef-harness/integrator lint` — pass

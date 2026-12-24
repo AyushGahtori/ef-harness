@@ -12,7 +12,7 @@
       "ok": true,
       "detail": {
         "pipePath": "\\\\.\\pipe\\efharness-spike-b96bb21ac3",
-        "profileDir": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-profile-eqMAPb"
+        "profileDir": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-profile-eqMAPb"
       }
     },
     {
@@ -131,7 +131,7 @@
   ],
   "opencode": "v2.4.5 stock",
   "daemonTail": [
-    "{\"ts\":\"2026-12-06T15:08:59.669Z\",\"level\":\"info\",\"component\":\"state-db\",\"msg\":\"initialized state.db\",\"fields\":{\"event\":\"state_db.bootstrap\",\"projectId\":\"proj-cf90f94e5ca6775d\",\"path\":\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-profile-eqMAPb\\\\projects\\\\proj-cf90f94e5ca6775d\\\\state.db\"}}",
+    "{\"ts\":\"2026-12-06T15:08:59.669Z\",\"level\":\"info\",\"component\":\"state-db\",\"msg\":\"initialized state.db\",\"fields\":{\"event\":\"state_db.bootstrap\",\"projectId\":\"proj-cf90f94e5ca6775d\",\"path\":\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-profile-eqMAPb\\\\projects\\\\proj-cf90f94e5ca6775d\\\\state.db\"}}",
     ""
   ]
 }

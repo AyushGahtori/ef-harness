@@ -83,7 +83,7 @@ Acceptance policy implemented here, for the dispatcher and integrator:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-066-candidate-acceptance-tx`:
+From `C:\Users\dev\Desktop\ef-wt\task-066-candidate-acceptance-tx`:
 
 - `pnpm --filter @ef-harness/verifier test -- acceptance` — pass, 2 files, 17 tests.
 - `pnpm --filter @ef-harness/verifier typecheck` — pass.

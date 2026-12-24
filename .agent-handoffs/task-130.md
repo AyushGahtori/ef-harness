@@ -75,7 +75,7 @@ No shared-contract schema change. Sibling branches are not on this base. Local p
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-130-reentry-reconciliation-welcome-back`:
+From `C:\Users\dev\Desktop\ef-wt\task-130-reentry-reconciliation-welcome-back`:
 
 - `pnpm --filter @ef-harness/steering typecheck` — passed (`tsc -b`)
 - `pnpm --filter @ef-harness/renderer typecheck` — passed (`tsc -b`)

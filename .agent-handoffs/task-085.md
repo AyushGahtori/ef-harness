@@ -82,7 +82,7 @@ None. Schema files stay untouched. `.manifest.json` is a generated view, not a `
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-085-knowledge-views-exporter`:
+From `C:\Users\dev\Desktop\ef-wt\task-085-knowledge-views-exporter`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/planner lint` — pass (`eslint .`, exit 0).

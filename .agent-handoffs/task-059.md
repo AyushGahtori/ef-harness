@@ -55,7 +55,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-059-static-audit-scanners-p2`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-059-static-audit-scanners-p2`.
 
 - `pnpm --filter @ef-harness/completeness-gate typecheck` — exit 0
 - `pnpm --filter @ef-harness/completeness-gate lint` — exit 0

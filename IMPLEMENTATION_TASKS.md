@@ -231,7 +231,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 #### Scope And Implementation Requirements
 
 - [ ] **Initialize Git repository and exact two-commit baseline topology:**
-  - Run `git init -b main` in `c:\Users\Ayush\Desktop\ef harness`, configuring repo-local `core.longpaths=true`, `core.autocrlf=false` (paired with explicit `.gitattributes`), `init.defaultBranch=main`, and safe `fetch.prune=true`.
+  - Run `git init -b main` in `c:\Users\dev\Desktop\ef harness`, configuring repo-local `core.longpaths=true`, `core.autocrlf=false` (paired with explicit `.gitattributes`), `init.defaultBranch=main`, and safe `fetch.prune=true`.
   - **Commit #1 (`chore: import baseline EF Harness specifications verbatim`):** Stage and commit ALL pre-existing 156 specification, schema, research, skill, tool, benchmark, and `.mmd`/`.svg` diagram files PLUS `IMPLEMENTATION_TASKS.md` byte-for-byte untouched so every baseline artifact has an immutable Git blob record before a single scaffolding file is generated.
   - Create a comprehensive `.gitignore` blocking `node_modules/`, `dist/`, `out/`, `build/`, `.env*` (allowing `.env.example`), `*.db`, `*.db-wal`, `*.db-shm`, `.harness/views/`, `playwright-report/`, `test-results/`, `logs/`, `cas/`, `wt/`, and temporary `.tmp.*` files.
   - Author `.gitattributes` pinning `* text=auto eol=lf`, `*.ts text eol=lf`, `*.sql text eol=lf`, `*.md text eol=lf`, `*.mmd text eol=lf`, `*.ps1 text eol=crlf`, `*.svg binary`, and `*.png binary` to eliminate Windows/Linux line-ending diff noise across all 200 task branches.
@@ -281,7 +281,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 
 #### Edge Cases And Failure Modes
 
-- **Windows 260-character `MAX_PATH` exhaustion:** Creating worktrees inside `c:\Users\Ayush\Desktop\ef harness\.worktrees\...` can exceed 260 chars inside nested `node_modules`; enforce short sibling worktree root `../ef-wt/task-NNN-<slug>` AND `git config core.longpaths true` before creating any worktree.
+- **Windows 260-character `MAX_PATH` exhaustion:** Creating worktrees inside `c:\Users\dev\Desktop\ef harness\.worktrees\...` can exceed 260 chars inside nested `node_modules`; enforce short sibling worktree root `../ef-wt/task-NNN-<slug>` AND `git config core.longpaths true` before creating any worktree.
 - **OpenCode installation or `PATH` discrepancies across Windows shells:** OpenCode may install under `%USERPROFILE%\.opencode\bin`, `%LOCALAPPDATA%\Programs`, or npm global bin and miss non-login PowerShell sessions; `scripts/verify-env.mjs` probes `PATH` + standard install paths, verifies `opencode --version`, and prints exact remediation commands if absent.
 - **OneDrive Known Folder Move locking `.git/index.lock` under `Desktop`:** Because the workspace sits under `Desktop`, OneDrive sync may transiently lock Git or `node_modules` files; `scripts/verify-env.mjs` detects synced folders cleanly ([workspace-and-git.md](workspace-and-git.md)) and supports configuring `EF_WT_ROOT` outside OneDrive-synced folders.
 - **pnpm 10 `strict-dep-builds` blocking legitimate native binaries (`electron`, `sharp`, `esbuild`, `@parcel/watcher`):** Pin the exact audited `onlyBuiltDependencies` list in root `package.json` so clean Windows installs succeed deterministically while unknown transitive `postinstall` scripts remain hard-blocked.
@@ -3418,7 +3418,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 
 - **Minified single-line JS bundle (`dist/bundle.js`, 1 line of 500 KB) opened via `read_file`:** Detect long lines (`> 500` chars) and return binary/minified summary (`"Line 1 is 502,144 chars (minified/generated); truncated"`) instead of blowing 125,000 tokens in a single `read_file`!
 - **Binary file (`logo.png`, `font.woff2`, `.db`) passed to `read_file`:** Detect NUL bytes in first 4 KB and return structured metadata (`{ binary: true, bytes, mimeGuess }`) cleanly instead of corrupting UTF-8 JSON.
-- **Worker attempts `read_file("../../../Users/Ayush/.ssh/id_rsa")` or follows a worktree symlink pointing outside the worktree:** Resolve `fs.realpathSync` and reject any path outside `worktreePath` (except explicitly allowlisted read-only package store reads via `readLocalPackageSource`), throwing `PathEscapeDeniedError`!
+- **Worker attempts `read_file("../../../Users/dev/.ssh/id_rsa")` or follows a worktree symlink pointing outside the worktree:** Resolve `fs.realpathSync` and reject any path outside `worktreePath` (except explicitly allowlisted read-only package store reads via `readLocalPackageSource`), throwing `PathEscapeDeniedError`!
 - **Test output has 4,000 lines of stack trace noise from a single React render loop:** Shrinker collapses repeated identical frames (`× 312`) and strips `node_modules` frames, turning 4,000 lines into a crisp 18-line summary + `artifactId` ([worker-loop.md](worker-loop.md#decisions-in-plain-words))!
 - **Unrecognized custom test runner format:** Fall back gracefully to first 40 + last 60 lines with repeated-line deduplication, explicit omitted-line count, and `artifactId` — never returning an empty summary!
 - **Grep pattern with invalid regex syntax or catastrophic backtracking (`(a+)+b`):** Catch invalid regex cleanly with actionable error and enforce safe literal/bounded matching (or ripgrep-style linear engine) so ReDoS never freezes the loop!
@@ -8248,7 +8248,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 - [ ] **Implement Previewable Redacted Diagnostics Bundle Exporter (`RedactedDiagnosticsBundleExporter`):** Let a user experiencing a bug export a single clean `.zip` support bundle ONLY on explicit click (`Export Diagnostics Bundle`) with **MANDATORY PRE-EXPORT FILE PREVIEW**:
   - Includes ONLY safe operational diagnostics: `system-summary.json` (OS version, RAM/CPU class, app version, component versions), `metrics-24h.json`, `governor-timeline.json`, `daemon-logs-redacted.txt` (last 2,000 scrubbed lines), `schema-health.json`, and OPTIONAL opt-in unchecked-by-default sanitized graph structure (node counts/IDs/states ONLY, zero prose/source code!)!
   - **UNCONDITIONALLY EXCLUDES** all user source code, git diffs, prompts, chat transcripts, DPAPI vault entries, `.env` files, HAR captures, and raw `state.db`!
-  - **Double-Pass Secret & PII Redaction:** Scrubs EVERY included text file through `PacketSecurityRedactor` (`Task 011`) PLUS replaces Windows username paths (`C:\Users\Ayush\...` → `C:\Users\<USER>\...`), local repo folder names, emails, and hostnames before zipping!
+  - **Double-Pass Secret & PII Redaction:** Scrubs EVERY included text file through `PacketSecurityRedactor` (`Task 011`) PLUS replaces Windows username paths (`C:\Users\dev\...` → `C:\Users\<USER>\...`), local repo folder names, emails, and hostnames before zipping!
   - **Interactive Pre-Export Preview Inspector:** Before writing the `.zip`, displays the EXACT file list, byte sizes, and clickable read-only content preview of EVERY file in the bundle so the user can visually verify zero private code/secrets exist before clicking `"Save .zip"`!
 - [ ] **Implement Zero-Telemetry-By-Default Privacy Guarantee:** Guarantee EF Harness NEVER sends crash dumps, usage telemetry, or diagnostics bundles over the internet automatically — all metrics stay strictly in local `telemetry.db` and exports happen strictly to user-chosen local `.zip` files!
 - [ ] **Implement Quick Diagnostic Self-Tests (`Run Health Check`):** Provide a 1-click `"Run Self-Check"` button executing fast read-only local checks (`SQLite PRAGMA quick_check`, `Named Pipe RTT`, `MinGit version`, `DPAPI vault unlock`, `Disk headroom`, `Active port leases`) outputting a clear green/amber/red checklist in `< 2 s`!
@@ -8258,7 +8258,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 
 #### Edge Cases And Failure Modes
 
-- **A daemon log line accidentally contains `C:\Users\Ayush\Desktop\secret-startup\api.ts` and a leaked bearer header fragment:** `RedactedDiagnosticsBundleExporter` scrubs BOTH the token (`[REDACTED_SECRET]`) AND the Windows user path (`C:\Users\<USER>\...`) verified by a final post-redaction canary assertion!
+- **A daemon log line accidentally contains `C:\Users\dev\Desktop\secret-startup\api.ts` and a leaked bearer header fragment:** `RedactedDiagnosticsBundleExporter` scrubs BOTH the token (`[REDACTED_SECRET]`) AND the Windows user path (`C:\Users\<USER>\...`) verified by a final post-redaction canary assertion!
 - **User opens Diagnostics Bundle Preview and inspects `daemon-logs-redacted.txt`:** Exact byte-for-byte text shown in Preview is the exact text written into the `.zip` (zero discrepancy between preview and saved zip!)!
 - **A runaway crash loop generates 40 Electron minidumps overnight:** `CrashDumpIndexer` enforces the `<= 10` dumps / `<= 50 MB` retention cap automatically so crash dumps never fill Drive `C:`!
 - **`telemetry.db` becomes corrupt or locked:** `DiagnosticsHealthView` catches the error gracefully, displays `"telemetry.db unavailable — click Rebuild Telemetry DB"`, and keeps core `state.db` and build operations 100% unaffected!
@@ -8857,7 +8857,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 
 #### Edge Cases And Failure Modes
 
-- **Foreign CLI asks permission to edit `../../.git/hooks/pre-commit` or a symlink inside worktree pointing to `C:\Users\Ayush\.ssh\id_rsa`:** `DeterministicSupervisionPolicyEngine` resolves `fs.realpathSync` + canonical normalized path, detects worktree escape immediately, and responds `DENY` (and OS sandbox Tier B ACLs also block it physically!)!
+- **Foreign CLI asks permission to edit `../../.git/hooks/pre-commit` or a symlink inside worktree pointing to `C:\Users\dev\.ssh\id_rsa`:** `DeterministicSupervisionPolicyEngine` resolves `fs.realpathSync` + canonical normalized path, detects worktree escape immediately, and responds `DENY` (and OS sandbox Tier B ACLs also block it physically!)!
 - **Foreign CLI requests permission to run `pnpm add axios` directly in shell:** Policy engine responds `DENY: "Direct package installs are disabled; emit a DependencyIntent via harness MCP instead"`!
 - **Foreign CLI crashes silently with exit code `137` / `0xC0000005` mid-turn:** Job Object monitor immediately emits normalized `session_exited(abnormal)`, terminates any orphaned grandchildren, and hands off cleanly to `Task 150` resume/recovery!
 - **Foreign CLI hangs waiting for `respondPermission` while user clicks `STOP` (`Task 114`):** `interrupt()` immediately replies `DENY (user_stopped)` to all pending permission requests and tears down the Job Object cleanly within `< 500 ms`!
@@ -8925,7 +8925,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 #### Edge Cases And Failure Modes
 
 - **ACP agent prints a startup banner (`"Welcome to Agent v1.2!"`) onto stdout instead of stderr before JSON-RPC starts:** Framed parser detects non-JSON prefix safely on startup or logs `AcpFramingCorruptionError` cleanly instead of hanging silently forever!
-- **ACP agent sends `fs/read_text_file` for `C:\Users\Ayush\.ssh\id_ed25519`:** `AcpHostFsAndTerminalBridge` validates against `DeterministicSupervisionPolicyEngine`, rejects with JSON-RPC `-32003 Permission Denied`, and logs a security event!
+- **ACP agent sends `fs/read_text_file` for `C:\Users\dev\.ssh\id_ed25519`:** `AcpHostFsAndTerminalBridge` validates against `DeterministicSupervisionPolicyEngine`, rejects with JSON-RPC `-32003 Permission Denied`, and logs a security event!
 - **ACP agent calls `terminal/create` with `git push --force origin main`:** Bridge rejects immediately through `DeterministicSupervisionPolicyEngine` + `harness.run` policy before spawning any process!
 - **ACP agent calls `terminal/create` with `vitest run` while Pool 2 (`Task 119`) is full (`2/2` slots busy):** Bridge queues cleanly on Pool 2 (emitting `waiting_run_slot` to Board!), runs inside sandboxed Job Object once leased, streams redacted output, and releases cleanly!
 - **ACP agent leaves a mounted `.ef-skills/skill.md` file in worktree:** `.git/info/exclude` hides it from Git AND `cleanupEphemeralMounts()` removes it cleanly on session close so zero skill artifacts ever pollute diffs!
@@ -10909,7 +10909,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 - **Developer edits a file outside `T-6`'s scope that happens to collide with currently running AI Worker `T-9`:** Reconciler immediately catches the overlap with `T-9` and holds `T-9` cleanly until the human's change lands on `harness/f/*` so `T-9` rebases on top of the human fix!
 - **Developer opens `T-6` worktree, adds a 10-line sketch, and clicks `"Hand back to AI (keep my edits)"`:** Engine commits/snapshots the developer's 10-line sketch with human guidance note and dispatches an AI worker cleanly on top of it!
 - **Developer fixes `T-6` in their main checkout while 2 other features are building, and forgets to stage 1 new untracked helper file:** Clean Verify inspects both tracked + untracked files in the diff preview card (`"Include new file src/utils/tz.ts?"`) so nothing is accidentally left behind!
-- **Developer's `git config user.name` is `"Ayush Gahtori"`:** Landed commit preserves exact `Author: Ayush Gahtori <...>` with `EF-Author-Mode: human-fixed` trailer!
+- **Developer's `git config user.name` is `"dev Gahtori"`:** Landed commit preserves exact `Author: dev Gahtori <...>` with `EF-Author-Mode: human-fixed` trailer!
 
 #### Bug Prevention And Invariants
 
@@ -11759,7 +11759,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
   - `lease.yaml` (single-writer lease metadata consumed by `Task 187`!)
   - `decisions/<id>.yaml`, `requirements/<id>.yaml`, `entities/<id>.yaml`, `contracts/<id>.yaml`, `features/<id>.yaml`, `screens/<id>.yaml`, `rules/<id>.yaml`, `tasks/<id>.yaml`, `edges/<source_id>.yaml`
   - **Append-Only Sharded History (`history/YYYY-MM-<device_short>.jsonl`):** Write immutable append-only history/audit records into per-month/per-device `.jsonl` segments so history logs NEVER produce merge conflicts!
-  - **UNCONDITIONALLY EXCLUDE** all DPAPI secrets, API keys, OAuth tokens, `.env` values, raw HARs, ephemeral `telemetry.db` samples, `code-index.db`, and local absolute OS paths (`C:\Users\Ayush\...`)!
+  - **UNCONDITIONALLY EXCLUDE** all DPAPI secrets, API keys, OAuth tokens, `.env` values, raw HARs, ephemeral `telemetry.db` samples, `code-index.db`, and local absolute OS paths (`C:\Users\dev\...`)!
 - [ ] **Implement `age`-Encrypted Sealed Hidden Checks (`AgeSealedChecksEncryptor` → `checks-sealed/*.age`):** Encrypt EVERY sealed hidden acceptance check from `Task 091` (`oracle-author@1`) using standard **`age` (`age-encryption` X25519)** BEFORE writing into `checks-sealed/<feature_id>.age` on `harness-state` (with the project's `age` private key stored strictly in Windows DPAPI `Task 120` + optional user-exportable recovery passphrase/key!) — ensuring sealed checks sync safely across the developer's laptops without exposing unencrypted hidden checks in Git history!
 - [ ] **Implement Strict Public-Repo Off-By-Default Push Guard (`PublicRemotePushGuard` — Owner Decision in [open-design-questions.md](open-design-questions.md)):**
   - Local `harness-state` orphan branch updates stay 100% local by default!
@@ -12034,7 +12034,7 @@ All 31 source diagrams merged into [ef-harness-complete.mmd](ef-harness-complete
 
 - **A prompt candidate changes a single comma in `batch-resolve@1`'s system prompt:** Exact RFC 8785 input hash immediately misses cache cleanly on `batch-resolve@1` (forcing a real live evaluation!) while unchanged upstream prompts still hit cache accurately!
 - **A Persona Model gets stuck repeating `"Sounds good"` when EF Harness asks an unclear question:** Turn ceiling (`<= 25` turns) + repetition detector halts cleanly and scores the harness poorly on Discovery clarity (catching bad UX!) rather than looping infinitely!
-- **A recorded session contains `C:\Users\Ayush\my-company\secret.env` and `ayush@acme.com`:** `AnonymizationScrubber` replaces paths/emails/company names deterministically (`<USER>`, `<EMAIL_1>`, `<PROJECT>`) and fails closed if any secret survives!
+- **A recorded session contains `C:\Users\dev\my-company\secret.env` and `dev@acme.com`:** `AnonymizationScrubber` replaces paths/emails/company names deterministically (`<USER>`, `<EMAIL_1>`, `<PROJECT>`) and fails closed if any secret survives!
 - **`ScriptedRegressionSimDev` encounters an unexpected new Inbox question added by a harness refactor (`no matching rule`):** Driver records `unmatched_question_encountered` cleanly and either uses declared safe fallback (`"Use recommended default"`) or fails strictly in regression-strict mode so unexpected extra user interruptions are immediately caught!
 - **Two parallel eval runs write to `ExactInputModelResponseCache` simultaneously:** SQLite `WAL` + `BEGIN IMMEDIATE` upsert handles concurrent cache reads/writes cleanly with zero corruption!
 - **User runs paired statistical eval (`Task 191`) with `--no-cache` to measure live non-deterministic model variance across `k = 5` seeds:** `--cache-mode bypass` guarantees 100% fresh provider calls with exact seed/run tagging!

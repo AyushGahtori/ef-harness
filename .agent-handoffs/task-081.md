@@ -80,7 +80,7 @@ No other package is required. The `contradiction-check@1` parser does not import
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-081-five-layer-contradiction-checker`:
+From `C:\Users\dev\Desktop\ef-wt\task-081-five-layer-contradiction-checker`:
 
 - `pnpm --filter @ef-harness/spec-expansion typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/spec-expansion lint` — exit 0 (`eslint .`).

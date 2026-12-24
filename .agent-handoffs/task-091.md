@@ -86,7 +86,7 @@ Schema additions the frozen `schema/state.sql` does not have yet. Required befor
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-091-feature-planner-sealed-oracles`:
+From `C:\Users\dev\Desktop\ef-wt\task-091-feature-planner-sealed-oracles`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

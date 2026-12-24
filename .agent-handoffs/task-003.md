@@ -45,7 +45,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-003-spike-windows-sandbox` on Windows 11 build `26200.9974`, unelevated, not in the Administrators group.
+From `C:\Users\dev\Desktop\ef-wt\task-003-spike-windows-sandbox` on Windows 11 build `26200.9974`, unelevated, not in the Administrators group.
 
 `node --test --test-concurrency=1 spikes/windows-sandbox/windows-sandbox.test.mjs`
 

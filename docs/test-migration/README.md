@@ -1,7 +1,7 @@
 # Test migration tooling
 
 Companion to `docs/plans/TEST-SPEED-PLAN.md` section 7. Nothing here runs an old test. Every script reads source
-text only. Run all commands from the repo root: `C:\Users\Ayush\Desktop\ef harness\ef-harness`.
+text only. Run all commands from the repo root: `C:\Users\dev\Desktop\ef harness\ef-harness`.
 
 ## Files
 

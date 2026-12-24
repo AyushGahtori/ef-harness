@@ -53,7 +53,7 @@ None. Probes use Node built-ins (`node:sqlite`, `node:net`, `node:tls`, `node:dn
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-121-human-step-probing-verification`:
+From `C:\Users\dev\Desktop\ef-wt\task-121-human-step-probing-verification`:
 
 - `pnpm --filter @ef-harness/governor typecheck` — exit 0.
 - `pnpm --filter @ef-harness/governor lint` — exit 0.

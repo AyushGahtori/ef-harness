@@ -4,7 +4,7 @@ Paste everything below the line into the agent.
 
 ---
 
-You are continuing work on **EF Harness**. The repo is at `C:\Users\Ayush\Desktop\ef harness\ef-harness`. It runs on Windows 11, and the path has a space in it, so always quote it. Read this whole prompt first. Fix **section 2** first; the rest is context.
+You are continuing work on **EF Harness**. The repo is at `C:\Users\dev\Desktop\ef harness\ef-harness`. It runs on Windows 11, and the path has a space in it, so always quote it. Read this whole prompt first. Fix **section 2** first; the rest is context.
 
 ## 1. Rules (unchanged, all agents follow them)
 
@@ -109,7 +109,7 @@ Five Haiku agents (A–E) did the work under an Opus orchestrator:
   - Mermaid drawn in the Canvas, as a separate lazy `mermaid-runtime.js`, proven under the strict CSP with `htmlLabels: false`.
   - **E6/E7:** an opt-in question, "This folder already has files: read them or start fresh?" (`packages/discovery/src/core/existing-code.ts`, `apps/daemon/src/discovery/discovery-existing-code.ts`). It calls `workspace.scan`. The summary feeds the architect as the "existing-code" research fact.
 
-Logs of the last bad run: `C:\Users\Ayush\Desktop\ef harness\run-logs-2026-12-10-2240\`.
+Logs of the last bad run: `C:\Users\dev\Desktop\ef harness\run-logs-2026-12-10-2240\`.
 
 ## 4. Codebase insights (read before editing)
 
@@ -146,7 +146,7 @@ Logs of the last bad run: `C:\Users\Ayush\Desktop\ef harness\run-logs-2026-12-10
   - Nothing is committed (`docs/handoff/20` needs a commit to base its worktree on).
   - The cost audit prompt: `docs/handoff/18-token-cost-audit-prompt.md`.
   - The owner checklist: `docs/handoff/21-owner-test-checklist.md`.
-- **Backup of the tree from before the wave:** `C:\Users\Ayush\Desktop\ef harness\wip-backup-2026-12-10\`.
+- **Backup of the tree from before the wave:** `C:\Users\dev\Desktop\ef harness\wip-backup-2026-12-10\`.
 
 ## 5. Report format
 

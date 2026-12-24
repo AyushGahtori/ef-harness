@@ -80,7 +80,7 @@ Sibling branches are not merged. These local ports stand in until integration:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-120-dpapi-secrets-vault-env-injection`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-120-dpapi-secrets-vault-env-injection`:
 
 - `pnpm --filter @ef-harness/governor test -- vault` — pass. Vitest 5.1.1: 6 files, 14 tests. Covers real Windows DPAPI encrypt/decrypt/rotate/delete, a ciphertext-larger-than-2560 round trip, multiline secrets, raw byte scans of `global.db`, `state.db`, CAS, logs, and vault files with 0 plaintext hits, live-prefix refusal before save, Stripe `livemode: true` refusal, salted name-only HMAC diff, one-click purge invocation, DPAPI decrypt failure message, child env injection without argv, worker tiers A/B/C credential-free, redaction of echoed env and PEM lines, gitignore refusal and owner-only `.env.local`, provider probes, Postgres `SELECT 1`, MD5 auth, the 5000 ms default timeout, and a short timeout.
 - `pnpm --filter @ef-harness/governor typecheck` — pass (`tsc -b --pretty false`).

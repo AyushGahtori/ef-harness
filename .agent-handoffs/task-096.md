@@ -88,7 +88,7 @@ Wiring-need kinds accepted from leaf packets extend the Task 009 set (`route`, `
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-096-feature-integrator-engine`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-096-feature-integrator-engine`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/integrator lint` — pass (`eslint .`, exit 0).

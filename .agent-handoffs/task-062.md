@@ -105,7 +105,7 @@ None. No schema, barrel, or package manifest edits on this branch.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-062-ui-interaction-contract-verifier`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-062-ui-interaction-contract-verifier`.
 
 - `pnpm --filter @ef-harness/verifier typecheck` — exit 0.
 - `pnpm --filter @ef-harness/verifier lint` — exit 0.

@@ -83,7 +83,7 @@ Local ports stand in for sibling contracts that are not on this base (`6497730`)
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-078-skill-vetting-quarantine-catalog`:
+From `C:\Users\dev\Desktop\ef-wt\task-078-skill-vetting-quarantine-catalog`:
 
 - `pnpm --filter @ef-harness/meta-lab test -- skill-vetting` — pass. 4 files, 16 tests. Covers SHA-256 pins, static vetting, the 2,000-token cap, OSI license checks, byte parity with `skills/infer-or-ask/SKILL.md`, unicode tag block, bidi override, `~/.ssh`, `--no-verify`, a 2,001-token reject (`2001 > 2000`), tampered SHA-256, the subtle `process.env` canary lure, clean promotion, worktree-only mount plus `.git/info/exclude`, outside-worktree and `~/.codex` refusal, revocation on the next mount, and the 4-skill selector cap (`<= 2`, `<= 3500`).
 - `pnpm --filter @ef-harness/meta-lab typecheck` — pass (`tsc -b --pretty false`).

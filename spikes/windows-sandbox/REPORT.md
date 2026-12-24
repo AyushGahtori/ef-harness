@@ -38,7 +38,7 @@ Launch API: CreateProcessAsUserW. Exit code: 0.
 Worktree write: wrote. Attempt temp write: wrote.
 Outside write: EPERM. .git/HEAD write: EPERM.
 Canary read: read. Raw TCP: CONNECTED.
-HOME: C:\Users\Ayush\AppData\Local\Temp\ef-harness-task-003-5AGzLv\work\home. GH_TOKEN present: false. HTTP_PROXY: http://127.0.0.1:9.
+HOME: C:\Users\dev\AppData\Local\Temp\ef-harness-task-003-5AGzLv\work\home. GH_TOKEN present: false. HTTP_PROXY: http://127.0.0.1:9.
 Hard link write: EPERM. Host could write the same file after the sandbox ACE was removed: true.
 Sleeper dead within 1000 ms of job close: true.
 Native tools inside the restricted token:
@@ -89,7 +89,7 @@ The read target was a synthetic canary under the scratch directory. The probe re
 
 ## Filesystem ACL capability
 
-Workspace C:\Users\Ayush\Desktop\ef-wt\task-003-spike-windows-sandbox: ntfs, ACL capable true.
+Workspace C:\Users\dev\Desktop\ef-wt\task-003-spike-windows-sandbox: ntfs, ACL capable true.
 UNC sample: unc, recommended tiers A, D. Move the project to a local NTFS or Dev Drive, or use Tier A or Tier D only.
 FAT32 sample: fat32, recommended tiers A, D.
 Tier B and Tier C need NTFS or ReFS on a local disk. UNC, network, FAT32, and exFAT paths should force Tier A or Tier D, or ask to move the project.

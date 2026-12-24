@@ -4,7 +4,7 @@ You are taking over the job of making the EF Harness dev app **launch, connect a
 Read all of this first. Then fix the CURRENT FAILURE (§3), then the open items (§4). Report in simple language.
 
 ## 0. Setup and hard rules
-- Repo `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, **all work uncommitted**. Fork `C:\Users\Ayush\Desktop\ef harness\ef-harness-app`,
+- Repo `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, **all work uncommitted**. Fork `C:\Users\dev\Desktop\ef harness\ef-harness-app`,
   changed ONLY through `scripts/opencode-fork/patches.mjs` + `node scripts/opencode-fork/apply-patches.mjs --target ../ef-harness-app`
   (`verify-patches.mjs --target ../ef-harness-app` must stay ok: it's 29 patches now, F1–F29).
 - Windows 11, PowerShell 5.1. **Always use a normal, non-admin shell**: the daemon rejects elevated clients ("unauthorized").
@@ -69,11 +69,11 @@ also `<profile>\harnessd-fatal.log` (root) and `<profile>\harnessd-last-fatal.js
     planner + daemon (`pnpm --filter … build`), the plugin (after adding the `"./transport/*"` export to `packages/ipc/package.json`), and F29 applied
     (an open-project link focuses the existing tab).
 
-Project state: "Default Project" (`C:\Users\Ayush\Documents\Default Project`, projectId `proj-4c425a26763e13b9`): discovery 80/80,
+Project state: "Default Project" (`C:\Users\dev\Documents\Default Project`, projectId `proj-4c425a26763e13b9`): discovery 80/80,
 spec/research/architecture/**planning complete (9 features, 70 tasks, 2026-12-10 ~10:2x)**, next stage **plan_preview** (resume.status said interrupted, nextStage plan_preview).
 
 ## 3. CURRENT FAILURE (fix this first)
-After the rebuild, the owner launched with `ef C:\Users\Ayush\ef-test-1` at 10:41. ef reported backend-connected at 38 s (its own probe).
+After the rebuild, the owner launched with `ef C:\Users\dev\ef-test-1` at 10:41. ef reported backend-connected at 38 s (its own probe).
 **In the window, 2–3 minutes later:**
 - the header and bottom bar still say **"Starting EF Harness…"**;
 - there's **no Retry / no plan preview**; the Updates still show the OLD lines ("planning failed…", "Tasks lack a requirement…"), although planning has since completed;
@@ -93,7 +93,7 @@ Questions to answer, from logs + code (not guesses):
 - Why the Context panel lacks the EF section (is the plugin GUI loaded? is F27's slot in the served app? does the panel render only once the backend is connected?).
 - Why old Updates lines persist and no plan preview or Retry appears after reconnecting (the follow turn/progress replay), and why the tabs multiply.
 Fix the root causes in source with tests; **verify live yourself** (the owner allows it now): close the EF app processes you find, run
-`node scripts/bin/ef.mjs --timing C:\Users\Ayush\ef-test-1` (non-admin), and confirm in the window: the header reaches "EF · ready" ≤ 30–40 s, the Context tab shows the EF section,
+`node scripts/bin/ef.mjs --timing C:\Users\dev\ef-test-1` (non-admin), and confirm in the window: the header reaches "EF · ready" ≤ 30–40 s, the Context tab shows the EF section,
 the Default Project shows the plan preview (or a working Retry), and there's one tab per project. Leave the working app open for the owner at the end.
 
 ## 4. Open items after that (priority order)

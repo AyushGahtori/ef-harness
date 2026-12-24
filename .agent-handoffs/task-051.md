@@ -39,7 +39,7 @@ None. Signing and HTTP use Node `crypto`, `http`, and `node:sqlite` only.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-051-oauth-stripe-mocks-port-fallback`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-051-oauth-stripe-mocks-port-fallback`:
 
 - `pnpm --filter @ef-harness/test-env test -- auth-payment-mocks` — passed, 3 files, 14 tests (OIDC discovery, JWKS, code exchange, valid login, bad state, expired code, expired JWT, invalid signature, forbidden role, exact redirect match, cross-env `invalid_grant`, destroy isolation, Stripe valid/forged/expired/concurrent `evt_123` replay, GitHub and Svix signatures, Tier D selection, exclusive port 3000 serialization with no overlapping bind, job-termination release, external sandbox lease).
 - `pnpm --filter @ef-harness/test-env typecheck` — passed (`tsc -b`).

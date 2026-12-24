@@ -82,7 +82,7 @@ Sibling packages are not on this base. Dictation talks to them through local por
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-157-local-whisper-dictation-engine`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-157-local-whisper-dictation-engine`.
 
 - `pnpm --filter @ef-harness/dictation typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/dictation lint` — pass (`eslint .`).

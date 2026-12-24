@@ -7,11 +7,11 @@
       "name": "location",
       "ok": null,
       "detail": {
-        "directory": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
+        "directory": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
         "project": {
           "id": "d39febcb935c6d2a946086b239b7f0fab57ef0e9",
-          "directory": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
-          "canonical": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project"
+          "directory": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
+          "canonical": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project"
         }
       }
     },
@@ -251,20 +251,20 @@
   "mode": "http",
   "opencode": "v2.4.5 stock",
   "serverTail": [
-    "timestamp=2026-12-06T14:51:06.098Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skill\" type=file ignores=0",
-    "timestamp=2026-12-06T14:51:06.099Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
-    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skills\" type=file ignores=0",
-    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
-    "timestamp=2026-12-06T14:51:06.101Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file ignores=0",
-    "timestamp=2026-12-06T14:51:06.103Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
-    "timestamp=2026-12-06T14:51:06.104Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file ignores=0",
-    "timestamp=2026-12-06T14:51:06.105Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
-    "timestamp=2026-12-06T14:51:06.134Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65016001AH3MiEFqOcLsQh event.created=1796568666134 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=923 role=server",
-    "timestamp=2026-12-06T14:51:06.150Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65026001az5bLh3qbAtJRT event.created=1796568666150 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=939 role=server",
-    "timestamp=2026-12-06T14:51:06.156Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c001aMoNErvqaoCAan event.created=1796568666156 event.type=agent.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=945 role=server",
-    "timestamp=2026-12-06T14:51:06.157Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c0027wwLB81y5cBhb0 event.created=1796568666156 event.type=command.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=946 role=server",
-    "timestamp=2026-12-06T14:51:09.333Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65c95001BbMzw1roY4N0Bq event.created=1796568669333 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={}",
-    "timestamp=2026-12-06T14:51:09.345Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65ca1001N7yGUpYQzkYDHo event.created=1796568669345 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=4134 role=server",
+    "timestamp=2026-12-06T14:51:06.098Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\dev\\\\.opencode\\\\skill\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.099Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\dev\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\dev\\\\.opencode\\\\skills\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\dev\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.101Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.103Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.104Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.105Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.134Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65016001AH3MiEFqOcLsQh event.created=1796568666134 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=923 role=server",
+    "timestamp=2026-12-06T14:51:06.150Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65026001az5bLh3qbAtJRT event.created=1796568666150 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=939 role=server",
+    "timestamp=2026-12-06T14:51:06.156Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c001aMoNErvqaoCAan event.created=1796568666156 event.type=agent.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=945 role=server",
+    "timestamp=2026-12-06T14:51:06.157Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c0027wwLB81y5cBhb0 event.created=1796568666156 event.type=command.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=946 role=server",
+    "timestamp=2026-12-06T14:51:09.333Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65c95001BbMzw1roY4N0Bq event.created=1796568669333 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={}",
+    "timestamp=2026-12-06T14:51:09.345Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65ca1001N7yGUpYQzkYDHo event.created=1796568669345 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\dev\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=4134 role=server",
     ""
   ]
 }

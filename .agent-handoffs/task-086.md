@@ -99,7 +99,7 @@ None. Sibling branches are not merged. Local ports and the swap:
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-086-markdown-direct-edit-importer`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-086-markdown-direct-edit-importer`.
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0
 - `pnpm --filter @ef-harness/planner lint` — exit 0

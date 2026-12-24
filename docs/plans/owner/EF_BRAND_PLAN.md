@@ -319,7 +319,7 @@ Section 7 has every English text sorted into these three.
 │   Version 0.2.0 · 22 Dec 2026     [Copy]     │
 │   [What's new]  [Check for updates]          │
 │                                              │
-│   Made by Ayush                              │
+│   Made by dev                              │
 │   Built with open source software,           │
 │   including OpenCode.   [Licences]           │
 └──────────────────────────────────────────────┘

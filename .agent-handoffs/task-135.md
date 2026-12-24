@@ -90,7 +90,7 @@ Bundled CLI floors other than the Codex scenario (`>= 0.42.0`, denylist `0.40.0`
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-135-signed-provider-policy-engine`:
+From `C:\Users\dev\Desktop\ef-wt\task-135-signed-provider-policy-engine`:
 
 - `pnpm --filter @ef-harness/providers typecheck` — exit 0.
 - `pnpm --filter @ef-harness/providers lint` — exit 0.

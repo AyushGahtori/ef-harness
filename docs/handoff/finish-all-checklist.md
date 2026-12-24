@@ -54,7 +54,7 @@ what is left and what the owner must do.
 
 ## State at 2026-12-22 ~20:20 (read this first after a context reset)
 
-Session scratchpad: C:\Users\Ayush\AppData\Local\Temp\claude\s\826832119202\scratchpad (logs m-release.log, r*.log).
+Session scratchpad: C:\Users\dev\AppData\Local\Temp\claude\s\826832119202\scratchpad (logs m-release.log, r*.log).
 Latest owner instructions: finish every task of all three plans; then a launch-readiness audit with a very detailed
 fix plan, done by a Sonnet agent on high; then keep 2-3 Sonnet medium agents implementing it in disjoint parts while
 the lead merges. Leave only what needs the owner, and end with a table of those and what the owner must do.
@@ -66,7 +66,7 @@ Release run: background id bkqhorr01, log m-release.log, 151 files.
 
 Release failures so far:
 - fixed: durable, durable.mid-reply, arch-and-plan (tests out of date); m4 termsGemini (notice named ~/.gemini).
-- fork patches: needs EF_FORK_CLONE="C:/Users/Ayush/Desktop/ef harness/ef-harness-app" (added); rerun.
+- fork patches: needs EF_FORK_CLONE="C:/Users/dev/Desktop/ef harness/ef-harness-app" (added); rerun.
 - to check: execution.release (2), brownfield (24), v1-release-scorecard (suite list lacks semi-built-vibe-app and
   gate fails), continuity.release (30s timeout, maybe load), m3 exit gate (looks like load), one durable
   five-projects chat timeout (load?), and whatever the run reports after file 58.

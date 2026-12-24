@@ -74,7 +74,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-183-investigation-localization-toolkit`:
+From `C:\Users\dev\Desktop\ef-wt\task-183-investigation-localization-toolkit`:
 
 - `pnpm --filter @ef-harness/investigations typecheck` — pass (`tsc -b --pretty false`, exit 0)
 - `pnpm --filter @ef-harness/investigations lint` — pass (`eslint .`, exit 0)

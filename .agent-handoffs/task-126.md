@@ -70,7 +70,7 @@ No schema or shared-contract edit.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-126-worker-inspector-panel`:
+From `C:\Users\dev\Desktop\ef-wt\task-126-worker-inspector-panel`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — pass (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/renderer lint` — pass (`eslint .`).

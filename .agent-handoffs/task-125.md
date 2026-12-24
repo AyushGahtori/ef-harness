@@ -85,7 +85,7 @@ Task 009's published contract is the last 50 events and two sentences. This task
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-125-board-health-signals-explainer`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-125-board-health-signals-explainer`.
 
 - `pnpm --filter @ef-harness/renderer typecheck` — pass (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/renderer lint` — pass (`eslint .`).

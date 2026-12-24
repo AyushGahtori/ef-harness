@@ -57,7 +57,7 @@ No woff2 encoder is requested as a hard dependency. `preferWoff2` is a delivery 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-099-brand-asset-sanitizer-registry`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-099-brand-asset-sanitizer-registry`.
 
 - `pnpm --filter @ef-harness/intake typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/intake lint` — exit 0 (`eslint .`).

@@ -61,7 +61,7 @@ None yet.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-019-name-registry-hygiene`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-019-name-registry-hygiene`:
 
 - `pnpm --filter @ef-harness/db test -- registry` — 24 passed (1 file).
 - `pnpm --filter @ef-harness/db typecheck` — passed (`tsc -b --pretty false`).

@@ -70,7 +70,7 @@ None of `schema/`, `.opencode/`, or `.githooks/` were edited.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-088-knowledge-packet-slicer`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-088-knowledge-packet-slicer`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

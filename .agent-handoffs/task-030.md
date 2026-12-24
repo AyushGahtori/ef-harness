@@ -70,7 +70,7 @@ None. Injected ports, so this branch does not edit Tasks 007, 011, 018, or 028:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-030-secret-purge-engine`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-030-secret-purge-engine`:
 
 - `pnpm --filter @ef-harness/db test -- secret-purge` — pass, 5 tests (canary planted across nodes, node_versions, turns, evidence, outbox, change_sets, candidates, inbox, turn_log, a CAS text blob, a `VACUUM INTO` backup, telemetry, and a jsonl log). Raw `Buffer.indexOf` of the canary is `-1` on `state.db`, `state.db-wal`, backup `.db` files, the CAS directory, telemetry, and logs. `redactions` stores the HMAC, counts, and `hash_map_artifact`. `PRAGMA quick_check` and `PRAGMA foreign_key_check` pass. FTS no longer matches the canary token and still matches `print`. A second distinct secret gets its own `redactions` row and hash-map artifact. Short strings throw unless `forceShortSecret` is set. A reader gate that refuses to drain throws `PurgeLockUnavailableError` and leaves the row unchanged. A backup hook failure returns `partial` and a retry completes the scrub.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`).

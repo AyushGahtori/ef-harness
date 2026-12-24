@@ -11,7 +11,7 @@ apps/daemon/dist. Planning was resumed via `ef-plan-retry.mjs` and is running. T
 - A rebuilt plugin dist hot-reloads into the live service. A daemon dist file can be lazy-loaded by the live daemon.
 - An admin PowerShell gets "unauthorized" from the daemon; run non-admin.
 - F29 is STAGED only (patches.mjs + templates/f29-*.txt); apply it after the owner closes the app.
-- Tests: per file, `npx vitest run -c "<SP>\vitest.scratch.config.ts" --root . <path>`. SP = C:\Users\Ayush\AppData\Local\Temp\claude\a5f846c8bc877353\8998487d-83d3-4803-a59f-244af194c525\scratchpad (also sweep3.cjs: the src-vs-dist token diff).
+- Tests: per file, `npx vitest run -c "<SP>\vitest.scratch.config.ts" --root . <path>`. SP = C:\Users\dev\AppData\Local\Temp\claude\a5f846c8bc877353\8998487d-83d3-4803-a59f-244af194c525\scratchpad (also sweep3.cjs: the src-vs-dist token diff).
 - The plugin tsc has 2 pre-existing "Cannot find module @ef-harness/ipc/transport/named-pipe-client.js" errors.
 
 ## Done (in source; daemon parts also in dist)

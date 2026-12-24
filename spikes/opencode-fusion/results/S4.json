@@ -7,7 +7,7 @@
       "name": "electron executable (repo-pinned, worktree node_modules)",
       "ok": null,
       "detail": {
-        "electronExe": "C:\\Users\\Ayush\\Desktop\\ef-wt\\task-208-opencode-spikes\\node_modules\\.pnpm\\electron@45.3.4\\node_modules\\electron\\dist\\electron.exe"
+        "electronExe": "C:\\Users\\dev\\Desktop\\ef-wt\\task-208-opencode-spikes\\node_modules\\.pnpm\\electron@45.3.4\\node_modules\\electron\\dist\\electron.exe"
       }
     },
     {
@@ -98,7 +98,7 @@
       "ok": true,
       "detail": {
         "defaultSessionSameAsOpenCode": false,
-        "shellPartition": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
+        "shellPartition": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
       }
     },
     {
@@ -172,7 +172,7 @@
       },
       "partitionIsolation": {
         "defaultSessionSameAsOpenCode": false,
-        "shellPartition": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
+        "shellPartition": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
       }
     },
     "consoleErrors": []

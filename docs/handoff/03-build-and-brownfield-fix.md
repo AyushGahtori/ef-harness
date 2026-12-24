@@ -1,7 +1,7 @@
 # 03 — Fix the two blockers: brownfield crash + daemon test failures
 
 Read `00-START-HERE.md` first. You are the **e2e / daemon worker**. Work in
-`C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
+`C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
 
 ## Background (what this is)
 

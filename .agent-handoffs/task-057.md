@@ -127,7 +127,7 @@ Replace the local ports when the sibling branches land. Do not import those pack
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-057-worker-loop-executor-checkpoints`:
+From `C:\Users\dev\Desktop\ef-wt\task-057-worker-loop-executor-checkpoints`:
 
 - `pnpm --filter @ef-harness/worker-loop typecheck` — exit 0.
 - `pnpm --filter @ef-harness/worker-loop lint` — exit 0.

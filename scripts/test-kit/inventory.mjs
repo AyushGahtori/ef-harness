@@ -41,7 +41,7 @@ export const COLUMNS = [
   "proposed_label",
 ];
 
-export const DEFAULT_LOG_DIR = "C:\\Users\\Ayush\\AppData\\Local\\Temp\\claude\\s\\689429324250\\scratchpad";
+export const DEFAULT_LOG_DIR = "C:\\Users\\dev\\AppData\\Local\\Temp\\claude\\s\\689429324250\\scratchpad";
 
 // ---- path -> area (plan section 5). First match wins. Anything left is AREA-UNMAPPED. ----------------
 export const AREA_RULES = [

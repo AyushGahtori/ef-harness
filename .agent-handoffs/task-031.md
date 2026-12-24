@@ -53,7 +53,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-031-named-pipe-ipc-transport`:
+From `C:\Users\dev\Desktop\ef-wt\task-031-named-pipe-ipc-transport`:
 
 - `pnpm --filter @ef-harness/ipc typecheck` — passed.
 - `pnpm --filter @ef-harness/ipc lint` — passed.

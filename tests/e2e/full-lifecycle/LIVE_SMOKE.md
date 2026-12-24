@@ -9,7 +9,7 @@ manual pass that proves the same path against the developer's real key and the i
 
 - `opencode --version` prints `1.17.12` (or newer) and `opencode.cmd` is on `PATH`.
 - A DeepSeek (or OpenAI/Anthropic) key is saved in **Connections** for the active project.
-- `C:\Users\Ayush\Desktop\ef-harness` on branch `feat/connection-plan-fix`, tree clean.
+- `C:\Users\dev\Desktop\ef-harness` on branch `feat/connection-plan-fix`, tree clean.
 - `pnpm build` has run, so `apps/daemon/dist` and `apps/renderer/dist` are current.
 
 ## 1. Boot and connect

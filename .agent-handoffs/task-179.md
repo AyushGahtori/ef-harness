@@ -64,7 +64,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-179-deploy-adapter-vercel-docker`:
+From `C:\Users\dev\Desktop\ef-wt\task-179-deploy-adapter-vercel-docker`:
 
 - `pnpm --filter @ef-harness/ship-deploy typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/ship-deploy lint` — pass (`eslint .`, exit 0).

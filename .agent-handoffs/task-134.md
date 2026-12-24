@@ -53,7 +53,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-134-m3-parallel-exit-gate`:
+From `C:\Users\dev\Desktop\ef-wt\task-134-m3-parallel-exit-gate`:
 
 - `pnpm --filter @ef-harness/e2e typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/e2e lint` — pass (`eslint .`, exit 0).

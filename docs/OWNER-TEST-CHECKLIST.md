@@ -15,7 +15,7 @@ Do the Launch section first. Then walk the feature rows. The automated section a
 Open PowerShell. Paste this, one block at a time.
 
 ```powershell
-cd "C:\Users\Ayush\Desktop\ef harness\ef-harness"
+cd "C:\Users\dev\Desktop\ef harness\ef-harness"
 $env:EF_HARNESS_PROFILE = "$env:TEMP\ef-owner-test"
 pnpm fused:start
 ```
@@ -35,7 +35,7 @@ If the window instead says the background service timed out, close it and run `p
 Version checks, in a second PowerShell window (the first one is busy with the app):
 
 ```powershell
-cd "C:\Users\Ayush\Desktop\ef harness\ef-harness"
+cd "C:\Users\dev\Desktop\ef harness\ef-harness"
 node scripts/bin/ef.mjs --version
 C:\efc\staging\resources\ef-cli.exe --version
 ```
@@ -47,7 +47,7 @@ Both should print a version and should not open another window. `node scripts/bi
 Only if you changed code and want a fresh compile. Skip this if you are only clicking through the app.
 
 ```powershell
-cd "C:\Users\Ayush\Desktop\ef harness\ef-harness"
+cd "C:\Users\dev\Desktop\ef harness\ef-harness"
 pnpm build
 ```
 
@@ -74,7 +74,7 @@ Do these in the window you opened in section 1. The Status column is what this c
 This repeats the same flows without you clicking. The dry-run needs no key.
 
 ```powershell
-cd "C:\Users\Ayush\Desktop\ef harness\ef-harness"
+cd "C:\Users\dev\Desktop\ef harness\ef-harness"
 node scripts/e2e/run-smoke.mjs --dry-run --scenario all
 ```
 
@@ -109,7 +109,7 @@ That deletes only the scratch profile from section 1.
 
 ## 6. Record of this check
 
-- `pnpm build` in `C:\Users\Ayush\Desktop\ef harness\ef-harness` ended `EXIT:0`.
+- `pnpm build` in `C:\Users\dev\Desktop\ef harness\ef-harness` ended `EXIT:0`.
 - Scratch profile launch (`EF_HARNESS_PROFILE` under `%TEMP%\ef-worker-04`, pipe `\\.\pipe\efharness-worker-04`): PowerShell printed `ef: EF Harness started (sibling-dev). If it is already running, the existing window is focused.` Desktop log `...\desktop\logs\20261209T004508\main.log` at 01:45:08 `main window visible`, at 01:46:45 `v2 CLI background service ready` version `2.0.0-local-1796777098746` url `http://127.0.0.1:56746`. Profile `opencode.json` plugin path is `apps\opencode-plugin` and `default_agent` is `ef-company`. `logs\harnessd.jsonl` contains `harnessd listening`. Ready file named pipe `\\.\pipe\efharness-worker-04`.
 - That same first log, at 01:47:14, warned `ef-harness renderer build not found` and listed only the home folder and the Electron folder. The plugin search was then changed so a dev run also looks in the plugin directory, and so a missing packaged renderer folder does not hide the source build. The plugin test `finds the source renderer from the plugin directory when the packaged renderer dir is missing` passed, and the rebuilt plugin bundle contains that search. Later launches in this check did not reach plugin startup (the service hit the two-minute limit), so there is no second desktop log that shows the warning gone.
 - `node scripts/e2e/run-smoke.mjs --dry-run --scenario all` printed 3/3 PASS and `EXIT:0` (58 s, 89 s, 142 s). Not run again after that.

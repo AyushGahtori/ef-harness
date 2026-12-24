@@ -102,7 +102,7 @@ No change to `schema/queries.sql`. The queue prepares `op_lookup` and `prune_ope
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-025-idempotency-group-commit`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-025-idempotency-group-commit`:
 
 - `pnpm --filter @ef-harness/db test -- write-queue` — pass, 4 files, 19 tests (vitest 5.1.1). Covered idempotent replay, `OpIdReusedError` on an altered request, synchronous missing `op_id`, 30-day `prune_operations` plus idle prune, savepoint isolation (10 ops with #3 failing and #7 replaying #2; 20 ops with one unexpected error), serial savepoint visibility, interactive-before-runtime priority, `SQLITE_FULL` rejecting all 10 callers and entering safe mode, backpressure, safe-mode dequeue halt, `flushRuntimeBatch`, `drainAndClose`, both R17-vs-T07 orders, propagation retry, and 50-worker p50/p95/p99 with `p99 < 50 ms`.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`).

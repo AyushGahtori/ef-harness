@@ -12,7 +12,7 @@ No real model was called. Everything below was checked with a fake model or a st
 
 2. Start the app. It is already rebuilt with the new code.
 
-       cd "C:\Users\Ayush\Desktop\ef harness\ef-harness"
+       cd "C:\Users\dev\Desktop\ef harness\ef-harness"
        node scripts/bin/ef.mjs stop
        node scripts/bin/ef.mjs
 

@@ -86,7 +86,7 @@ None. Canonical statements `claim_task`, `create_attempt`, `sweep_expired_leases
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-020-task-claiming-leases-sleep-guard`:
+From `C:\Users\dev\Desktop\ef-wt\task-020-task-claiming-leases-sleep-guard`:
 
 - `pnpm --filter @ef-harness/db test -- leases` — pass, 5 files, 31 tests. Covers all 6 claim refusals, deferred FK rejection at COMMIT, one-winner races, cancelled/superseded dependency retirement, glob-to-prefix boundaries, intent/granted sweep lifecycle, overlapping-sweep serialization, checkpoint round-trip, a +1 hour sleep with 4 attempts (3 live leases extended, 1 dead attempt fenced), and a -10 minute backward clock jump.
 - `pnpm --filter @ef-harness/db typecheck` — pass, exit 0 (`tsc -b`).

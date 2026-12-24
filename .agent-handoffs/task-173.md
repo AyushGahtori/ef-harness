@@ -79,7 +79,7 @@ Task 124 / 126 card **“I’ll fix it myself”**, Task 130 commit detection, a
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-173-human-fixed-it-myself`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-173-human-fixed-it-myself`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/integrator lint` — pass (`eslint .`, exit 0).

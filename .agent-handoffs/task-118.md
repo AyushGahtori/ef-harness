@@ -69,7 +69,7 @@ None. The package already depends on `@ef-harness/shared-contracts`, and tests u
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-118-governor-hysteresis-footprints`:
+From `C:\Users\dev\Desktop\ef-wt\task-118-governor-hysteresis-footprints`:
 
 - `pnpm --filter @ef-harness/governor test -- admission` — 6 files, 33 tests passed (10s enter, 30s recover, 3s spike with 0 transitions, 0s RED on low-memory and `< 2 GB`, 15/5/2 GB on each drive, verifier-before-worker heavy lane, Whisper over queued `qwen2.5-coder:14b`, footprint schema upsert and OOM queue).
 - `pnpm --filter @ef-harness/governor typecheck` — exit 0.

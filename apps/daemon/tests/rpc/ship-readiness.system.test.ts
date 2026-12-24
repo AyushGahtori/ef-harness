@@ -81,8 +81,8 @@ describe("ship.readiness: a branch ships only with a remote and a GitHub sign-in
     const repo = path.join(root, "app");
     execFileSync("git", ["init", "--initial-branch=feature-checkout", repo], { windowsHide: true });
     execFileSync("git", ["-C", repo, "config", "core.autocrlf", "false"], { windowsHide: true });
-    execFileSync("git", ["-C", repo, "config", "user.name", "Ayush Test"], { windowsHide: true });
-    execFileSync("git", ["-C", repo, "config", "user.email", "ayush-test@example.com"], { windowsHide: true });
+    execFileSync("git", ["-C", repo, "config", "user.name", "dev Test"], { windowsHide: true });
+    execFileSync("git", ["-C", repo, "config", "user.email", "dev-test@example.com"], { windowsHide: true });
     writeFileSync(path.join(repo, "README.md"), "app\n", "utf8");
     execFileSync("git", ["-C", repo, "add", "-A"], { windowsHide: true });
     execFileSync("git", ["-C", repo, "commit", "-m", "Add checkout totals"], { windowsHide: true });

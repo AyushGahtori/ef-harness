@@ -78,7 +78,7 @@ A shared contract or migration schedules a sync only when it intersects the feat
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-110-parallel-feature-branches-migrations`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-110-parallel-feature-branches-migrations`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/integrator lint` — pass (`eslint .`, exit 0).

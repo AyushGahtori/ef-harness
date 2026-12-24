@@ -68,7 +68,7 @@ Sibling task branches are not in this checkout. The queue calls local ports and 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-111-project-merge-queue-integrator`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-111-project-merge-queue-integrator`.
 
 - `pnpm --filter @ef-harness/integrator typecheck` — exit 0
 - `pnpm --filter @ef-harness/integrator lint` — exit 0

@@ -49,7 +49,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-010-closed-vocabularies`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-010-closed-vocabularies`:
 
 - `pnpm --filter @ef-harness/shared-contracts test -- vocabularies` — pass. Vitest 5.1.1: 5 files, 22 tests passed (SQL parity, basis/status, X-01–X-14 scopes, fast-check currency round-trips).
 - `pnpm --filter @ef-harness/shared-contracts typecheck` — pass (`tsc -b --pretty false`).

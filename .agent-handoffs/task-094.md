@@ -58,7 +58,7 @@ None. No `schema/` edit. Screen specs stay on the Task 084 `screen_spec` shape. 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-094-ui-design-system-pipeline`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-094-ui-design-system-pipeline`:
 
 - `pnpm --filter @ef-harness/planner test -- design-system` — 19 passed (four-choice interview and accept-all, comfortable/compact density, brand-asset suggestion vs apply, yellow `#FACC15` pairing `#0F172A` / `#854D0E`, orange `#FF7A45` pairing `#0F172A` / `#B23C0C`, light and dark contrast floors, dark 1px border and separate elevation, lint of `#7C3AED` / arbitrary Tailwind / `bg-white` / raw `<button>` vs a compliant `Button`, emitted ESLint and Stylelint modules, greenfield kit plus print layout, production bundle strip, CLI/API/headless skip with an unchanged `package.json`, brownfield adopt without overwriting CSS or primitives, locked ownership and Task 112 CCR, screen-spec rejection, clipping, remote font, and injected axe failure).
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.

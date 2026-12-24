@@ -97,7 +97,7 @@ After those barrels land, point the knowledge package at the upstream modules an
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-017-knowledge-graph-repo`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-017-knowledge-graph-repo`:
 
 - `pnpm --filter @ef-harness/db test -- knowledge` — pass. Vitest 5.1.1: 3 files, 18 tests passed (disjoint commits, stale node reads, negative edge-set reads at v=0, non-invalidating comment edges, NFC and no-op updates, basis rejection, dangling-edge rollback, knowledge barrier, id allocation after retirement, turns and evidence, duplicate names, as-of snapshots, keyset pages, edge re-add at revisions 5 and 8, dirty export, cyclic impact, depth cap, 5,100-node fanout, trigger guards).
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b --pretty false`).

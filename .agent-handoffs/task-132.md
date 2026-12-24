@@ -76,7 +76,7 @@ Manifest contract the signer (Task 196) must produce:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-132-component-downloader-park-updater`:
+From `C:\Users\dev\Desktop\ef-wt\task-132-component-downloader-park-updater`:
 
 - `pnpm --filter @ef-harness/daemon typecheck` — pass.
 - `pnpm --filter @ef-harness/desktop typecheck` — pass.

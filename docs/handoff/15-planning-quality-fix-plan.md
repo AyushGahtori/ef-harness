@@ -3,7 +3,7 @@
 Date: 2026-12-10. Status: plan only. No code was changed.
 
 Reviewed: the plan files EF created for "Swipe Shop" (`proj-4c425a26763e13b9`) in
-`C:\Users\Ayush\Documents\Default Project`, traced back to the generator code in this repo.
+`C:\Users\dev\Documents\Default Project`, traced back to the generator code in this repo.
 
 Contents: 1 verdict · 2 what 10/10 means · 3 what a 10/10 `ARCHITECTURE.md` looks like ·
 4 causes · 5 the one-pass fix · 6 every other file at 10/10 · 7 the current project ·
@@ -300,7 +300,7 @@ for reference only.
 ```text
 Read docs/handoff/15-planning-quality-fix-plan.md and implement steps A, B, C and D in order,
 without stopping between steps.
-- Repo C:\Users\Ayush\Desktop\ef harness\ef-harness, branch main. Work is uncommitted.
+- Repo C:\Users\dev\Desktop\ef harness\ef-harness, branch main. Work is uncommitted.
   No git writes. Back up first (git diff, and the list of untracked files).
 - Windows 11, non-admin shell. No new dependencies. Never print keys.
 - Put new tests in new files; run per file: npx vitest run <file>. Use fake models.

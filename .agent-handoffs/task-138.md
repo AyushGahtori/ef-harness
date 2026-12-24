@@ -97,7 +97,7 @@ None that require a schema migration. `schema/global.sql` `connections.currency`
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-138-openrouter-oauth-local-models`:
+From `C:\Users\dev\Desktop\ef-wt\task-138-openrouter-oauth-local-models`:
 
 - `pnpm --filter @ef-harness/providers typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/providers lint` — pass (`eslint .`, exit 0).

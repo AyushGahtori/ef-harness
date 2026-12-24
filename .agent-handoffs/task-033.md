@@ -64,7 +64,7 @@ When those packages land, prefer their error classes if they are the same types,
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-033-binary-artifact-streaming`:
+From `C:\Users\dev\Desktop\ef-wt\task-033-binary-artifact-streaming`:
 
 - `pnpm --filter @ef-harness/ipc test -- streams` — pass, 4 files, 19 tests. Covers a 25 MB Windows named-pipe round trip with a 4-chunk (256 KB) credit window and exact SHA-256; server payload buffer stayed within that window; `session.ping` / `build.stop` / `chat.send` stayed under 10 ms while 3 concurrent 25 MB streams ran; `build.stop` flushed before queued Channel 1 chunks; round-robin of two streams; disconnect, `stream.close`, zero-byte EOF, missing blob, corrupt mid-stream blob, and credit counts `-1`, `999999`, and `2^31` left 0 stream slots and 0 handles; `log.range` and `diff.get` returned only the requested viewport; a Channel 0 body over 1 MB was rejected and the pipe still answered `session.ping`; a 50 MB synthetic stream stayed inside a 4-chunk window.
 - `pnpm --filter @ef-harness/ipc typecheck` — pass (`tsc -b`).

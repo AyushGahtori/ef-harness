@@ -85,7 +85,7 @@ Sibling branches are not on this base (`649773097c387ae534b686ea5825f449f843aa7c
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-112-contract-change-request-pipeline`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-112-contract-change-request-pipeline`:
 
 - `pnpm --filter @ef-harness/integrator typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/integrator lint` — pass (`eslint .`, exit 0).

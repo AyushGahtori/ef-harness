@@ -64,7 +64,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-168-brownfield-l2-summaries`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-168-brownfield-l2-summaries`.
 
 - `pnpm --filter @ef-harness/brownfield test -- l2-cards` — pass (1 file, 6 tests).
 - `pnpm --filter @ef-harness/brownfield typecheck` — pass (`tsc -b`).

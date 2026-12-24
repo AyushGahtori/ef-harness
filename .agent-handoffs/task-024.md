@@ -53,7 +53,7 @@ None. Tasks 012, 013, 014, and 023 are not on `harness/integration` yet. This ta
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-024-cross-db-grant-protocol`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-024-cross-db-grant-protocol`:
 
 - `pnpm --filter @ef-harness/db test -- grants` — pass, 15 tests, 1 file.
 - `pnpm --filter @ef-harness/db typecheck` — pass, exit 0.

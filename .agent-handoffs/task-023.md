@@ -68,7 +68,7 @@ Task 010 integer converters and Task 013 `ProjectStateDb` are not on `harness/in
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-023-budget-reservation-ledger`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-023-budget-reservation-ledger`.
 
 ```text
 pnpm --filter @ef-harness/db exec tsc -b --pretty false

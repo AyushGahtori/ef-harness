@@ -5,10 +5,10 @@ import { defaultPipePath } from "../../src/bootstrap/paths.js";
 describe("defaultPipePath on Windows", () => {
   it("restores a single leading backslash, and says so once", () => {
     const warnings: string[] = [];
-    const pipe = defaultPipePath({ EF_HARNESS_PIPE: "\\.\\pipe\\efharness-dev-Ayush" }, "win32", (message) => warnings.push(message));
-    expect(pipe).toBe("\\\\.\\pipe\\efharness-dev-Ayush");
+    const pipe = defaultPipePath({ EF_HARNESS_PIPE: "\\.\\pipe\\efharness-dev-dev" }, "win32", (message) => warnings.push(message));
+    expect(pipe).toBe("\\\\.\\pipe\\efharness-dev-dev");
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("\\\\.\\pipe\\efharness-dev-Ayush");
+    expect(warnings[0]).toContain("\\\\.\\pipe\\efharness-dev-dev");
   });
 
   it("restores the prefix whatever the case of `pipe`", () => {

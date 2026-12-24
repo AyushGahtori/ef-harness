@@ -57,7 +57,7 @@ None. No `schema/` edits.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-127-calm-notification-inbox-ui`:
+From `C:\Users\dev\Desktop\ef-wt\task-127-calm-notification-inbox-ui`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0.
 - `pnpm --filter @ef-harness/renderer lint` — exit 0.

@@ -75,7 +75,7 @@ None for frozen root manifests. These vocabulary additions are required for a la
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-114-four-route-steering-dispatcher`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-114-four-route-steering-dispatcher`:
 
 - `pnpm --filter @ef-harness/steering typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/steering lint` — exit 0 (`eslint .`).

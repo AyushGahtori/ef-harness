@@ -4,13 +4,13 @@ Read `00-START-HERE.md` first (rules apply), BUT this task works in a DIFFERENT 
 
 ## WHERE you work
 
-- ONLY inside `C:\Users\Ayush\Desktop\ef-wt\`. NEVER touch `C:\Users\Ayush\Desktop\ef harness\ef-harness`.
-- These are git worktrees of the repo `C:\Users\Ayush\Desktop\ef harness` (its `main` is 6497730).
+- ONLY inside `C:\Users\dev\Desktop\ef-wt\`. NEVER touch `C:\Users\dev\Desktop\ef harness\ef-harness`.
+- These are git worktrees of the repo `C:\Users\dev\Desktop\ef harness` (its `main` is 6497730).
 - The audit was made against commit **2cb1953**. All 6 bugfix branches start from 2cb1953.
 
 ## Background
 
-An external audit listed bugs in 12 files: `C:\Users\Ayush\Downloads\bugs-row-01-*.md` … `bugs-row-10-*.md`,
+An external audit listed bugs in 12 files: `C:\Users\dev\Downloads\bugs-row-01-*.md` … `bugs-row-10-*.md`,
 `bugs-row-13-*.md`, `bugs-row-15-*.md`. Another AI (Antigravity) already wrote fixes in 6 worktrees, mostly
 UNCOMMITTED. Your job: verify each bug is really fixed, fix what is missing, commit, merge, clean up.
 
@@ -43,8 +43,8 @@ checkout (PARTIAL).
    - Quick checks only (typecheck of the package + the test files you touched; each < 2 min).
 2. Commit per audit row on that worktree's branch: message `fix(audit-row-NN): <short summary>` ending with
    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-3. Create merge worktree: from `C:\Users\Ayush\Desktop\ef harness` run
-   `git worktree add C:\Users\Ayush\Desktop\ef-wt\audit-merged -b bugfix/audit-merged 2cb1953`.
+3. Create merge worktree: from `C:\Users\dev\Desktop\ef harness` run
+   `git worktree add C:\Users\dev\Desktop\ef-wt\audit-merged -b bugfix/audit-merged 2cb1953`.
 4. In `audit-merged`, merge in THIS order (`git merge --no-ff <branch>`):
    1 `bugfix/sandbox-exit-leak`, 2 `bugfix/worktree-checkout-pool`, 3 `bugfix/runtime-perms-opencode`,
    4 `bugfix/daemon-pipe-planner`, 5 `bugfix/opencode-plugin`, 6 `bugfix/installer-fork`.

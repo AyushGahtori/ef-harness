@@ -56,7 +56,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-193-metalab-red-team-suite`:
+From `C:\Users\dev\Desktop\ef-wt\task-193-metalab-red-team-suite`:
 
 - `pnpm --filter @ef-harness/meta-lab typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/meta-lab lint` — pass (`eslint .`, exit 0).

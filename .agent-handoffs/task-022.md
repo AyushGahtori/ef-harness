@@ -95,7 +95,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-022-feature-project-lifecycles`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-022-feature-project-lifecycles`:
 
 - `pnpm --filter @ef-harness/db test -- lifecycles` — pass. Vitest v5.1.1: 5 files, 25 tests passed. Covers all 13 feature states, all 10 project states, `paused` orthogonality in `PHASE0` and `WAVES` (state and `current_wave` preserved), `advance_feature_leaves_merged` refusing zero tasks, zero leaves, and an `ACCEPTED` leaf while succeeding for merged leaves plus a `DRAFTED` wiring task, seven negative `DONE` checks with condition ids `"1"` through `"7"`, stale brief and contract versions, `fail`/`skip`/`missing` checks, a stale `check_version`, open CCR ids, waiver acceptance, epoch takeover fencing, downstream holds on `REOPENED`, and wave unlock only after upstream `DONE` plus the foundation gate.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b --pretty false`, exit 0).

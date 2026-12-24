@@ -65,7 +65,7 @@ Sibling branches are not on base `649773097c387ae534b686ea5825f449f843aa7c`. `In
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-156-canvas-box-chat-intents`:
+From `C:\Users\dev\Desktop\ef-wt\task-156-canvas-box-chat-intents`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0.
 - `pnpm --filter @ef-harness/renderer lint` — exit 0.

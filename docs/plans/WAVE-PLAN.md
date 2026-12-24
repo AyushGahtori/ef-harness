@@ -13,11 +13,11 @@ how overcome, exact test commands + results, each MUST item marked DONE/NOT DONE
 The planner judges from the report against the MUST list and sends the agent back to fix gaps itself.
 
 ## Agent ground rules (every brief includes these)
-- Repo: `C:\Users\Ayush\Desktop\ef harness\ef-harness` (pnpm 10 monorepo, Node 24, TypeScript, Windows).
+- Repo: `C:\Users\dev\Desktop\ef harness\ef-harness` (pnpm 10 monorepo, Node 24, TypeScript, Windows).
 - Read `CONTRIBUTING_AGENTS.md` first. Standing rule: **no fake connections**. Test doubles only where the real thing
   can't exist in CI, they must speak the real protocol and be named as doubles.
 - Imports only to a strictly lower layer, only through each package's `src/index.ts` barrel.
-- Use the codebase-memory MCP graph (project `C-Users-Ayush-Desktop-ef-harness-ef-harness`) before grepping:
+- Use the codebase-memory MCP graph (project `C-Users-dev-Desktop-ef-harness-ef-harness`) before grepping:
   load tools with ToolSearch `select:mcp__codebase-memory-mcp__search_graph,mcp__codebase-memory-mcp__trace_path,mcp__codebase-memory-mcp__get_code_snippet,mcp__codebase-memory-mcp__search_code`.
 - Invoke the `senior-backend` skill (Skill tool) once at the start and apply its practices: validate inputs,
   explicit error types, idempotency, tests for every branch.

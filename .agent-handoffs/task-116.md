@@ -124,7 +124,7 @@ Sibling branches are not on this base. Swap these local ports at integration:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-116-shared-question-queue-arbiter`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-116-shared-question-queue-arbiter`:
 
 - `pnpm --filter @ef-harness/steering typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/steering lint` — pass (`eslint .`, exit 0).

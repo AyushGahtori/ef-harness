@@ -128,7 +128,7 @@ None. No schema, shared-contract, or barrel change on this branch.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-123-phase-presets-popout-windows`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-123-phase-presets-popout-windows`.
 
 - `pnpm --filter @ef-harness/renderer typecheck` — pass
 - `pnpm --filter @ef-harness/renderer lint` — pass

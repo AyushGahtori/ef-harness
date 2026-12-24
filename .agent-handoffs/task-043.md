@@ -39,7 +39,7 @@ None. Windows token and ACL work goes through an in-repo PowerShell broker (`tie
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-043-sandbox-tier-c-d-selector`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-043-sandbox-tier-c-d-selector`:
 
 - `pnpm --filter @ef-harness/sandbox test -- tier-c-d-selector` — pass, 6 files, 29 tests (eligibility matrix, selector hold/opt-in/wrapped/UNC/pin, Tier D args and daemon probe, live Tier C write restriction on Windows, Tier E stub, WSL advice).
 - `pnpm --filter @ef-harness/sandbox typecheck` — pass.

@@ -101,7 +101,7 @@ Then the folder picker ([workspace and git](workspace-and-git.md)).
 | Column | Example |
 |---|---|
 | Label | “ChatGPT (personal)”, “OpenRouter (work)” |
-| Type and account | Plan · ChatGPT Pro · ayush@… |
+| Type and account | Plan · ChatGPT Pro · dev@… |
 | Status | Healthy · Needs sign-in · Key expires in 5 days · Limit reached until 14:05 · Rejected by provider |
 | Spends | “Plan allowance” or “Pay per token” |
 | Usage this week | “~18% of weekly share (estimated)” or “$3.42” |

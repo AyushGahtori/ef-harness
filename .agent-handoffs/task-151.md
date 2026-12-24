@@ -92,7 +92,7 @@ The scratch worktree is a real loose-object Git repository (`git rev-parse HEAD`
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-151-automated-adapter-conformance-suite`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-151-automated-adapter-conformance-suite`.
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (`eslint .`).

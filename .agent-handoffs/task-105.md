@@ -76,7 +76,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-105-m2-kitchen-exit-gate`:
+From `C:\Users\dev\Desktop\ef-wt\task-105-m2-kitchen-exit-gate`:
 
 - `pnpm --filter @ef-harness/e2e typecheck` — pass (`tsc -b --pretty false`)
 - `pnpm --filter @ef-harness/e2e lint` — pass (`eslint .`)

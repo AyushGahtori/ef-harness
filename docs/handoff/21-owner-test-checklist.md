@@ -1,7 +1,7 @@
 # Owner test checklist: fix wave 2026-12-10
 
 Everything is built (dist, renderer bundle, daemon bundle, plugin). Nothing is committed.
-The backup of the tree before this wave is at `C:\Users\Ayush\Desktop\ef harness\wip-backup-2026-12-10\`.
+The backup of the tree before this wave is at `C:\Users\dev\Desktop\ef harness\wip-backup-2026-12-10\`.
 
 ## Before you start
 1. Close every EF window. In Task Manager, make sure no `harnessd`, `electron` or `ef-cli-dev` from EF is left.

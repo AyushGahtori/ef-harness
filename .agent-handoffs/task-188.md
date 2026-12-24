@@ -76,7 +76,7 @@ Sibling tasks are not on `6497730`. This branch uses local ports; swap adapters 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-188-global-resource-broker`:
+Run from `C:\Users\dev\Desktop\ef-wt\task-188-global-resource-broker`:
 
 - `pnpm --filter @ef-harness/portability test -- broker` — pass, 4 files, 10 tests.
 - `pnpm --filter @ef-harness/portability typecheck` — pass (`tsc -b`).

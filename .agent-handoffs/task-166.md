@@ -57,7 +57,7 @@ None. Local ports stand in for dependencies not on this base:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-166-brownfield-l0-repo-scanner`:
+From `C:\Users\dev\Desktop\ef-wt\task-166-brownfield-l0-repo-scanner`:
 
 - `pnpm --filter @ef-harness/brownfield typecheck` — pass (`tsc -b`)
 - `pnpm --filter @ef-harness/brownfield lint` — pass

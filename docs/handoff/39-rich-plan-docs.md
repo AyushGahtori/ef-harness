@@ -1,10 +1,10 @@
 # Why generated projects get thin markdown, and the fix
 
 Date: 2026-12-15
-Source repo: `C:\Users\Ayush\Desktop\ef harness\ef-harness`
-Observed project: `C:\Users\Ayush\Desktop\todo\build-me-a-small-to-do-list-web-app-with-two-pag`
-Completeness reference: `C:\Users\Ayush\Documents\Default Project\.ef-harness\plans\**`
-(and `C:\Users\Ayush\Desktop\tinder\.ef-harness\plans\features\*.json`)
+Source repo: `C:\Users\dev\Desktop\ef harness\ef-harness`
+Observed project: `C:\Users\dev\Desktop\todo\build-me-a-small-to-do-list-web-app-with-two-pag`
+Completeness reference: `C:\Users\dev\Documents\Default Project\.ef-harness\plans\**`
+(and `C:\Users\dev\Desktop\tinder\.ef-harness\plans\features\*.json`)
 
 Design/style reference: the EF Harness repository's own root documents —
 `architecture.md`, `provider-connections.md`, `roadmap.md` and `IMPLEMENTATION_TASKS.md`.

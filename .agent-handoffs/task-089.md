@@ -59,7 +59,7 @@ Telemetry rows match `telemetry.db.telemetry` (`attempt`, `ts`, `kind`, `data`).
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-089-rule-matching-pull-to-push`:
+From `C:\Users\dev\Desktop\ef-wt\task-089-rule-matching-pull-to-push`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/planner lint` — pass (`eslint .`, exit 0).

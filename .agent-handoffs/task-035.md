@@ -61,7 +61,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-035-mingit-wrapper-folder-states`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-035-mingit-wrapper-folder-states`.
 
 - `pnpm --filter @ef-harness/git-engine test -- runner` — pass. Vitest v5.1.1: 8 files, 47 tests passed in 23.23s. Covers all 11 folder states on temporary directories (empty, files without Git, OS junk, clean, dirty, unborn plus dirty, mid-merge in a linked worktree, mid-rebase, cherry-pick, revert and rebase-apply markers, detached HEAD, Mercurial, Perforce, simulated OneDrive/Dropbox/iCloud/UNC, missing identity, shallow clone), the checkout-mutation guard, merge-tree clean and conflict predictions with an unchanged worktree and index, case collisions (`src/Foo.ts` vs `src/foo.ts`), UTF-8 filenames, and a path longer than 400 characters. Git integration suites use a 30s Vitest timeout so real `git.exe` spawns still finish when the suite runs in parallel.
 - `pnpm --filter @ef-harness/git-engine typecheck` — pass (`tsc -b --pretty false`).

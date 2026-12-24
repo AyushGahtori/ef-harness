@@ -146,7 +146,7 @@ not the project configuration.
 ## S6: does the v2 ACP engine run an EF worker attempt
 
 **Pass on the live criterion, with a list of what the H6 port must still change.** Run with the DeepSeek test key
-Ayush supplied (never printed or committed), in a sandbox (XDG and test-home folders redirected, temp profile), with
+dev supplied (never printed or committed), in a sandbox (XDG and test-home folders redirected, temp profile), with
 `OPENCODE_BIN` pointing at the stock v2.4.5 binary, so the installed app was not involved. The loopback relay is the
 only path to DeepSeek.
 

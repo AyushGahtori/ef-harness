@@ -1,7 +1,7 @@
 # 05 — Build the final Windows installer
 
 Read `00-START-HERE.md` first. **Start ONLY after task 04 reports DONE** (so the installer contains every fix).
-Work in `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
+Work in `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
 
 ## Background
 

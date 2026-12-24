@@ -60,7 +60,7 @@ None for frozen root manifests. These vocabulary and schema additions are requir
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-115-multi-interpretation-hold-engine`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-115-multi-interpretation-hold-engine`:
 
 - `pnpm --filter @ef-harness/steering typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/steering lint` — exit 0 (`eslint .`).

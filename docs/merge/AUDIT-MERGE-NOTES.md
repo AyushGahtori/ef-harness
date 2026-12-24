@@ -8,7 +8,7 @@ Audit-merged changes 142 files. 83 of them also have uncommitted work-tree chang
 renamed in the work tree (`*.test.ts` to `*.system.test.ts`), so the audit's edit must follow the rename.
 
 Method, and its limit: decisions below come from the audit commit subjects, the audit row files in
-`C:\Users\Ayush\Downloads\bugs-row-*.md`, per-file hunk-function contexts, and signature greps on both
+`C:\Users\dev\Downloads\bugs-row-*.md`, per-file hunk-function contexts, and signature greps on both
 sides. They are a plan, not a verified merge. Each overlap file is re-checked in Phase B when the conflict
 is resolved, and the audit's own test for that row must pass.
 

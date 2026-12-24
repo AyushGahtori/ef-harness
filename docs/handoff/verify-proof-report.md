@@ -88,7 +88,7 @@ No — a user cannot yet trust "Your app is ready" without the restricted-file f
 
 ## 8. Repeat Commands and Commit IDs
 
-Repeat full benchmark (one split at a time, `--maxWorkers=1`, from `C:\Users\Ayush\Desktop\ef-wt\verify-proof`):
+Repeat full benchmark (one split at a time, `--maxWorkers=1`, from `C:\Users\dev\Desktop\ef-wt\verify-proof`):
 ```powershell
 $env:EF_BENCH_FILTER='base'; $env:EF_BENCH_OUT='test-results\phase2-base.json'; node node_modules/vitest/vitest.mjs run benchmarks/broken-apps/verify-proof.system.test.ts --project system --maxWorkers=1
 $env:EF_BENCH_FILTER='harmless'; $env:EF_BENCH_BASE_JSON='test-results\phase2-base.json'; $env:EF_BENCH_OUT='test-results\phase2-harmless.json'; node node_modules/vitest/vitest.mjs run benchmarks/broken-apps/verify-proof.system.test.ts --project system --maxWorkers=1

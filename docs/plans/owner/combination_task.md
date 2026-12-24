@@ -7,11 +7,11 @@ Land every remaining isolated task branch (`task/090` through `task/200`), harve
 ## Sources read
 
 - **PROJECT:**
-  - `REPO_ROOT`: `c:/Users/Ayush/Desktop/ef harness` (`main` @ `649773097c387ae534b686ea5825f449f843aa7c`)
+  - `REPO_ROOT`: `c:/Users/dev/Desktop/ef harness` (`main` @ `649773097c387ae534b686ea5825f449f843aa7c`)
   - `INTEGRATION_BASE`: `harness/integration` @ `30f2e9cb41169e3cea11f1a9946db74a5b32cfde` in `C:/Users/me/Desktop/ef-wt/integration`
   - `ISOLATION`: `mixed` (`WORKTREE_ROOT = C:/Users/me/Desktop/ef-wt`, `202` dirs; `BRANCH_PATTERN = task/*`, `201` branches)
   - `IMPLEMENTATION_TASK_FILE`: `IMPLEMENTATION_TASKS.md` (`Task 001`–`Task 200`)
-  - `OUTPUT_PATH`: `c:/Users/Ayush/Desktop/ef harness/combination_task.md`
+  - `OUTPUT_PATH`: `c:/Users/dev/Desktop/ef harness/combination_task.md`
   - `VERIFY_COMMANDS`: `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `node schema/schema-test.js`, `pnpm verify:diagrams`, `node scripts/verify-docs-diagrams.mjs`, `pnpm verify:env`, `pnpm verify:harmony`
 - **AUTHORITY_ORDER:** (1) `schema/*.sql` + `schema/schema-test.js` + `architecture-deep-review.md` -> (2) `database-design.md`, `kernel-schema-and-protocol.md`, `open-design-questions.md` -> (3) `architecture-audit-response.md`, `architecture-review-decisions.md` -> (4) `architecture.md`, `build-pipeline.md`, `roadmap.md`, and topic `.md`/`.mmd` files (later revisions beat earlier ones) -> (5) `research/*.md`, `skills/infer-or-ask/SKILL.md`, `resume-changer-benchmark.json` -> (6) `IMPLEMENTATION_TASKS.md` -> (7) `.agent-handoffs/task-NNN.md` -> (8) task branch code. (`0` unresolvable contradictions exist after applying `AUTHORITY_ORDER`, so `Blockers` is omitted.)
 - **Root Architecture & Decision Docs (54):** `CONTRIBUTING_AGENTS.md`, `IMPLEMENTATION_TASKS.md`, `README.md`, `agent-graph-routing.md`, `agent-handoffs.md`, `agent-runtime-adapters.md`, `app-shell-and-governor.md`, `architecture-audit-response.md`, `architecture-deep-review.md`, `architecture-ideas.md`, `architecture-review-decisions.md`, `architecture.md`, `brownfield-discovery.md`, `build-cockpit.md`, `build-pipeline.md`, `completeness-gate.md`, `coordinator-and-recovery.md`, `database-design.md`, `desktop-app.md`, `discovery-depth-and-catalog.md`, `editor-coexistence.md`, `execution-capacity.md`, `external-intake.md`, `interactive-architecture.md`, `investigations-and-sweeps.md`, `kernel-schema-and-protocol.md`, `knowledge-database.md`, `knowledge-slicing.md`, `linked-architecture-revisions.md`, `linked-graphs-design.md`, `meta-lab.md`, `office-view.md`, `open-design-questions.md`, `opening-prompts.md`, `parallel-feature-integration.md`, `planning-and-crew.md`, `project-discovery.md`, `projects-portability-and-sync.md`, `prompt-contracts.md`, `provider-connections.md`, `roadmap.md`, `routing-design.md`, `sandbox-and-security.md`, `ship-and-deploy.md`, `spec-expansion.md`, `stops-undo-and-reentry.md`, `task-and-skill-architecture.md`, `test-environments.md`, `ui-design-system.md`, `v1-knowledge-corpus.md`, `verification-and-isolation.md`, `verification-for-real-apps.md`, `worker-loop.md`, `workspace-and-git.md`.
@@ -28,7 +28,7 @@ Land every remaining isolated task branch (`task/090` through `task/200`), harve
 
 | Task | Branch | Tip SHA | Worktree | Status on `harness/integration` | Uncommitted Delta | Assigned Combination Task |
 | --- | --- | --- | --- | --- | --- | --- |
-| `001` | `main` | `6497730` | `c:/Users/Ayush/Desktop/ef harness` | Ancestor (Baseline) | Clean (audit docs untracked only) | `C01` (DAG verification) |
+| `001` | `main` | `6497730` | `c:/Users/dev/Desktop/ef harness` | Ancestor (Baseline) | Clean (audit docs untracked only) | `C01` (DAG verification) |
 | `002` | `task/002-spike-node-sqlite-electron` | `c117ff2` | `C:/Users/me/Desktop/ef-wt/task-002-spike-node-sqlite-electron` | Merged ancestor | Clean | `C01` |
 | `003` | `task/003-spike-windows-sandbox` | `2938e90` | `C:/Users/me/Desktop/ef-wt/task-003-spike-windows-sandbox` | Merged ancestor | Clean | `C01` |
 | `004` | `task/004-spike-execution-capacity` | `a1d3a28` | `C:/Users/me/Desktop/ef-wt/task-004-spike-execution-capacity` | Merged ancestor | Clean | `C01` |

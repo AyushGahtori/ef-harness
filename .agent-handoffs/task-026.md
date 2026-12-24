@@ -74,7 +74,7 @@ None. `schema/state.sql` and `schema/queries.sql` are unchanged. `register_deliv
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-026-transactional-outbox`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-026-transactional-outbox`:
 
 - `pnpm --filter @ef-harness/db test -- outbox` — pass, 2 files, 19 tests (atomic append + rollback, `EmptyOutboxConsumersError` before SQL, `TelemetryNotAllowedInOutboxError` for `telemetry.*` / `worker.heartbeat` / `token.delta`, schema-test R1 and unacked prune, seq `1, 2` pruned then next is `3`, gap-free replay, `resyncRequired` when `sinceSeq` precedes retained history, `outbox_pending` query plan, crash retry, receipt dedupe, `ContractChanged` + `DependencyReady`, slow-consumer lag).
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`).

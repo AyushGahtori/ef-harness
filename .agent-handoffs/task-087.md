@@ -66,7 +66,7 @@ None for frozen root manifests. These vocabulary and schema additions are requir
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-087-hybrid-revision-impact-engine`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-087-hybrid-revision-impact-engine`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/planner lint` — exit 0 (`eslint .`).

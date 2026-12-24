@@ -73,7 +73,7 @@ Release Authenticode (CI only, never in repo):
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-196-windows-packaging-nsis`:
+From `C:\Users\dev\Desktop\ef-wt\task-196-windows-packaging-nsis`:
 
 - `node scripts/packaging/build-win-nsis.mjs --unsigned-dev` — pass (JSON `ok:true`, `unpackedBytes` ~46 500, installer stub when `--dir` omitted, exit 0).
 - `node scripts/packaging/build-win-nsis.mjs --unsigned-dev --dir` — pass (lean `win-unpacked` < 180 MB, `integrity-manifest.json`, `sbom.cdx.json`, `SHA256SUMS.txt`, exit 0).

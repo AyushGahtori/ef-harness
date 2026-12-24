@@ -87,7 +87,7 @@ None. Output shapes follow `prompt-contracts.md` discovery schemas and the basis
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-070-discovery-prompts-quote-verifier`:
+From `C:\Users\dev\Desktop\ef-wt\task-070-discovery-prompts-quote-verifier`:
 
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/discovery lint` — pass (`eslint .`, exit 0).

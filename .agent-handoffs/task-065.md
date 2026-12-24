@@ -116,7 +116,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-065-hint-ladder-dispute-routing`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-065-hint-ladder-dispute-routing`.
 
 - `pnpm --filter @ef-harness/verifier typecheck` — exit 0
 - `pnpm --filter @ef-harness/verifier lint` — exit 0

@@ -113,7 +113,7 @@ None. `cas_pins`, `projects.status`, and `meta.stream_epoch` / `meta.last_rev` a
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-016-backups-corruption-recovery`:
+From `C:\Users\dev\Desktop\ef-wt\task-016-backups-corruption-recovery`:
 
 - `pnpm --filter @ef-harness/db test -- recovery` — passed, 4 files, 15 tests (rotation of 24 hourly and 7 daily backups, CAS pin before expose and unpin on rotation, idle hourly skip, corrupt-backup skip, WAL quarantine, `stream_epoch` bump, replay report, telemetry and code-index rebuild). `sqlite3` is not on PATH; salvage uses the table-by-table fallback and does not spawn a missing CLI.
 - `pnpm --filter @ef-harness/db typecheck` — passed (`tsc -b --pretty false`).

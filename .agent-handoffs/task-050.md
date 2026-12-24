@@ -50,7 +50,7 @@ Task 049's `ServiceProvider` should match `create(ServiceCreateRequest) / resetD
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-050-native-backing-services`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-050-native-backing-services`:
 
 - `pnpm --filter @ef-harness/test-env test -- services` — pass. 8 files, 28 passed, 3 skipped. Skipped tests are the real Postgres, Mailpit, and Garnet/Memurai launches; no binaries were installed under `%LOCALAPPDATA%\EFHarness\components\`.
 - `pnpm --filter @ef-harness/test-env typecheck` — pass (`tsc -b --pretty false`).

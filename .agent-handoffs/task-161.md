@@ -70,7 +70,7 @@ None. Local `VisualSteerV1Output` mirrors `VisualSteerV1Schema` from Task 009 fo
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-161-jsx-source-plugin-point-to-fix` (run after `pnpm install`):
+From `C:\Users\dev\Desktop\ef-wt\task-161-jsx-source-plugin-point-to-fix` (run after `pnpm install`):
 
 - `pnpm --filter @ef-harness/planner typecheck` — pass (expected exit 0)
 - `pnpm --filter @ef-harness/planner lint` — pass (expected exit 0)

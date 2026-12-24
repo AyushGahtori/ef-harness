@@ -72,7 +72,7 @@ Task 014 should persist that companion (new columns or a side table) without eve
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-139-copilot-cursor-subscription-auth`:
+From `C:\Users\dev\Desktop\ef-wt\task-139-copilot-cursor-subscription-auth`:
 
 - `pnpm --filter @ef-harness/providers typecheck` — passed (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/providers lint` — passed (`eslint .`).

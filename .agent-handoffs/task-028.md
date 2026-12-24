@@ -59,7 +59,7 @@ None. `schema/global.sql`, `schema/state.sql`, and `schema/queries.sql` are unch
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-028-cas-artifact-store-gc`:
+From `C:\Users\dev\Desktop\ef-wt\task-028-cas-artifact-store-gc`:
 
 - `pnpm --filter @ef-harness/db test -- cas` — pass, 22 tests, 1 file.
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`).

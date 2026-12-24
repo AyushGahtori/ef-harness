@@ -129,7 +129,7 @@ Sibling branches are not on this base (`6497730`). Local ports to swap at integr
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-104-corpus-wave2-packs-14-skills`:
+From `C:\Users\dev\Desktop\ef-wt\task-104-corpus-wave2-packs-14-skills`:
 
 - `pnpm --filter @ef-harness/discovery test -- corpus-wave2` — pass, 1 file, 11 tests. Covers 15 questions, 46 elaborations, closed 28 tags, duplicate id and asymmetric conflict in under 500 ms, 87-question stage coherence (44 + 28 + 15) with a deliberate conflict and a broken `requires`, web/CLI/API dormancy, the phone-link near miss, extension skill injection with SSR/SEO marked not applicable, Electron plus SQLite desktop activation, 20/20 canary receipts, the top-2 skill cap, a 2045-token rejection (`2045 > 2000`), and a `~/.config/tool` home-directory rejection.
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b --pretty false`, exit 0).

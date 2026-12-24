@@ -81,7 +81,7 @@ No root `package.json`, lockfile, tsconfig, eslint, or package-barrel edits.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-093-phase0-controller-gate0`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-093-phase0-controller-gate0`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

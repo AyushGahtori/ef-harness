@@ -47,7 +47,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-186-orphan-branch-portability`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-186-orphan-branch-portability`.
 
 - `pnpm --filter @ef-harness/portability test -- exporter` — pass (Vitest v5.1.1: 1 file, 10 tests passed; real Git repos, real age encrypt, 300-entity warm delta bounded ops)
 - `pnpm --filter @ef-harness/portability typecheck` — pass (`tsc -b --pretty false`)

@@ -119,7 +119,7 @@ None. Sibling contracts are consumed through local ports. No schema, barrel, or 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-063-multi-surface-verifiers`:
+From `C:\Users\dev\Desktop\ef-wt\task-063-multi-surface-verifiers`:
 
 - `pnpm --filter @ef-harness/verifier typecheck` — pass (exit 0).
 - `pnpm --filter @ef-harness/verifier lint` — pass (exit 0).

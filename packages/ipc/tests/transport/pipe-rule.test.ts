@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sanitizePipeUser } from "../../src/transport/pipe-rule.mjs";
 
-const NAMES = ["Ayush", "Ada Lovelace", "DOMAIN\\Ayush", "", "Иван", "Петр", "José", "日本"];
+const NAMES = ["dev", "Ada Lovelace", "DOMAIN\\dev", "", "Иван", "Петр", "José", "日本"];
 
 describe("the pipe name of a user", () => {
   it("is what it always was for an ASCII name, and differs between names in other letters", () => {
-    expect(sanitizePipeUser("Ayush")).toBe("Ayush");
+    expect(sanitizePipeUser("dev")).toBe("dev");
     expect(sanitizePipeUser("Ada Lovelace")).toBe("Ada_Lovelace");
     expect(sanitizePipeUser("")).toBe("user");
     expect(sanitizePipeUser("Иван")).toMatch(/^____-[0-9a-f]{8}$/);

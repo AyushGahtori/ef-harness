@@ -6,7 +6,7 @@ const session = (id: string, server = "local"): ProjectTabLike & { id: string } 
 
 describe("normalizeDirectory", () => {
   test("makes Windows spellings of one folder equal", () => {
-    expect(normalizeDirectory("C:\Users\Ayush\ef-test-1")).toBe(normalizeDirectory("c:/users/ayush/ef-test-1/"))
+    expect(normalizeDirectory("C:\Users\dev\ef-test-1")).toBe(normalizeDirectory("c:/users/dev/ef-test-1/"))
   })
 
   test("keeps a root folder", () => {

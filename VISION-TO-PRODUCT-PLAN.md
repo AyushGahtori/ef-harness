@@ -53,12 +53,12 @@ The order below is **dependency-driven**: do NOT spend weeks on visual polish or
 #### Step P0.1 — Toolchain & Upstream OpenCode v2.4.5 Fork Bootstrap
 - **Actions:**
   1. Install **Bun** on Windows (`powershell -c "irm bun.sh/install.ps1 | iex"` or `winget install Oven-sh.Bun`) and verify `bun --version` on `PATH`.
-  2. Fork & clone upstream OpenCode pinned to **`v2.4.5`** into a sibling repo (e.g., `C:\Users\Ayush\Desktop\ef-harness-app` tracking `AyushGahtori/ef-harness-app`).
+  2. Fork & clone upstream OpenCode pinned to **`v2.4.5`** into a sibling repo (e.g., `C:\Users\dev\Desktop\ef-harness-app` tracking `AyushGahtori/ef-harness-app`).
   3. Confirm a clean stock `v2.4.5` desktop dev build launches on Windows before applying any EF patches.
 - **Exit gate:** Stock OpenCode v2.4.5 Desktop window opens locally from `ef-harness-app`.
 
 #### Step P0.2 — Replace Scaffolding Patches (`F1`–`F10`) with Real Upstream v2.4.5 Integration
-- **Gap being closed:** Today [scripts/opencode-fork/patches.mjs](file:///c:/Users/Ayush/Desktop/ef%20harness/ef-harness/scripts/opencode-fork/patches.mjs) writes standalone helper files (`F2`, `F5`, `F9`, `F10`) and appends exports (`F3`) instead of wiring into upstream v2.4.5's real files.
+- **Gap being closed:** Today [scripts/opencode-fork/patches.mjs](file:///c:/Users/dev/Desktop/ef%20harness/ef-harness/scripts/opencode-fork/patches.mjs) writes standalone helper files (`F2`, `F5`, `F9`, `F10`) and appends exports (`F3`) instead of wiring into upstream v2.4.5's real files.
 - **Actions:**
   1. Map each patch (`F1`–`F10`) onto the **real** OpenCode v2.4.5 source files in `ef-harness-app`:
      - `F1`: Global app ID `"ef-harness"` (isolated `%LOCALAPPDATA%\ef-harness`, zero collision with stock OpenCode).

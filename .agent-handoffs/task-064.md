@@ -97,7 +97,7 @@ Judge family rule: if two or more families are connected and the requested judge
 
 ## Exact Verification Commands & Results
 
-Commands were run from `C:\Users\Ayush\Desktop\ef-wt\task-064-ai-eval-property-mutation-probes`.
+Commands were run from `C:\Users\dev\Desktop\ef-wt\task-064-ai-eval-property-mutation-probes`.
 
 - `pnpm --filter @ef-harness/verifier typecheck` — passed (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/verifier lint` — passed (`eslint .`, exit 0).

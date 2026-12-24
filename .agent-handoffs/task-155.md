@@ -88,7 +88,7 @@ Sibling packages are not on this base. The composer talks to them through local 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-155-single-composer-state-machine`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-155-single-composer-state-machine`.
 
 - `pnpm --filter @ef-harness/renderer typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/renderer lint` — pass (`eslint .`).

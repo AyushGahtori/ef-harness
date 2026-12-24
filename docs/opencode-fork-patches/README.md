@@ -62,12 +62,12 @@ The paths in the earlier draft of this document (`packages/opencode/...`, `packa
 
 1. Apply the patches to a clean OpenCode v2.4.5 checkout (the clone must be on `ef/main`, at the pinned commit):
    ```powershell
-   node scripts/opencode-fork/apply-patches.mjs --target "C:\Users\Ayush\Desktop\ef harness\ef-harness-app"
+   node scripts/opencode-fork/apply-patches.mjs --target "C:\Users\dev\Desktop\ef harness\ef-harness-app"
    ```
    A second run is a no-op. `--dry-run` validates without writing.
 2. Verify all `F1`–`F18` invariants and the branding scan on the lines the kit adds:
    ```powershell
-   node scripts/opencode-fork/verify-patches.mjs --target "C:\Users\Ayush\Desktop\ef harness\ef-harness-app"
+   node scripts/opencode-fork/verify-patches.mjs --target "C:\Users\dev\Desktop\ef harness\ef-harness-app"
    ```
 3. Check the kit definitions without a clone:
    ```powershell
@@ -80,12 +80,12 @@ The paths in the earlier draft of this document (`packages/opencode/...`, `packa
 
 - **Prerequisite (once):** a stock tree of the pinned commit with its dependencies, outside the clone, for example:
   ```powershell
-  git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" archive HEAD | tar -x -C C:\efc\stock
+  git -C "C:\Users\dev\Desktop\ef harness\ef-harness-app" archive HEAD | tar -x -C C:\efc\stock
   cd C:\efc\stock; bun install --frozen-lockfile
   ```
 - **One command** (builds both single-target binaries into `--dist`, then runs every row):
   ```powershell
-  node scripts/opencode-fork/conformance/run.mjs --build --stock-tree C:\efc\stock --patched-tree "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" --dist C:\efc\dist --out C:\efc\conformance
+  node scripts/opencode-fork/conformance/run.mjs --build --stock-tree C:\efc\stock --patched-tree "C:\Users\dev\Desktop\ef harness\ef-harness-app" --dist C:\efc\dist --out C:\efc\conformance
   ```
   To reuse binaries already built, pass `--stock-exe <opencode.exe> --patched-exe <ef-cli.exe>` instead of `--build`. `--only <substring>` runs matching rows. Exit status is 0 only when every row passes. `results.json` in `--out` holds every row with its failures and the OpenAPI pointers that differ.
 - **Row kinds.** `same`: the normalized output and the exit code are identical on both builds. `intended`: the outputs differ, and the patched output maps back to the stock output only through the tokens of the named F-patch (`BRANDING_TOKENS` in `cases.mjs`: `F1` `ef-harness`/`opencode`, `F4` `ef-cli` and `ef`/`opencode`, `F12` `EF Harness`/`OpenCode`). An intended row whose outputs do not differ fails, because the patch is not doing anything. Auto-discovered `--help` rows follow the same rule, and each command and nested subcommand gets one.

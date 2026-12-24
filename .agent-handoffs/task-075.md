@@ -149,7 +149,7 @@ Local ports, because sibling branches are not on this base:
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-075-corpus-loader-core-data-auth`:
+From `C:\Users\dev\Desktop\ef-wt\task-075-corpus-loader-core-data-auth`:
 
 - `pnpm --filter @ef-harness/discovery test -- corpus-loader` — passed, 4 files, 20 tests. Counts are core 18, data 6, auth 5. Hash is stable across two loads. Adversarial tag, duplicate id, cycle, 4 positive examples, 1 negative example, duplicate YAML key, must-ask floor, asymmetric conflict, and orphan criterion fail with file and id or line diagnostics. Eval export is 145 positive and 58 negative. Real-pack validation completed in under 500 ms.
 - `pnpm --filter @ef-harness/discovery typecheck` — passed.

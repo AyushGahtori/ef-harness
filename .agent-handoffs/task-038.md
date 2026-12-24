@@ -56,7 +56,7 @@ None. `GitRunner.execGit` / `resolveGitBinary` is consumed as a constructor port
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-038-worktree-slot-manager`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-038-worktree-slot-manager`:
 
 - `pnpm --filter @ef-harness/git-engine typecheck` — passed (exit 0).
 - `pnpm --filter @ef-harness/git-engine lint` — passed (exit 0).

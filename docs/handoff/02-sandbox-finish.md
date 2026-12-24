@@ -1,7 +1,7 @@
 # 02 — Finish the sandbox pool startup sweep
 
 Read `00-START-HERE.md` first. You are the **sandbox / checkout worker**. Work in
-`C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
+`C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
 
 ## Background (what this is)
 
@@ -36,7 +36,7 @@ B. Add a test in `packages/planner/src/sequential-runner/` (next to `git-workspa
    create a fake `<slotRoot>-removing/old-tree` folder, start the workspace, assert the folder is gone after the
    detached removal finishes (poll with a bounded wait ≤ 30 s), and assert a sibling folder outside it is untouched.
 C. Do NOT edit `packages/sandbox/src/tier-c-d-selector/tier-c-broker.ts` — task 03 owns it.
-D. Delete the probe scripts in `C:\Users\Ayush\AppData\Local\Temp\claude\s\689429324250\scratchpad\`:
+D. Delete the probe scripts in `C:\Users\dev\AppData\Local\Temp\claude\s\689429324250\scratchpad\`:
    `acl-*.ps1`, `acl-variants.mjs`, `detach-*.mjs`, `measure-*.mjs`. Keep `*.log`.
 
 ## Files you may edit

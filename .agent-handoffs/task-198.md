@@ -69,7 +69,7 @@ Request `tests/e2e/vitest.config.ts` include glob extension (above) so `pnpm --f
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-198-performance-scale-cert`:
+From `C:\Users\dev\Desktop\ef-wt\task-198-performance-scale-cert`:
 
 - `pnpm --filter @ef-harness/e2e exec vitest run --config perf-scale/perf-scale.vitest.ts -- perf-scale` — pass (Vitest v5.1.1, 7 files, 10 tests, ~18–58 s wall depending on cold 200 MB synthesis). All 6 SLOs green; `ScaleBenchmarkScorecard` records hardware (`win32`, 12 logical CPUs, 16 GB RAM). Observed highlights: SLO 1 DB write p99 ~1.4 ms; SLO 2 board p95 ~0.08 ms; SLO 3 full views export ~8 ms; SLO 4 migration ~3–4.6 s (peak RSS ~78 MB) on synthetic ~200 MB `state.db`; SLO 6 pipe p99 ~4.9 ms with keep-alive loopback + `TCP_NODELAY`.
 - `pnpm --filter @ef-harness/e2e test -- perf-scale` — **expected fail until vitest include wiring** (`No test files found`; default config includes only `tests/**/*.test.ts`).

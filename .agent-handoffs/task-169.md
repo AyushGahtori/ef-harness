@@ -61,7 +61,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-169-brownfield-opening-flow`:
+From `C:\Users\dev\Desktop\ef-wt\task-169-brownfield-opening-flow`:
 
 - `pnpm --filter @ef-harness/brownfield typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/brownfield lint` — pass (`eslint .`, exit 0).

@@ -82,7 +82,7 @@ None. Opt-in state fits the existing `global.db` `settings` table (`key` text, `
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-148-gemini-cli-optional-adapter` on `task/148-gemini-cli-optional-adapter`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-148-gemini-cli-optional-adapter` on `task/148-gemini-cli-optional-adapter`.
 
 - `pnpm --filter @ef-harness/runtime-adapters test -- gemini-cli` — pass, 3 files, 14 tests (repeated once; both runs passed). Covers default-off `startSession` refusal before spawn, notice persistence, personal-directory path spy across probe / authStatus / startSession / visible login, wrapped and stripped fake `gemini --acp`, secret-path and `git push` deny, stripped `harness.run` routing, `usage_update` totals, `RESOURCE_EXHAUSTED` park with `cwnd = 0` and refused silent paid fallback, transient 429 backoff, settings disable, `route_revoked`, version floor, missing `--acp`, and visible-login cancel.
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (eslint, exit 0).

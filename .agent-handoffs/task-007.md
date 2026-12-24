@@ -134,11 +134,11 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef harness`:
+From `C:\Users\dev\Desktop\ef harness`:
 
-- `node scripts/agent-worktree.mjs create 007 canonical-hashing-ids` — created `task/007-canonical-hashing-ids` at `C:\Users\Ayush\Desktop\ef-wt\task-007-canonical-hashing-ids`.
+- `node scripts/agent-worktree.mjs create 007 canonical-hashing-ids` — created `task/007-canonical-hashing-ids` at `C:\Users\dev\Desktop\ef-wt\task-007-canonical-hashing-ids`.
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-007-canonical-hashing-ids`:
+From `C:\Users\dev\Desktop\ef-wt\task-007-canonical-hashing-ids`:
 
 - `pnpm --filter @ef-harness/shared-contracts test -- canonical` — passed, 7 files, 36 tests (RFC 8785 sample bytes and Appendix B numbers, fast-check properties at 500 runs each).
 - `pnpm --filter @ef-harness/shared-contracts typecheck` — passed (`tsc -b --pretty false`).

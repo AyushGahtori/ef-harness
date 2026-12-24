@@ -70,7 +70,7 @@ Spawn contract for the integrator: `codex` args are exactly `["app-server"]` unl
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-144-codex-runtime-adapter` on `task/144-codex-runtime-adapter`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-144-codex-runtime-adapter` on `task/144-codex-runtime-adapter`:
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — exit 0.
 - `pnpm --filter @ef-harness/runtime-adapters lint` — exit 0.

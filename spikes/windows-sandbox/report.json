@@ -119,7 +119,7 @@
     "git": "EPERM",
     "canary": "read",
     "tcp": "CONNECTED",
-    "home": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-harness-task-003-5AGzLv\\work\\home",
+    "home": "C:\\Users\\dev\\AppData\\Local\\Temp\\ef-harness-task-003-5AGzLv\\work\\home",
     "ghToken": false,
     "httpProxy": "http://127.0.0.1:9",
     "hardlink": "EPERM",
@@ -175,7 +175,7 @@
     "icaclsSyntheticSid": "icacls returns 1332 for an unmapped S-1-5-21 capability SID; the empty-slot grant uses the same SecurityIdentifier API as the token"
   },
   "hardlink": {
-    "user": "desktop-fmv2lg3\\ayush",
+    "user": "DESKTOP-DEV\\dev",
     "sameFile": true,
     "ino": 1407374888401936,
     "nlink": 2,
@@ -378,7 +378,7 @@
   ],
   "filesystem": {
     "workspace": {
-      "path": "C:\\Users\\Ayush\\Desktop\\ef-wt\\task-003-spike-windows-sandbox",
+      "path": "C:\\Users\\dev\\Desktop\\ef-wt\\task-003-spike-windows-sandbox",
       "kind": "ntfs",
       "aclCapable": true,
       "recommendedTiers": [

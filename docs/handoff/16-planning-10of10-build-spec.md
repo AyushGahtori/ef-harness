@@ -5,7 +5,7 @@ For the agent who implements the fix. Written 2026-12-10. No code has been chang
 Background is in [15-planning-quality-fix-plan.md](15-planning-quality-fix-plan.md): section 1a is
 the full list of what is missing, section 3 is the target `ARCHITECTURE.md`, section 4 the causes.
 
-Paths below are inside `C:\Users\Ayush\Desktop\ef harness\ef-harness`. Line numbers are approximate.
+Paths below are inside `C:\Users\dev\Desktop\ef harness\ef-harness`. Line numbers are approximate.
 Each work package says **Read first** where the code was not fully read when this was written.
 
 ## 0. Rules
@@ -28,7 +28,7 @@ The plan documents are made without a model, so you can re-render the bad projec
 like.
 
 1. Copy `%LOCALAPPDATA%\EFHarness-dev\projects\proj-4c425a26763e13b9\` to a temp folder. Copy
-   `C:\Users\Ayush\Documents\Default Project\.ef-harness\plans\features\*.json` too.
+   `C:\Users\dev\Documents\Default Project\.ef-harness\plans\features\*.json` too.
 2. Write a script that builds a `GoldPlanInput` and calls `renderGoldPlanPack(outDir, input)`.
    Copy how `apps/daemon/src/pipeline/planning-plan-views.ts` (about lines 95–195) builds it:
    - `nodes`: `SELECT ... FROM nodes WHERE status IN ('draft','active')`, with `fields` parsed.

@@ -75,7 +75,7 @@ Preset caps follow the kitchen illustration in `planning-and-crew.md`: Fastest h
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-107-heft-scheduler-crew-presets`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-107-heft-scheduler-crew-presets`.
 
 - `pnpm --filter @ef-harness/planner typecheck` — pass (`tsc -b`).
 - `pnpm --filter @ef-harness/planner lint` — pass (`eslint .`).

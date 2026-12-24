@@ -53,7 +53,7 @@ None. `pending_verification` is stored in `nodes.fields.status`. `nodes.status` 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-071-entailment-derivations-reopening`:
+From `C:\Users\dev\Desktop\ef-wt\task-071-entailment-derivations-reopening`:
 
 - `pnpm --filter @ef-harness/discovery typecheck` — exit 0.
 - `pnpm --filter @ef-harness/discovery lint` — exit 0.

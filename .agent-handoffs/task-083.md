@@ -51,7 +51,7 @@ No root `package.json` script changes.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-083-system-architecture-synthesizer`:
+From `C:\Users\dev\Desktop\ef-wt\task-083-system-architecture-synthesizer`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0. Four warnings, zero errors: unused `eslint-disable` directives inside the vendored Mermaid bundle.

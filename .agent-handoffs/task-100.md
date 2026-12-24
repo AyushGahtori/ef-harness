@@ -83,7 +83,7 @@ Task 097 (external intake converters) is not merged here. This subtree does not 
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-100-bug-har-scrubber-triage` on `task/100-bug-har-scrubber-triage`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-100-bug-har-scrubber-triage` on `task/100-bug-har-scrubber-triage`.
 
 - `pnpm --filter @ef-harness/intake test -- bug-scrubber` — passed. 3 files, 15 tests (auth headers, cookies, JWTs, API keys, PEM, Postgres URLs, hidden Unicode, `[EMAIL_1]` / `[EMAIL_2]`, multi-megabyte HAR under 80 KB, malformed HAR, local source maps, ignored remote maps, tool-less symptom cards, hostile tool payload, fail-closed CAS/sqlite).
 - `pnpm --filter @ef-harness/intake typecheck` — passed (`tsc -b --pretty false`, exit 0).

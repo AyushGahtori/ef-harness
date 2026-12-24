@@ -73,7 +73,7 @@ Sibling branches are not on this base. Local ports stand in for them. Swap at in
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-090-master-planner-wave-budgets`:
+From `C:\Users\dev\Desktop\ef-wt\task-090-master-planner-wave-budgets`:
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

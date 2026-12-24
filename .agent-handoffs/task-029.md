@@ -66,7 +66,7 @@ Task 028's `CasBlobStore` needs to accept an already-framed payload so Task 029 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-029-seekable-logs-retention-archive`:
+From `C:\Users\dev\Desktop\ef-wt\task-029-seekable-logs-retention-archive`:
 
 - `pnpm --filter @ef-harness/db test -- artifacts` — pass, 2 files, 10 tests (5 MB / 80,000-line window decompresses at most 2 frames; 10 MB lines 95,000–95,100 decompress at most 2 frames; cross-frame UTF-8 and regex; ReDoS rejection; retention order; storage-cap warning; scrub quarantine; `turn_log` archive totals and protected states).
 - `pnpm --filter @ef-harness/db typecheck` — pass (`tsc -b`, and again as part of harmony).

@@ -96,7 +96,7 @@ Workers, planners, and runtime adapters (Tasks 142–149) call `assertAllowed` b
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-141-no-silent-fallback-connections-ui`:
+From `C:\Users\dev\Desktop\ef-wt\task-141-no-silent-fallback-connections-ui`:
 
 - `pnpm --filter @ef-harness/providers typecheck` — exit 0.
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0.

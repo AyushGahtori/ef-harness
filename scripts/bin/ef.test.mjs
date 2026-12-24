@@ -26,8 +26,8 @@ import {
 const onWindows = it.skipIf(process.platform !== "win32");
 
 // Windows-style fixtures are plain strings; resolveAppTarget only calls the injected stat().
-const WIN_REPO = "C:\\Users\\Ayush\\Desktop\\ef harness\\ef-harness";
-const WIN_LOCAL = "C:\\Users\\Ayush\\AppData\\Local";
+const WIN_REPO = "C:\\Users\\dev\\Desktop\\ef harness\\ef-harness";
+const WIN_LOCAL = "C:\\Users\\dev\\AppData\\Local";
 const WIN_PF = "C:\\Program Files";
 const INSTALLED_EXE = path.join(WIN_LOCAL, "Programs", "EF Harness", "EF Harness.exe");
 const PF_EXE = path.join(WIN_PF, "EF Harness", "EF Harness.exe");
@@ -317,7 +317,7 @@ describe("resolveAppTarget", () => {
   onWindows("fails with BUN_NOT_FOUND listing every location checked when the sibling exists but bun does not", () => {
     expect(thrownBy(() =>
         resolveAppTarget({
-          env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
+          env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\dev" },
           platform: "win32",
           cwd: WIN_REPO,
           repoRoot: WIN_REPO,
@@ -326,7 +326,7 @@ describe("resolveAppTarget", () => {
         e.code === "BUN_NOT_FOUND" &&
         e.exitCode === EXIT.NOT_FOUND &&
         e.message.includes(path.join("C:\\Windows", "bun.exe")) &&
-        e.message.includes(path.join("C:\\Users\\Ayush", ".bun", "bin", "bun.exe")) &&
+        e.message.includes(path.join("C:\\Users\\dev", ".bun", "bin", "bun.exe")) &&
         e.message.includes("winget install Oven-sh.Bun"));
   });
 
@@ -384,12 +384,12 @@ describe("parseDevCommand", () => {
 
 describe("resolveBun", () => {
   const winget = path.join(WIN_LOCAL, "Microsoft", "WinGet", "Packages", "Oven-sh.Bun_Microsoft.Winget.Source_8wekyb3d8bbwe", "bun-windows-x64", "bun.exe");
-  const userBun = path.join("C:\\Users\\Ayush", ".bun", "bin", "bun.exe");
+  const userBun = path.join("C:\\Users\\dev", ".bun", "bin", "bun.exe");
   const pathBun = "D:\\bun-here\\bun.exe";
 
   it("prefers bun on PATH over the winget install and %USERPROFILE%\\.bun", () => {
     const res = resolveBun({
-      env: { PATH: "D:\\bun-here", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
+      env: { PATH: "D:\\bun-here", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\dev" },
       platform: "win32",
       stat: fakeFs({ files: [pathBun, winget, userBun] }),
     });
@@ -400,14 +400,14 @@ describe("resolveBun", () => {
 
   onWindows("falls back to the winget install, then %USERPROFILE%\\.bun\\bin", () => {
     const viaWinget = resolveBun({
-      env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
+      env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\dev" },
       platform: "win32",
       stat: fakeFs({ files: [winget, userBun] }),
     });
     expect(viaWinget.command).toBe(winget);
     expect(viaWinget.found).toBe("winget");
     const viaUser = resolveBun({
-      env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\Ayush" },
+      env: { PATH: "C:\\Windows", LOCALAPPDATA: WIN_LOCAL, USERPROFILE: "C:\\Users\\dev" },
       platform: "win32",
       stat: fakeFs({ files: [userBun] }),
     });
@@ -456,7 +456,7 @@ describe("buildLaunchPlan", () => {
     expect(buildLaunchPlan({ target, folder: null, env: { PATH: "x" } }).env).toBe(undefined);
   });
   it("hands the sibling dev folder over in OPENCODE_DESKTOP_OPEN_FOLDER, never as a dev argument", () => {
-    const folder = "C:\\Users\\Ayush\\Desktop\\ef harness\\Mi Proyecto ñ";
+    const folder = "C:\\Users\\dev\\Desktop\\ef harness\\Mi Proyecto ñ";
     const devTarget = { source: "sibling-dev", command: "D:\\bun\\bun.exe", prefixArgs: ["run", "dev"], cwd: SIBLING, extraPath: "D:\\bun", folderVia: "env" };
     const dev = buildLaunchPlan({ target: devTarget, folder, env: { PATH: "C:\\Windows" } });
     expect(dev.args).toStrictEqual(["run", "dev"]);
@@ -475,7 +475,7 @@ describe("buildLaunchPlan", () => {
     expect(plan.args).toStrictEqual([]);
   });
   it("passes the folder as one --project argv element so spaces survive", () => {
-    const folder = path.resolve("C:\\Users\\Ayush\\Desktop\\ef harness\\my app");
+    const folder = path.resolve("C:\\Users\\dev\\Desktop\\ef harness\\my app");
     const plan = buildLaunchPlan({ target, folder });
     expect(plan.args).toStrictEqual(["--project", folder]);
     expect(plan.args[1].includes(" ")).toBe(true);

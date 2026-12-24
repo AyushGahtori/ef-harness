@@ -1023,7 +1023,7 @@ Lessons collected from short-form UI videos (2026-12-09 pass), mapped to where e
 
 # EF Harness website — what to include, and where
 
-- **Status:** Working content plan. Started 2026-12-07 from Ayush's pass over opencode.ai and Alibaba Cloud Model Studio.
+- **Status:** Working content plan. Started 2026-12-07 from dev's pass over opencode.ai and Alibaba Cloud Model Studio.
 - **This file is the list of what the site and the docs must contain, and which screen each piece lives on.** Visual production (the four films, final type, motion) comes later. Decisions already made are written as decisions. Open choices are marked **open**.
 - **Sources looked at:** opencode.ai home (recorded 2026-12-06 23:59), opencode.ai docs index (`/docs/llms.txt`, V2), Alibaba Cloud Model Studio (`modelstudio.console.alibabacloud.com`, captured 2026-12-07 00:55). Product truth stays in `ef-harness/architecture.md`, `provider-connections.md`, and `unified-ef-opencode-fusion-plan.md`.
 

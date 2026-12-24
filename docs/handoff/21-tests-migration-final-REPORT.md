@@ -1,6 +1,6 @@
 # Tests migration finish line
 
-Branch: `tests/migration-finish` at `e1db7e2b` plus uncommitted work in `C:\Users\Ayush\Desktop\ef harness\ef-harness-tests`.
+Branch: `tests/migration-finish` at `e1db7e2b` plus uncommitted work in `C:\Users\dev\Desktop\ef harness\ef-harness-tests`.
 
 The migration is **not** finished. Items below are PASS only with the command and the number that was measured. Not merged. Not pushed.
 

@@ -66,7 +66,7 @@ Context caps above 32,768 tokens are local choices because the task only fixes t
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-054-worker-loop-context-compaction`:
+From `C:\Users\dev\Desktop\ef-wt\task-054-worker-loop-context-compaction`:
 
 - `pnpm --filter @ef-harness/worker-loop typecheck` — exit 0.
 - `pnpm --filter @ef-harness/worker-loop lint` — exit 0.

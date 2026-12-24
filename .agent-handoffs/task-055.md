@@ -92,7 +92,7 @@ Local ports, and the swap once those tasks are integrated:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-055-worker-loop-tool-shrinker`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-055-worker-loop-tool-shrinker`.
 
 - `pnpm --filter @ef-harness/worker-loop test -- read-tools` — pass. Vitest v5.1.1: 3 files, 33 tests passed (windowed 400/200 reads, 1,000-line symbol outline, minified-line protection, binary NUL detection, symlink and path escape, secret-file denial, gitignore, 50-match grep cap, non-ReDoS rejection, 4,000-line Vitest and Playwright shrink to <= 25 lines with project frames and `harness.read_log` lookup, 100 tsc errors shown as the first 30 grouped by file, build parsers, one-line summaries).
 - `pnpm --filter @ef-harness/worker-loop typecheck` — pass (`tsc -b --pretty false`).

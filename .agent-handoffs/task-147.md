@@ -72,7 +72,7 @@ Sibling contracts are not on base `649773097c387ae534b686ea5825f449f843aa7c`. Th
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-147-claude-code-headless-adapter` on `task/147-claude-code-headless-adapter`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-147-claude-code-headless-adapter` on `task/147-claude-code-headless-adapter`.
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — exit 0
 - `pnpm --filter @ef-harness/runtime-adapters lint` — exit 0

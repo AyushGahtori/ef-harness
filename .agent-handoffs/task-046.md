@@ -54,7 +54,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-046-supply-chain-installer`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-046-supply-chain-installer`.
 
 `pnpm --filter @ef-harness/sandbox test -- installer`
 

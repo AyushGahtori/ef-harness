@@ -82,7 +82,7 @@ Follow-up for the integrator: `PowerMonitorSleepReconciler` both calls its sqlit
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-131-electron-desktop-lifecycle`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-131-electron-desktop-lifecycle`.
 
 - `pnpm --filter @ef-harness/desktop test -- lifecycle` — pass, 6 files, 26 tests. Covers the 3 quit choices, idle quit with and without background sync, verification/merge-queue gating, 4-hour offline Welcome-Back (`Paused while laptop slept (4h) · Offline — Resume when back online`), 2-hour stuck-clock compensation, the 30-minute boundary, shutdown WAL order, power-save release, tray badges, window-X minimize with `Don't ask again`, single-instance focus, `--hidden-tray`, start-at-sign-in default off, and renderer reload with `harnessd` still alive.
 - `pnpm --filter @ef-harness/daemon test -- lifecycle` — pass, 1 file, 7 tests. Covers drain within 10s, detach without killing children, idle quit under 1s, a real `node:sqlite` WAL checkpoint that leaves `stream_epoch` readable, sleep compensation, and `POST /lifecycle/shutdown` without a localhost listener.

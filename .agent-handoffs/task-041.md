@@ -46,7 +46,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-041-sandbox-tier-a-mxc` on Windows build `26200.9974`, unelevated.
+From `C:\Users\dev\Desktop\ef-wt\task-041-sandbox-tier-a-mxc` on Windows build `26200.9974`, unelevated.
 
 `pnpm --filter @ef-harness/sandbox test -- tier-a-mxc`
 

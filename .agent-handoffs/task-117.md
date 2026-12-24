@@ -85,7 +85,7 @@ None. Sibling branches are not merged. Local ports stand in for them:
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-117-governor-windows-telemetry`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-117-governor-windows-telemetry`.
 
 - `pnpm --filter @ef-harness/governor typecheck` — pass.
 - `pnpm --filter @ef-harness/governor lint` — pass.

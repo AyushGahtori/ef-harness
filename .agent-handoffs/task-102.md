@@ -105,7 +105,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-102-specialist-review-qa-prompts`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-102-specialist-review-qa-prompts`.
 
 - `pnpm --filter @ef-harness/planner typecheck` — exit 0.
 - `pnpm --filter @ef-harness/planner lint` — exit 0.

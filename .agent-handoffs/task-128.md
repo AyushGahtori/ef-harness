@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS stop_events (
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-128-budget-winddown-stop-card-wip`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-128-budget-winddown-stop-card-wip`.
 
 - `pnpm --filter @ef-harness/steering typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0 (`tsc -b --pretty false`).

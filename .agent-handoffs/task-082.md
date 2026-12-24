@@ -93,7 +93,7 @@ No other schema or root-manifest edits.
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-082-research-engine-api-verifier` on `task/082-research-engine-api-verifier`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-082-research-engine-api-verifier` on `task/082-research-engine-api-verifier`.
 
 - `pnpm --filter @ef-harness/research-engine test` — pass. Vitest 5.1.1: 6 files, 17 tests passed. Covers low-risk filtering and the 15-topic 3% cap, whitespace-normalized quotes, `required`→`optional`, flags, versions, method names, fixture `.d.ts` confirmation and stale web-doc override, 90-day cross-project hits for `zod@3.24` and `playwright@1.50`, day-91 expiry, minor/major bumps, hidden HTML/Unicode stripping, tool-less researcher prompts, `fetch_failed` for 404 and off-allowlist redirects, offline `research_unavailable`, and installed-type fallback.
 - `pnpm --filter @ef-harness/research-engine typecheck` — pass (`tsc -b --pretty false`, exit 0).

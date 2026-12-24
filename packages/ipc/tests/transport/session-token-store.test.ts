@@ -37,10 +37,10 @@ async function tempDir(): Promise<string> {
 
 describe("transport SessionTokenStore", () => {
   it("builds the per-user pipe name", () => {
-    expect(sanitizeUserName("DOMAIN\\Ayush")).toBe("DOMAIN_Ayush");
+    expect(sanitizeUserName("DOMAIN\\dev")).toBe("DOMAIN_dev");
     expect(sanitizeUserName("***")).toBe("user");
-    const pipe = userPipePath("Ayush");
-    expect(pipe.includes("efharness-Ayush")).toBe(true);
+    const pipe = userPipePath("dev");
+    expect(pipe.includes("efharness-dev")).toBe(true);
     if (process.platform === "win32") expect(pipe.startsWith("\\\\.\\pipe\\")).toBe(true);
   });
 

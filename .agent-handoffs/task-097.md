@@ -57,7 +57,7 @@ Sibling branches are not on this base. Local ports, and the swap:
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-097-external-intake-converters`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-097-external-intake-converters`.
 
 - `pnpm --filter @ef-harness/intake typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/intake lint` — exit 0 (`eslint .`).

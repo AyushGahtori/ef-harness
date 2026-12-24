@@ -89,7 +89,7 @@ None. `state.sql` has no `entity` node kind. Imported entities are committed as 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-098-intake-chunker-openapi-importer`:
+From `C:\Users\dev\Desktop\ef-wt\task-098-intake-chunker-openapi-importer`:
 
 - `pnpm --filter @ef-harness/intake typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/intake lint` — pass (`eslint .`, exit 0).

@@ -107,7 +107,7 @@ Task 107 should read `telemetry().cwnd` (and burn-paced slot count via a denied 
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-140-broker-allowance-pacing-aimd` on `task/140-broker-allowance-pacing-aimd`:
+From `C:\Users\dev\Desktop\ef-wt\task-140-broker-allowance-pacing-aimd` on `task/140-broker-allowance-pacing-aimd`:
 
 - `pnpm --filter @ef-harness/providers typecheck` — exit 0 (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/providers lint` — exit 0 (`eslint .`).

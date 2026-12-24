@@ -1,7 +1,7 @@
 # 12 — Resume the test migration safely (read before doing ANYTHING)
 
 This replaces the "how" of `11-tests-finish-parallel.md`. Its goals (§3 lanes, §5 finish line, §6 report) still stand.
-Repo `C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`. Fork `C:\Users\Ayush\Desktop\ef harness\ef-harness-app`.
+Repo `C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`. Fork `C:\Users\dev\Desktop\ef harness\ef-harness-app`.
 
 ## 0. What went wrong last time (don't repeat it)
 At about 22:16 local, git operations ran in this checkout: `checkout main → feat/wave6-integrated`, 3 merges

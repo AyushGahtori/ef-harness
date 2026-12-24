@@ -92,7 +92,7 @@ None. `resume-changer-benchmark.json` and `schema/code-index.sql` stay read-only
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-175-m5-exit-gate` after `pnpm install --frozen-lockfile` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`:
+From `C:\Users\dev\Desktop\ef-wt\task-175-m5-exit-gate` after `pnpm install --frozen-lockfile` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`:
 
 - `pnpm --filter @ef-harness/e2e typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/e2e lint` — pass (`eslint .`, exit 0).

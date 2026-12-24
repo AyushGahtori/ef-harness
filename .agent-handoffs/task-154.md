@@ -95,7 +95,7 @@ Canvas `feature` runtime labels are the five task states `QUEUED`, `WORKING`, `L
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-154-canvas-popovers-multiselection`:
+From `C:\Users\dev\Desktop\ef-wt\task-154-canvas-popovers-multiselection`:
 
 - `pnpm --filter @ef-harness/renderer typecheck` — exit 0.
 - `pnpm --filter @ef-harness/renderer lint` — exit 0.

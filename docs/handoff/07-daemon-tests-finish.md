@@ -10,7 +10,7 @@ pass criterion in §8 is met, or until the only items left are truly blocked (§
 
 | What | Value |
 |---|---|
-| Repo | `C:\Users\Ayush\Desktop\ef harness\ef-harness` |
+| Repo | `C:\Users\dev\Desktop\ef harness\ef-harness` |
 | Branch | `main` (working tree has ~1,700 UNCOMMITTED changes: that's expected, they are the team's work) |
 | Shell | Windows PowerShell 5.1 (no `&&`; use `;` or `if ($?) { }`). Git Bash is also available. |
 | Node / pnpm | Already installed. `pnpm install --offline` only if a workspace link is missing. |

@@ -72,7 +72,7 @@ None. `GitRunner` and `SecretRedactor` are local ports matching the Task 035 and
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-036-git-safety-scanner` on `task/036-git-safety-scanner`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-036-git-safety-scanner` on `task/036-git-safety-scanner`.
 
 - `pnpm --filter @ef-harness/git-engine test -- safety-scan` — pass, 1 file, 21 tests (`.env*`, PEM and key filenames, synthetic high-entropy tokens, vault raw/Base64/URL forms, sparse file over 50 MB, injected 5 GB file that is not read, `node_modules` and the other build directories, OS junk, placeholder `.env.example`, live-key redaction, out-of-tree symlink, `.git/info/exclude`, diff rejection, gitleaks exit 1 vs exit >1).
 - `pnpm --filter @ef-harness/git-engine typecheck` — pass, exit 0.

@@ -51,7 +51,7 @@ None.
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-005-spike-test-services-windows`:
+From `C:\Users\dev\Desktop\ef-wt\task-005-spike-test-services-windows`:
 
 - `node spikes/test-services-windows/run-unit-tests.mjs` — 4 files, 11 tests passed (OAuth mock, `*.localhost` cookie isolation, Job Object kill-on-close, service wrappers including the in-process Redis and Mailpit fakes, stale `postmaster.pid`, port retry, and SHA-256 mismatch refusal).
 - `node spikes/test-services-windows/src/run-live.ts` — exit 0. `report.json` records Postgres 17.12 clone times 997.5 ms and 814.4 ms (both under 1 s), isolation true, busy-template rejection true, stale postmaster recovery `cleared`, Garnet SELECT isolation true, every probed command passed, Mailpit `to:env1` / `to:env2` isolation true, OAuth valid role `admin` plus `bad_state`, `wrong_role`, and `expired_code`, cookie isolation true, and Job Object orphan count 0 with ports released.

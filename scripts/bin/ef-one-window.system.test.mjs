@@ -82,15 +82,15 @@ const env = (extra = {}) => ({ PATH: path.join(root, "bin"), LOCALAPPDATA: path.
 
 describe("one profile, one pipe", () => {
   onWindows("keeps the default dev pipe for the default profile and gives any other profile its own pipe", () => {
-    const base = { platform: "win32", username: "Ayush", homedir: "C:\\Users\\Ayush" };
+    const base = { platform: "win32", username: "dev", homedir: "C:\\Users\\dev" };
     const normal = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L" } });
     const same = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L", EF_HARNESS_PROFILE: "c:\\l\\efharness-dev\\" } });
     const other = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L", EF_HARNESS_PROFILE: "D:\\temp\\scratch" } });
     const another = devRuntime({ ...base, env: { LOCALAPPDATA: "C:\\L", EF_HARNESS_PROFILE: "D:\\temp\\scratch2" } });
-    expect(normal.pipePath).toBe("\\\\.\\pipe\\efharness-dev-Ayush");
+    expect(normal.pipePath).toBe("\\\\.\\pipe\\efharness-dev-dev");
     expect(same.pipePath).toBe(normal.pipePath);
     expect(other.pipePath).not.toBe(normal.pipePath);
-    expect(other.pipePath).toMatch(/^\\\\\.\\pipe\\efharness-dev-Ayush-[0-9a-f]{8}$/);
+    expect(other.pipePath).toMatch(/^\\\\\.\\pipe\\efharness-dev-dev-[0-9a-f]{8}$/);
     expect(another.pipePath).not.toBe(other.pipePath);
   });
 

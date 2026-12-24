@@ -54,7 +54,7 @@ None. Ports mirror Task 025 `CoordinatorWriteQueue` / `WritePriority` / `OpIdReu
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-032-ipc-event-stream-resync` on `task/032-ipc-event-stream-resync`.
+Ran from `C:\Users\dev\Desktop\ef-wt\task-032-ipc-event-stream-resync` on `task/032-ipc-event-stream-resync`.
 
 - `pnpm --filter @ef-harness/ipc test -- protocol` — pass. 4 files, 23 tests. Covers `events.subscribe` replay-to-live under concurrent publish, duplicate suppression, gap resubscribe, `stream_epoch` and pruned-`since_seq` `resync_required` (including `since_seq: 0`), `ClientStateSyncer` snapshot recovery, multi-page `snapshot.get` under 2 MB, telemetry shedding with every `events.batch` kept in seq order, multi-window fan-out, and `op_id` idempotency.
 - `pnpm --filter @ef-harness/ipc typecheck` — pass (`tsc -b --pretty false`, exit 0).

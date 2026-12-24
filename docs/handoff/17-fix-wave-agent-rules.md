@@ -8,7 +8,7 @@ The bugs are already confirmed. Do NOT re-audit. Read only the code ranges you n
 
 ## 1. Hard rules
 
-1. Repo: `C:\Users\Ayush\Desktop\ef harness\ef-harness` (path has a space: always quote). Branch `main`. About 1,800 files are modified/uncommitted on purpose. A backup exists. **No git writes at all**: no add, commit, checkout, restore, reset, stash, clean.
+1. Repo: `C:\Users\dev\Desktop\ef harness\ef-harness` (path has a space: always quote). Branch `main`. About 1,800 files are modified/uncommitted on purpose. A backup exists. **No git writes at all**: no add, commit, checkout, restore, reset, stash, clean.
 2. **Five agents edit this same checkout at the same time.** Only edit files you own (section 3). If you need a change in someone else's file, do not make it: put a `NEEDS:` line in your report and the orchestrator routes it.
 3. **Shared files** (`apps/daemon/src/bootstrap/daemon-server.ts`, `apps/daemon/src/models/model-gateway.ts`): Read the exact region right before every Edit, keep each Edit small and local, never use Write on them, never reformat, never move code. If an Edit fails because the file changed, re-Read and retry.
 4. Never revert, "clean up", reformat or delete code you did not write in this task. Never run a formatter or `eslint --fix` on a folder.

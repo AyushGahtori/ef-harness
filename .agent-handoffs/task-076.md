@@ -203,7 +203,7 @@ Closed 28 touches tags are copied in the test port from the corpus table (Task 0
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-076-corpus-web-api-cli-elaborations`:
+From `C:\Users\dev\Desktop\ef-wt\task-076-corpus-web-api-cli-elaborations`:
 
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b`, exit 0).
 - `pnpm --filter @ef-harness/discovery lint` — pass (`eslint .`, exit 0).

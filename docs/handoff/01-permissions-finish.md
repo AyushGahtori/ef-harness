@@ -1,7 +1,7 @@
 # 01 — Finish OpenCode permissions verification
 
 Read `00-START-HERE.md` first. You are the **permissions worker**. Work in
-`C:\Users\Ayush\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
+`C:\Users\dev\Desktop\ef harness\ef-harness`, branch `main`, NO commits.
 
 ## Background (what this is)
 

@@ -85,7 +85,7 @@ None. `schema/state.sql` is frozen. The logical checkpoint (`attemptId`, `adapte
 
 ## Exact Verification Commands & Results
 
-From `C:\Users\Ayush\Desktop\ef-wt\task-150-foreign-runtime-checkpoint-resume`:
+From `C:\Users\dev\Desktop\ef-wt\task-150-foreign-runtime-checkpoint-resume`:
 
 - `pnpm --filter @ef-harness/runtime-adapters typecheck` — pass (`tsc -b --pretty false`, exit 0).
 - `pnpm --filter @ef-harness/runtime-adapters lint` — pass (`eslint .`, exit 0).

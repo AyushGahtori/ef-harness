@@ -105,7 +105,7 @@ Upstream bindings, used because sibling branches are not on `harness/integration
 
 ## Exact Verification Commands & Results
 
-Ran from `C:\Users\Ayush\Desktop\ef-wt\task-073-discovery-depth-controls`:
+Ran from `C:\Users\dev\Desktop\ef-wt\task-073-discovery-depth-controls`:
 
 - `pnpm --filter @ef-harness/discovery test -- depth` — pass. Vitest 5.1.1: 3 files, 20 tests passed (three stage presets, all six must-ask classes, safe MVP fallback versus option zero, Stripe/HIPAA escalation, vague SaaS halt, accept-all anti-silent payments badge, autopilot halt reasons, cancel-before-next-criterion, transaction rollback, prototype-to-production `+6` banner with 15 explicit decisions preserved, MVP promotion, production-to-prototype downgrade with history, visible-question cap, ledger override and derived reopen, plan-preview ledger completeness).
 - `pnpm --filter @ef-harness/discovery typecheck` — pass (`tsc -b --pretty false`).

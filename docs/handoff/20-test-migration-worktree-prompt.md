@@ -12,16 +12,16 @@ You are finishing the EF Harness test migration (`docs/handoff/11-tests-finish-p
 
 ## 1. Set up your worktree (first, once)
 
-Main checkout (do NOT edit anything in it): `C:\Users\Ayush\Desktop\ef harness\ef-harness`.
+Main checkout (do NOT edit anything in it): `C:\Users\dev\Desktop\ef harness\ef-harness`.
 
 ```powershell
-git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness" worktree add "C:\Users\Ayush\Desktop\ef harness\ef-harness-tests" -b tests/migration-finish <BASE>
-cd "C:\Users\Ayush\Desktop\ef harness\ef-harness-tests"
+git -C "C:\Users\dev\Desktop\ef harness\ef-harness" worktree add "C:\Users\dev\Desktop\ef harness\ef-harness-tests" -b tests/migration-finish <BASE>
+cd "C:\Users\dev\Desktop\ef harness\ef-harness-tests"
 pnpm install --offline --frozen-lockfile
 ```
 
 - `--offline` reuses the shared pnpm store, so it is fast and downloads nothing. If it fails for a missing package, stop and report the package name.
-- From now on, run every command with the working directory set to `ef-harness-tests`. Before each write, check that the path starts with `C:\Users\Ayush\Desktop\ef harness\ef-harness-tests\`. If it doesn't, do not write.
+- From now on, run every command with the working directory set to `ef-harness-tests`. Before each write, check that the path starts with `C:\Users\dev\Desktop\ef harness\ef-harness-tests\`. If it doesn't, do not write.
 
 ## 2. New rules (these replace document 12)
 

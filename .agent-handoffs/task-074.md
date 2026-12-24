@@ -63,7 +63,7 @@ None. Counts and writes use Node's built-in `node:sqlite` (`DatabaseSync`) and t
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-074-honest-readiness-calculator`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-074-honest-readiness-calculator`.
 
 - `pnpm --filter @ef-harness/discovery typecheck` — exit 0.
 - `pnpm --filter @ef-harness/discovery lint` — exit 0.

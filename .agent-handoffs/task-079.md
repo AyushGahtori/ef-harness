@@ -75,7 +75,7 @@ None. No new package and no new dependency. SQLite access uses the Node 22 built
 
 ## Exact Verification Commands & Results
 
-Run from `C:\Users\Ayush\Desktop\ef-wt\task-079-spec-matrix-generators`.
+Run from `C:\Users\dev\Desktop\ef-wt\task-079-spec-matrix-generators`.
 
 - `pnpm --filter @ef-harness/spec-expansion typecheck` — pass (`tsc -b --pretty false`).
 - `pnpm --filter @ef-harness/spec-expansion lint` — pass (`eslint .`).
