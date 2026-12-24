@@ -35,6 +35,7 @@ export const VIOLATION_CODES = [
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
+  "route_status_disagrees",
   "walk_blocked",
 ] as const;
 
@@ -74,6 +75,7 @@ export const REPAIRABLE_CODES = [
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
+  "route_status_disagrees",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];

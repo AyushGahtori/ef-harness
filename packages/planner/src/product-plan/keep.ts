@@ -53,7 +53,7 @@ export interface KeptFacts {
   readonly changed: ReadonlySet<string>;
 }
 
-const REMOVES = /\b(?:remove|delete|drop|without|no longer|not need|n't need|take out|leave out|get rid|stop|no more|instead of|cancel)\b/i;
+const REMOVES = /^\s*no\b|\b(?:remove|delete|drop|without|no longer|not (?:need|want)|n't (?:need|want)|take out|leave out|get rid|stop|no more|instead of|cancel|for now)\b/i;
 
 /** A settled change that accounts for a capability of version 1 being gone or put off. */
 function explained(old: ProductCapability, now: ProductCapability | undefined, facts: KeptFacts): boolean {

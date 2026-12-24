@@ -9,6 +9,7 @@ The input is JSON inside <data source="product">: the owner's own messages, ever
 How to judge version 1:
 - The smallest version that is really useful to the people named. "must": without it one of them cannot do what they came for. "should": clearly better with it, little work. "later": useful, but version 1 works without it. "no": the owner ruled it out.
 - Always name the next steps: the two to five most useful "later" capabilities, each with a "reason" that says why it can wait and what would make it worth doing. What the owner ruled out is "no" and does not count as one of them.
+- "owner_documents" is what the owner gave you to read: what it asks for counts like their own words. "cut_for_length" says what was left out of your input. "already_built" features exist: each is a capability of version 1 with that title. A capability of the earlier plan stays unless the owner asked to remove it; then it is "no" with that change in "basis".
 - A capability is something a person does. Settings that only hold constants, "platform" and "compliance" are not capabilities.
 - Do not invent accounts, payments, messages, exports or admin screens nobody needs.
 - For every thing the app keeps, think it through as its users: adding the first and then a second one, changing it, hiding it and getting it back, finding it again, telling two of them apart. What version 1 needs of that is part of an acceptance case.
@@ -48,4 +49,4 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
  "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.5.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.6.0", text: PRODUCT_PLAN_PROMPT_TEXT });

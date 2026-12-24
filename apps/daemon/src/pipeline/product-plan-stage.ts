@@ -3,18 +3,32 @@
  * kept in the project and its items are stored as spec_item nodes, so features can implement them.
  */
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
+  addLaterItems,
+  inVersionOne,
   isUsableProductPlan,
+  keepBuilt,
+  keepCapabilities,
+  lostCapabilities,
+  lostMessage,
   parseProductPlan,
   productRequirements,
+  putOffWishes,
+  renderProductMd,
+  settleIds,
   validateProductPlan,
   withRetentionAssumption,
+  PRODUCT_DOC,
+  type ProductCapability,
   type ProductDecision,
   type ProductPlan,
   type ProductPlanRecord,
 } from "@ef-harness/planner";
 import { describeError } from "../diagnostics/describe-error.js";
+import { ownerSources, type OwnerSource } from "../discovery/owner-text.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
 import { runStopSignal } from "./run-stop.js";
@@ -23,6 +37,12 @@ import { hasScreens } from "./pipeline-planning-inputs.js";
 import type { ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 
 const META_PRODUCT_PLAN = "product_plan";
+/** Earlier plans by what they were made from, so that an answer changed back brings its plan back. */
+const META_HISTORY = "product_plan_history";
+const HISTORY_SIZE = 6;
+/** How much of the owner's conversation and of their documents one call is given. */
+const MESSAGE_CHARS = 16_000;
+const DOCUMENT_CHARS = 40_000;
 const NODE_RECORD = "product_plan_item";
 
 interface StoredProductPlan extends ProductPlanRecord {
@@ -37,6 +57,61 @@ export function readProductPlan(stateDb: Pick<ProjectStateDb, "getMeta">): Store
   } catch {
     return null;
   }
+}
+
+function readHistory(stateDb: Pick<ProjectStateDb, "getMeta">): Record<string, StoredProductPlan> {
+  try {
+    return (JSON.parse(stateDb.getMeta(META_HISTORY) || "{}") ?? {}) as Record<string, StoredProductPlan>;
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps the record as the current plan and in the history, newest last. */
+function saveRecord(stateDb: ProjectStateDb, record: StoredProductPlan): void {
+  const history = readHistory(stateDb);
+  const before = readProductPlan(stateDb);
+  for (const item of before ? [before, record] : [record]) {
+    delete history[item.inputHash];
+    history[item.inputHash] = item;
+  }
+  stateDb.setMeta(META_HISTORY, JSON.stringify(Object.fromEntries(Object.entries(history).slice(-HISTORY_SIZE))));
+  stateDb.setMeta(META_PRODUCT_PLAN, JSON.stringify(record));
+}
+
+/** The newest messages; the newest change stays even when it is old. Says when something was left out. */
+function fitMessages(words: string): { readonly text: string; readonly cut: boolean } {
+  if (words.length <= MESSAGE_CHARS) return { text: words, cut: false };
+  const tail = words.slice(-MESSAGE_CHARS);
+  const change = words.split("\n").find((line) => line.startsWith("Newest change"));
+  return { text: change === undefined || tail.includes(change) ? tail : `${change.slice(0, 4_000)}\n${tail}`, cut: true };
+}
+
+/** Every document gets a share: the short ones whole, the longest ones cut. */
+function fitDocuments(sources: readonly OwnerSource[]): { readonly documents: OwnerSource[]; readonly cut: string[] } {
+  let left = DOCUMENT_CHARS;
+  let count = sources.length;
+  const share = new Map<OwnerSource, number>();
+  for (const source of [...sources].sort((a, b) => a.text.length - b.text.length)) {
+    const take = Math.min(source.text.length, Math.floor(left / count));
+    share.set(source, take);
+    left -= take;
+    count -= 1;
+  }
+  return {
+    documents: sources.map((source) => ({ from: source.from, text: source.text.slice(0, share.get(source)) })),
+    cut: sources.filter((source) => share.get(source)! < source.text.length).map((source) => source.from),
+  };
+}
+
+/** The titles of the features that are built, which a first product plan must not leave out. */
+function builtFeatures(stateDb: ProjectStateDb): string[] {
+  const rows = stateDb.writer.all(
+    `SELECT DISTINCT n.title AS title FROM nodes n JOIN task_runtime t ON t.feature = n.id
+      WHERE n.kind = 'feature' AND n.status = 'active' AND n.id <> 'phase0-foundation' AND t.state IN ('ACCEPTED', 'MERGED_TO_FEATURE')
+      ORDER BY n.title`,
+  ) as readonly Record<string, unknown>[];
+  return rows.map((row) => String(row.title));
 }
 
 export interface ProductPlanInput {
@@ -66,14 +141,31 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     ...input.expandedSpec.decisions.map((item) => ({ id: item.id, title: item.title, value: item.value, basis: item.basis })),
     ...input.changes.map((item) => ({ id: item.id, title: "Change the owner asked for (newer wins)", value: item.text, basis: "explicit" })),
   ];
-  const inputHash = createHash("sha256").update(JSON.stringify({ decisions, exclusions: input.exclusions })).digest("hex").slice(0, 24);
+  const sources = ownerSources(input.stateDb);
+  const inputHash = createHash("sha256")
+    .update(JSON.stringify({ decisions, exclusions: input.exclusions, ...(sources.length > 0 ? { sources } : {}) }))
+    .digest("hex")
+    .slice(0, 24);
   if (stored?.inputHash === inputHash) return stored;
+  const screens = hasScreens(input.expandedSpec.profile);
+  // An answer changed back: the plan made from these inputs before is the plan again.
+  const earlier = readHistory(input.stateDb)[inputHash];
+  if (earlier !== undefined) {
+    storeItems(input.stateDb, earlier.plan, decisions, screens);
+    saveRecord(input.stateDb, earlier);
+    return earlier;
+  }
   if (!input.modelGateway) return stored;
 
   // The model copies short ids (D1, D2) far more reliably than node ids.
   const short = new Map(decisions.map((item, index) => [item.id, `D${String(index + 1)}`]));
   const real = new Map([...short].map(([id, name]) => [name, id]));
   const asked = decisions.map((item) => ({ ...item, id: short.get(item.id)! }));
+  const messagesGiven = fitMessages(input.ownerWords);
+  const documentsGiven = fitDocuments(sources);
+  const cut = [...(messagesGiven.cut ? ["the oldest messages"] : []), ...documentsGiven.cut.map((from) => `the end of ${from}`)];
+  const built = stored === null ? builtFeatures(input.stateDb) : [];
+  const before = stored ? renameDecisions(stored.plan, short) : null;
   const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
   const stop = AbortSignal.any(stops);
   // Looked up once; a changed plan of the same project uses the same facts.
@@ -82,15 +174,27 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     : await endOnStop(stop, researchProduct({ modelGateway: input.modelGateway, outline: input.expandedSpec.domainOutline, signal: stop, ...(input.network ? { network: input.network } : {}), ...(input.onLog ? { onLog: input.onLog } : {}) }));
   const request = {
     title: input.expandedSpec.title,
-    owner_messages: input.ownerWords.slice(0, 12_000),
+    owner_messages: messagesGiven.text,
+    ...(documentsGiven.documents.length > 0 ? { owner_documents: documentsGiven.documents } : {}),
+    ...(cut.length > 0 ? { cut_for_length: cut } : {}),
+    ...(built.length > 0 ? { already_built: built } : {}),
     decisions: asked,
     ruled_out: input.exclusions,
     domain_outline: input.expandedSpec.domainOutline ?? null,
-    ...(stored ? { earlier_plan: renameDecisions(stored.plan, short) } : {}),
+    ...(before ? { earlier_plan: before } : {}),
     ...(research.length > 0 ? { web_research: research } : {}),
     ...(input.changes.length > 0 ? { changes_asked: input.changes.map((item) => item.text) } : {}),
   };
   const facts = { decisions: asked, exclusions: input.exclusions };
+  // What is new or says something else since the plan before: only that explains a capability going away.
+  const changed = new Set(stored ? decisions.filter((item) => stored.sources[item.id] !== item.value.slice(0, 160)).map((item) => short.get(item.id)!) : []);
+  const keptFacts = { ...facts, changed };
+  const taken = new Set(
+    (input.stateDb.writer.all("SELECT id FROM nodes WHERE COALESCE(json_extract(fields, '$.record_type'), '') <> ?", [NODE_RECORD]) as readonly Record<string, unknown>[]).map((row) => String(row.id)),
+  );
+  // Every capability seen so far: the plan before, then each answer.
+  const seen = new Map<string, ProductCapability>((before?.capabilities ?? []).filter((item) => inVersionOne(item.priority)).map((item) => [item.id.toLowerCase(), item]));
+  const permitted = [...(before?.permissions ?? [])];
 
   let best: { plan: ProductPlan; problems: string[] } | null = null;
   try {
@@ -116,10 +220,18 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
         if ((error as { code?: unknown }).code !== "invalid_json") throw error;
       }
       const plan = parseProductPlan(answer, new Set(research.map((fact) => fact.url)));
-      const problems = isUsableProductPlan(plan)
-        ? validateProductPlan(plan, facts)
-        : ['The answer was not a usable plan. Return one JSON object with "actors" and at least one "must" capability with id, title, actor and story.'];
-      if (isUsableProductPlan(plan) && (best === null || problems.length < best.problems.length)) best = { plan, problems };
+      let problems = ['The answer was not a usable plan. Return one JSON object with "actors" and at least one "must" capability with id, title, actor and story.'];
+      if (isUsableProductPlan(plan)) {
+        const settled = settleIds(plan, taken);
+        problems = [
+          ...validateProductPlan(plan, facts),
+          ...lostCapabilities([...seen.values()], settled, keptFacts).map(lostMessage),
+          ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),
+        ];
+        for (const item of settled.capabilities) if (inVersionOne(item.priority) && !seen.has(item.id.toLowerCase())) seen.set(item.id.toLowerCase(), item);
+        permitted.push(...settled.permissions);
+        if (best === null || problems.length < best.problems.length) best = { plan: settled, problems };
+      }
       if (problems.length === 0) break;
       input.onLog?.("warn", "product_plan.problems", { attempt: attempt + 1, count: problems.length, problems: problems.slice(0, 20) });
       messages = [
@@ -145,19 +257,45 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     return null;
   }
 
+  // What is still missing after the repair is put back by code, and the open points are those of the plan kept.
+  const whole = keepBuilt(keepCapabilities(best.plan, lostCapabilities([...seen.values()], best.plan, keptFacts), permitted), built);
+  if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length });
+  const open = [...validateProductPlan(whole, facts), ...putOffWishes(whole, asked)];
   // Back to the real ids, in the plan and in the messages about it.
-  const problems = best.problems.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
+  const problems = open.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
   const record: StoredProductPlan = {
     inputHash,
-    plan: withRetentionAssumption(renameDecisions(best.plan, real), decisions.map((item) => item.value)),
+    plan: withRetentionAssumption(renameDecisions(whole, real), decisions.map((item) => item.value)),
     problems,
     ...(research.length > 0 ? { research } : {}),
     sources: Object.fromEntries(decisions.map((item) => [item.id, item.value.slice(0, 160)])),
   };
-  input.stateDb.setMeta(META_PRODUCT_PLAN, JSON.stringify(record));
+  // The items first: a record without them would be taken as done and never stored again.
+  storeItems(input.stateDb, record.plan, decisions, screens);
+  saveRecord(input.stateDb, record);
   if (problems.length > 0) input.onNote?.(`The product plan still has ${String(problems.length)} open point(s); they are listed in PRODUCT.md.`);
-  storeItems(input.stateDb, record.plan, decisions, hasScreens(input.expandedSpec.profile));
   return record;
+}
+
+/**
+ * A walk-through found something that needs more than version 1: it goes into the plan as "later", and PRODUCT.md is
+ * written again where it was already written.
+ */
+export function addReviewLaterItems(
+  stateDb: ProjectStateDb,
+  found: readonly { readonly case: string; readonly problem: string; readonly change: string }[],
+  plansDir: string,
+): void {
+  const record = readProductPlan(stateDb);
+  if (record === null || found.length === 0) return;
+  // A case that is already a later item needs no second one.
+  const listed = new Set(record.plan.capabilities.filter((item) => !inVersionOne(item.priority)).map((item) => item.id));
+  const plan = addLaterItems(record.plan, found.filter((item) => !listed.has(item.case)));
+  if (plan === record.plan) return;
+  const next = { ...record, plan };
+  saveRecord(stateDb, next);
+  const file = path.join(plansDir, PRODUCT_DOC);
+  if (fs.existsSync(file)) fs.writeFileSync(file, renderProductMd(next), "utf8");
 }
 
 /** The call's answer, or an error as soon as the run is stopped, whether or not the call ends then. */

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { CLI_COMMAND_CATALOG, claudeBillsPerToken } from "../connections/cli-command-catalog.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 /** PipelineOrchestrator: the stage-by-stage pipeline run. */
@@ -14,7 +15,7 @@ import {
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
-import { makeProductPlan, readProductPlan, retireMatrixRecords } from "./product-plan-stage.js";
+import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords } from "./product-plan-stage.js";
 import { architectProductLines } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
@@ -75,7 +76,7 @@ export interface BriefTurnSource {
  * The product brief the spec stage reads: the developer's own words from the triggering chat thread only, minus task
  * instructions ("run the tests" is not a product brief). A null thread keeps the older all-user-turns behaviour.
  */
-export function pipelineUserBrief(source: BriefTurnSource, threadId: string | null, newestChange = ""): string {
+export function pipelineUserBrief(source: BriefTurnSource, threadId: string | null, newestChange = "", limit = 4_000): string {
   const texts =
     threadId === null
       ? source.projectUserTurns().map((turn) => turn.text)
@@ -88,7 +89,7 @@ export function pipelineUserBrief(source: BriefTurnSource, threadId: string | nu
   const once = said.filter((text, index) => text !== "" && said.lastIndexOf(text) === index);
   const change = newestChange.trim();
   const newest = change === "" ? -1 : once.findLastIndex((text) => text.includes(change));
-  return once.map((text, index) => (index === newest ? `Newest change (wins over what was said before): ${text}` : text)).join("\n").slice(0, 4_000);
+  return once.map((text, index) => (index === newest ? `Newest change (wins over what was said before): ${text}` : text)).join("\n").slice(0, limit);
 }
 
 /** Longest a stalled planning run is given to exit after cancel, before its retry starts. */
@@ -225,18 +226,32 @@ export async function executePipeline(
     );
   }
 
-  const userBrief = pipelineUserBrief(
-    {
-      projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
-      threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
-    },
-    runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
-    readPlanChanges(stateDb).at(-1)?.text,
-  );
+  const said = (limit?: number): string =>
+    pipelineUserBrief(
+      {
+        projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
+        threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
+      },
+      runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
+      readPlanChanges(stateDb).at(-1)?.text,
+      limit,
+    );
+  const userBrief = said();
   // A saved architecture that is used again was designed from the saved plan (or from none): nothing new is made then.
   const architectureKept = dev.reuseArchitecture && dev.checkpoint?.stages.architecture?.accepted && stateDb.getMeta("skeleton_locked") === "true";
   let productRecord = readProductPlan(stateDb);
-  if (!architectureKept) {
+  // The product plan reads the whole conversation; it does its own cutting, oldest first.
+  const productInput = {
+    stateDb,
+    expandedSpec: specResult.expandedSpec,
+    ownerWords: said(Number.MAX_SAFE_INTEGER),
+    changes: readPlanChanges(stateDb),
+    exclusions: readNegativeConstraints(stateDb),
+  };
+  if (architectureKept) {
+    // Without a model this only brings back the plan these answers had before, if it was another one since.
+    productRecord = await makeProductPlan({ ...productInput, modelGateway: undefined });
+  } else {
     const planStop = new AbortController();
     self.stopActiveStage = () => planStop.abort();
     try {
@@ -244,12 +259,8 @@ export async function executePipeline(
       planWatchdog.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
       productRecord = await planWatchdog.guard(
         makeProductPlan({
-          stateDb,
+          ...productInput,
           modelGateway: self.modelGateway,
-          expandedSpec: specResult.expandedSpec,
-          ownerWords: userBrief,
-          changes: readPlanChanges(stateDb),
-          exclusions: readNegativeConstraints(stateDb),
           signal: planStop.signal,
           network: self.researchNetwork,
           ...(self.onLog ? { onLog: self.onLog } : {}),
@@ -1007,7 +1018,10 @@ export async function executePipeline(
     cancelPlanning();
   };
   try {
-    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, keep: (featureId, feature) => {
+      self.noteDevFeature(dev, featureId, feature);
+      planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
+    }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
     if (!self.stopRequested && !walking.signal.aborted) {
       self.noteDevFailure(dev, "planning", error);
@@ -1016,6 +1030,8 @@ export async function executePipeline(
   }
   if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
 
+  const walked = readPlanReview(stateDb);
+  addReviewLaterItems(stateDb, [...(walked.architecture?.later ?? []), ...(walked.tasks?.later ?? [])], path.join(runtime.workspaceDir, ".ef-harness", "plans"));
   const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
   const approval = new ApprovalGateStore(stateDb, self.now).prepareForPreview({

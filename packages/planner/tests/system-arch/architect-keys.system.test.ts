@@ -193,4 +193,11 @@ describe("a sign-in needs a place for its sessions, and routes that refuse stran
     });
     expect(codes).toContain("route_method_disagrees");
   });
+  it("names a route promised two different statuses", () => {
+    const codes = skeletonWith((raw) => {
+      raw.contracts.push({ ...raw.contracts[0], id: "contract:return", method: "POST", route: "/api/loans/{id}/return", statuses: [{ code: 200, when: "returned" }] });
+      raw.conventions.push("POST /api/loans/{id}/return answers 204 when the tool is back.");
+    });
+    expect(codes).toContain("route_status_disagrees");
+  });
 });

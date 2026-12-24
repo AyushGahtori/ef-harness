@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeOpenProjectStateDbs } from "@ef-harness/db";
 import { deterministicFeaturePlan, deterministicOracle, type PlannerOracleModel } from "@ef-harness/planner";
+import { featureInputsHash } from "../../src/pipeline/feature-reuse.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import type { DevCompletedFeature } from "../../src/resume/checkpoint-store.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
@@ -92,4 +93,13 @@ describe("planning again after a change (M5)", () => {
     expect(saved["F-Profiles"]?.groupIds).toEqual(first["F-Profiles"]?.groupIds);
     expect(saved["F-Profiles"]?.carried).toBe(false);
   }, 120_000);
+});
+
+describe("what decides whether a saved feature plan is used again", () => {
+  const inputs = (brief: string, story: string) => ({ feature: { id: "F-Menu" }, product: { owner_brief: brief, capabilities: [{ story }] } });
+
+  it("is the feature's own part of the product plan, not the owner's growing brief", () => {
+    expect(featureInputsHash(inputs("A bakery app.", "See breads"))).toBe(featureInputsHash(inputs("A bakery app.\nAlso show the hours.", "See breads")));
+    expect(featureInputsHash(inputs("A bakery app.", "See breads"))).not.toBe(featureInputsHash(inputs("A bakery app.", "See cakes")));
+  });
 });

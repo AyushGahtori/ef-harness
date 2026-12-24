@@ -49,7 +49,7 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton)];
+  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton)];
 }
 
 const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
@@ -136,7 +136,39 @@ function methodViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
   return [...found.values()];
 }
 
+/** Every text of the design, one by one, with the part it is in. */
+function textsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  return value !== null && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
+}
+
+/** A rule, flow or screen that promises another success or error status for a route than its contract lists. */
+function statusViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const codes = new Map<string, Set<number>>();
+  for (const contract of skeleton.contracts) {
+    if (contract.method === undefined || contract.route === undefined || !contract.statuses?.length) continue;
+    codes.set(`${contract.method.toUpperCase()} ${pathKey(contract.route)}`, new Set(contract.statuses.map((status) => status.code)));
+  }
+  const found = new Map<string, ArchitectureViolation>();
+  for (const text of textsOf([skeleton.rules, skeleton.conventions, skeleton.flows ?? [], skeleton.screens ?? []])) {
+    // One sentence names one route's answers; a sentence with two routes is left alone.
+    for (const sentence of text.split(/(?<=[.;])\s+/)) {
+      const routes = [...sentence.matchAll(NAMED_ROUTE)];
+      if (routes.length !== 1) continue;
+      const [, method, path] = routes[0]!;
+      const known = codes.get(`${method!} ${pathKey(path!)}`);
+      if (known === undefined) continue;
+      for (const [, code] of sentence.replace(routes[0]![0], "").matchAll(/\b(?:answers?|returns?|responds?(?: with)?|status|with|gets?|sends?)\s+(?:a |an )?([1-5]\d\d)\b/gi)) {
+        if (known.has(Number(code))) continue;
+        const said = `${method!} ${path!} ${code!}`;
+        found.set(said, violation("route_status_disagrees", `The design says ${method!} ${path!} answers ${code!}, but its contract lists ${[...known].join(", ")}. Add ${code!} to the contract's statuses or use one of them.`, [said]));
+      }
+    }
+  }
+  return [...found.values()];
+}
+
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "session_not_kept" || code === "protected_routes_unchecked" || code === "route_method_disagrees" || code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "route_method_disagrees" || code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }
