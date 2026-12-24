@@ -28,6 +28,7 @@ const META_UNCLEAR = "steering_unclear_message";
 /** More tasks than this matched by shared words alone is a guess: EF asks which one instead. */
 const MAX_WORD_MATCHES = 3;
 /** States in which a task has not been started, so it can still be changed or held back. */
+const BUILT: readonly string[] = ["ACCEPTED", "MERGED_TO_FEATURE"];
 const NOT_STARTED: readonly string[] = ["READY", "PLANNED", "PENDING", "BLOCKED"];
 
 export interface SteeringEvent {
@@ -125,6 +126,16 @@ function resolveSteeringTargets(
       return idMatch || featureMatch || titleMatch;
     })
     .map((task) => task.taskId);
+}
+
+const REQUEST_WORDS = new Set("the and for with that this from request feature about forget undo take taken back out remove drop cancel never mind please add added make want not need".split(" "));
+
+/** The one task whose title shares the most words with the message; none when two fit equally well. */
+function sharesWords(tasks: readonly SteeringPreviewTask[], text: string): string[] {
+  const wordsOf = (value: string): string[] => (value.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((word) => !REQUEST_WORDS.has(word));
+  const asked = new Set(wordsOf(text));
+  const scored = tasks.map((task) => ({ id: task.taskId, score: new Set(wordsOf(task.title).filter((word) => asked.has(word))).size })).sort((a, b) => b.score - a.score);
+  return scored[0] && scored[0].score > 0 && scored[0].score !== scored[1]?.score ? [scored[0].id] : [];
 }
 
 const INTENT_OF = {
@@ -462,6 +473,7 @@ export class SteeringHandler {
     runtime.stateDb.setMeta(META_UNCLEAR, sorted.kind === "unclear" ? trimmed : "");
     const resolveTargets = (clauseTargets: readonly string[]): string[] =>
       resolveSteeringTargets(shortTasks, clauseTargets, target, trimmed);
+    const stateOf = (taskId: string): string => String(sqlGet(runtime.stateDb, "SELECT state FROM task_runtime WHERE task = ?", [taskId])?.state ?? "");
     const matched = (): string[] => targetsOf(shortTasks, sorted, target, trimmed);
     const titled = (taskId: string): string => `${taskId} ("${shortTasks.find((task) => task.taskId === taskId)?.title ?? taskId}")`;
     const startBuild = (): string => (runtime.phase === "complete" ? " Press Start build to make it." : "");
@@ -535,15 +547,21 @@ export class SteeringHandler {
       },
       undoFeature: (clause) => {
         const words = (clause.clauseText || trimmed).trim();
-        const affected = matched();
+        // What the person asked for in chat, or what is not built yet, is what they most likely want taken back.
+        const open = shortTasks.filter((task) => task.taskId.startsWith("task-steer-") || !BUILT.includes(stateOf(task.taskId)));
+        const named = matched();
+        const affected = named.length > 0 ? named : sharesWords(open, words);
         if (affected.length === 0 || (sorted.byWords && affected.length > MAX_WORD_MATCHES)) {
-          return say("Which part should I take out? I could not tell from that, so nothing has changed.");
+          const names = open.slice(0, 5).map((task) => `"${task.title}"`);
+          return say(`Which part should I take out${names.length > 0 ? `: ${names.join(", ")}` : ""}? I could not tell from that, so nothing has changed.`);
         }
         const held: string[] = [];
         const built: string[] = [];
         for (const taskId of affected) {
-          const state = String(sqlGet(runtime.stateDb, "SELECT state FROM task_runtime WHERE task = ?", [taskId])?.state ?? "");
-          if (!NOT_STARTED.includes(state)) {
+          const state = stateOf(taskId);
+          // Tried and not finished, with no build running: nothing of it is in the app.
+          const idle = runtime.phase !== "building" && runtime.phase !== "verifying";
+          if (!NOT_STARTED.includes(state) && !(idle && state !== "" && !BUILT.includes(state))) {
             built.push(taskId);
             continue;
           }

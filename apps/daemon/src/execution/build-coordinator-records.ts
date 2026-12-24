@@ -166,6 +166,18 @@ export function markSetupTasksDone(db: ProjectStateDb): void {
   );
 }
 
+/** What a worker asked or reported while it built a task is over once that task is in the app. */
+export function closeSolvedNotes(db: ProjectStateDb, now: number): void {
+  if (db.mode === "readonly") return;
+  sqlRun(
+    db,
+    `UPDATE inbox_items SET status = 'superseded', resolved_at = ?
+      WHERE status = 'open' AND kind IN ('question', 'fyi') AND json_extract(payload, '$.answer') IS NULL
+        AND json_extract(payload, '$.taskId') IN (SELECT task FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE'))`,
+    [now],
+  );
+}
+
 /** Undo offers a feature only once its record says which merge put it in. */
 export function markFeatureLanded(db: ProjectStateDb, featureId: string, mergeSha: string): void {
   if (db.mode === "readonly") return;

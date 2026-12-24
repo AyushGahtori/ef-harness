@@ -163,6 +163,19 @@ describe("a message sorted by the model", () => {
 });
 
 describe("a change that could mean many tasks", () => {
+  it("takes back what was asked for by its words, and names the parts when it cannot tell", async () => {
+    const { say, db, runtime } = project(() => ({ kind: "undo", targets: [] }));
+    (runtime as { phase: string }).phase = "stopped";
+    for (const [id, title, state] of [["task-steer-1", "Add due dates to tasks", "CODING"], ["task-steer-2", "Print view", "READY"]] as const) {
+      db.writer.prepare("INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES (?, 'task', 1, 'h', ?, ?, '{}', 'active', 'c', 1, 1)").run([id, title, title]);
+      db.writer.prepare("INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, ?, ?, 'L1', 1, 0, 1)").run([id, `F-${id}`, state]);
+    }
+    expect((await say("take that back")).reply).toMatch(/Which part should I take out: .*"Add due dates to tasks".*nothing has changed/);
+    const result = await say("Forget about the due dates request");
+    expect(result.reply).toContain('Held back, so it will not be built: task-steer-1');
+    expect(result.held).toEqual(["task-steer-1"]);
+  });
+
   it("asks which one by name, without task ids", async () => {
     const p = project();
     for (const n of [1, 2, 3, 4]) {
