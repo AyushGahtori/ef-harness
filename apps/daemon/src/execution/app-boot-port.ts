@@ -179,6 +179,7 @@ export function createProjectAppBootPort(input: {
       return {
         baseUrl,
         pid: job.pid,
+        output: () => outputTail(job),
         alive: () => job.poll() === null,
         stop: async () => {
           await killTree(job.pid);

@@ -1163,6 +1163,8 @@ export class BuildCoordinator {
 
   /** Final checks of this run that could not run. */
   auditNotChecked: string[] = [];
+  /** What the app printed during the last final check. */
+  auditServerOutput = "";
 
   /** Planned examples that do not hold on landed code, by check id, with the name of what they call. */
   readonly knownFailing = new Map<string, string>();

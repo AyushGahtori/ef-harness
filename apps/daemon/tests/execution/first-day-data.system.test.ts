@@ -58,7 +58,7 @@ it("starts the app on another port when its own was just taken", async () => {
   // The first start finds the port taken, as when another program was a moment faster.
   fs.writeFileSync(
     path.join(checkout, "server.mjs"),
-    `import fs from "node:fs"; if (!fs.existsSync("tried")) { fs.writeFileSync("tried", ""); console.error("Error: listen EADDRINUSE: address already in use"); process.exit(1); }\n${SERVER}`,
+    `import { existsSync, writeFileSync } from "node:fs";\nif (!existsSync("tried")) { writeFileSync("tried", ""); console.error("Error: listen EADDRINUSE: address already in use"); process.exit(1); }\n${SERVER}`,
   );
   fs.writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "a", type: "module", scripts: { dev: "node server.mjs" } }));
   const app = await createProjectAppBootPort({ worktreePath: checkout, stateDir: tempDir("ef-port-race-jobs"), stabilityMs: 0 }).boot();

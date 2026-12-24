@@ -66,6 +66,13 @@ export async function repairAuditFindings(
 /** The address that answered with a server error, or null when the finding is about something else. */
 export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
 
+/** A server error is found in what the server printed. When it printed nothing, that is the first thing to repair. */
+export function serverSaid(output: string): string {
+  return /error|exception|cannot|failed/i.test(output)
+    ? `The app's server printed this while it was checked:\n${output}`
+    : "The app's server printed no error, so some code catches it and hides it. Find where, and make it print the error with console.error as well.";
+}
+
 /** One finding, one coding task on `harness/integration`. Returns the new commit, or null when nothing was kept. */
 async function repairOne(
   self: BuildCoordinator,
@@ -99,6 +106,7 @@ async function repairOne(
     const brief = [
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
       finding.detail,
+      ...(/\b(?:HTTP|answer was) 5\d\d\b/.test(finding.detail) ? [serverSaid(self.auditServerOutput)] : []),
       `You may edit: ${scope.join(", ")}`,
       ...(finding.detail.startsWith("Using ") ? ["What was checked is what the owner agreed to. When a text or rule in the code or in an older note says otherwise, the check above is right: change the code to match it."] : []),
       ...(stuck === null ? [] : [`Another worker could not do it with fewer files and said: ${stuck.slice(0, 1200)}`, "You may edit all the files above, so decide and fix it where the cause is."]),
