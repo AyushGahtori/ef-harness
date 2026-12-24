@@ -13,6 +13,6 @@ export {
   type FeatureProductView,
   type ProductRequirement,
 } from "./requirements.js";
-export { PRODUCT_DOC, linkProductDoc, renderProductMd } from "./render.js";
+export { PRODUCT_DOC, linkProductDoc, renderProductMd, unbuiltTitles } from "./render.js";
 export { addLaterItems, keepBuilt, changedRules, keepCapabilities, keepLifecycles, keepReviewLater, keptMessages, lostCapabilities, lostLifecycles, lostMessage, lostRules, putOffWishes, settleIds, type KeptFacts } from "./keep.js";
 export { NEWEST_CHANGE, fitOwnerWords } from "./owner-words.js";

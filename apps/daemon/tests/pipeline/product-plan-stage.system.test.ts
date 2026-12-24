@@ -11,7 +11,7 @@ import { runStoppable } from "../../src/pipeline/run-stop.js";
 import { renderProductMd } from "@ef-harness/planner";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
-import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
+import { addReviewLaterItems, makeProductPlan, noteUnbuilt, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -393,6 +393,17 @@ describe("nothing is lost on the way", () => {
     expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("reminder");
     addReviewLaterItems(stateDb, found, plans);
     expect(readProductPlan(stateDb)!.plan.capabilities).toHaveLength(after.length);
+  });
+
+  it("keeps the line about what no task builds when PRODUCT.md is written again", async () => {
+    const stateDb = project();
+    await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    const plans = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plans-"));
+    cleanup.push(() => fs.rmSync(plans, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(plans, "PRODUCT.md"), "old");
+    noteUnbuilt(stateDb, [{ tasks: [{ delivers: ["CAP-see-products"] }] }]);
+    addReviewLaterItems(stateDb, [{ case: "x", problem: "No reminder is sent", change: "Send a reminder" }], plans);
+    expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("- No task builds this yet: Order for pickup.");
   });
 
   it("keeps the rules, the lifecycles and the review's later items through a remade plan", async () => {

@@ -44,6 +44,7 @@ const cell = (value: string): string => value.replace(/\|/g, "\\|");
 
 export function renderProductMd(record: ProductPlanRecord): string {
   const { plan, problems, sources } = record;
+  const open = [...problems, ...(record.unbuilt ?? []).map((title) => `No task builds this yet: ${title.replace(/[.\s]+$/, "")}.`)];
   /** Where an item comes from: one short line for each thing the person said, each named once. */
   const from = (basis: readonly string[]): string[] => {
     const known = basis.flatMap((id) => (sources[id] !== undefined ? [sources[id]] : []));
@@ -69,7 +70,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
   return [
     "# What the first version is, and why",
     "",
-    ...section("Still open in this plan", problems.map((problem) => `- ${problem}`)),
+    ...section("Still open in this plan", open.map((problem) => `- ${problem}`)),
     ...section("The problem", [plan.problem, "", `Version 1 is good when: ${plan.success}`]),
     ...section("Who it is for", plan.actors.map((item) => `- **${item.name}** (${item.signs_in ? "signs in" : "no account"}): ${item.wants}`)),
     ...section("Version 1", plan.capabilities.filter((item) => inVersionOne(item.priority)).flatMap(capability)),
@@ -102,6 +103,22 @@ export function renderProductMd(record: ProductPlanRecord): string {
     ),
     ...section("Sources", sourceLines(record)),
   ].join("\n");
+}
+
+/** The wishes and rules of version 1 that no task of the feature plans delivers. None for plans without `delivers`. */
+export function unbuiltTitles(plan: ProductPlan, featurePlans: readonly unknown[]): string[] {
+  const delivers = featurePlans
+    .flatMap((feature) => {
+      const doc = feature as { tasks?: readonly { delivers?: unknown }[]; integration?: { delivers?: unknown } } | null;
+      return [...(doc?.tasks ?? []), doc?.integration ?? {}];
+    })
+    .flatMap((task) => (Array.isArray(task.delivers) ? [task.delivers] : []));
+  if (delivers.length === 0) return [];
+  const built = new Set<unknown>(delivers.flat());
+  return [
+    ...plan.capabilities.filter((item) => inVersionOne(item.priority) && !built.has(item.id)).map((item) => item.title),
+    ...plan.rules.filter((item) => !built.has(item.id)).map((item) => item.text),
+  ];
 }
 
 /** ARCHITECTURE.md and master-plan.md point to PRODUCT.md. Also run after a model rewrote one of them. */

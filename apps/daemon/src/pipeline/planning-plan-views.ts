@@ -21,7 +21,7 @@ import {
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
 import { countActiveChecks, repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
 import { draftFiles } from "./draft-files.js";
-import { readProductPlan } from "./product-plan-stage.js";
+import { noteUnbuilt } from "./product-plan-stage.js";
 import { authorDesignDocuments, needsAuthoredDocuments } from "./planning-doc-author.js";
 import type {
   CompiledTaskSummary,
@@ -191,7 +191,7 @@ export async function exportPlanViews(
   );
   fs.rmSync(args.plansExportDir, { recursive: true, force: true });
   await mkdir(args.plansExportDir, { recursive: true });
-  const productPlan = readProductPlan(self.stateDb);
+  const productPlan = noteUnbuilt(self.stateDb, savedPlans);
   const goldInput: GoldPlanInput = {
     nodes: nodeRows.map((row) => ({
       id: String(row.id),

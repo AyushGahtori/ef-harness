@@ -18,6 +18,7 @@ import {
   productRequirements,
   putOffWishes,
   renderProductMd,
+  unbuiltTitles,
   settleIds,
   validateProductPlan,
   withRetentionAssumption,
@@ -331,6 +332,15 @@ function stillIn(
     rules: [...dropped.rules.values()].filter((item) => plan.rules.some((one) => one.id === item.id)),
     lifecycles: [...lives.values()].map((item) => ({ ...item, states: [...item.states], moves: [...item.moves.values()] })).filter((item) => item.states.length + item.moves.length > 0),
   };
+}
+
+/** Keeps with the plan what no task delivers, so PRODUCT.md says it, also when it is written again later. */
+export function noteUnbuilt(stateDb: ProjectStateDb, featurePlans: readonly unknown[]): StoredProductPlan | null {
+  const record = readProductPlan(stateDb);
+  if (record === null) return null;
+  const next = { ...record, unbuilt: unbuiltTitles(record.plan, featurePlans) };
+  saveRecord(stateDb, next);
+  return next;
 }
 
 /**

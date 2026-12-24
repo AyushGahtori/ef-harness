@@ -97,4 +97,6 @@ export interface ProductPlanRecord {
   readonly plan: ProductPlan;
   readonly problems: readonly string[];
   readonly sources: Readonly<Record<string, string>>;
+  /** Titles of version 1 wishes and rules that no planned task says it delivers. */
+  readonly unbuilt?: readonly string[];
 }

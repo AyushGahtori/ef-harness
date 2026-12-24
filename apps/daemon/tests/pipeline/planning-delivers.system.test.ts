@@ -31,7 +31,7 @@ const SHAPES = [
   { name: "bakery", things: [["CAP-browse-products", "See breads and cakes"], ["CAP-manage-products", "Keep the product list up to date"]], rule: ["RULE-euros", "Prices are in euros"] },
 ] as const;
 
-async function plan(shape: (typeof SHAPES)[number], answersDeliversFrom: number) {
+async function plan(shape: (typeof SHAPES)[number], answersDeliversFrom: number, withGroundwork = false) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-delivers-"));
   dirs.push(rootDir);
   const logs: { event: string; fields: Record<string, unknown> }[] = [];
@@ -53,11 +53,20 @@ async function plan(shape: (typeof SHAPES)[number], answersDeliversFrom: number)
         JSON.stringify(deterministicFeaturePlan(request.input as never)).replace(/"(write_scope|files)":\[[^\]]*\]/g, (match) => match.replace(/LEAFGROUP-/g, "leaf-")),
       ) as { tasks: Record<string, unknown>[] };
       if (asked.length >= answersDeliversFrom) answer.tasks[0]!["delivers"] = input.architectureContext.product.items.map((item) => item.id);
+      if (withGroundwork) {
+        const first = answer.tasks[0]!;
+        const copy = JSON.parse(JSON.stringify(first).replaceAll(String(first["id"]), `${String(first["id"])}-store`).replaceAll("src/app/", "src/app/store/")) as Record<string, unknown>;
+        delete copy["delivers"];
+        answer.tasks.push(copy);
+        for (const check of copy["checks"] as { id: string }[]) check.id = `${check.id}-store`;
+        (answer as unknown as { feature_integration: { depends_on: unknown[] } }).feature_integration.depends_on.push(copy["id"]);
+      }
       return answer;
     },
   } as unknown as PlannerOracleModel;
   const items = [...shape.things, shape.rule];
   const completed: { delivers: readonly string[] }[] = [];
+  let tasks = 0;
   const result = await planning.run({
     projectId,
     projectKind: "mobile_web",
@@ -76,10 +85,13 @@ async function plan(shape: (typeof SHAPES)[number], answersDeliversFrom: number)
     skipTaskAuthor: true,
     parallelism: { hardwareSlots: 1, providerSlots: 1 },
     featureModel: model,
-    onFeatureCompleted: (_id, value) => completed.push({ delivers: value.featurePlan.tasks.flatMap((task) => task.delivers ?? []) }),
+    onFeatureCompleted: (_id, value) => {
+      tasks = value.featurePlan.tasks.length;
+      completed.push({ delivers: value.featurePlan.tasks.flatMap((task) => task.delivers ?? []) });
+    },
   });
   for (const line of logs) if (line.event === "planning.feature.delivers_open") said.push(...(line.fields["missing"] as string[]));
-  return { result, asked, completed, open: said, items: items.map(([id]) => id), titles: items.map(([, title]) => title) };
+  return { result, asked, tasks, completed, open: said, items: items.map(([id]) => id), titles: items.map(([, title]) => title) };
 }
 
 describe.each(SHAPES)("delivers, asked of the feature planner: $name", (shape) => {
@@ -89,8 +101,15 @@ describe.each(SHAPES)("delivers, asked of the feature planner: $name", (shape) =
     expect(run.asked).toHaveLength(2);
     for (const id of run.items) expect(run.asked[1]).toContain(`Nothing delivers`);
     for (const id of run.items) expect(run.asked[1]).toContain(id);
+    expect(run.asked[1]).toContain("groundwork task names the capability");
     expect(run.completed[0]!.delivers).toEqual(run.items);
     expect(run.open).toEqual([]);
+  }, 100_000);
+
+  it("does not ask only because a groundwork task names nothing", async () => {
+    const run = await plan(shape, 1, true);
+    expect(run.tasks).toBeGreaterThan(1);
+    expect(run.asked).toHaveLength(1);
   }, 100_000);
 
   it("keeps the plan when the repair leaves it out too, and names what no task delivers", async () => {

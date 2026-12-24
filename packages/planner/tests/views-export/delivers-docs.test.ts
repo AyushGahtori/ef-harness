@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseProductPlan, type ProductPlanRecord } from "../../src/product-plan/index.js";
+import { parseProductPlan, renderProductMd, unbuiltTitles, type ProductPlanRecord } from "../../src/product-plan/index.js";
 import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
 import type { GoldPlanInput } from "../../src/views-export/gold-plans/types.js";
 import { bakeryPlan } from "../product-plan/bakery.js";
@@ -52,6 +52,25 @@ function render(raw: unknown, delivers: readonly string[] | undefined): { index:
   const tasks = fs.readdirSync(path.join(dir, "tasks")).find((name) => name.includes("first"))!;
   return { index: fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8"), task: fs.readFileSync(path.join(dir, "tasks", tasks), "utf8") };
 }
+
+describe.each(SHAPES)("what no task builds: $name", (shape) => {
+  const plan = parseProductPlan(shape.raw)!;
+  const product = (unbuilt: string[]) => renderProductMd({ plan, problems: [], sources: {}, unbuilt });
+
+  it("stands in PRODUCT.md under what is still open, in plain words", () => {
+    const open = unbuiltTitles(plan, [{ tasks: [{ delivers: [shape.built] }], integration: {} }]);
+    expect(open).toContain(shape.left);
+    expect(open).not.toContain(shape.builtTitle);
+    const md = product(open);
+    expect(md).toContain("## Still open in this plan");
+    expect(md).toContain(`- No task builds this yet: ${shape.left}.\n`);
+  });
+
+  it("says nothing for a plan from before this change", () => {
+    expect(unbuiltTitles(plan, [{ tasks: [{}], integration: {} }])).toEqual([]);
+    expect(product([])).not.toContain("Still open in this plan");
+  });
+});
 
 describe.each(SHAPES)("what was asked for and which tasks build it: $name", (shape) => {
   it("names the delivered titles on the task and lists every capability and rule in the index", () => {

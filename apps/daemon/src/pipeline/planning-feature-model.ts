@@ -335,6 +335,14 @@ export function guardFeatureModel(
                 if (mustRethrow(error, signal)) throw error;
               },
             });
+      // Also only said along with another fault: a task left without "delivers" is not worth a call of its own.
+      const groundwork = (raw: Record<string, unknown>): string => {
+        const items = context?.architectureContext?.product?.items ?? [];
+        const tasks = (Array.isArray(raw.tasks) ? raw.tasks : []) as readonly { id?: unknown; delivers?: unknown }[];
+        const silent = tasks.filter((task) => !Array.isArray(task.delivers) || task.delivers.length === 0).map((task) => String(task.id));
+        if (items.length === 0 || silent.length === 0) return "";
+        return `These tasks have no "delivers": ${silent.join(", ")}. A groundwork task names the capability it is groundwork for.`;
+      };
       // An unproven journey is mentioned only in a repair call that is being made anyway: it never causes one.
       const unproven = (raw: Record<string, unknown>): string => {
         if (context === null) return "";
@@ -350,6 +358,7 @@ export function guardFeatureModel(
           prose.length === 0 ? "" : unrunnableNote(prose),
           never.length === 0 ? "" : `These journey steps can never pass. ${never.join(" ")}`,
           unshown.length === 0 ? "" : `The journey does not yet show these acceptance cases: ${unshown.join(", ")}. Show them and name them in "proves".`,
+          groundwork(raw),
         ].filter(Boolean).join(" ");
       };
       // Set for the last try after the repairs: what no task delivers is then an open point, not a failed plan.
@@ -453,7 +462,7 @@ export function guardFeatureModel(
           const accepted = accept(base);
           const whole = base;
           return await askedAgain(whole, accepted, async (note) => {
-            const repaired = await modelCall(() => session.repair({ violations: [note], schemaId: request.role, ...common }));
+            const repaired = await modelCall(() => session.repair({ violations: [note, groundwork(whole)].filter(Boolean), schemaId: request.role, ...common }));
             const next = applyPatchedOutput(repaired.parsed, whole);
             return typeof next === "string" ? null : next;
           });
@@ -513,7 +522,7 @@ export function guardFeatureModel(
           try {
             const accepted = accept(firstParsed);
             return await askedAgain(firstParsed, accepted, async (note) => {
-              const again = await ask(1, `The previous JSON passed, but one thing is missing. ${note} Return the whole JSON again.`);
+              const again = await ask(1, `The previous JSON passed, but one thing is missing. ${note} ${groundwork(firstParsed)} Return the whole JSON again.`);
               return isJsonRecord(again.parsed) ? again.parsed : null;
             });
           } catch (error) {
