@@ -170,7 +170,8 @@ export function focusRequirements(
   }
   const group = expandRequirementIds(task.requirementIds, memberIdsByGroupId).filter((id) => !isRequirementGroupId(id));
   const delivered = group.filter((id) => task.delivers?.includes(id) === true);
-  const expanded = delivered.length > 0 ? delivered : group;
+  // The states a thing moves through hold for every task that touches it: no rule line repeats them.
+  const expanded = delivered.length > 0 ? group.filter((id) => delivered.includes(id) || id.startsWith("LIFE-")) : group;
   const ranked = expanded.map((id, index) => {
     const member = catalog.get(id) ?? { id, text: "" };
     return { member, index, score: memberScore(member, task) };

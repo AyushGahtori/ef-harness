@@ -467,6 +467,24 @@ export async function workspaceHead(self: PlanningStage): Promise<string> {
   return "HEAD";
 }
 
+/**
+ * The graph a task's brief is cut from: of the product plan items the task's group holds, only what it says it
+ * delivers, and the states of things. The stored edges, which tracing reads, stay as they are.
+ */
+export function deliveredSlice(
+  base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
+  taskId: string,
+  delivers: readonly string[] | undefined,
+): { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] } {
+  if (!delivers || delivers.length === 0) return base;
+  const kept = new Set(delivers);
+  const items = new Set(base.nodes.filter((node) => node.fields.record_type === "product_plan_item").map((node) => node.id));
+  const edges = base.edges.filter(
+    (edge) => !(edge.src === taskId && edge.type === "implements" && items.has(edge.dst) && !kept.has(edge.dst) && !edge.dst.startsWith("LIFE-")),
+  );
+  return { nodes: base.nodes, edges };
+}
+
 export async function compileBriefSafe(
   self: PlanningStage,
   base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
