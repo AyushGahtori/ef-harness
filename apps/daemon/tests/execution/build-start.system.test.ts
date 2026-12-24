@@ -229,7 +229,7 @@ describe("new work after the app is finished", () => {
     expect(first.acceptedTaskIds, first.message).toHaveLength(2);
     manager.setPhase("complete");
 
-    const steering = new SteeringHandler({ projectRuntime: manager, modelGateway: createModelGateway({ projectId: runtime.projectId }) } as never);
+    const steering = new SteeringHandler({ projectRuntime: manager, modelGateway: createModelGateway({ projectId: runtime.projectId }), buildCoordinator: coordinator } as never);
     const reply = await steering.handleChatMessage(runtime, "add a new dark mode feature", undefined, "m-new");
     const added = runtime.stateDb.writer.prepare("SELECT task FROM task_runtime WHERE state = 'READY'").all([]) as { task: string }[];
     expect(added, JSON.stringify(reply)).toHaveLength(1);
