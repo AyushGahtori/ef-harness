@@ -68,6 +68,27 @@ describe("what the owner's text already said", () => {
   });
 });
 
+describe("the product plan", () => {
+  const product = {
+    version1: ["Order for pickup"],
+    later: [{ title: "Older orders", reason: "Today's are enough to start" }],
+    assumptions: [{ text: "There is one owner account", ifWrong: "Each person needs their own" }],
+    openPoints: [],
+  };
+
+  it("shows version 1, what comes later and why, and what was assumed", () => {
+    const connected = createConnectedShell({ snapshot: createDaemonSnapshot({ projectInfo, discovery, planPreview: { ...planPreview, product } } as never) });
+    for (const tab of ["now", "spec-plan"] as const) {
+      const text = words(tab, connected.shell.daemon.store.view());
+      expect(text).toContain("What version 1 does Order for pickup");
+      expect(text).toContain("Comes later Older orders. Today&#x27;s are enough to start");
+      expect(text).toContain("There is one owner account If not: Each person needs their own");
+      expect(text).toContain("Tell me if one of these is wrong.");
+    }
+    expect(words("spec-plan")).not.toContain("What version 1 does");
+  });
+});
+
 describe("a plan with no code", () => {
   it("says so, offers to build it later, and warns of no missing build", () => {
     expect(words("now")).toContain("Plan finished. No code will be written");

@@ -39,6 +39,7 @@ import {
   META_PIPELINE_THREAD,
   emptyPlanSnapshot,
   estimateCostMicroUsd,
+  productText,
   toPersistedPlanSnapshot,
 } from "./pipeline-plan-snapshot.js";
 import { markPlanChangesUsed, readPlanChanges } from "../chat/plan-revision.js";
@@ -1038,10 +1039,11 @@ export async function executePipeline(
   if (approval.decision.waitingForExplicitStart) {
     const tasks = planResult.compiledTasks.length;
     const inPlan = planChanges.length > 0 ? ` It has your change${planChanges.length === 1 ? "" : "s"}: ${planChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
+    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null);
     const promptText = isPlanOnly(stateDb)
-      ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}`
+      ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}${product}`
       : `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}.${inPlan} ` +
-        "Nothing is built until you press Start build. Read the plan first if you like, or type a change here.";
+        `Nothing is built until you press Start build. Read the plan first if you like, or type a change here.${product}`;
     const turns = self.projectRuntime.listTurns();
     const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
     if (!lastAssistant || lastAssistant.text !== promptText) {

@@ -65,6 +65,20 @@ export function productSummary({ plan, problems }: ProductPlanRecord): PlanProdu
   };
 }
 
+/** What the chat says about the product plan when the plan is ready. Empty without one. */
+export function productText(record: ProductPlanRecord | null): string {
+  if (!record) return "";
+  const { version1, later, assumptions } = productSummary(record);
+  const list = (title: string, lines: readonly string[]): string => (lines.length === 0 ? "" : `\n\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}`);
+  const wrong = assumptions.length === 0 ? "" : "\nTell me if one of these is wrong.";
+  return [
+    list("Version 1 does this:", version1.slice(0, 12)),
+    list("This comes later:", later.slice(0, 5).map((item) => `${item.title}: ${item.reason}`)),
+    list("I assumed:", assumptions.slice(0, 6).map((item) => item.text)),
+    wrong,
+  ].join("");
+}
+
 /** Every task's wiring needs, with the feature and the files that hold what is to be registered. */
 function wiringOf(plan: PlanningStageSuccess): { readonly wiringNeeds?: readonly WiringEntry[] } {
   const wiringNeeds = plan.featurePlans.flatMap((feature) =>

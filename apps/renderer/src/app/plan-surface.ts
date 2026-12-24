@@ -90,7 +90,20 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
     `<dt>Paperwork cap</dt><dd>${preview.paperworkCapPercent === null ? "unknown" : `${String(preview.paperworkCapPercent)}%`}</dd>`,
     `</dl>`,
     crew.length > 0 ? `<ul aria-label="Estimated crew">${crew}</ul>` : "",
+    productSummaryHtml(preview),
     startButton,
+  ].join("");
+}
+
+function productSummaryHtml({ product }: PlanPreviewSnapshotSection): string {
+  if (!product) return "";
+  const list = (title: string, lines: readonly string[]): string =>
+    lines.length === 0 ? "" : `<h3>${title}</h3><ul>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`;
+  return [
+    list("What version 1 does", product.version1),
+    list("Comes later", product.later.map((item) => `${item.title}. ${item.reason}`)),
+    list("What EF assumed", product.assumptions.map((item) => (item.ifWrong === "" ? item.text : `${item.text} If not: ${item.ifWrong}`))),
+    product.assumptions.length === 0 ? "" : "<p>Tell me if one of these is wrong.</p>",
   ].join("");
 }
 
