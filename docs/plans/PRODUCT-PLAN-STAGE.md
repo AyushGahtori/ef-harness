@@ -1,0 +1,62 @@
+# The product plan step: what the first version is, and why
+
+Status: agreed design, being built. The owner's priority: the architecture and the plan files are the product. Code quality comes second.
+
+## 1. What was wrong (a real bakery run)
+
+The owner said: customers see breads and cakes with prices, order for pickup, need no account; I see the orders and mark them ready.
+
+- **The architect never got product requirements.** It got 78 lines such as `ALL ea|admin|normal|admin => allow`. No line said that a customer sees the products with their prices.
+- **Some lines said the opposite of the owner.** "A visitor who creates an order gets 401", "a customer may update and delete orders". The matrices fill cells from general rules, not from what the owner said. The settled answer lost against the generated one, or was left as an "open question" in the architecture.
+- **The feature planner never saw the owner's words**, only a slice of those lines.
+- **No feature research.** Research starts only when an answer contains a technical word such as `stripe` or `oauth`. An ordinary app gets 0 sources and no thought about what this kind of app needs.
+- **"MVP" was a label.** Nothing decided what is in the first version, what waits, and why. The plan got a "settings" feature that returns constants and five tasks of personal data export for a shop that keeps one e-mail address.
+
+A better model hides some of this. It cannot repair it: the wrong input is EF's.
+
+## 2. The step
+
+`product-plan@1`: one model call at the end of spec expansion, before research and architecture. It uses the architect's model. It reads the owner's own messages word for word, every settled answer with its basis, the exclusions and the domain outline. It returns one JSON object:
+
+| Key | Content |
+| --- | --- |
+| `problem`, `success` | One or two sentences each. `success`: what a person can do when version 1 is good. |
+| `actors` | name, what they want, `signs_in` true or false |
+| `patterns` | The feature research. For this kind of product: what good apps do, the usual mistake, `use`: `now`, `later` or `no`, and the reason. `source` is `general_knowledge` or a fetched source id. General knowledge is never presented as a source. |
+| `capabilities` | id `CAP-place-order`, title, actor, story, `priority`: `must`, `should`, `later` or `no`, reason, basis (decision ids, or `proposed`), `acceptance` (given, when, then), `failure_cases` (what goes wrong, what the person sees) |
+| `permissions` | actor, action, object, allowed, basis. The only authority on who may do what. |
+| `lifecycles` | thing, states, moves (from, to, actor) |
+| `rules` | id `RULE-...`, text a tester can check, basis |
+| `assumptions` | what was decided without the owner, why, what changes if it is wrong |
+| `settled_conflicts` | two inputs that disagree, which one wins and why. An explicit answer always wins over a delegated or generated one; the newest explicit answer wins over an older one. |
+
+## 3. Checks by code, one repair round
+
+1. Every explicit decision is cited by a capability, rule, permission, lifecycle or exclusion, or named in `settled_conflicts`.
+2. Every `must` has at least two acceptance cases and one failure case, and names what a person sees.
+3. Every capability's actor exists and has a permission that allows it. An actor with `signs_in: false` is never asked to sign in by a permission, rule or acceptance case.
+4. Nothing excluded by the owner is `must` or `should`.
+5. A lifecycle has no state that cannot be reached and no move from or to an unknown state.
+6. `later` or `no` holds at least one item with a reason, or `success` says why nothing was left out. No `must` or `should` without a person who uses it: settings that return constants, "platform" and "compliance" are not capabilities.
+7. Ids are unique, texts are not empty and not copied from the matrix (`ALL `, `M01`, `ea/`).
+
+What still fails after one repair is recorded and shown as degraded, never hidden. Only when there is no usable object at all does EF fall back to the old list, and it says so.
+
+## 4. Who uses it
+
+- **Requirements for architecture and planning** (`buildArchitectureRequirements`, the single place both use): with a product plan the list is made from it, in plain words: one per `must` and `should` capability with its acceptance and failure cases, one per rule, one per lifecycle, one per actor with everything they may and may not do, and a short fixed set of quality requirements that apply (screen states, keyboard and names, error envelope, double submit), each once. The settled technical answers stay in the decisions section, not repeated as requirements. Matrix cells stay in the database for tracing but are no longer requirements.
+- **Universal rules** given to workers: permission lines from the product plan replace the generated `M01` lines.
+- **Architect**: also gets `product`. A `later` item gets no table, route, screen or feature, but the design must not block it. Every feature serves at least one capability. A question that a contract, table or task depends on is decided with its reason, not left open.
+- **Feature planner**: gets the owner's brief, its own capabilities with acceptance and failure cases, and the permissions that touch it. The journey proves the acceptance cases.
+- **Files**: `.ef-harness/plans/PRODUCT.md`, first in the reading order: the problem, who it is for, what version 1 does and why, what comes later and why, what it will not do, who may do what, rules, assumptions with "if this is wrong", feature research with honest sources. Linked from ARCHITECTURE.md and the master plan.
+- **Plan preview**: version 1, later, and the assumptions, so that a person can correct them before the build.
+
+A change to the plan by the owner makes the product plan again, with the earlier one as input, and unchanged ids stay.
+
+## 5. The architecture review (second part)
+
+After the architecture passes its checks, one review call reads it against the product plan with a closed list: a capability no feature owns, a contract that breaks a permission, data that is needed and stored nowhere (a sign-in needs a place for its sessions), an open question that a task depends on, a repeated request that loses the person's result, a method or route that differs between two places, a feature nobody uses. Findings go through the existing repair by section, once. What is left is shown in the preview.
+
+## 6. How we know it is better
+
+A scorecard run by code on the finished plan files of the same project, before and after: explicit answers contradicted (goal 0), capabilities without owner, task or journey step (goal 0), machine text in requirements (goal 0), open questions a task depends on (goal 0), features without a capability (goal 0), tables a contract needs that do not exist (goal 0), plus calls, tokens and number of tasks.
