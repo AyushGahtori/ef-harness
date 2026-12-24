@@ -581,7 +581,7 @@ export async function executePipeline(
                   id: "D-continuation-reconciliation",
                   title: "Existing workspace & architecture continuation map",
                   text: continuationContext.slice(0, 2_500),
-                  basis: "explicit" as const,
+                  basis: "derived" as const,
                 },
               ]
             : []),
@@ -591,7 +591,7 @@ export async function executePipeline(
                   id: "D-existing-features",
                   title: "Features already designed",
                   text: existingFeaturesNote(carried.map(([id]) => id), specResult.expandedSpec.productPlan !== undefined),
-                  basis: "explicit" as const,
+                  basis: "derived" as const,
                 },
               ]
             : []),
@@ -601,7 +601,7 @@ export async function executePipeline(
                   id: "D-dev-context-bundle",
                   title: "Dev resume context bundle",
                   text: dev.bundleText.slice(0, 4_000),
-                  basis: "explicit" as const,
+                  basis: "derived" as const,
                 },
               ]
             : []),

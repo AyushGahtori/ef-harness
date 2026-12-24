@@ -32,8 +32,13 @@ describe("a new design for a changed product plan", () => {
       now: () => 1_700_000_000_000,
     });
     const input = kitchenInput();
+    const answers = [
+      { id: "D-owner", title: "Who orders", text: "Only the cook orders.", basis: "explicit" as const },
+      { id: "D-guess", title: "Two people at once", text: "last_save_wins", basis: "delegated" as const },
+      { id: "D-refunds", title: "How are refunds applied?", text: "not_applicable", basis: "explicit" as const },
+    ];
     const run = (revisionId: string, product?: readonly string[]) =>
-      stage.run({ decisions: input.decisions, requirements: input.requirements, researchFacts: input.researchFacts, projectKind: "web_saas", revisionId, ...(product ? { product } : {}) });
+      stage.run({ decisions: [...input.decisions, ...answers], requirements: input.requirements, researchFacts: input.researchFacts, projectKind: "web_saas", revisionId, ...(product ? { product } : {}) });
     const rules = (): string[] =>
       (stateDb.writer.all("SELECT id FROM nodes WHERE kind = 'rule' AND status = 'active' ORDER BY id") as readonly { id: unknown }[]).map((row) => String(row.id));
 
@@ -44,6 +49,11 @@ describe("a new design for a changed product plan", () => {
     sent.length = 0;
     expect((await run("arch-2", ["problem: orders need a phone number"])).status).toBe("accepted");
     expect(sent[0]).not.toContain("Only email is stored");
+    const at = (part: string): number => sent[0]!.indexOf(part);
+    expect(at("answered by the owner:")).toBeLessThan(at("D-owner"));
+    expect(at("D-owner")).toBeLessThan(at("the product section and the owner's answers win where they differ"));
+    expect(at("win where they differ")).toBeLessThan(at("D-guess"));
+    expect(sent[0]).not.toContain("not_applicable");
     // Requirements are printed whole, one line each, without shared headers.
     expect(sent[0]).not.toContain("items starting");
     for (const requirement of input.requirements) expect(sent[0]).toContain(requirement.title);
