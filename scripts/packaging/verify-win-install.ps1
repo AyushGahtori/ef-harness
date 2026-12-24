@@ -297,6 +297,7 @@ $Checks['uninstall.pathEntryRemoved'] = -not (((Get-UserPath) -split ';') -conta
 $Checks['uninstall.uninstallEntryRemoved'] = @(Get-EfUninstallEntries).Count -eq 0
 $Checks['uninstall.shortcutsRemoved'] = @(Get-ShortcutPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0
 $Checks['uninstall.pathUnchangedOverall'] = ((Get-UserPath) -eq $pathBefore)
+if (-not $Checks['uninstall.pathUnchangedOverall']) { $Evidence['uninstall.userPathBeforeAndAfter'] = @([string]$pathBefore, [string](Get-UserPath)) }
 $Evidence['uninstall.leftoverInstallDir'] = if (Test-Path -LiteralPath $InstallDir) { Get-TreeSummary $InstallDir } else { $null }
 # User data the app and service wrote during the run; the uninstaller keeps it by design.
 $Evidence['kept.efHome'] = Get-TreeSummary $EfHomeDir
