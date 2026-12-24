@@ -35,6 +35,7 @@ export const VIOLATION_CODES = [
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
+  "walk_blocked",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
