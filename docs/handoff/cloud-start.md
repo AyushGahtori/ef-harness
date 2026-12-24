@@ -1,5 +1,7 @@
 # Start here (state on 24 Dec 2026, 01:15)
 
+Read `cloud-context.md` next: map, lessons and open points from the previous lead.
+
 Branch: `feat/backend-plan`. The owner works from the cloud from now on; the other coding agents are gone.
 Goal: make EF Harness launch ready, and good enough to show on a CV with a few real users.
 
