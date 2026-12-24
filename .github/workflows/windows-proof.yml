@@ -114,6 +114,9 @@ jobs:
           Set-Location ..\desktop
           bun run build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Electron no longer downloads its program when the package is installed.
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: How fast this runner is
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})

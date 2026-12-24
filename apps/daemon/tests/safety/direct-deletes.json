@@ -6,6 +6,7 @@
   "apps/daemon/src/components/signed-component-downloader.ts": 1,
   "apps/daemon/src/components/staging-swap.ts": 5,
   "apps/daemon/src/components/zip-archive.ts": 1,
+  "apps/daemon/src/durable/restore-point.ts": 1,
   "apps/daemon/src/execution/browser-check.ts": 1,
   "apps/daemon/src/execution/journey-check.ts": 1,
   "apps/daemon/src/execution/project-setup.ts": 2,
@@ -16,6 +17,7 @@
   "apps/daemon/src/resume/rewrite-plan-files.ts": 1,
   "packages/completeness-gate/src/ast-scanners/ast-grep.ts": 1,
   "packages/db/src/auxiliary-dbs/fs-retry.ts": 1,
+  "packages/db/src/migrations/backup.ts": 1,
   "packages/db/src/migrations/rehearse.ts": 1,
   "packages/db/src/recovery/salvage.ts": 1,
   "packages/git-engine/src/safety-scan/gitleaks.ts": 2,
@@ -37,6 +39,7 @@
   "packages/planner/src/sequential-runner/dependency-pool.ts": 10,
   "packages/planner/src/sequential-runner/dependency-population.ts": 1,
   "packages/planner/src/specialists/state-db.ts": 1,
+  "packages/portability/src/exporter/git-fast-import-writer.ts": 1,
   "packages/providers/src/pacing/pacing-simulator.ts": 1,
   "packages/runtime-adapters/src/acp/binder.ts": 1,
   "packages/runtime-adapters/src/claude-code/launch-plan.ts": 1,
@@ -62,7 +65,5 @@
   "packages/test-kit/src/temp.ts": 1,
   "packages/verifier/src/advanced/boundary-mutation-prober.ts": 1,
   "packages/verifier/src/surfaces/ports/database.ts": 1,
-  "packages/verifier/src/ui-contract/verifier.ts": 1,
-  "apps/daemon/src/durable/restore-point.ts": 1,
-  "packages/db/src/migrations/backup.ts": 1
+  "packages/verifier/src/ui-contract/verifier.ts": 1
 }

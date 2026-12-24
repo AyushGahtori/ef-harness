@@ -34,7 +34,7 @@ export function forkDesktopDir(): string {
 }
 
 export const FUSED_BUILD_COMMAND =
-  "cd opencode && bun install && (cd packages/cli && bun run script/build.ts --single --baseline --skip-install) && (cd packages/desktop && bun run build)";
+  "cd opencode && bun install && (cd packages/cli && bun run script/build.ts --single --baseline --skip-install) && (cd packages/desktop && bun run build && node node_modules/electron/install.js)";
 export const PLUGIN_BUILD_COMMAND = "pnpm --filter @ef-harness/opencode-plugin build";
 
 const CLOSE_GRACE_MS = 10_000;
@@ -360,8 +360,8 @@ async function launch(): Promise<FusedApp> {
   const main = path.join(desktop, "out", "main", "index.js");
   const electronExe = path.join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
   const plugin = path.join(repoRoot(), "apps", "opencode-plugin");
-  if (!existsSync(main) || !existsSync(electronExe)) {
-    throw new Error(`fused app not built — run ${FUSED_BUILD_COMMAND} (missing ${main})`);
+  for (const file of [main, electronExe]) {
+    if (!existsSync(file)) throw new Error(`fused app not built — run ${FUSED_BUILD_COMMAND} (missing ${file})`);
   }
   if (!existsSync(path.join(plugin, "dist", "server", "index.js"))) {
     throw new Error(`fused app not built — run ${PLUGIN_BUILD_COMMAND} (missing ${path.join(plugin, "dist", "server", "index.js")})`);
