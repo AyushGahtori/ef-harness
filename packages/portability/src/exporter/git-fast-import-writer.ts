@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import type { FastImportFileOp, MinGitRepoInspectorPort } from "./types.js";
 import { HARNESS_STATE_BRANCH } from "./types.js";
@@ -9,17 +12,34 @@ export interface FastImportResult {
   readonly durationMs: number;
 }
 
-function writeBlob(repoPath: string, content: string): string {
-  const result = spawnSync("git", ["hash-object", "-w", "--stdin"], {
-    cwd: repoPath,
-    input: content,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  if (result.status !== 0) {
-    throw new Error(`git hash-object failed: ${result.stderr ?? result.stdout}`);
+/**
+ * Stores many blobs with one git process and returns their ids in the order given. One process per file cost tens of
+ * milliseconds each on Windows: a few hundred records took longer than the whole export may.
+ */
+export function writeBlobs(repoPath: string, contents: readonly string[]): readonly string[] {
+  if (contents.length === 0) return [];
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ef-blobs-"));
+  try {
+    const files = contents.map((content, index) => {
+      const file = path.join(folder, String(index));
+      fs.writeFileSync(file, content, "utf8");
+      return file;
+    });
+    const result = spawnSync("git", ["hash-object", "-w", "--no-filters", "--stdin-paths"], {
+      cwd: repoPath,
+      input: `${files.join("\n")}\n`,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const ids = (result.stdout ?? "").split(/\r?\n/).filter(Boolean);
+    if (result.status !== 0 || ids.length !== contents.length) {
+      throw new Error(`git hash-object failed: ${result.stderr ?? result.stdout}`);
+    }
+    return ids;
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
   }
-  return (result.stdout ?? "").trim();
 }
 
 function mktree(repoPath: string, lines: readonly string[]): string {
@@ -76,13 +96,10 @@ function commitViaTreeCache(
   blobCache: Record<string, string>,
 ): { readonly commitSha: string; readonly blobCache: Record<string, string> } {
   const entries = new Map<string, string>(Object.entries(blobCache));
-  for (const op of ops) {
-    if (op.mode === "delete") {
-      entries.delete(op.path);
-      continue;
-    }
-    entries.set(op.path, writeBlob(repoPath, op.content ?? ""));
-  }
+  const written = ops.filter((op) => op.mode !== "delete");
+  const ids = writeBlobs(repoPath, written.map((op) => op.content ?? ""));
+  for (const op of ops) if (op.mode === "delete") entries.delete(op.path);
+  written.forEach((op, index) => entries.set(op.path, ids[index]!));
   const treeSha = buildTreeSha(repoPath, entries);
   const commit = spawnSync("git", ["commit-tree", treeSha, "-p", parent, "-m", message], {
     cwd: repoPath,
@@ -171,10 +188,9 @@ export class GitFastImportWriter {
     const parent = this.readHarnessStateTip();
     if (!parent) {
       const nextCache: Record<string, string> = { ...blobCache };
-      for (const op of ops) {
-        if (op.mode === "delete") continue;
-        nextCache[op.path] = writeBlob(this.repoPath, op.content ?? "");
-      }
+      const written = ops.filter((op) => op.mode !== "delete");
+      const ids = writeBlobs(this.repoPath, written.map((op) => op.content ?? ""));
+      written.forEach((op, index) => (nextCache[op.path] = ids[index]!));
       const commitSha =
         ops.length <= 64
           ? importInitialFastImport(this.repoPath, ops, message)

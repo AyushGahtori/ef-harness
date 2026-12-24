@@ -34,7 +34,7 @@ export function forkDesktopDir(): string {
 }
 
 export const FUSED_BUILD_COMMAND =
-  "cd opencode && bun install && (cd packages/cli && bun run script/build.ts --single --skip-install) && (cd packages/desktop && bun run build)";
+  "cd opencode && bun install && (cd packages/cli && bun run script/build.ts --single --baseline --skip-install) && (cd packages/desktop && bun run build)";
 export const PLUGIN_BUILD_COMMAND = "pnpm --filter @ef-harness/opencode-plugin build";
 
 const CLOSE_GRACE_MS = 10_000;
