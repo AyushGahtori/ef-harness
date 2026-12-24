@@ -189,6 +189,10 @@ describe("Q08 rendering", () => {
     const shop = [item("CAP-order", "Order bread", "[Capability of the first version: must] then no payment is taken"), item("ACTOR-owner", "What the owner may do", "Signs in.")];
     expect(narrativeFactsOf(empty, shop).topics).toEqual({ payments: false, signIn: true });
     expect(narrativeFactsOf(empty, [item("CAP-pay", "Pay online", "[Capability of the first version: must]")]).topics).toEqual({ payments: true, signIn: false });
+    const ticket = item("CAP-ticket", "Get a ticket", "Get a ticket: a visitor pays by card and gets it. [Capability of the first version: must]");
+    const collect = item("CAP-collect", "Mark collected", "Mark collected: the owner marks it once the customer has paid. [Capability of the first version: must]");
+    expect(narrativeFactsOf(empty, [ticket]).topics?.payments).toBe(true);
+    expect(narrativeFactsOf(empty, [collect]).topics?.payments).toBe(false);
     expect(narrativeFactsOf(empty, []).topics).toBeUndefined();
   });
 });

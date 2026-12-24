@@ -46,6 +46,8 @@ describe("planning with a product plan", () => {
       const plans = path.join(projectDir(run), ".ef-harness", "plans");
       expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("Order for pickup");
       for (const file of ["ARCHITECTURE.md", "master-plan.md"]) expect(fs.readFileSync(path.join(plans, file), "utf8")).toContain("(PRODUCT.md)");
+      // The shop takes no payment, so no payments document is written, though its texts speak of orders.
+      expect(fs.existsSync(path.join(plans, "docs", "payments.md"))).toBe(false);
 
       // The audit counts the plan's items; no generated matrix record is an active requirement or rule.
       const profile = path.join(path.dirname(run.workspaceDir), "profile");

@@ -5,13 +5,20 @@ import type { GoldPlanInput } from "./types.js";
 
 type FactsSource = Pick<AssembledPlan, "features" | "stack" | "conventions" | "decisions" | "adrs" | "flows" | "entities" | "contracts" | "world">;
 
+/** In a story, only words for the app taking money: "once the customer has paid" at the shop is not that. */
+const TAKES_MONEY = /\b(?:pays? (?:online|by card|in the app)|card payments?|checkout|refunds?|invoices?|billing|subscriptions?|stripe)\b/i;
+
 /** The facts the narrative writer may state, from an assembled plan. */
 export function narrativeFactsOf(plan: FactsSource, nodes: GoldPlanInput["nodes"] = []): NarrativeFacts {
   const nodeIds = nodes.map((node) => node.id);
   // The items of the product plan's first version, when there is one.
   const items = nodes.filter((node) => node.fields.record_type === "product_plan_item" && node.status === "active");
   const topics = {
-    payments: items.some((node) => String(node.text ?? "").includes("[Capability of the first version") && PAYMENT_WORDS.test(node.title)),
+    // Title and story only: acceptance lines say things like "no payment is taken".
+    payments: items.some((node) => {
+      const [story = "", capability] = String(node.text ?? "").split("[Capability of the first version");
+      return capability !== undefined && (PAYMENT_WORDS.test(node.title) || TAKES_MONEY.test(story));
+    }),
     signIn: items.some((node) => node.id.startsWith("ACTOR-") && /\bSigns in\./.test(String(node.text ?? ""))),
   };
   const has = (id: string): boolean => nodeIds.includes(id);
