@@ -1,6 +1,6 @@
 // covers: AREA-AUDIT — outcome steps parse, old plans still parse, unproven behaviour is listed and cheap proofs are added
 import { describe, expect, it } from "vitest";
-import { journeyGaps, requiredBehaviours, strengthenJourney } from "../../src/feature-plan/journey-coverage.js";
+import { impossibleSteps, journeyGaps, requiredBehaviours, strengthenJourney } from "../../src/feature-plan/journey-coverage.js";
 import { parseJourneySteps, type JourneyStep } from "../../src/feature-plan/journey-steps.js";
 
 const requirement = (text: string) => [{ id: "REQ-1", text }];
@@ -118,5 +118,18 @@ describe("what a journey has to prove", () => {
       { do: "expectNoBody", contains: "ann@x.test" },
     ]);
     expect(journeyGaps(requirement("Sign out."), stronger)).toEqual([]);
+  });
+});
+
+describe("journey sessions", () => {
+  const say = (path: string, body = '{"title":"Yoga"}') =>
+    impossibleSteps(parseJourneySteps([{ do: "request", method: "POST", path, body }, { do: "expectStatus", status: 201 }]), [], ["/register"]).filter((line) => line.includes("signs in"));
+
+  it("are a sign-in only under an auth path or with a password", () => {
+    expect(say("/api/sessions")).toEqual([]);
+    expect(say("/api/classes/sessions")).toEqual([]);
+    expect(say("/api/auth/session")).toHaveLength(1);
+    expect(say("/api/sessions", '{"email":"a@b.c","password":"x"}')).toHaveLength(1);
+    expect(say("/api/login")).toHaveLength(1);
   });
 });

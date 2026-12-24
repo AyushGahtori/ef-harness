@@ -34,6 +34,12 @@ describe("settings", () => {
     ]);
     expect(env[0]!.description).toContain("default");
   });
+
+  it("keeps a file or path only the owner has as required", () => {
+    const names = ["GOOGLE_SERVICE_ACCOUNT_FILE", "IMPORT_FILE", "CUSTOMER_DATA_IMPORT_PATH", "MENU_PATH", "UPLOAD_DIR", "SQLITE_FILE"];
+    const env = parsed((raw) => void (raw.env_manifest = names.map((name) => ({ name, required: true, description: "text" })))).env_manifest;
+    expect(env.filter((item) => item.required).map((item) => item.name)).toEqual(["GOOGLE_SERVICE_ACCOUNT_FILE", "IMPORT_FILE", "CUSTOMER_DATA_IMPORT_PATH", "MENU_PATH"]);
+  });
 });
 
 describe("a request that must happen once", () => {

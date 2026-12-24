@@ -535,7 +535,10 @@ function readRule(value: unknown, path: string, errors: string[]) {
 
 const HAS_DEFAULT = /(?:^|_)(?:PATH|DIR|FILE|PORT|TTL|HOURS|MINUTES|SECONDS|DAYS|MS|TIMEOUT|LIMIT|LEVEL)$/i;
 /** Names that point at something only the owner has, whatever they end in. */
-const OWNERS_OWN = /KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|CERT/i;
+const OWNERS_OWN = /KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|CERT|SERVICE_ACCOUNT|IMPORT|SOURCE|SEED/i;
+/** A file or folder may be the owner's alone: it has a default only when it is the app's own storage, or said to. */
+const PLACE = /(?:^|_)(?:PATH|DIR|FILE)$/i;
+const APP_STORAGE = /(?:^|_)(?:DATABASE|DB|SQLITE|DATA|UPLOADS?|STORAGE|CACHE|LOGS?|TMP|TEMP|BACKUPS?|STATIC|PUBLIC|MEDIA|OUTPUT|EXPORTS?)(?:_|$)/i;
 
 function readEnv(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
@@ -546,7 +549,7 @@ function readEnv(value: unknown, path: string, errors: string[]) {
   const description = readText(record.description, `${path}.description`, errors);
   if (!name || required === null || !description) return null;
   // The app must start without these: a path, a port or a lifetime has a default, and nobody has to give it.
-  if (required && HAS_DEFAULT.test(name) && !OWNERS_OWN.test(name)) {
+  if (required && HAS_DEFAULT.test(name) && !OWNERS_OWN.test(name) && (!PLACE.test(name) || APP_STORAGE.test(name) || /\bdefaults? (?:to|is)\b|\bhas a default\b/i.test(description))) {
     return { name, required: false, description: /default/i.test(description) ? description : `${description} (optional: the app has a default)` };
   }
   return { name, required, description };

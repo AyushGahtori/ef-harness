@@ -267,7 +267,10 @@ export function strengthenJourney(requirements: readonly CoverageRequirement[], 
   return out;
 }
 
-const SIGN_IN = /\/(?:[\w-]+\/)?(?:log-?in|sign-?in|sessions?)$/i;
+const SIGN_IN = /\/(?:log-?in|sign-?in)$/i;
+/** A class or a workout has "sessions" too: that is a sign-in only under an auth path, or with a password. */
+const SESSION = /\/sessions?$/i;
+const AUTH_PATH = /\/auth[\w-]*\//i;
 export const ACCOUNT_ROUTE = /set-?up|sign-?up|register/i;
 
 /**
@@ -283,7 +286,8 @@ function unmadeData(steps: readonly JourneyStep[], accountRoutes: readonly strin
     const at = `Step ${String(index + 1)}`;
     const path = step.do === "goto" || step.do === "request" ? step.path : "";
     if (ACCOUNT_ROUTE.test(path)) account = true;
-    const signsIn = (step.do === "goto" || (step.do === "request" && step.method === "POST")) && SIGN_IN.test(path);
+    const password = step.do === "request" && /"password"/i.test(step.body ?? "");
+    const signsIn = (step.do === "goto" || (step.do === "request" && step.method === "POST")) && (SIGN_IN.test(path) || (SESSION.test(path) && (AUTH_PATH.test(path) || password)));
     const refused = steps[index + 1]?.do === "expectStatus" && (steps[index + 1] as { status: number }).status >= 400;
     if (signsIn && !refused && !account && accountRoutes.length > 0 && !seen.has("account")) {
       seen.add("account");
