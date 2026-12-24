@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { backupWithCode } from "../durable/code-record.js";
 import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../execution/held-tasks.js";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
@@ -13,7 +14,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { runBackupBefore, bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
@@ -908,6 +909,7 @@ export class HarnessDaemon {
         (this.projectRuntime?.listOpenProjects() ?? []).map((p) => ({
           projectId: p.projectId,
           stateDbPath: resolveProjectPaths(p.projectId, this.opts.profileDir).databasePath,
+          workspaceDir: p.workspaceDir,
         })),
       log: (level, msg, fields) => this.log(level, msg, fields),
     });
@@ -2934,11 +2936,11 @@ export class HarnessDaemon {
   /** D2: a checked copy of the project's records before a step that rewrites them. A failed copy does not block the step. */
   private backupBefore(runtime: { readonly projectId: string; readonly stateDbPath: string; readonly workspaceDir?: string }, step: string): void {
     try {
-      runBackupBefore({
+      backupWithCode({
         dbPath: runtime.stateDbPath,
         backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"),
         step,
-        ...(runtime.workspaceDir ? { planDir: path.join(runtime.workspaceDir, ".ef-harness", "plans") } : {}),
+        ...(runtime.workspaceDir ? { planDir: path.join(runtime.workspaceDir, ".ef-harness", "plans"), workspaceDir: runtime.workspaceDir } : {}),
       });
     } catch (error) {
       this.log("warn", "backup.before_step_failed", { projectId: runtime.projectId, step, error: error instanceof Error ? error.message : String(error) });

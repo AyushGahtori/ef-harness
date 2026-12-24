@@ -2,10 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { DAILY_BACKUP_RETENTION, type DailyRollingBackupResult } from "@ef-harness/db";
 import { runStartupProbeJob } from "../bootstrap/startup-probe-runner.js";
+import { noteCode } from "./code-record.js";
 
 export interface ActiveStateDbEntry {
   readonly projectId: string;
   readonly stateDbPath: string;
+  /** The project's folder, so the copy can note which code goes with it. */
+  readonly workspaceDir?: string;
 }
 
 export interface DailyBackupHelperOptions {
@@ -66,7 +69,9 @@ export class DailyBackupHelper {
     for (const entry of this.options.listActiveStateDbs()) {
       if (!fs.existsSync(entry.stateDbPath)) continue;
       try {
-        projects[entry.projectId] = await this.copy(entry.stateDbPath, path.join(path.dirname(entry.stateDbPath), "backups"), "state", timestamp);
+        const copied = await this.copy(entry.stateDbPath, path.join(path.dirname(entry.stateDbPath), "backups"), "state", timestamp);
+        if (copied.created && entry.workspaceDir !== undefined) noteCode(copied.path, entry.workspaceDir);
+        projects[entry.projectId] = copied;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ target: entry.projectId, error: message });

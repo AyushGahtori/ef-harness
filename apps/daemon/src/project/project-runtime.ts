@@ -1,4 +1,5 @@
-import { deleteOwnedFolder, protectFolder, runBackupBefore, removeSync } from "@ef-harness/db";
+import { deleteOwnedFolder, protectFolder, removeSync } from "@ef-harness/db";
+import { backupWithCode } from "../durable/code-record.js";
 import crypto from "node:crypto";
 import { releasePauseHolds } from "../execution/build-outcome.js";
 import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
@@ -898,7 +899,8 @@ export class ProjectRuntimeManager {
     const { projectId, workspaceDir, title, stateDbPath, ownsStateDb, ownsTelemetryDb } = handle;
     // "Clear session" is one press: what it clears is saved first, and the saved copies stay, so it can be brought back.
     if (ownsStateDb) {
-      runBackupBefore({
+      backupWithCode({
+        workspaceDir,
         dbPath: stateDbPath,
         backupsDir: path.join(path.dirname(stateDbPath), "backups"),
         step: "clear",
