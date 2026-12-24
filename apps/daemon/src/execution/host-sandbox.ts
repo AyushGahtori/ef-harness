@@ -54,3 +54,19 @@ export function networkRefusal(tier: HardeningTier, allowed: boolean): string | 
     "connection. If that is all right for this project, run /build allow-internet."
   );
 }
+
+/**
+ * How the first setup's commands run. The build's own isolation, so a computer with no hardening tier is not held, but
+ * only when the person allowed what that means (see `networkRefusal`). Without that yes the strict default stays, and
+ * it holds. `notice` says so on screen when nothing limits the network.
+ */
+export function setupIsolation(
+  sandbox: Pick<EnforcingSandbox, "selector" | "tier" | "verdict">,
+  allowed: boolean,
+): { readonly engine?: { readonly isolation: IsolationResolver; readonly unguardedFallback: true }; readonly notice?: string } {
+  if (networkRefusal(sandbox.tier, allowed) !== null) return {};
+  const engine = { isolation: sandbox.selector, unguardedFallback: true as const };
+  if (networkBlockedBy(sandbox.tier)) return { engine };
+  const guard = sandbox.verdict.guard === "C" ? "with only a limit on where they can write" : "with your own rights";
+  return { engine, notice: `This computer has no sandbox that blocks the internet. The first setup's commands run ${guard}, as you allowed.` };
+}

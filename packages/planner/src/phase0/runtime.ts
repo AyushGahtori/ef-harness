@@ -5,6 +5,7 @@ import path from "node:path";
 import { LocalBaselineTestHealthRunner } from "./baseline.js";
 import { MemoryContentStore } from "./cas.js";
 import { LocalPhase0RecipeGenerator } from "./catalog.js";
+import type { OpenHarnessRunEngineOptions } from "../harness-engine.js";
 import { NodeCommandRunner, OverridingCommandRunner } from "./command-runner.js";
 import { Phase0ExecutionController, type Phase0ControllerDeps } from "./controller.js";
 import { LocalGitleaksScanner } from "./gitleaks.js";
@@ -31,6 +32,8 @@ export interface Phase0StackOptions {
   readonly now?: () => number;
   /** Stack description/decisions so Phase 0 scaffold matches the project stack. */
   readonly stackOverview?: string;
+  /** How the setup's commands are isolated. A build passes its own choice; the default needs a hardening tier. */
+  readonly engine?: OpenHarnessRunEngineOptions;
 }
 
 export interface Phase0Stack {
@@ -53,7 +56,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
   const cas = new MemoryContentStore();
   const testEnv = new LocalTestEnvOrchestrator(options.leakTeardowns ?? 0);
   const worker = options.worker ?? new DefaultPhase0Worker(options.stackOverview);
-  const inner = new NodeCommandRunner();
+  const inner = new NodeCommandRunner(options.engine);
   const commands = options.commandExits ? new OverridingCommandRunner(inner, options.commandExits) : inner;
   const baseline =
     options.baseline === undefined

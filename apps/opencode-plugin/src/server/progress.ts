@@ -66,6 +66,8 @@ export function milestoneFor(event: HarnessdEvent, titles: ReadonlyMap<string, s
       const reason = typeof payload.reason === "string" ? payload.reason : typeof payload.stage === "string" ? payload.stage : "";
       return { key: `failed:${event.seq}`, type, text: `Task ${taskName ?? ""} failed${reason ? `. ${reasonSentence(reason)}` : ""}`.replace("  ", " ") };
     }
+    case "build.unguarded_setup":
+      return { key: "setup.unguarded", type, text: String(payload.message ?? "") };
     case "build.install_needs_permission":
       return { key: "install.permission", type, text: String(payload.detail ?? "This project needs packages installed. Allow it with /build install.") };
     case "build.install_failed":

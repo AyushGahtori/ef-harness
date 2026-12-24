@@ -247,6 +247,8 @@ function sentence(type: string, p: Payload): Line | null {
       return line("coding", "permission", "waiting", `${task} asks to use ${str(p.tool) || "a tool"}.`, str(p.detail) || undefined);
     case "build.permission_decided":
       return line("coding", "permission", "done", p.decision === "allow" ? "You allowed the request." : "You refused the request.");
+    case "build.unguarded_setup":
+      return line("setup", "step", "info", str(p.message));
     case "build.install_needs_permission":
       return line("setup", "permission", "waiting", "Installing packages needs your permission.", str(p.detail) || undefined);
     case "build.install_failed":

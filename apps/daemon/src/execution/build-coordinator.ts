@@ -159,6 +159,7 @@ export interface BuildCoordinatorEvent {
     | "build.feature_landed"
     | "build.feature_refused"
     | "build.project_prepared"
+    | "build.unguarded_setup"
     | "build.install_needs_permission"
     | "build.install_failed"
     | "build.typecheck_failed"

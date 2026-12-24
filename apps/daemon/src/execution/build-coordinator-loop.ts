@@ -18,7 +18,7 @@ import {
 } from "@ef-harness/planner";
 import { RepoBaselineRunner } from "../brownfield/repo-baseline-runner.js";
 import { providerRoute } from "../models/provider-relay.js";
-import { openEnforcingSelector } from "./host-sandbox.js";
+import { META_NETWORK_ALLOWED, openEnforcingSelector, setupIsolation } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -763,8 +763,10 @@ export async function runPhase0IfNeeded(
   // An existing repo runs the additive brownfield Phase 0 and its own scripts, never the scaffold.
   const profile = repoProfile.readRepoProfile(runtime.stateDb);
   const existingRepo = repoProfile.isExistingRepo(profile) ? profile : null;
+  const { engine, notice } = setupIsolation(choice, runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true");
+  if (notice !== undefined) self.emit([{ type: "build.unguarded_setup", payload: { message: notice } }]);
   const commandRunner = existingRepo
-    ? new NodeCommandRunner()
+    ? new NodeCommandRunner(engine ?? {})
     : null;
   const stack = await createPhase0Stack({
     root: phase0Root,
@@ -777,6 +779,7 @@ export async function runPhase0IfNeeded(
         : null,
     now: self.now,
     stackOverview: stackOverviewOf(runtime.stateDb, runtime.title, planSnapshot.projectKind ?? ""),
+    ...(engine === undefined ? {} : { engine }),
   });
   try {
     const controller: Phase0ExecutionController = stack.controller;
