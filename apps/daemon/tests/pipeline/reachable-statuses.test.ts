@@ -1,7 +1,9 @@
 // covers: AREA-DAEMON-FEAT — a small app's endpoints are asked only for the HTTP statuses that can happen there
 import { MatrixGeneratorRegistry, readyReadiness, type SettledProjectGraph } from "@ef-harness/spec-expansion";
 import { describe, expect, it } from "vitest";
-import { buildArchitectureRequirements, universalRuleLines } from "../../src/pipeline/pipeline-planning-inputs.js";
+import { buildArchitectureRequirements, universalRuleLines, workerRuleLines } from "../../src/pipeline/pipeline-planning-inputs.js";
+import { parseProductPlan } from "@ef-harness/planner";
+import { bakeryPlan } from "../../../../packages/planner/tests/product-plan/bakery.js";
 import { pruneUnreachableStatuses } from "../../src/pipeline/spec-expansion-reachable.js";
 
 const node = (nodeId: string, kind: string, attrs: Record<string, unknown> = {}) =>
@@ -61,5 +63,17 @@ describe("the rules that reach the planner and the workers", () => {
       workItemId: "w",
     };
     expect(buildArchitectureRequirements(spec as never).map((requirement) => requirement.text)).toEqual(["ALL http|200 => success"]);
+  });
+
+  it("with a product plan, takes who may do what and the requirements from the plan, not from the matrices", () => {
+    const matrix = [...rules, { id: "rule:M01:ea|admin|normal|read:allow|", text: "ALL ea|admin|normal|read => allow" }];
+    const spec = { requirements: [], cells: [], decisions: [], profile: "web_saas", workItemId: "w", rules: matrix, productPlan: parseProductPlan(bakeryPlan())! };
+    const lines = workerRuleLines(spec as never, matrix);
+    expect(lines).toContain("rule:M04:200: ALL http|200 => success");
+    expect(lines).toContain("PERMISSION-2: The customer may place an order.");
+    expect(lines.join("\n")).not.toContain("ALL ea|");
+    const list = buildArchitectureRequirements(spec as never, ["no_payments"]);
+    expect(list.map((item) => item.id)).toContain("RULE-pay-in-shop");
+    expect(list.map((item) => item.text).join("\n")).not.toContain("ALL ");
   });
 });
