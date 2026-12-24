@@ -65,4 +65,11 @@ describe("third-party notices", () => {
     const filled = buildNotices({ trees: [tree], overrides: folder({ "bare.txt": "text of bare" }) });
     expect(filled.missing).toEqual([]);
   });
+
+  // pnpm, which the installer ships, bundles these without their licence files, so a release build stopped here.
+  it("has a licence text for each package the shipped pnpm carries without one", () => {
+    const names = ["@npmcli/fs", "balanced-match", "cacache", "eastasianwidth", "err-code", "isexe", "jackspeak", "package-json-from-dist", "path-scurry", "ssri"];
+    const tree = folder(Object.fromEntries(names.map((name) => [`node_modules/${name}/package.json`, manifest(name)])));
+    expect(buildNotices({ trees: [tree] }).missing).toEqual([]);
+  });
 });

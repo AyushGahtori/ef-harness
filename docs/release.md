@@ -16,6 +16,9 @@
       `lazy-val` 1.0.5 (MIT), `spdx-exceptions` 2.5.0 (CC-BY-3.0), `spdx-license-ids` 3.0.23 (CC0-1.0).
       Holder names come from each `package.json`; no year is stated. The first line of each file names a version, so
       check the file again when that package is updated.
+      The bundled pnpm ships no licence files for its own dependencies. Ten that no other shipped folder covers have a
+      file there too: eight copied from the package's `LICENSE.md`, and `eastasianwidth` 0.2.0 and `err-code` 2.0.3
+      (both MIT, no licence file) as the standard SPDX text, for the owner to review like the seven above.
 - [x] Licence for EF Harness: MIT (below).
 - [ ] Finish and publish the privacy notice ([privacy.md](privacy.md)) and terms of use
       ([terms.md](terms.md)).
