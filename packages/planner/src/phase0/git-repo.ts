@@ -6,6 +6,7 @@ import path from "node:path";
 import { Phase0Error } from "./errors.js";
 import { assertInsideRoot } from "./scope.js";
 import { INTEGRATION_BRANCH } from "./types.js";
+import { onDisk } from "../sequential-runner/git-workspace.js";
 
 export interface GitResult {
   readonly code: number;
@@ -218,12 +219,12 @@ export class GitIntegrationRepo {
       if (!line.startsWith("worktree ")) continue;
       paths.push(line.slice("worktree ".length).trim());
     }
-    const selfResolved = path.resolve(this.root).toLowerCase();
-    const scopePrefix = onlyUnderDir ? `${path.resolve(onlyUnderDir).toLowerCase()}${path.sep}` : null;
+    const selfResolved = onDisk(this.root).toLowerCase();
+    const scopePrefix = onlyUnderDir ? `${onDisk(onlyUnderDir).toLowerCase()}${path.sep}` : null;
     // The first entry of `git worktree list --porcelain` is always the main repository working tree.
     // Never remove or delete the main repo (even when `this.root` is a linked integration worktree).
     for (const worktree of paths.slice(1)) {
-      const lower = path.resolve(worktree).toLowerCase();
+      const lower = onDisk(worktree).toLowerCase();
       if (lower === selfResolved) continue;
       if (scopePrefix !== null && !lower.startsWith(scopePrefix)) continue;
       await this.git(["worktree", "remove", "--force", worktree]);

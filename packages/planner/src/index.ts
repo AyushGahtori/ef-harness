@@ -722,6 +722,7 @@ export type {
 export {
   dependencyStoreRootOf,
   GitWorkspace,
+  onDisk,
   PostMergeSmokeChecker,
   removeWarmPool,
   SequentialBuildRunner,
