@@ -68,3 +68,21 @@ Design findings of both kinds, and `blocks` findings about tasks, go through the
 ## 6. How we know it is better
 
 A scorecard run by code on the finished plan files of the same project, before and after: explicit answers contradicted (goal 0), capabilities without owner, task or journey step (goal 0), machine text in requirements (goal 0), open questions a task depends on (goal 0), features without a capability (goal 0), tables a contract needs that do not exist (goal 0), plus calls, tokens and number of tasks.
+
+## 7. Feature research with real sources
+
+### What EF had before
+
+- **Research stage** (`research-stage.ts`, `packages/research-engine`): runs only when a technical risk fires (a library, a database, an outside service). It fetches a documentation page whose address is already known, through its own fetcher with an allow list, and checks the quote against the page. It cannot search, and the allow list holds documentation sites, so it cannot find out how apps of a kind work.
+- **Provider search**: the Anthropic and Gemini APIs can search by themselves; EF's adapters sent function tools only. The OpenAI-compatible adapter talks to Chat Completions, which has no search tool. The ChatGPT sign-in, the subscription CLIs (their web tools are switched off on purpose) and the OpenCode host return text only.
+- **Settings and offline**: there is no setting or consent for web research. `researchNetwork: "denied"` keeps the research stage off the network.
+
+### What is built
+
+One call before the product plan, only with an **Anthropic API key**, the one path that could be extended without a new service or key. The provider runs at most 3 searches and EF keeps at most 8 facts, each with its address and a short quote. A fact is kept only when its address was among the pages the search returned. The quote is what the model reports from the page; EF does not fetch the page to compare it. The search is told the kind of product in a few common words and the words for its people and things, never the owner's text or a name. The product plan may name a kept address as the source of a pattern, and PRODUCT.md lists the facts. Without a search, offline or after a failed call, the plan is made as before and PRODUCT.md says that no source was looked up.
+
+### Open for the owner
+
+- The provider charges for searches on top of the tokens (Anthropic: per search), and EF's cost figures do not count that fee. Should there be a switch to turn the look-up off, or a question before the first one?
+- Gemini can search too, but it returns redirect addresses instead of page addresses, so the check above does not work there. Is it worth the extra work?
+- The ChatGPT sign-in path could offer search as well. That needs a test with a real account.
