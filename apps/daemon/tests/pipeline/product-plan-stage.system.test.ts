@@ -184,3 +184,70 @@ describe("the product plan step", () => {
     expect(notes).toEqual([]);
   });
 });
+
+describe("nothing is lost on the way", () => {
+  const ids = (record: { plan: { capabilities: { id: string }[] } } | null) => record!.plan.capabilities.map((item) => item.id);
+
+  it.each(["", "CAP-place-order", "dec-accounts"])("gives a bad or repeated id (%s) a new one and keeps every capability", async (id) => {
+      const stateDb = project();
+      const broken = bakeryPlan();
+      broken.capabilities[2]!.id = id;
+      const made = await makeProductPlan(input(stateDb, scripted(broken, structuredClone(broken)).gateway));
+      expect(new Set(ids(made)).size).toBe(broken.capabilities.length);
+      expect(items(stateDb, "active")).toEqual(expect.arrayContaining(ids(made).filter((one, i) => ["must", "should"].includes(made!.plan.capabilities[i]!.priority))));
+  });
+
+  it("reads the owner's documents, makes the plan again when they change, and says what it cut", async () => {
+    const stateDb = project();
+    stateDb.setMeta("discovery_user_documents_full", JSON.stringify([{ file: "wishes.md", text: "Cakes are ordered two days ahead." }]));
+    const first = scripted(bakeryPlan());
+    await makeProductPlan(input(stateDb, first.gateway));
+    expect(first.asked[0]![0]).toContain("two days ahead");
+    expect(first.asked[0]![0]).not.toContain("cut_for_length");
+    stateDb.setMeta("discovery_user_documents_full", JSON.stringify([{ file: "wishes.md", text: `Three days. ${"x".repeat(60_000)} LAST-LINE` }]));
+    const second = scripted(bakeryPlan());
+    await makeProductPlan(input(stateDb, second.gateway, { ownerWords: `OLDEST ${"y".repeat(30_000)}\nNewest change (wins over what was said before): add soup` }));
+    expect(second.asked[0]![0]).toContain("Three days");
+    expect(second.asked[0]![0]).toContain("cut_for_length");
+    expect(second.asked[0]![0]).toContain("add soup");
+    expect(second.asked[0]![0]).not.toContain("OLDEST");
+  });
+
+  it("keeps a capability that a repair answer or a later plan leaves out, unless the owner asked", async () => {
+    const stateDb = project();
+    const first = bakeryPlan();
+    first.lifecycles[0]!.states.push("lost");
+    const trimmed = bakeryPlan();
+    trimmed.capabilities = [trimmed.capabilities[1]!, trimmed.capabilities[3]!];
+    const made = await makeProductPlan(input(stateDb, scripted(first, trimmed).gateway));
+    expect(ids(made)).toEqual(expect.arrayContaining(["CAP-see-products", "CAP-place-order", "CAP-mark-ready"]));
+
+    const model = scripted(trimmed, structuredClone(trimmed));
+    const changed = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "change-1", text: "Show the opening hours" }] }));
+    expect(model.asked[1]!.join(" ")).toContain("was in the plan before");
+    expect(ids(changed)).toContain("CAP-mark-ready");
+  });
+
+  it("brings back the plan of an earlier set of answers without a model", async () => {
+    const stateDb = project();
+    const a = await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
+    const other = bakeryPlan();
+    other.problem = "Another problem.";
+    const changes = [{ id: "change-1", text: "Something else" }];
+    await makeProductPlan(input(stateDb, scripted(other, other).gateway, { changes }));
+    expect(readProductPlan(stateDb)!.plan.problem).toBe("Another problem.");
+    const back = await makeProductPlan(input(stateDb, undefined as never));
+    expect(back!.plan.problem).toBe(a!.plan.problem);
+    expect(readProductPlan(stateDb)!.plan.problem).toBe(a!.plan.problem);
+  });
+
+  it("names the built features in the first plan and keeps one the model leaves out", async () => {
+    const stateDb = project();
+    bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "t", summary: "f", nodes: [{ op: "create", id: "F-Stamps", kind: "feature", title: "Loyalty stamps", text: "Stamps", fields: {} }, { op: "create", id: "t1", kind: "task", title: "Stamp card", text: "t", fields: {} }] });
+    stateDb.writer.run("INSERT INTO task_runtime (task, feature, state, level, updated_rev) VALUES ('t1', 'F-Stamps', 'ACCEPTED', 'Junior', 1)");
+    const model = scripted(bakeryPlan(), bakeryPlan());
+    const made = await makeProductPlan(input(stateDb, model.gateway));
+    expect(model.asked[0]![0]).toContain("already_built");
+    expect(made!.plan.capabilities.map((item) => item.title)).toContain("Loyalty stamps");
+  });
+});
