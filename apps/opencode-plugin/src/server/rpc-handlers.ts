@@ -468,6 +468,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       const record = rec(input);
       return client.call("planning.effort.set", { stage: record.stage, effort: record.effort ?? null });
     },
+    setWebLookUp: (input: unknown) => client.call("planning.web.set", { on: rec(input).on }),
     saveKey: async (input: unknown) => {
       const record = rec(input);
       const provider = record.provider;

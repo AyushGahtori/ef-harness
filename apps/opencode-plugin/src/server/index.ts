@@ -527,6 +527,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       setBuildCrew: async (input) => (await handlers.setBuildCrew(input)) as never,
       planningEffort: async () => (await handlers.planningEffort()) as never,
       setPlanningEffort: async (input) => (await handlers.setPlanningEffort(input)) as never,
+      setWebLookUp: async (input) => (await handlers.setWebLookUp(input)) as never,
       saveKey: async (input) => (await handlers.saveKey(input)) as never,
       approvePlan: async (input: unknown) => (await handlers.approvePlan(input)) as never,
       buildControl: async (input) => (await handlers.buildControl(input)) as never,
