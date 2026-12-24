@@ -1,0 +1,55 @@
+# Hunts a start that hung in open_databases after a kill: the random-kill test 20 times, with the backend's log, its child
+# processes and its startup steps printed when it stalls. Started by hand: change .github/windows-kill-trigger.
+name: windows-kill
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/windows-kill-trigger
+
+permissions:
+  contents: read
+
+jobs:
+  kill:
+    name: killed-at-random, ${{ matrix.load }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One after another, and then four at a time as the system tests run it.
+          - { load: alone, rounds: 10, at-once: 1 }
+          - { load: four at once, rounds: 3, at-once: 4 }
+    steps:
+      - name: The test account's folders on the fast drive
+        shell: pwsh
+        run: |
+          $account = Join-Path $env:RUNNER_TEMP 'account'
+          $local = Join-Path $account 'AppData\Local'
+          $roaming = Join-Path $account 'AppData\Roaming'
+          $temp = Join-Path $local 'Temp'
+          New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
+          icacls $account /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - name: Install and build
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Run it
+        run: node scripts/ci/repeat-test.mjs apps/daemon/tests/durable/killed-at-random.system.test.ts ${{ matrix.rounds }} ${{ matrix.at-once }}

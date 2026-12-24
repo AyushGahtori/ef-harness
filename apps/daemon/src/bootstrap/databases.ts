@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { startupTrace } from "./startup-trace.js";
 import path from "node:path";
 import {
   bindCoordinatorWriteQueue,
@@ -68,6 +69,7 @@ export function prepareM1Database(
   databasePath: string,
   log: (level: "warn" | "error", message: string, fields?: Record<string, unknown>) => void,
 ): { readonly degraded: string | null } {
+  startupTrace(path.dirname(databasePath), "check: m1 database");
   const backupDirectory = path.join(path.dirname(databasePath), "backups");
   const healed = healStateDatabase({
     databasePath,
@@ -113,17 +115,21 @@ function fieldsRecord(fields: unknown): Record<string, unknown> {
 
 export function openHarnessDatabases(globalPath: string, statePath: string, appVersion: string): OpenDatabases {
   const profile = path.dirname(globalPath);
+  startupTrace(profile, "open: data layout");
   const layout = ensureHarnessDataLayout({ root: profile });
+  startupTrace(profile, "open: global database");
   const broker = GlobalBrokerDb.open({ root: profile });
   let project: ProjectStateDb | undefined;
   let telemetry: TelemetryDb;
   try {
+    startupTrace(profile, "open: m1 state database");
     project = openProjectStateDb({
       projectId: "m1",
       rootDir: profile,
       appVersion,
       logger: silentLogger,
     });
+    startupTrace(profile, "open: telemetry database");
     telemetry = TelemetryDb.open({ filePath: layout.projectTelemetryPath("m1") });
   } catch (error) {
     // Give the broker lock back, or the next try reports a held lock and hides why this one failed.
@@ -137,6 +143,7 @@ export function openHarnessDatabases(globalPath: string, statePath: string, appV
     telemetry.close();
     throw new Error(`state.db opened at ${project.databasePath}`);
   }
+  startupTrace(profile, "open: readers");
   const readers = new AttachedReaders();
   readers.open(broker.layout.globalDbPath, "global");
   readers.open(project.databasePath, "state");

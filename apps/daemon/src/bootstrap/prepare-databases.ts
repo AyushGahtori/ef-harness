@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openProjectStateDb, resolveProjectPaths } from "@ef-harness/db";
 import { openHarnessDatabases } from "./databases.js";
+import { startupTrace } from "./startup-trace.js";
 
 /**
  * Opens and closes the databases the daemon is about to use, so their migrations and repairs run on the caller's thread
@@ -19,9 +20,11 @@ export async function prepareDatabases(globalPath: string, statePath: string, ap
           ? opened.broker.listProjects().find((project) => samePath(project.path, workspaceDir))
           : undefined;
       if (record && fs.existsSync(resolveProjectPaths(record.id, profile).databasePath)) {
+        startupTrace(profile, "prepare: project database");
         openProjectStateDb({ projectId: record.id, rootDir: profile, appVersion }).close();
       }
     } finally {
+      startupTrace(profile, "prepare: close");
       await opened.queue.drainAndClose();
       opened.readers.closeAll();
       opened.broker.close();

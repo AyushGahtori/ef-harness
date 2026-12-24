@@ -20,7 +20,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 async function start(profileDir: string, pipePath: string): Promise<{ child: ChildProcess; channel: RpcChannel }> {
   const child = spawn(process.execPath, [MAIN], {
-    env: { ...process.env, EF_HARNESS_PROFILE: profileDir, EF_HARNESS_PIPE: pipePath, EF_HARNESS_IDLE_MS: "3600000", EF_HARNESS_PROBE_ON_STARTUP: "0" },
+    env: { ...process.env, EF_HARNESS_PROFILE: profileDir, EF_HARNESS_PIPE: pipePath, EF_HARNESS_IDLE_MS: "3600000", EF_HARNESS_PROBE_ON_STARTUP: "0", EF_STARTUP_TRACE: "1" },
     stdio: "ignore",
     windowsHide: true,
   });
@@ -70,6 +70,8 @@ describe("a backend that is killed", () => {
         const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).catch(async (error: unknown) => {
           // Say where the backend was when it did not answer: its log is in a profile the run deletes.
           const log = path.join(profileDir, "logs", "harnessd.jsonl");
+          const traceFile = path.join(profileDir, "logs", "startup-trace.log");
+          const trace = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, "utf8").split("\n").slice(-20).join("\n") : "(no trace)";
           const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-40).join("\n") : "(no log)";
           // What it is waiting on: its own child processes, and whether it answers when asked again.
           const children =
@@ -77,7 +79,7 @@ describe("a backend that is killed", () => {
               ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${String(live.child.pid)}" | ForEach-Object { "$($_.Name) since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" }`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).stdout
               : "";
           const again = await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).then(() => "answered", String);
-          throw new Error(`after kill ${String(round + 1)}: ${String(error)}; asked again: ${again} after ${String(Date.now() - asked)} ms; backend exit ${String(live.child.exitCode)}\nchildren at the stall:\n${children}\n${tail}`);
+          throw new Error(`after kill ${String(round + 1)}: ${String(error)}; asked again: ${again} after ${String(Date.now() - asked)} ms; backend exit ${String(live.child.exitCode)}\nchildren at the stall:\n${children}\n${tail}\nsteps:\n${trace}`);
         })) as { project: { projectId: string } };
         expect(opened.project.projectId, `after kill ${String(round + 1)}`).toBe(created.project.projectId);
         await expect(live.channel.request("snapshot.get", {})).resolves.toMatchObject({ sections: expect.anything() });
