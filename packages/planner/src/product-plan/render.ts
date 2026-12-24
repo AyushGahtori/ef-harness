@@ -59,7 +59,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
       "Sources",
       (record.research ?? []).length === 0
         ? ["No source was looked up. What this says about apps of this kind is general knowledge."]
-        : (record.research ?? []).map((fact) => `- ${fact.claim} "${fact.quote}" <${fact.url}>`),
+        : (record.research ?? []).map((fact) => `- ${fact.claim}${fact.quote ? ` "${fact.quote}"` : ""} <${fact.url}>`),
     ),
   ].join("\n");
 }

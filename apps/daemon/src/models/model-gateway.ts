@@ -75,6 +75,7 @@ import {
   priceCall,
   PROVIDER_DEFAULTS,
   substituteModel,
+  WEB_SEARCH_MICRO_USD,
 } from "./model-catalog.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
 import {
@@ -278,7 +279,7 @@ export interface GatewayTurnResult {
   readonly text: string;
   readonly parsed?: Record<string, unknown>;
   /** The pages the provider's own search returned, when the call searched. */
-  readonly searchResults?: readonly { readonly url: string; readonly title: string }[];
+  readonly searchResults?: readonly { readonly url: string; readonly title: string; readonly citedText?: string }[];
   readonly usage: TokenUsage;
   readonly costMicroUsd: number;
   readonly finishReason?: string;
@@ -542,7 +543,7 @@ export function estimateRecordedCostMicroUsd(
   estimator: apiKeys.VersionedPriceTableEstimator,
   provider: string,
   model: string,
-  usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens">,
+  usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens" | "webSearchRequests">,
   timestampMs: number,
   options?: { readonly cacheTtl?: string },
 ): number {
@@ -566,7 +567,7 @@ export function estimateRecordedCostMicroUsd(
   if (provider === "deepseek" && !isDeepSeekPeak(new Date(timestampMs))) {
     return Math.round(cost / Number(DEEPSEEK_OFF_PEAK_FACTOR_DEN));
   }
-  return cost;
+  return cost + (usage.webSearchRequests ?? 0) * WEB_SEARCH_MICRO_USD;
 }
 
 /**
@@ -1287,7 +1288,7 @@ export class ModelGateway {
     const input: GatewayTurnInput = rawInput.layout
       ? { ...rawInput, ...layoutToTurn(rawInput.layout) }
       : rawInput;
-    const reservation = this.reserveBudget(input.reserveMicroUsd);
+    const reservation = this.reserveBudget(input.reserveMicroUsd, (input.webSearch ?? 0) * WEB_SEARCH_MICRO_USD);
     const turnAbort = new AbortController();
     const onCallerAbort = (): void => {
       turnAbort.abort(input.signal?.reason ?? new Error("Aborted"));
@@ -1560,7 +1561,7 @@ export class ModelGateway {
         },
       });
 
-      const searched: { url: string; title: string }[] = [];
+      const searched: { url: string; title: string; citedText?: string }[] = [];
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
         currentAttempt = attempt;
         const requestId = `gw-${role}-${crypto.randomUUID()}`;
@@ -1612,7 +1613,7 @@ export class ModelGateway {
             } else if (event.type === "reasoning_delta") {
               noteReasoning(event.text);
             } else if (event.type === "search_result") {
-              searched.push({ url: event.url, title: event.title });
+              searched.push({ url: event.url, title: event.title, ...(event.citedText ? { citedText: event.citedText } : {}) });
             } else if (event.type === "structured_output") {
               structuredText = event.jsonText;
             } else if (event.type === "usage") {
@@ -2714,7 +2715,8 @@ export class ModelGateway {
     return validateEndpoint(fallback, override);
   }
 
-  private reserveBudget(explicitReserve?: number): number {
+  /** `fees` is what the call may cost beside tokens: it starts only when that still fits under the cap. */
+  private reserveBudget(explicitReserve?: number, fees = 0): number {
     const spent = this.spentMicroUsd();
     if (this.dailyLimitReached?.()) {
       const error = new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
@@ -2725,10 +2727,10 @@ export class ModelGateway {
       throw new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
     }
     const remaining = this.capMicroUsd - spent - this.reservedMicroUsd;
-    const reserve =
-      explicitReserve !== undefined
-        ? Math.max(0, explicitReserve)
-        : Math.min(DEFAULT_CALL_RESERVATION_MICRO_USD, remaining);
+    const reserve = Math.max(
+      fees,
+      explicitReserve !== undefined ? Math.max(0, explicitReserve) : Math.min(DEFAULT_CALL_RESERVATION_MICRO_USD, remaining),
+    );
     if (spent + this.reservedMicroUsd + reserve > this.capMicroUsd) {
       throw new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
     }
