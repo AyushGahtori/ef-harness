@@ -985,13 +985,21 @@ export async function executePipeline(
     };
   }
 
+  // A stop or a shutdown ends the walk's own calls too.
+  const walking = new AbortController();
+  self.stopActiveStage = () => {
+    walking.abort();
+    cancelPlanning();
+  };
   try {
-    planResult = await reviewTasks({ gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
-    self.noteDevFailure(dev, "planning", error);
-    return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
+    if (!self.stopRequested && !walking.signal.aborted) {
+      self.noteDevFailure(dev, "planning", error);
+      return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
+    }
   }
-  if (self.stopRequested) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
+  if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
 
   const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
