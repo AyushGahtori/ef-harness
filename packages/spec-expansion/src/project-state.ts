@@ -100,7 +100,7 @@ export class SpecMatrixGenerator {
         matrixId,
         axisA,
         axisB,
-        status: notApplicable ? "not_applicable" : node.status === "active" ? "filled" : "open",
+        status: notApplicable ? "not_applicable" : node.status === "draft" ? "open" : "filled",
         text: node.text,
       });
     }

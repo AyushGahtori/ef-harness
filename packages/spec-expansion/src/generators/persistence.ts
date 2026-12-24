@@ -222,7 +222,7 @@ export class MatrixCellPersistenceRepo {
       const axisB = fields.axisB;
       if (!isMatrixId(matrixId) || typeof axisA !== "string" || typeof axisB !== "string") continue;
       const notApplicable = fields.notApplicable === true;
-      const status = notApplicable ? "not_applicable" : row.status === "active" ? "filled" : "open";
+      const status = notApplicable ? "not_applicable" : row.status === "draft" ? "open" : "filled";
       cells.push({ id: row.id, matrixId, axisA, axisB, status, text: row.text });
     }
     return cells;
