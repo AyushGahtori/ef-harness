@@ -121,14 +121,22 @@ jobs:
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
         run: node scripts/ci/run-shard.mjs ${{ matrix.shard }} ${{ matrix.part }}
-      # What the smoke test saw at each step it could not pass (page text and a screenshot).
-      - name: Keep the desktop smoke evidence
+      # The smoke test itself passes a step it records as BLOCKED, and writes what it saw only for those. So a dump means a
+      # step did not work: it is printed here and the job fails, or the shard would look proven when nothing was.
+      - name: Keep the desktop smoke evidence, and fail on a blocked step
         if: ${{ !cancelled() && matrix.shard == 'desktop-smoke' }}
         shell: pwsh
         run: |
           $evidence = Join-Path $env:TEMP 'efh-l1-evidence'
-          if (Test-Path $evidence) { Copy-Item $evidence test-results\desktop-smoke-evidence -Recurse }
-          else { Write-Output 'the smoke test wrote no evidence: no step was blocked, or the app never started' }
+          $dumps = @(Get-ChildItem -Path $evidence -Filter 'step*.txt' -ErrorAction SilentlyContinue | Sort-Object Name)
+          if (-not $dumps) { Write-Output 'no step was recorded as BLOCKED'; exit 0 }
+          Copy-Item $evidence test-results\desktop-smoke-evidence -Recurse
+          foreach ($dump in $dumps) {
+            Write-Output "===== $($dump.Name)"
+            Get-Content $dump.FullName -TotalCount 80
+          }
+          Write-Output "::error::the desktop smoke test recorded $($dumps.Count) BLOCKED step(s)"
+          exit 1
       # A test that runs out of time on this runner only: where its time goes, so no limit is changed on a guess.
       - name: Where the slow merge-queue test spends its time
         if: ${{ !cancelled() && matrix.part == '4/4' }}
