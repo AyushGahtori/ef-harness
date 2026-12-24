@@ -428,8 +428,8 @@ export async function runMergeWorker(
     sessionId: null,
   };
   if (options.taskExecutor) {
-    await options.taskExecutor(handoff);
-    return null;
+    const said: unknown = await options.taskExecutor(handoff);
+    return typeof said === "string" ? said : null;
   }
   const worker = options.fallbackWorker ?? self.opts.fallbackWorker;
   if (worker) {
