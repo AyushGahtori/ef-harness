@@ -105,6 +105,7 @@ const SHARDS = {
     "packages/investigations/tests/sweeps/sweep-wire.system.test.ts",
     "packages/planner/tests/sequential-runner/git-workspace-cleanup.system.test.ts",
     "apps/daemon/tests/project/crash-integrity.system.test.ts",
+    "apps/daemon/tests/durable/killed-at-random.system.test.ts",
     "packages/planner/tests/sequential-runner/journey.system.test.ts",
   ],
   "whole-path": ["apps/daemon/tests/bug-gate/whole-path.release.test.ts"],
