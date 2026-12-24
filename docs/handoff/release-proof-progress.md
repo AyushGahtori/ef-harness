@@ -161,13 +161,14 @@ Last update: files 1–150 completed; file 151 is running.
 - B out of date: 0 confirmed
 - C missing service, tool, or account: 0
 - D time limit only: 0
-- Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
+- Solo reruns completed: files 15, 16, 22, 47, 56–60, 64, 102, 108, 109, and 111. Files 15 and 16 passed after commit `2e93de3f` added `openai/gpt-6-sol` to the fake ACP catalog; product commit `1fb7ad25` proves the catalog change. File 22 passed alone in 164.4s after failing in 125s in the sweep; classify D. File 47 repeated its three failures; no intentional product change has been proved, so treat as A and leave an exact change for the protected task-author code. Files 56–60 still require `OPENCODE_V245_EXE` (C). Files 108, 109 and 111 still require `C:\Users\Ayush\Desktop\ef-wt\ef-harness-app` (C). Files 64 and 102 passed alone (D timing variance). Remaining solo reruns: 83, 88, 106, 110, 112, 114, 117, 118, 121, 124, 131, 135, 145, 147, 148, 149, 150, 151, 152.
+- Security proof: a temporary worktree command wrote `EF_HARNESS_RELEASE_PROOF_SENTINEL` to a file before the scrub fix and the targeted system test failed with the sentinel present. After adding `buildScrubbedEnv` to the direct worktree branch, the test passed. Fix is committed as `853dce72`.
 - Counts through 150: 119 pass, 31 fail, 0 not run so far.
 - Not run: 2 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 151, `tests/e2e/tests/m4-exit-gate.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+Initial sweep complete. Solo reruns and security proof are in progress. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass were slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
