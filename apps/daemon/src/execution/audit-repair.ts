@@ -97,15 +97,16 @@ async function repairOne(
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
       finding.detail,
       `You may edit: ${scope.join(", ")}`,
+      ...(finding.detail.startsWith("Using ") ? ["What was checked is what the owner agreed to. When a text or rule in the code or in an older note says otherwise, the check above is right: change the code to match it."] : []),
       "An earlier repair may have fixed it already. Then change nothing and submit.",
       "When it is fixed, submit.",
     ].join("\n");
     recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
-    await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
+    const said = await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
     if (self.paused || self.stopped) return reject("paused");
     const resolved = await snapshot(slot);
     const touched = (await runGit(slot, ["diff", "--name-only", handedOver, resolved])).out.split(/\r?\n/).filter((file) => file !== "");
-    if (touched.length === 0) return reject("nothing was changed");
+    if (touched.length === 0) return reject(said === null ? "nothing was changed" : `nothing was changed: ${said}`);
     const outside = touched.filter((file) => !inScope(file, scope));
     if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
     const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);

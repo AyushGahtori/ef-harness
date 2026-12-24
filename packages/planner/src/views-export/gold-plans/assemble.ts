@@ -1,3 +1,4 @@
+import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import {
   authorAllDeterministic,
   buildTaskContextPacket,
@@ -781,6 +782,10 @@ function authorWorld(input: {
     flows: input.flows.map((flow) => ({ id: flow.id, title: flow.title, steps: flow.steps, failureModes: flow.failureModes })),
     conventions: input.conventions,
     errorEnvelope: input.errorEnvelope,
+    finalChecks: input.active.flatMap((node) => {
+      const steps = node.kind === "check" && node.fields.gate === "feature_journey" ? parseJourneySteps(node.fields.journey_steps) : [];
+      return steps.length === 0 ? [] : [{ feature: String(node.fields.feature ?? ""), steps }];
+    }),
     stack: input.stack,
     featureRootOf,
     ...(input.requirementGroups.length === 0

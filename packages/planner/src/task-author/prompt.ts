@@ -1,7 +1,7 @@
 import { TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
 
 /** Bump when the guide, the example or the rules below change: it is part of the cache key of every task. */
-export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.3";
+export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.4";
 
 /** One compact, generic web-app task. Written for the prompt only; it names nothing from any real plan. */
 const EXAMPLE = {
@@ -47,6 +47,7 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   "The task lists at most 5 requirements under must. Write about those sentences. Never write an internal group id.",
   "Give signatures and type shapes. A fenced block or inline code longer than 5 lines is rejected: give the signature and shape, not the implementation.",
   "Name no package the context does not name: the worker cannot install one. Prefer what Node has, for example DatabaseSync from node:sqlite for SQLite.",
+  "final_checks in the shared context, when present, are run on the finished app exactly as written. Where this task makes a text, name, address or status they expect, give those exact words; never write another wording for the same thing.",
   "acceptance is a behaviour a person can check by running a test. Do not accept the task because a file exists.",
   "",
   "Example (a different, generic app; copy the shape, not the words):",

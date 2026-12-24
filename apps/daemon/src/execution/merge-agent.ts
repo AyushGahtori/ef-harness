@@ -396,6 +396,7 @@ export async function failingCheck(
   }
 }
 
+/** Runs the worker; returns why it stopped when it said it cannot do the job. */
 export async function runMergeWorker(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -413,7 +414,7 @@ export async function runMergeWorker(
     readonly title?: string;
     readonly handoffId?: string;
   },
-): Promise<void> {
+): Promise<string | null> {
   const options: Partial<BuildRunOptions> = self.runOptions ?? {};
   const handoff = {
     taskId: input.handoffId ?? `merge:${input.owner.featureId}`,
@@ -428,19 +429,19 @@ export async function runMergeWorker(
   };
   if (options.taskExecutor) {
     await options.taskExecutor(handoff);
-    return;
+    return null;
   }
   const worker = options.fallbackWorker ?? self.opts.fallbackWorker;
   if (worker) {
     const result = await worker.executeTask(handoff);
     if (!result.ok) throw new Error(result.summary);
-    return;
+    return null;
   }
   const task: PlannedTaskRow = { ...input.owner, level: input.level ?? "L3" };
   const { target, workerEffort, driver } = await attemptConnection(self, runtime, input.attemptId, task, 1);
   if (target.kind === "none") {
     pauseForModel(self, runtime, target.reason);
-    return;
+    return null;
   }
   const sandbox = await self.createCheckSandbox(runtime);
   const run = await runCodingWorker(self, runtime, driver, task.title, {
@@ -462,6 +463,7 @@ export async function runMergeWorker(
     ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
   });
   if (run.stop?.scope === "build") pauseForModel(self, runtime, run.stop.message);
+  return run.result?.outcome === "blocked" ? run.result.reason.trim() || null : null;
 }
 
 function mergeBrief(files: readonly string[], related: readonly PlannedTaskRow[], problem: string): string {
