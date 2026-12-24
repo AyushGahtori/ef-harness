@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { MainConfigFactory } from "electron-vite"
-import { build } from "vite"
+import { build, type Plugin } from "vite"
 import createConfig from "./electron.vite.config"
 import pkg from "./package.json"
 import { CLI_BINARIES, nodePtyPackage } from "./script/utils"
@@ -91,10 +91,11 @@ test("bundles one Effect runtime and Drizzle while keeping native dependencies e
     // Whatever does import node-pty is given the target's package, not the host's.
     const narrower = [result.config.main.plugins]
       .flat(2)
-      .find((plugin) => !!plugin && "name" in plugin && plugin.name === "opencode:node-pty-narrower")
-    const resolveId = narrower && "resolveId" in narrower ? narrower.resolveId : undefined
-    if (typeof resolveId !== "function") throw new Error("Missing the node-pty narrowing plugin")
-    expect(Reflect.apply(resolveId, undefined, ["@lydell/node-pty"])).toBe(crossNodePty)
+      .find((plugin): plugin is Plugin => !!plugin && "name" in plugin && plugin.name === "opencode:node-pty-narrower")
+
+    // SAFETY: the config declares this hook as a plain function of the import's source.
+    const resolveId = narrower?.resolveId as ((source: string) => string | undefined) | undefined
+    expect(resolveId?.("@lydell/node-pty")).toBe(crossNodePty)
 
     const config = await new MainConfigFactory(
       result.config.main,
