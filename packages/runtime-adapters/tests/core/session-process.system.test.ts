@@ -61,7 +61,8 @@ function spec(root: string, extra: Partial<SessionStartSpec> = {}): SessionStart
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    // A process that ended but was not collected by its parent (a Linux "zombie") still answers the signal.
+    return process.platform !== "linux" || !/\) Z /.test(fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "EPERM") return true;
     return false;

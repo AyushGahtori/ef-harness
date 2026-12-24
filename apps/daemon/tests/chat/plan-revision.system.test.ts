@@ -98,7 +98,7 @@ describe("a change typed before the build", () => {
 
     for (const text of ["build it", "ok, start building", "go ahead"]) {
       const result = (await client.request("chat.send", { text })) as { reply: string };
-      expect(result.reply, text).toContain("Press Start build");
+      expect(result.reply, text).toContain("Press the build button on the plan card, or type /build");
     }
     expect(retry).not.toHaveBeenCalled();
   });

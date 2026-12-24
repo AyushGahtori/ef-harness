@@ -31,6 +31,9 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/** Windows finds a folder in any upper or lower case; elsewhere that is another folder. */
+const anyCase = (folder: string): string => (process.platform === "win32" ? folder.toUpperCase() : folder);
+
 describe("a folder that is already a registered project", () => {
   it("opens that project again for every spelling the plugin can send, and creates no child", async () => {
     const profile = tempDir("profile");
@@ -41,7 +44,7 @@ describe("a folder that is already a registered project", () => {
     const registered = await manager.createProject({ workspaceDir: folder, title: "Desktop" });
     fs.writeFileSync(path.join(folder, "notes.txt"), "owner files\n");
 
-    for (const spelling of [folder, folder.toUpperCase(), `${folder}${path.sep}`]) {
+    for (const spelling of [folder, anyCase(folder), `${folder}${path.sep}`]) {
       const opened = await manager.openProject({ workspaceDir: spelling });
       expect(opened.projectId).toBe(registered.projectId);
     }
@@ -61,7 +64,7 @@ describe("a folder that is already a registered project", () => {
 
     const restarted = new ProjectRuntimeManager({ profileDir: profile });
     managers.push(restarted);
-    const opened = await restarted.openProject({ workspaceDir: folder.toUpperCase() });
+    const opened = await restarted.openProject({ workspaceDir: anyCase(folder) });
     expect(opened.projectId).toBe(registered.projectId);
     expect(fs.existsSync(path.join(folder, "ef-project"))).toBe(false);
   });

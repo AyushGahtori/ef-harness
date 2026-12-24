@@ -27,7 +27,8 @@ afterEach(() => {
 });
 
 describe("sweep dry-run and git HEAD (real sandbox and git)", () => {
-  it("leaves files untouched when a sandboxed codemod dry-run is requested", async () => {
+  // Only Windows has a sandbox EF can use; without one the codemod is refused.
+  it.skipIf(process.platform !== "win32")("leaves files untouched when a sandboxed codemod dry-run is requested", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "ef-sweep-dry-"));
     dirs.push(root);
     const attemptRoot = path.join(root, "attempts");

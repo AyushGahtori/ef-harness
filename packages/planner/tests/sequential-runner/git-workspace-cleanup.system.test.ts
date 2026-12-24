@@ -105,7 +105,8 @@ describe("GitWorkspace attempt cleanup (real git, real attempt folders)", () => 
       expect(fs.existsSync(foreign)).toBe(true);
 
       // The junction is not this sweep's to remove. Drop it so the lab cleanup does not meet a link.
-      fs.rmdirSync(junction);
+      if (process.platform === "win32") fs.rmdirSync(junction);
+      else fs.unlinkSync(junction);
     }
   );
 });

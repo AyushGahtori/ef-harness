@@ -85,7 +85,8 @@ describe("opencode 1.19 payload contract", () => {
     // Least privilege: opencode only honours once/always, so an allow must be exactly "once".
     expect(seen.stderr).toContain("REPLY oc-tool-in-scope once");
     expect(seen.stderr).not.toContain("REPLY oc-tool-in-scope always");
-    expect(seen.stderr).toContain("REPLY oc-tool-out-of-scope reject");
+    // The turn ends on another pipe than the one this line comes through, so it can arrive a moment later.
+    await expect.poll(() => adapter.inspect(started.sessionId).stderr).toContain("REPLY oc-tool-out-of-scope reject");
     // We advertise no fs capability, so a delegated write must fail loudly instead of pretending.
     expect(seen.stderr).toContain("FS_WRITE error");
     const file = path.join(paths.worktree, "src", "hello.ts");
