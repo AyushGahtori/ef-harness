@@ -24,7 +24,7 @@ export interface TierDProviderOptions {
 interface DockerProbe {
   readonly available: boolean;
   readonly installed: boolean;
-  readonly reason?: "daemon_not_running" | "not_installed";
+  readonly reason?: "daemon_not_running" | "not_installed" | "windows_containers";
 }
 
 function tierDCapabilities(available: boolean): TierCapabilityFlags {
@@ -126,9 +126,11 @@ export class TierDContainerProvider implements SandboxTierProvider {
   }
 
   private async probeDocker(): Promise<DockerProbe> {
-    const result = await this.runBounded(this.dockerCommand, ["info"], DOCKER_PROBE_MS);
+    const result = await this.runBounded(this.dockerCommand, ["info", "--format", "{{.OSType}}"], DOCKER_PROBE_MS);
     if (result.notFound) return { available: false, installed: false, reason: "not_installed" };
     if (result.timedOut || result.code !== 0) return { available: false, installed: true, reason: "daemon_not_running" };
+    // Docker Desktop can be switched to Windows containers. It answers, but cannot run our Linux image or its paths.
+    if (result.stdout.trim() === "windows") return { available: false, installed: true, reason: "windows_containers" };
     return { available: true, installed: true };
   }
 
