@@ -32,7 +32,7 @@ export function recordPlannedTasks(
 ): RecordedTasks {
   const tasks = plans.flatMap((plan) => [...plan.tasks, plan.integration]);
   const planned = new Set(tasks.map((task) => task.id));
-  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...tasksOfDroppedFeatures(state)].filter((id) => !planned.has(id)));
+  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...recordsOfDroppedFeatures(state)].filter((id) => !planned.has(id)));
   const added: string[] = [];
   let dependencies = 0;
 
@@ -85,15 +85,33 @@ export function recordPlannedTasks(
   return { added, dependencies, replaced };
 }
 
-/** Tasks nobody started, of a feature that the newest design no longer has. */
-function tasksOfDroppedFeatures(state: ProjectStateDb): string[] {
+/** The saved plan files that belong to the newest design. The folder can still hold others, for example after a restore. */
+export function plansOfDesign(state: ProjectStateDb, saved: readonly unknown[]): unknown[] {
+  const gone = droppedFeatures(state);
+  return saved.filter((plan) => !gone.has(String((plan as { readonly featureId?: unknown } | null)?.featureId)));
+}
+
+/** Features that the newest design no longer has. */
+function droppedFeatures(state: ProjectStateDb): ReadonlySet<string> {
+  const rows = state.writer.all("SELECT id FROM nodes WHERE kind = 'feature' AND status IN ('superseded', 'retired')") as readonly { readonly id: string }[];
+  return new Set(rows.map((row) => row.id));
+}
+
+/** Tasks nobody started, of a dropped feature, and the checks of a dropped feature of which nothing was started. */
+function recordsOfDroppedFeatures(state: ProjectStateDb): string[] {
   const rows = state.writer.all(
     `SELECT t.id AS id FROM nodes t JOIN nodes f ON f.id = json_extract(t.fields, '$.feature') AND f.kind = 'feature'
        LEFT JOIN task_runtime tr ON tr.task = t.id
       WHERE t.kind = 'task' AND t.status = 'active' AND f.status IN ('superseded', 'retired')
         AND json_extract(t.fields, '$.task_type') IS NOT NULL AND (tr.state IS NULL OR tr.state IN ('DRAFTED', 'READY'))`,
   ) as readonly { readonly id: string }[];
-  return rows.map((row) => row.id);
+  const checks = state.writer.all(
+    `SELECT c.id AS id FROM nodes c JOIN nodes f ON f.id = json_extract(c.fields, '$.feature') AND f.kind = 'feature'
+      WHERE c.kind = 'check' AND c.status = 'active' AND f.status IN ('superseded', 'retired')
+        AND NOT EXISTS (SELECT 1 FROM task_runtime tr JOIN nodes t ON t.id = tr.task
+          WHERE tr.feature = f.id AND json_extract(t.fields, '$.task_type') IS NOT NULL AND tr.state NOT IN ('DRAFTED', 'READY'))`,
+  ) as readonly { readonly id: string }[];
+  return [...rows, ...checks].map((row) => row.id);
 }
 
 /** Takes a renamed task's old record, and every link to or from it, out of the plan. */
