@@ -23,6 +23,19 @@ export interface UiCheckSpec {
   readonly entryPoint: string;
   readonly assertion?: string;
   readonly expected?: unknown;
+  /** What a person does before looking, in the planner's words. */
+  readonly input?: unknown;
+}
+
+const STEP_WORDS = /\b(?:add|adds|type|types|enter|press|click|tap|submit|fill|tick|untick|toggle|select|choose|upload|drag|save|edit|change|delete|remove|hold|delay|slow|fail|fails|failing|offline|stop|block|after|when|then)\b/i;
+const SAVED_FIRST = /\bwith (?!no\b|nothing\b|an empty\b).*\b(?:saved|stored|added|existing)\b/i;
+
+/**
+ * Whether what the check looks for shows only after somebody did something ("type Buy milk and press Add"). The check
+ * only opens the page, so it cannot see that: the feature's journey does the typing and clicking.
+ */
+export function needsSteps(spec: Pick<UiCheckSpec, "input">): boolean {
+  return typeof spec.input === "string" && (STEP_WORDS.test(spec.input) || SAVED_FIRST.test(spec.input));
 }
 
 const unquote = (value: string): string => value.trim().replace(/^(["'`/])([\s\S]*)\1[a-z]*$/, "$2");
@@ -67,15 +80,22 @@ export function uiLocators(spec: UiCheckSpec): UiLocator[] {
     found.set(`${locator.by}|${locator.value}|${locator.name ?? ""}`, locator);
   };
   const entry = spec.entryPoint.trim();
-  for (const locator of locatorsIn(entry)) keep(locator);
+  const stepped = needsSteps(spec);
+  const result = typeof spec.expected === "string" ? spec.expected.trim().toLowerCase() : null;
+  for (const locator of locatorsIn(entry)) {
+    // The main area of a page has no name of its own: older plans put the feature's short name there.
+    if (locator.by === "role" && locator.value === "main") keep({ by: "role", value: "main" });
+    // "checkbox Buy milk" is the thing the steps make, not a part of the opened page.
+    else if (!stepped || (locator.name ?? locator.value).toLowerCase() !== result) keep(locator);
+  }
   const css = /^(?:css=)?([#.][A-Za-z][\w-]*)$/.exec(entry);
   if (css) keep({ by: "css", value: css[1]! });
-  for (const statement of (spec.assertion ?? "").split(/;|\n/)) {
+  for (const statement of stepped ? [] : (spec.assertion ?? "").split(/;|\n/)) {
     const absent = /\.not\.|\.toBeNull\(|toHaveLength\(\s*0\s*\)|toHaveCount\(\s*0\s*\)/.test(statement);
     for (const locator of locatorsIn(statement)) keep(absent ? { ...locator, absent: true } : locator);
   }
   // With nothing to look for, the expected words must be on the page: a page that only renders proves nothing.
-  if (found.size === 0 && routeOf(entry) === "/" && typeof spec.expected === "string" && spec.expected.trim().length > 0) {
+  if (!stepped && found.size === 0 && routeOf(entry) === "/" && typeof spec.expected === "string" && spec.expected.trim().length > 0) {
     keep({ by: "text", value: spec.expected.trim() });
   }
   return [...found.values()];

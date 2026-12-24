@@ -2,7 +2,7 @@
  * M2, the Look route: a question about the code of an app EF built is answered from the files. It reads only files git
  * tracks, never settings or key files, hides secrets, and writes nothing.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createLocalSecretRedactor } from "@ef-harness/worker-loop";
@@ -45,6 +45,47 @@ function walk(root: string, sub: string, depth: number): string[] {
   } catch {
     return [];
   }
+}
+
+const APP_CODE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|html|vue|svelte|sql)$/i;
+const NOT_THE_APP = /(^|\/)(tests?|e2e|__tests__|dist|build)\/|\.(test|spec|config)\.[a-z]+$/i;
+
+/**
+ * The app's own code as it is at `ref`, for planning a change to it: the files that fit the request first, whole files
+ * only, up to `limit` characters. A finished app is on the build's branch before it is in the person's folder.
+ */
+export function codeAt(folder: string, ref: string, question: string, limit: number): { readonly file: string; readonly text: string }[] {
+  const listed = spawnSync("git", ["-C", folder, "ls-tree", "-r", "-z", ref], { encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 16_000_000 });
+  if (listed.status !== 0) return [];
+  const blobs = listed.stdout
+    .split("\0")
+    .flatMap((line) => {
+      const found = /^100\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(line);
+      return found && APP_CODE.test(found[2]!) && !NEVER.test(found[2]!) && !OWN.test(found[2]!) && !NOT_THE_APP.test(found[2]!) ? [{ id: found[1]!, file: found[2]! }] : [];
+    })
+    .slice(0, 400);
+  if (blobs.length === 0) return [];
+  const read = spawnSync("git", ["-C", folder, "cat-file", "--batch"], { input: `${blobs.map((blob) => blob.id).join("\n")}\n`, windowsHide: true, timeout: 20_000, maxBuffer: 64_000_000 });
+  if (read.status !== 0) return [];
+  const words = [...new Set(question.toLowerCase().match(/[a-z0-9_]{3,}/g) ?? [])].filter((word) => !COMMON.has(word));
+  const redactor = createLocalSecretRedactor();
+  const files: { file: string; text: string; score: number }[] = [];
+  let at = 0;
+  for (const { file } of blobs) {
+    const end = read.stdout.indexOf(10, at);
+    const size = Number(read.stdout.subarray(at, end).toString("utf8").split(" ")[2]);
+    if (end < 0 || !Number.isFinite(size)) break;
+    const text = read.stdout.subarray(end + 1, end + 1 + size).toString("utf8");
+    at = end + 1 + size + 1;
+    const low = text.toLowerCase();
+    const name = file.toLowerCase();
+    files.push({ file, text, score: words.reduce((sum, word) => sum + (name.includes(word) ? 5 : 0) + (low.includes(word) ? 1 : 0), 0) });
+  }
+  let left = limit;
+  return files
+    .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file))
+    .filter((entry) => entry.text.trim() !== "" && entry.text.length <= left && ((left -= entry.text.length), true))
+    .map((entry) => ({ file: entry.file, text: redactor.redact(entry.text) }));
 }
 
 /** The files that match the words of `question`, best first, with their text. */

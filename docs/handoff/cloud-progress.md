@@ -58,6 +58,28 @@ it is not the proof. The proof is a new run on the final code without any patch.
 22. The app had no tables: planners are told Phase 0 writes them, but Phase 0 wrote only a placeholder. EF's final check
     found this itself ("the answer was 500"). Phase 0 now writes the planned tables, and the wiring task is told to run
     them and to work without any settings.
+23. Each round of the final check repaired only the first fault it met, so faults behind one another used up the two
+    rounds. A repaired feature is now used again at once.
+24. The final check looked for "Buy milk" and "Loading..." on a freshly opened page, and for a page area with the
+    feature's short name. What shows only after typing is left to the journeys; what nobody saw is named "not checked".
+    Broken-apps proof after this change: 0 of 26 correct apps called broken, 66 of 71 broken apps caught (was 65).
+
+**24 December, 09:06 UTC: EF said "completed" for the second run**, after repairing the app itself three times. 347
+model calls, 1,535,530 tokens in, 90,733 out, counted from the ledger. All ten browser checks pass. No file of the app was
+edited by hand; the build was restarted several times to load fixes to EF, and that waste is in the numbers.
+
+"Change the button text to Save": 4 model calls, one line changed, kept after a yes. Found with it:
+25. Its type check, tests and start check were "not run", because EF looked for packages only in the person's folder.
+26. The plan's checks still clicked "Add task". They now follow the new words. (For this run EF's own function was run
+    once by hand, because the change was kept before the fix.)
+
+"Add due dates to the tasks". Found with it:
+27. The planner of an added feature saw only file names. It now reads the app's code and the steps that must keep working.
+28. Only Phase 0 could change the database, also in a finished app. An added feature may now add its own column.
+29. A plan of ten files was cut to eight without a word; the two lost files were the screens. The limit is now sixteen.
+30. A worker blocked on a file the short plan missed was blocked again. The next try may now write that file.
+31. "Forget about the due dates" was not understood, and a request taken back kept the build waiting for ever.
+32. Solved questions of workers stayed open after the app was finished.
 
 A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between
 journeys, stale "known failing" list, a used helper counted as an opened page, "no soft delete" read as soft delete, a

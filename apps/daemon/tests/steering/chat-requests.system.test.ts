@@ -2,6 +2,7 @@
 import { describe, expect, it, afterEach } from "vitest";
 import { closeOpenProjectStateDbs, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { tempDir } from "@ef-harness/test-kit";
+import { readLeftOut } from "../../src/execution/held-tasks.js";
 import { SteeringHandler } from "../../src/steering/steering-handler.js";
 import type { ActiveProjectRuntime } from "../../src/project/project-runtime.js";
 
@@ -41,6 +42,10 @@ function project(answer?: (text: string) => unknown) {
     buildCoordinator: {
       pauseAll: async () => void (calls.paused += 1),
       stop: async () => void (calls.stopped += 1),
+      runningTasks: new Map(),
+      heldNotes: new Map(),
+      requeued: new Set(),
+      loadWaveTasks: () => (db.writer.prepare("SELECT n.id AS taskId, n.title AS title, r.state AS state FROM nodes n JOIN task_runtime r ON r.task = n.id").all([]) as object[]).map((row) => ({ ...row, dependsOn: [] })),
     } as never,
   });
   const all = (sql: string) => db.writer.prepare(sql).all([]) as Array<Record<string, string>>;
@@ -163,6 +168,21 @@ describe("a message sorted by the model", () => {
 });
 
 describe("a change that could mean many tasks", () => {
+  it("takes back what was asked for by its words, and names the parts when it cannot tell", async () => {
+    const { say, db, runtime } = project(() => ({ kind: "undo", targets: [] }));
+    (runtime as { phase: string }).phase = "stopped";
+    for (const [id, title, state] of [["task-steer-1", "Add due dates to tasks", "CODING"], ["task-steer-2", "Print view", "READY"]] as const) {
+      db.writer.prepare("INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES (?, 'task', 1, 'h', ?, ?, '{}', 'active', 'c', 1, 1)").run([id, title, title]);
+      db.writer.prepare("INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, ?, ?, 'L1', 1, 0, 1)").run([id, `F-${id}`, state]);
+    }
+    expect((await say("take that back")).reply).toMatch(/Which part should I take out: .*"Add due dates to tasks".*nothing has changed/);
+    const result = await say("Forget about the due dates request");
+    expect(result.reply).toContain('Taken out, so it will not be built: "Add due dates to tasks"');
+    // Left out for good, and not a held task the build would wait for.
+    expect([...readLeftOut(db)]).toEqual(["task-steer-1"]);
+    expect(result.held).toEqual([]);
+  });
+
   it("asks which one by name, without task ids", async () => {
     const p = project();
     for (const n of [1, 2, 3, 4]) {

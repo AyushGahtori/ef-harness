@@ -444,7 +444,7 @@ export function buildPlanningInputs(
           ? `cli:${featSlug}`
           : featSurface === "api"
             ? apiEntry
-            : `role=main[name=${featSlug}]`,
+            : "role=main",
       // Each requirement becomes its own leaf task, so each one needs its own file: sibling leaves
       // that share a write scope are rejected by the feature planner's collision policy.
       files: [`src/${featSlug}/${requirementFileToken(req.id)}.ts`],
@@ -477,7 +477,7 @@ export function buildPlanningInputs(
             ? `cli:${slug}`
             : featSurface === "api"
               ? apiEntry
-              : `role=main[name=${slug}]`,
+              : "role=main",
         files: [`src/${slug}/index.ts`],
       });
     }

@@ -42,7 +42,7 @@ import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, type BehaviourReport } from "./journey-check.js";
 import { mergeRefusedMessage } from "./build-outcome.js";
-import { markSetupTasksDone } from "./build-coordinator-records.js";
+import { closeSolvedNotes, markSetupTasksDone } from "./build-coordinator-records.js";
 
 /** A build with no event for this long is reported as slow, and again each time it passes. */
 const QUIET_BUILD_MS = 10 * 60_000;
@@ -676,6 +676,7 @@ async function runClaimedBuild(
   }
   // What the "Your app is ready" card needs. Stopped and paused builds are not ready for anything.
   const runConfig = readProjectConfig(git.repo);
+  if (summary.status === "completed") closeSolvedNotes(runtime.stateDb, self.now());
   self.emit([
     {
       type: "build.completed",

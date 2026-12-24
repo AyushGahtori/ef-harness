@@ -1,7 +1,8 @@
 // covers: AREA-EXEC — a screen check is never satisfied by a made-up source file; it names things on a real page
 import { describe, expect, it } from "vitest";
 import { classifyEntryPoint, deriveStubPath, materializeContractStubs, type AcceptanceCheckSpec } from "../../src/execution/acceptance-checks.js";
-import { routeOf, uiLocators } from "../../src/execution/browser-check.js";
+import { needsSteps, routeOf, uiLocators } from "../../src/execution/browser-check.js";
+import { unseenAfterSteps } from "../../src/execution/build-coordinator-final-audit.js";
 
 const spec = (entryPoint: string, assertion = ""): AcceptanceCheckSpec => ({
   checkId: "chk-books",
@@ -42,5 +43,22 @@ describe("UI checks have no stub file", () => {
       { by: "label", value: "Title" },
       { by: "testid", value: "save" },
     ]);
+  });
+
+  it("does not look on a freshly opened page for what shows only after typing, clicking or waiting", () => {
+    const row = { entryPoint: "/ role=checkbox[name=Buy milk]", input: "add a task named Buy milk and open the page", expected: "Buy milk", assertion: "expect(page.getByRole('checkbox', { name: 'Buy milk' })).toBeVisible()" };
+    const blank = { entryPoint: "/ role=textbox[name=Task title]", input: "type only spaces in Task title and press Add task", expected: "Enter a task title", assertion: "expect(page.getByText('Enter a task title')).toBeVisible()" };
+    const loading = { entryPoint: "/ role=main[name=web]", input: "hold the task list response for one second and open the page", expected: "Loading...", assertion: "expect(page.getByText('Loading...')).toBeVisible()" };
+    const empty = { entryPoint: "/ role=main[name=web]", input: "open the page with no tasks saved", expected: "No tasks yet", assertion: "expect(page.getByText('No tasks yet')).toBeVisible()" };
+    expect(uiLocators(row)).toEqual([]);
+    expect(uiLocators(blank)).toEqual([{ by: "role", value: "textbox", name: "Task title" }]);
+    expect(uiLocators(loading)).toEqual([{ by: "role", value: "main" }]);
+    expect(uiLocators(empty)).toEqual([{ by: "role", value: "main" }, { by: "text", value: "No tasks yet" }]);
+    for (const input of ["", "[]", "/books", "open the page", "open the root page with no tasks saved"]) expect(needsSteps({ input })).toBe(false);
+
+    // What nobody saw is named, never counted as seen.
+    const journeys = [{ featureId: "F-Web", steps: [{ do: "expectText", text: "Enter a task title" }, { do: "expect", target: "role=checkbox[name=Buy milk]" }] }];
+    expect(unseenAfterSteps([row, blank, loading, empty], journeys, [{ featureId: "F-Web", status: "passed" }])).toEqual(['that "Loading..." is shown (hold the task list response for one second and open the page)']);
+    expect(unseenAfterSteps([row], journeys, [{ featureId: "F-Web", status: "failed" }])).toHaveLength(1);
   });
 });

@@ -31,6 +31,7 @@ import { taskModelOverride } from "./held-tasks.js";
 import { connectionName, resolveCodingConnection } from "./coding-connection.js";
 import { codingStop, pauseForModel, type CodingStop } from "./coding-failures.js";
 import { execGit } from "./git-exec.js";
+import { widenScope } from "./widen-scope.js";
 import { briefSourceIds, holdReasonFor } from "./build-swarm-signals.js";
 import { workerRoleModel } from "./build-coordinator-runtime.js";
 import {
@@ -611,7 +612,10 @@ export async function runSingleTask(
       // Once more with its own words in the brief; a second time the person decides (stronger model, retry, leave out).
       const again = !self.blockedOnce.has(task.taskId);
       self.blockedOnce.add(task.taskId);
-      const said = `The last worker stopped and said it was blocked: ${blockedBecause}`;
+      const more = again
+        ? await widenScope({ db: runtime.stateDb, repo: runtime.workspaceDir, base: baseCommitSha, taskId: task.taskId, scope: task.writeScope, reason: blockedBecause })
+        : [];
+      const said = `The last worker stopped and said it was blocked: ${blockedBecause}${more.length > 0 ? ` You may now write ${more.join(", ")} too.` : ""}`;
       self.recordInboxFinding(runtime.stateDb, task.taskId, "The worker says it is blocked", said);
       self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
       self.retryFeedback.set(task.taskId, said);

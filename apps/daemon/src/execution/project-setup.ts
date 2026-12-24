@@ -102,6 +102,16 @@ export function installWaiting(runtime: ActiveProjectRuntime): boolean {
   return Boolean(runtime.stateDb.getMeta(META_ASKED)) && runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed";
 }
 
+/** What a build, a test run or the running app writes: never part of a task's work, and never committed. */
+const NEW_APP_IGNORES: readonly string[] = ["node_modules/", "dist/", ".next/", "coverage/", "test-results/", "playwright-report/", ".env", ".env.local", "*.sqlite", "*.sqlite-*", "*.log"];
+
+/** The `.gitignore` the project should have, or null when it is fine. A person's own file only gets the line EF needs. */
+export function ignoreFileFor(now: string): string | null {
+  const lines = now.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+  if (lines.every((line) => NEW_APP_IGNORES.includes(line))) return NEW_APP_IGNORES.every((line) => lines.includes(line)) ? null : `${NEW_APP_IGNORES.join("\n")}\n`;
+  return /^\/?node_modules\/?\s*$/m.test(now) ? null : `${now}${now.endsWith("\n") ? "" : "\n"}node_modules/\n`;
+}
+
 /** Returns why the allowed install failed, or null. The build must not carry on when it did. */
 export async function prepareProject(self: BuildCoordinator, runtime: ActiveProjectRuntime, git: GitWorkspace): Promise<string | null> {
   const repo = git.repo;
@@ -122,7 +132,8 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   if ((await show(PROJECT_FILE)) === null) changes.set(PROJECT_FILE, describeProject(pkg, manager));
   // The attached packages must never be committed by a task's `git add -A`.
   const ignore = (await show(".gitignore")) ?? "";
-  if (!/^\/?node_modules\/?\s*$/m.test(ignore)) changes.set(".gitignore", `${ignore}${ignore && !ignore.endsWith("\n") ? "\n" : ""}node_modules/\n`);
+  const ignores = ignoreFileFor(ignore);
+  if (ignores !== null) changes.set(".gitignore", ignores);
 
   const { manifests, inputs } = await installInputs(repo, BRANCH);
   const wanted = await asksForPackages(manifests, show);
