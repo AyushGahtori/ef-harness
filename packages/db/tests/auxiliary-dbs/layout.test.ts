@@ -79,6 +79,23 @@ describe("harness data layout", () => {
     }
   });
 
+  // A user's TEMP can be given in the short form (RUNNER~1) while LOCALAPPDATA is long: one folder, two spellings.
+  // A junction stands for the second spelling; without it this would start PowerShell, which the fast tier refuses.
+  it.runIf(process.platform === "win32")("sees a root inside LOCALAPPDATA however its path is spelled", () => {
+    const root = privateLayoutRoot();
+    roots.push(root);
+    const alias = `${root}-alias`;
+    roots.push(alias);
+    fs.symlinkSync(root, alias, "junction");
+    const before = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = alias;
+    try {
+      expect(assessDataRootPrivacy(root).insideLocalAppData).toBe(true);
+    } finally {
+      process.env.LOCALAPPDATA = before;
+    }
+  });
+
   it("canonicalizes Windows project paths before registry identity checks", () => {
     if (process.platform !== "win32") {
       expect(normalizeProjectPath("/var/ef/Foo/")).toBe("/var/ef/Foo");

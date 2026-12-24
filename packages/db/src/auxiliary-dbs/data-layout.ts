@@ -45,7 +45,7 @@ export function assessDataRootPrivacy(root: string): DataRootPrivacy {
   const resolved = path.resolve(root);
   const localAppData = readLocalAppData();
   const insideLocalAppData =
-    localAppData !== null && isPathInside(resolved, path.resolve(localAppData));
+    localAppData !== null && isPathInside(longPath(resolved), longPath(path.resolve(localAppData)));
   if (insideLocalAppData) {
     return { insideLocalAppData: true, worldReadable: false, warning: null };
   }
@@ -121,6 +121,15 @@ function readLocalAppData(): string | null {
   return value;
 }
 
+/** The same folder can be named by its short Windows form (RUNNER~1): compare what is really on disk. */
+function longPath(target: string): string {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return target;
+  }
+}
+
 function isPathInside(child: string, parent: string): boolean {
   const relative = path.relative(parent, child);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -135,6 +144,11 @@ function isKnownWorldReadable(resolved: string): boolean {
     return false;
   }
   return resolved === "/tmp" || resolved.startsWith("/tmp/");
+}
+
+/** PowerShell 7 hands down a PSModulePath under which Windows PowerShell cannot load Get-Acl; without it, it uses its own. */
+function windowsPowerShellEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
 }
 
 function aclAllowsOtherUsers(target: string): boolean {
@@ -166,7 +180,7 @@ function aclAllowsOtherUsers(target: string): boolean {
       encoding: "utf8",
       windowsHide: true,
       timeout: 10_000,
-      env: { ...process.env, EF_ACL_PATH: target },
+      env: { ...windowsPowerShellEnv(), EF_ACL_PATH: target },
     },
   );
   if (result.status !== 0) return false;

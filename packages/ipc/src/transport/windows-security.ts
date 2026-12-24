@@ -56,7 +56,9 @@ class WindowsSecurityHost {
     const child = spawn(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, String(process.pid)],
-      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      // PowerShell 7 hands down a PSModulePath under which Windows PowerShell cannot load Get-Acl and Set-Acl, so a
+      // backend started from such a terminal could not lock its token file. Without it, it uses its own.
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath")) },
     );
     child.unref();
     unrefStream(child.stdin);
