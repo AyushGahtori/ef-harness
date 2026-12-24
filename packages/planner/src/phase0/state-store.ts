@@ -139,6 +139,13 @@ export class Phase0StateStore {
     return latest ?? null;
   }
 
+  /** Newest first. */
+  passReceipts(projectId: string): Gate0Receipt[] {
+    return this.load(projectId)
+      .receipts.filter((receipt) => receipt.status === "PASS")
+      .sort((left, right) => right.recordedAt - left.recordedAt);
+  }
+
   saveManifest(projectId: string, manifest: FoundationManifest, now: number): void {
     const checkpoint = this.load(projectId);
     checkpoint.touchedAt = now;
