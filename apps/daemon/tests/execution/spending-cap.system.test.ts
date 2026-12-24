@@ -141,7 +141,7 @@ describe("the project spending cap while coding", () => {
     const attempt = await runNativeWorkerLoopAttempt({
       stateDb: runtime.stateDb,
       telemetryDb: runtime.telemetryDb,
-      git: new GitWorkspace({ repoDir: workspaceDir }),
+      git: new GitWorkspace(workspaceDir),
       sandboxEngine: {} as never,
       worktreePath: workspaceDir,
       taskId: "task-alpha",
