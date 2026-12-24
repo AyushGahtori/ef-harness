@@ -1,8 +1,8 @@
 /**
  * One web look-up before the product plan, with the search of the person's own model provider. Anything else
- * (no such search, offline, a failed call) gives no facts, and the plan is made as without it.
+ * (no such search, offline, a failed call) gives no facts and says why, and the plan is made as without it.
  */
-import type { ResearchFact } from "@ef-harness/planner";
+import type { NoSourceReason, ResearchFact } from "@ef-harness/planner";
 import { describeError } from "../diagnostics/describe-error.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { PRODUCT_RESEARCH_PROMPT } from "../prompts/product-research.js";
@@ -44,11 +44,14 @@ export async function researchProduct(input: {
   readonly network?: "enabled" | "denied";
   readonly onNote?: (line: string) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
-}): Promise<ResearchFact[]> {
+}): Promise<{ readonly facts: ResearchFact[]; readonly noSource?: NoSourceReason }> {
+  const none = (noSource: NoSourceReason): { facts: ResearchFact[]; noSource: NoSourceReason } => ({ facts: [], noSource });
+  if (input.modelGateway.webLookUpSwitchedOff?.()) return none("off");
+  if (input.network === "denied") return none("offline");
   const query = researchQuery(input.outline);
-  if (input.network === "denied" || !query) return [];
   try {
-    if ((await input.modelGateway.webSearchAvailable?.("architect")) !== true) return [];
+    if ((await input.modelGateway.webSearchAvailable?.("architect")) !== true) return none("no_search");
+    if (!query) return none("unknown_kind");
     if (input.modelGateway.takeFirstWebLookUp?.()) input.onNote?.(FIRST_TIME_LINE);
     const response = await input.modelGateway.adapterForRole("architect").completeJson({
       signal: input.signal,
@@ -67,7 +70,7 @@ export async function researchProduct(input: {
     const cited = (url: string, quote: string): boolean =>
       quote !== "" && pages.some((page) => page.url === url && oneLine(page.citedText, 10_000).toLowerCase().includes(quote.toLowerCase()));
     const facts = Array.isArray(response.parsed["facts"]) ? (response.parsed["facts"] as unknown[]) : [];
-    return facts
+    const kept = facts
       .map((fact) => {
         const record = (fact ?? {}) as Record<string, unknown>;
         const url = String(record["url"] ?? "").trim();
@@ -76,10 +79,11 @@ export async function researchProduct(input: {
       })
       .filter((fact) => found.has(fact.url) && fact.claim !== "")
       .slice(0, MAX_FACTS);
+    return kept.length > 0 ? { facts: kept } : none("nothing");
   } catch (error) {
     // A stop is not a failed search.
     input.signal.throwIfAborted();
     input.onLog?.("warn", "product_research.failed", describeError(error));
-    return [];
+    return none("failed");
   }
 }

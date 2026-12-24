@@ -3,12 +3,31 @@ import fs from "node:fs";
 import path from "node:path";
 import { inVersionOne } from "./parse.js";
 import { permissionWords } from "./requirements.js";
-import type { ProductPlan, ProductPlanRecord } from "./types.js";
+import type { NoSourceReason, ProductPlan, ProductPlanRecord } from "./types.js";
 
 export const PRODUCT_DOC = "PRODUCT.md";
 const LINK = `Read first: [${PRODUCT_DOC}](${PRODUCT_DOC}) says what version 1 does and why.`;
 
 const SOURCE_CHARS = 90;
+
+const NO_SOURCE: Readonly<Record<NoSourceReason, string>> = {
+  off: "looking things up on the web is switched off in Settings",
+  no_search: "your AI service has no web search that EF can use",
+  offline: "this was planned without the internet",
+  unknown_kind: "it was not yet clear what kind of app this is",
+  failed: "the look-up on the web did not work this time",
+  nothing: "the look-up on the web found no page it could use",
+};
+
+/** Only the facts the plan takes as a source are listed: one that changed nothing is dropped. */
+function sourceLines({ plan, research = [], noSource }: ProductPlanRecord): string[] {
+  if (research.length === 0) {
+    return [`No source was looked up${noSource ? `, because ${NO_SOURCE[noSource]}` : ""}, so what this says about apps of this kind is general knowledge.`];
+  }
+  const used = new Set([...plan.capabilities, ...plan.patterns].map((item) => item.source));
+  const lines = research.filter((fact) => used.has(fact.url)).map((fact) => `- ${fact.claim}${fact.quote ? ` "${fact.quote}"` : ""} <${fact.url}>`);
+  return lines.length > 0 ? lines : ["The web was searched, but nothing found there changed this plan."];
+}
 
 /** A stored value of a choice ("owner_soft_delete", "not_applicable") is not something the person wrote. */
 const isStoredValue = (value: string): boolean => /^not_applicable\b/.test(value) || /^[a-z0-9_.:,-]*$/.test(value);
@@ -40,7 +59,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
     `${item.story} (${item.actor}, ${item.priority})`,
     "",
     ...from(item.basis).map((line) => `- ${line}`),
-    ...(item.reason === "" ? [] : ["", `Why: ${item.reason}`]),
+    ...(item.reason === "" && !item.source ? [] : ["", `Why: ${[item.reason, item.source ? `(looked up: <${item.source}>)` : ""].filter(Boolean).join(" ")}`]),
     ...(item.acceptance.length === 0 ? [] : ["", "It is done when:", ...item.acceptance.map((one) => `- Given ${one.given || "the app is open"}, when ${one.when}, then ${one.then}`)]),
     ...(item.failure_cases.length === 0 ? [] : ["", "When something goes wrong:", ...item.failure_cases.map((one) => `- ${one.goes_wrong}: ${one.sees}`)]),
     "",
@@ -81,12 +100,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
         return `- ${item.pattern} (${item.use}): ${item.reason}${item.mistake === "" ? "" : ` Usual mistake: ${item.mistake}`} (${source})`;
       }),
     ),
-    ...section(
-      "Sources",
-      (record.research ?? []).length === 0
-        ? ["No source was looked up. What this says about apps of this kind is general knowledge."]
-        : (record.research ?? []).map((fact) => `- ${fact.claim}${fact.quote ? ` "${fact.quote}"` : ""} <${fact.url}>`),
-    ),
+    ...section("Sources", sourceLines(record)),
   ].join("\n");
 }
 

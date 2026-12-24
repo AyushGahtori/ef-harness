@@ -24,12 +24,12 @@
     "sha256": "ee07c0beea2e9de93fd9ab29c6446d30d0a1256f3b0a8ad17e3b20118bd2e7e9"
   },
   "product-plan.role": {
-    "version": "1.6.0",
-    "sha256": "30e863a45763d3aa4db027de5729280224dda93b9bda454accacf827d8634920"
+    "version": "1.7.0",
+    "sha256": "eedf1c55f293993d4d7dcf35f6742ad50315baa3a2c61d6b0098f0b67db44886"
   },
   "product-research.role": {
-    "version": "1.1.0",
-    "sha256": "c57996e8ec205b877478fced7d0b561943ad8e8cfbd19724133b1f057f558e19"
+    "version": "1.2.0",
+    "sha256": "c1e867d5c4bc2a668ecb41fc111aceddb17287ec7a3a1ac4d997774492387a56"
   },
   "role.architect": {
     "version": "1.0.0",

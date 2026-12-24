@@ -162,9 +162,10 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
   const stop = AbortSignal.any(stops);
   // Looked up once; a changed plan of the same project uses the same facts.
-  const research = stored?.research?.length
-    ? stored.research
+  const lookUp = stored?.research?.length
+    ? { facts: stored.research }
     : await endOnStop(stop, researchProduct({ modelGateway: input.modelGateway, outline: input.expandedSpec.domainOutline, signal: stop, ...(input.onNote ? { onNote: input.onNote } : {}), ...(input.network ? { network: input.network } : {}), ...(input.onLog ? { onLog: input.onLog } : {}) }));
+  const research = lookUp.facts;
   const request = {
     title: input.expandedSpec.title,
     owner_messages: messagesGiven.text,
@@ -286,6 +287,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     plan: withRetentionAssumption(renameDecisions(whole, real), decisions.map((item) => item.value)),
     problems,
     ...(research.length > 0 ? { research } : {}),
+    ...("noSource" in lookUp && lookUp.noSource ? { noSource: lookUp.noSource } : {}),
     sources: Object.fromEntries(decisions.map((item) => [item.id, item.value.slice(0, 160)])),
   };
   // The items first: a record without them would be taken as done and never stored again.

@@ -116,10 +116,21 @@ export function prepareOpenAIResponses(
   const tools = request.tools
     .filter((tool) => tool.kind !== "hosted" || request.route !== "siwc")
     .map(toResponsesTool);
-  if (tools.length > 0) body.tools = tools;
+  const include: string[] = [];
   if (request.includeEncryptedReasoning !== false && request.profile.supportsReasoningReplay) {
-    body.include = ["reasoning.encrypted_content"];
+    include.push("reasoning.encrypted_content");
   }
+  // OpenAI's own web search (developers.openai.com/api/docs/guides/tools-web-search, read December 2026 through a
+  // search tool's summary): "url_citation" annotations carry the URL and title, and "sources returns the complete
+  // list of URLs the model consulted". max_tool_calls (API reference) bounds the built-in calls of one reply.
+  // A ChatGPT sign-in takes no hosted tool, so it never gets one.
+  if (request.webSearch && request.route !== "siwc") {
+    tools.push({ type: "web_search" });
+    body.max_tool_calls = request.webSearch.maxUses;
+    include.push("web_search_call.action.sources");
+  }
+  if (tools.length > 0) body.tools = tools;
+  if (include.length > 0) body.include = include;
   if (request.route === "siwc") assertSiwcCompliantBody(body);
   return {
     url: joinUrl(options.baseUrl, "/responses"),
@@ -204,6 +215,8 @@ class OpenAIResponsesTranslator implements SseTranslator {
   private readonly seenReasoning = new Set<string>();
   private readonly seenToolCalls = new Set<string>();
   private readonly args = new Map<string, { callId: string; name: string; raw: string }>();
+  private readonly searches = new Set<string>();
+  private readonly pages = new Set<string>();
 
   constructor(
     private readonly redactor: SecretRedactorPort | undefined,
@@ -216,7 +229,8 @@ class OpenAIResponsesTranslator implements SseTranslator {
     const record = parseJsonRecord(frame.data);
     if (!record) return [];
     const type = asString(record.type) ?? frame.event;
-    if (type === "error" || record.error) {
+    // A reply that failed carries its error inside "response"; taken as empty, a failed search would look like one that found nothing.
+    if (type === "error" || record.error || type === "response.failed") {
       throw classifyProviderFailure({
         status: 400,
         headers: new Headers(),
@@ -246,7 +260,7 @@ class OpenAIResponsesTranslator implements SseTranslator {
     if (type === "response.output_item.done") {
       return this.eventsFromItem(record.item);
     }
-    if (type === "response.completed") {
+    if (type === "response.completed" || type === "response.incomplete") {
       const response = asRecord(record.response);
       this.usageValue = usageFromResponses(response?.usage);
       const reason = asString(asRecord(response?.incomplete_details)?.reason);
@@ -269,7 +283,7 @@ class OpenAIResponsesTranslator implements SseTranslator {
   }
 
   usage(): TokenUsage {
-    return this.usageValue;
+    return this.searches.size > 0 ? { ...this.usageValue, webSearchRequests: this.searches.size } : this.usageValue;
   }
 
   stopReason(): StopReason {
@@ -288,9 +302,29 @@ class OpenAIResponsesTranslator implements SseTranslator {
     if (callId !== itemId) this.args.set(callId, entry);
   }
 
+  /** A page the search returned, said once. A citation marks words of the answer, not of the page: no quote. */
+  private page(record: Record<string, unknown> | null): StreamEvent[] {
+    const url = asString(record?.url);
+    if (!url || this.pages.has(url)) return [];
+    this.pages.add(url);
+    return [{ type: "search_result", url, title: asString(record?.title) ?? "" }];
+  }
+
   private eventsFromItem(value: unknown): StreamEvent[] {
     const item = asRecord(value);
     if (!item) return [];
+    if (item.type === "web_search_call") {
+      // Every call is counted for the fee, opened pages too: never less than the provider may bill.
+      this.searches.add(asString(item.id) ?? String(this.searches.size));
+      const sources = asRecord(item.action)?.sources;
+      return Array.isArray(sources) ? sources.flatMap((source) => this.page(asRecord(source))) : [];
+    }
+    if (item.type === "message" && Array.isArray(item.content)) {
+      return item.content.flatMap((part) => {
+        const annotations = asRecord(part)?.annotations;
+        return Array.isArray(annotations) ? annotations.flatMap((one) => (asRecord(one)?.type === "url_citation" ? this.page(asRecord(one)) : [])) : [];
+      });
+    }
     if (item.type === "reasoning") {
       const replay = opaqueReplayItem(item);
       if (this.seenReasoning.has(replay.canonicalJson)) return [];

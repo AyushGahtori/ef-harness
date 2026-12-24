@@ -26,6 +26,8 @@ export interface ProductCapability {
   readonly reason: string;
   /** Decision ids, or `proposed`. */
   readonly basis: readonly string[];
+  /** The page of a looked-up fact that shaped this capability. */
+  readonly source?: string;
   readonly acceptance: readonly { readonly given: string; readonly when: string; readonly then: string }[];
   readonly failure_cases: readonly { readonly goes_wrong: string; readonly sees: string }[];
 }
@@ -84,10 +86,14 @@ export interface ResearchFact {
   readonly quote: string;
 }
 
+/** Why the web look-up gave no fact. */
+export type NoSourceReason = "off" | "no_search" | "offline" | "unknown_kind" | "failed" | "nothing";
+
 /** What is kept in the project: the plan, what is still wrong with it, and the titles of the answers it cites. */
 export interface ProductPlanRecord {
   /** Facts looked up on the web; absent or empty when no source was looked up. */
   readonly research?: readonly ResearchFact[];
+  readonly noSource?: NoSourceReason;
   readonly plan: ProductPlan;
   readonly problems: readonly string[];
   readonly sources: Readonly<Record<string, string>>;
