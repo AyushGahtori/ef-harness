@@ -88,6 +88,14 @@ test("bundles one Effect runtime and Drizzle while keeping native dependencies e
 
     if (!result.config.main) throw new Error("Missing main-process build configuration")
 
+    // Whatever does import node-pty is given the target's package, not the host's.
+    const narrower = [result.config.main.plugins]
+      .flat(2)
+      .find((plugin) => !!plugin && "name" in plugin && plugin.name === "opencode:node-pty-narrower")
+    const resolveId = narrower && "resolveId" in narrower ? narrower.resolveId : undefined
+    if (typeof resolveId !== "function") throw new Error("Missing the node-pty narrowing plugin")
+    expect(Reflect.apply(resolveId, undefined, ["@lydell/node-pty"])).toBe(crossNodePty)
+
     const config = await new MainConfigFactory(
       result.config.main,
       { configFile: false, mode: "production" },
@@ -119,8 +127,10 @@ test("bundles one Effect runtime and Drizzle while keeping native dependencies e
     expect(imports).toContain("electron")
     expect(imports).toContain("node:sqlite")
     expect(chunks.some((chunk) => chunk.dynamicImports.includes("@zip.js/zip.js"))).toBe(true)
-    expect(imports).toContain(crossNodePty)
-    expect(imports).not.toContain(`@lydell/node-pty-${process.platform}-${process.arch}`)
+    // EF leaves WSL, the only main-process user of node-pty, out until it has its own Linux build (see
+    // gui-plugins/src/renderer.ts). When WSL returns, expect `imports` to contain `crossNodePty` here again.
+    expect(imports.filter((id) => id.startsWith("@lydell/node-pty"))).toEqual([])
+    expect(modules.some((id) => id.includes("/gui-plugins/src/wsl/runtime"))).toBe(false)
     expect(modules.some((id) => id.includes("/node_modules/msgpackr"))).toBe(false)
     expect(chunks.some((chunk) => chunk.code.includes("msgpackr"))).toBe(false)
   } finally {
