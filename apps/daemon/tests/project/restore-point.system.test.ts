@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { runBackupBefore } from "@ef-harness/db";
+import { backupWithCode } from "../../src/durable/code-record.js";
 import { listRestorePoints, restorePoint } from "../../src/durable/restore-point.js";
 
 function write(dbPath: string, note: string, tasks: number): void {
@@ -138,6 +139,123 @@ describe("restore and the build's feature branches", () => {
       const done = await restore();
       expect(done.keptBranches).toEqual([]);
       expect(done.notKept).toEqual([]);
+    });
+  });
+});
+
+describe("restore and the merged code", () => {
+  const SENTENCE = "The code was not turned back";
+
+  /** A folder with git and records: `save` takes a copy, `merge` puts one feature into harness/integration and the records. */
+  async function built(run: (p: Built) => Promise<void>): Promise<void> {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-restore-code-"));
+    try {
+      const work = path.join(root, "work");
+      const dbPath = path.join(root, "state.db");
+      const backupsDir = path.join(root, "backups");
+      fs.mkdirSync(work);
+      git(work, "init", "-b", "main");
+      fs.writeFileSync(path.join(work, "app.js"), "start");
+      git(work, "add", "app.js");
+      git(work, "commit", "-m", "start");
+      write(dbPath, "old", 3);
+      const db = new DatabaseSync(dbPath);
+      db.exec("CREATE TABLE task_runtime(task TEXT PRIMARY KEY, feature TEXT, state TEXT)");
+      db.close();
+      const save = (old = false): string => {
+        const options = { dbPath, backupsDir, step: "build", now: Date.now() - 1000 * (10 - listRestorePoints(backupsDir).length) };
+        return path.basename(old ? runBackupBefore(options) : backupWithCode({ ...options, workspaceDir: work }));
+      };
+      const merge = (feature: string, state = "MERGED_TO_FEATURE"): string => {
+        const sha = branch(work, `harness/f/${feature}`);
+        if (state === "MERGED_TO_FEATURE") git(work, "update-ref", "refs/heads/harness/integration", sha);
+        const records = new DatabaseSync(dbPath);
+        records.prepare("INSERT INTO task_runtime VALUES (?, ?, ?)").run(feature, feature, state);
+        records.close();
+        return sha;
+      };
+      await run({ root, work, save, merge, restore: (id) => restorePoint({ dbPath, workspaceDir: work, id, close: () => undefined }) });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  interface Built {
+    readonly root: string;
+    readonly work: string;
+    readonly save: (old?: boolean) => string;
+    readonly merge: (feature: string, state?: string) => string;
+    readonly restore: (id: string) => ReturnType<typeof restorePoint>;
+  }
+  const tip = (work: string, name: string): string => git(work, "for-each-ref", "--format=%(objectname)", `refs/heads/${name}`);
+  const kept = (work: string): string[] => git(work, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/harness/kept/").split("\n").filter(Boolean);
+
+  it("turns the code back to what the copy knew, keeps the newer code, and can go forward again", async () => {
+    await built(async ({ work, save, merge, restore }) => {
+      git(work, "branch", "harness/integration");
+      const before = tip(work, "harness/integration");
+      const early = save();
+      const merged = merge("menu");
+      const waiting = merge("cart", "ACCEPTED");
+
+      const done = await restore(early);
+
+      expect(tip(work, "harness/integration")).toBe(before);
+      expect(kept(work).some((line) => /^harness\/kept\/[^/]+\/integration /.test(line) && line.endsWith(merged))).toBe(true);
+      expect(done.note).toContain("kept as harness/kept/");
+      expect(tip(work, "harness/f/menu")).toBe("");
+      expect(git(work, "rev-parse", "main")).toBe(before);
+      expect(fs.readFileSync(path.join(work, "app.js"), "utf8")).toBe("start");
+
+      const newer = listRestorePoints(path.join(work, "..", "backups")).find((point) => point.description.startsWith("Before an earlier version"))!;
+      await restore(newer.id);
+      expect(tip(work, "harness/integration")).toBe(merged);
+      expect(tip(work, "harness/f/menu")).toBe(merged);
+      expect(tip(work, "harness/f/cart")).toBe(waiting);
+    });
+  });
+
+  it("goes back to no build at all for a copy made before the first one", async () => {
+    await built(async ({ work, save, merge, restore }) => {
+      const early = save();
+      git(work, "branch", "harness/integration");
+      const merged = merge("menu");
+
+      await restore(early);
+
+      expect(tip(work, "harness/integration")).toBe("");
+      expect(kept(work).some((line) => line.endsWith(merged))).toBe(true);
+    });
+  });
+
+  it.each([
+    ["a changed file", (work: string) => fs.writeFileSync(path.join(work, "app.js"), "mine")],
+    ["a new file", (work: string) => fs.writeFileSync(path.join(work, "notes.txt"), "mine")],
+    ["the folder on harness/integration", (work: string) => void git(work, "checkout", "harness/integration")],
+  ])("moves nothing and says so with %s", async (_what, mine) => {
+    await built(async ({ work, save, merge, restore }) => {
+      git(work, "branch", "harness/integration");
+      const early = save();
+      const merged = merge("menu");
+      mine(work);
+
+      const done = await restore(early);
+
+      expect(tip(work, "harness/integration")).toBe(merged);
+      expect(kept(work).filter((line) => line.includes("/integration "))).toEqual([]);
+      expect(done.note).toContain(SENTENCE);
+    });
+  });
+
+  it("says in one sentence that a copy from before this cannot turn the code back", async () => {
+    await built(async ({ work, save, merge, restore }) => {
+      git(work, "branch", "harness/integration");
+      const early = save(true);
+      const merged = merge("menu");
+
+      const done = await restore(early);
+
+      expect(tip(work, "harness/integration")).toBe(merged);
+      expect(done.note).toContain(SENTENCE);
     });
   });
 });

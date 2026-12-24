@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeTree } from "@ef-harness/test-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { gitRepo } from "@ef-harness/test-kit";
 import { InMemoryWindowsJobObject, OpenCodeRuntimeAdapter } from "../../src/opencode/index.js";
@@ -14,7 +15,7 @@ const roots: string[] = [];
 
 afterEach(async () => {
   for (const root of roots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    removeTree(root);
   }
 });
 

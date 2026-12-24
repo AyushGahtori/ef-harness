@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
-  addLaterItems, fitOwnerWords, keepReviewLater, lostLifecycles, lostRules,
+  addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, lostLifecycles, lostRules,
   inVersionOne,
   isUsableProductPlan,
   keepBuilt,
@@ -156,7 +156,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const asked = decisions.map((item) => ({ ...item, id: short.get(item.id)! }));
   const messagesGiven = fitOwnerWords(input.ownerWords, MESSAGE_CHARS);
   const documentsGiven = fitDocuments(sources);
-  const cut = [...(messagesGiven.cut ? ["the oldest messages"] : []), ...documentsGiven.cut.map((from) => `the end of ${from}`)];
+  const cut = [...(messagesGiven.cut ? ["the middle of the messages"] : []), ...documentsGiven.cut.map((from) => `the end of ${from}`)];
   const built = stored === null ? builtFeatures(input.stateDb) : [];
   const before = stored ? renameDecisions(stored.plan, short) : null;
   const stops = [input.signal, runStopSignal()].filter((signal): signal is AbortSignal => signal !== undefined);
@@ -196,6 +196,9 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     lifecycles: lostLifecycles([...seenLives.values()], plan, keptFacts),
   });
 
+  const reworded = (plan: ProductPlan): string[] =>
+    changedRules([...seenRules.values()], plan, keptFacts).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
+
   let best: { plan: ProductPlan; problems: string[] } | null = null;
   try {
     const adapter = input.modelGateway.adapterForRole("architect");
@@ -229,7 +232,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
           ...faults,
           ...gone.capabilities.map(lostMessage),
           ...gone.rules.map((item) => `rule ${item.id} ("${item.text.slice(0, 160)}") was in the plan before and is now gone. Keep it with the same id, unless a decision changed it.`),
-          ...gone.lifecycles.map((item) => `lifecycle ${item.thing} was in the plan before and is now gone. Keep it, unless the owner asked to remove the thing.`),
+          ...gone.lifecycles.map((item) => {
+            const moves = item.moves.map((move) => `${move.from} to ${move.to}`);
+            return `lifecycle ${item.thing}: the plan before had ${[...item.states.map((state) => `state "${state}"`), ...moves.map((move) => `the move ${move}`)].join(", ")}. Keep that, unless the owner asked to remove it.`;
+          }),
+          ...reworded(settled),
           ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),
         ];
         for (const item of settled.capabilities) if (inVersionOne(item.priority) && !seen.has(item.id.toLowerCase())) seen.set(item.id.toLowerCase(), item);
@@ -267,11 +274,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   // What is still missing after the repair is put back by code, and the open points are those of the plan kept.
   const gone = lost(best.plan);
   const back = keepCapabilities(best.plan, gone.capabilities, permitted);
-  const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: [...back.lifecycles, ...gone.lifecycles] };
+  const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: keepLifecycles(back.lifecycles, gone.lifecycles) };
   const complete = keepBuilt(restored, built);
   const whole = before ? keepReviewLater(before, complete) : complete;
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
-  const open = [...validateProductPlan(whole, facts), ...putOffWishes(whole, asked)];
+  const open = [...validateProductPlan(whole, facts), ...putOffWishes(whole, asked), ...reworded(whole)];
   // Back to the real ids, in the plan and in the messages about it.
   const problems = open.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
   const record: StoredProductPlan = {

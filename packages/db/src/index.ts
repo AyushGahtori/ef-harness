@@ -301,6 +301,7 @@ export {
   runDailyRollingBackup,
   runBackupBefore,
   planCopyOf,
+  codeFileOf,
   assertDatabaseFileHealthy,
   runTwelveStepRebuild,
   statfsDiskSpace,

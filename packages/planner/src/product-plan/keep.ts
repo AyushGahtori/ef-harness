@@ -72,7 +72,9 @@ function goneForAReason(basis: readonly string[], said: string, about: string, s
   // The answer it rested on is gone or says something else now.
   if (basis.some((id) => id !== "proposed" && (!known.has(id) || facts.changed.has(id)))) return true;
   if (facts.exclusions.some((exclusion) => EXCLUDED[exclusion]?.test(said.replace(DENIED, " ")))) return true;
-  return facts.decisions.some((item) => facts.changed.has(item.id) && REMOVES.test(item.value) && sharedWords(about, item.value) >= Math.min(shared, words(about).length));
+  // A name with no word long enough to compare explains nothing.
+  const needed = Math.min(shared, words(about).length);
+  return needed > 0 && facts.decisions.some((item) => facts.changed.has(item.id) && REMOVES.test(item.value) && sharedWords(about, item.value) >= needed);
 }
 
 function sharedWords(a: string, b: string): number {
@@ -92,8 +94,58 @@ export function lostRules(earlier: readonly ProductRule[], plan: ProductPlan, fa
   );
 }
 
+/**
+ * The lifecycles of `earlier` that are gone, and for those still there the states and moves that are gone, each with
+ * nothing that says why.
+ */
 export function lostLifecycles(earlier: readonly ProductLifecycle[], plan: ProductPlan, facts: KeptFacts): ProductLifecycle[] {
-  return earlier.filter((old) => !plan.lifecycles.some((item) => sameName(item.thing, old.thing)) && !goneForAReason(old.basis, old.thing, old.thing, 1, facts));
+  return earlier.flatMap((old) => {
+    const now = plan.lifecycles.find((item) => sameName(item.thing, old.thing));
+    if (now === undefined) return goneForAReason(old.basis, old.thing, old.thing, 1, facts) ? [] : [old];
+    // The answer it rests on now is new: it decided how the thing goes.
+    if (now.basis.some((id) => facts.changed.has(id))) return [];
+    const gone = (about: string): boolean => goneForAReason(old.basis, about, about, 1, facts);
+    const states = old.states.filter((state) => !now.states.some((one) => sameName(one, state)) && !gone(state));
+    const moves = old.moves.filter(
+      (move) =>
+        !now.moves.some((one) => sameName(one.from, move.from) && sameName(one.to, move.to)) &&
+        !gone(`${move.from} ${move.to}`) &&
+        // A move to or from a state that was let go goes with it.
+        [move.from, move.to].every((state) => now.states.some((one) => sameName(one, state)) || states.some((one) => sameName(one, state))),
+    );
+    return states.length + moves.length === 0 ? [] : [{ thing: old.thing, states, moves, basis: old.basis }];
+  });
+}
+
+export function keepLifecycles(now: readonly ProductLifecycle[], lost: readonly ProductLifecycle[]): ProductLifecycle[] {
+  const back = now.map((item) => {
+    const missing = lost.find((one) => sameName(one.thing, item.thing));
+    return missing ? { ...item, states: [...item.states, ...missing.states], moves: [...item.moves, ...missing.moves] } : item;
+  });
+  return [...back, ...lost.filter((one) => !now.some((item) => sameName(item.thing, one.thing)))];
+}
+
+const NUMBERS = /\d+|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/gi;
+const NEGATION = /\b(?:no|not|never|without|cannot|nobody)\b|n't\b/i;
+
+/** Another number, a "not" that came or went, or mostly other words. */
+function saysSomethingElse(old: string, now: string): boolean {
+  const numbers = (value: string): string => (value.match(NUMBERS) ?? []).map((item) => item.toLowerCase()).sort().join();
+  const fewest = Math.min(new Set(words(old)).size, new Set(words(now)).size);
+  return numbers(old) !== numbers(now) || NEGATION.test(old) !== NEGATION.test(now) || sharedWords(old, now) * 2 < fewest;
+}
+
+/** Rules that kept their id and now say something else, with no answer that changed it. */
+export function changedRules(earlier: readonly ProductRule[], plan: ProductPlan, facts: KeptFacts): { readonly old: ProductRule; readonly now: ProductRule }[] {
+  return earlier.flatMap((old) => {
+    const now = plan.rules.find((item) => sameName(item.id, old.id));
+    if (now === undefined || !saysSomethingElse(old.text, now.text)) return [];
+    const settled =
+      [...old.basis, ...now.basis].some((id) => facts.changed.has(id)) ||
+      goneForAReason(old.basis, old.text, old.text, 2, facts) ||
+      plan.settled_conflicts.some((item) => old.basis.some((id) => id !== item.winner && item.inputs.includes(id)));
+    return settled ? [] : [{ old, now }];
+  });
 }
 
 /** The capabilities of version 1 in `earlier` that `plan` no longer has, with nothing that says why. */

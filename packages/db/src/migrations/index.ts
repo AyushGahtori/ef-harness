@@ -26,6 +26,7 @@ export {
   runDailyRollingBackup,
   runBackupBefore,
   planCopyOf,
+  codeFileOf,
   assertDatabaseFileHealthy,
   statfsDiskSpace,
   vacuumBytesNeeded,

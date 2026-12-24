@@ -1,7 +1,8 @@
 /**
  * D2 "Restore an earlier version": the saved copies of a project's records, in plain words, and putting one back.
  * Nothing is deleted from the project folder: restored plan files are written over the current ones, and the state as it
- * was just before the restore is saved first. Build branches the restored records do not know are renamed, never deleted.
+ * was just before the restore is saved first. The build's code goes back with the records: `harness/integration` moves to
+ * the commit the copy noted. Build branches are renamed, never deleted, and the person's branches and files are not touched.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -12,9 +13,9 @@ import {
   planCopyOf,
   PRODUCTION_SCHEMA_VERSION,
   restoreVacuumBackup,
-  runBackupBefore,
 } from "@ef-harness/db";
 import { execGit } from "../execution/git-exec.js";
+import { backupWithCode, readCode, type CodeRecord } from "./code-record.js";
 
 export interface RestorePoint {
   readonly id: string;
@@ -70,7 +71,7 @@ function planLine(file: string): string {
 export interface KeptBranches {
   readonly keptBranches: readonly { readonly from: string; readonly to: string }[];
   readonly notKept: readonly { readonly branch: string; readonly why: string }[];
-  /** For the person, only when a branch could not be set aside. */
+  /** For the person: what happened to the code, and any branch that could not be set aside. */
   readonly note?: string;
 }
 
@@ -89,11 +90,105 @@ function featuresWithWork(dbPath: string): Set<string> {
   }
 }
 
+const INTEGRATION = "refs/heads/harness/integration";
+const NOT_TURNED = "The code was not turned back";
+
+/** True when `dir` is `parent` or inside it. */
+function inside(dir: string, parent: string): boolean {
+  const real = (value: string): string => (fs.existsSync(value) ? fs.realpathSync(value) : path.resolve(value));
+  const rest = path.relative(real(parent), real(dir));
+  return !rest.startsWith("..") && !path.isAbsolute(rest);
+}
+
+/**
+ * Moves `harness/integration` to the commit the restored copy noted, after setting the current one aside as
+ * `harness/kept/<time>/integration`. Nothing moves when that could touch something of the person's.
+ */
+async function turnCodeBack(
+  workspaceDir: string,
+  dataDir: string,
+  recorded: CodeRecord | undefined,
+  stamp: string,
+): Promise<{ readonly turned: boolean; readonly note?: string }> {
+  if (!fs.existsSync(path.join(workspaceDir, ".git"))) return { turned: false };
+  const git = (...args: string[]) => execGit(["-C", workspaceDir, ...args]);
+  const found = await git("rev-parse", "--verify", "-q", INTEGRATION);
+  const current = found.status === 0 ? found.stdout.trim() : null;
+  if (recorded === undefined) {
+    return current === null ? { turned: false } : { turned: false, note: `${NOT_TURNED}: this copy was saved before EF noted which code goes with it.` };
+  }
+  const target = recorded.integration;
+  if (current === target) return { turned: true };
+  const stay = (why: string) => ({ turned: false, note: `${NOT_TURNED}: ${why}` });
+  if (target !== null && (await git("cat-file", "-e", `${target}^{commit}`)).status !== 0) {
+    return stay("the commit this copy was saved with is no longer in the project's git.");
+  }
+  if ((await git("symbolic-ref", "-q", "HEAD")).stdout.trim() === INTEGRATION) {
+    return stay("your folder is on harness/integration itself. Switch to your own branch, then restore this copy again.");
+  }
+  const changes = await git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).ef-harness");
+  if (changes.status !== 0 || changes.stdout.trim() !== "") {
+    return stay("your folder has changes that are not saved in git. Commit or undo them, then restore this copy again.");
+  }
+  // A folder of EF's own that has the branch open is taken off it; its files stay. Any other folder blocks the move.
+  let folder = "";
+  for (const line of (await git("worktree", "list", "--porcelain")).stdout.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) folder = line.slice("worktree ".length);
+    if (line !== `branch ${INTEGRATION}`) continue;
+    if (!inside(folder, dataDir) || (await execGit(["-C", folder, "checkout", "--detach"])).status !== 0) {
+      return stay(`harness/integration is open in another folder (${folder}). Close it there, then restore this copy again.`);
+    }
+  }
+  const kept = `harness/kept/${stamp}/integration`;
+  if (current === null) {
+    const made = await git("branch", "harness/integration", target!);
+    return made.status === 0 ? { turned: true, note: "The code of that build is back on harness/integration." } : stay(made.stderr.trim());
+  }
+  // With no build at that time the branch only changes its name; otherwise a copy of it is kept and it moves.
+  const aside = target === null ? await git("branch", "-m", "harness/integration", kept) : await git("branch", kept, current);
+  if (aside.status !== 0) return stay(aside.stderr.trim());
+  if (target !== null) {
+    const moved = await git("update-ref", INTEGRATION, target, current);
+    if (moved.status !== 0) return stay(moved.stderr.trim());
+  }
+  // Work already put into the person's folder stays there, and the next build starts from it.
+  const shared = (await git("merge-base", current, "HEAD")).stdout.trim();
+  const landed = shared !== "" && (target === null ? false : (await git("merge-base", "--is-ancestor", shared, target)).status !== 0);
+  return {
+    turned: true,
+    note: `The code is back to what it was then. The newer code is kept as ${kept}.${landed ? " What was already put into your folder is still there." : ""}`,
+  };
+}
+
+/** The feature branches as the copy noted them, for the features whose work the restored records hold. */
+async function bringBackFeatureBranches(dbPath: string, workspaceDir: string, recorded: CodeRecord, stamp: string): Promise<void> {
+  const git = (...args: string[]) => execGit(["-C", workspaceDir, ...args]);
+  for (const feature of featuresWithWork(dbPath)) {
+    const sha = recorded.features[feature];
+    if (sha === undefined || (await git("cat-file", "-e", `${sha}^{commit}`)).status !== 0) continue;
+    const branch = `harness/f/${feature}`;
+    const now = (await git("rev-parse", "--verify", "-q", `refs/heads/${branch}`)).stdout.trim();
+    if (now === sha) continue;
+    if (now !== "" && (await git("branch", "-m", branch, `harness/kept/${stamp}/${feature}`)).status !== 0) continue;
+    await git("branch", branch, sha);
+  }
+}
+
+/** The records are back; now the code and the branches of the build are made to fit them. */
+async function fitCode(dbPath: string, workspaceDir: string, recorded: CodeRecord | undefined): Promise<KeptBranches> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const code = await turnCodeBack(workspaceDir, path.dirname(dbPath), recorded, stamp);
+  const branches = await keepUnknownFeatureBranches(dbPath, workspaceDir, stamp);
+  if (code.turned && recorded) await bringBackFeatureBranches(dbPath, workspaceDir, recorded, stamp);
+  const note = [code.note, branches.note].filter(Boolean).join(" ");
+  return { ...branches, ...(note === "" ? {} : { note }) };
+}
+
 /**
  * The next build would silently go on from a `harness/f/<feature>` branch of the build the records have just forgotten.
  * Such a branch moves to `harness/kept/<time>/<feature>`; a folder that has it open follows the new name.
  */
-async function keepUnknownFeatureBranches(dbPath: string, workspaceDir: string): Promise<KeptBranches> {
+async function keepUnknownFeatureBranches(dbPath: string, workspaceDir: string, stamp: string): Promise<KeptBranches> {
   const keptBranches: { from: string; to: string }[] = [];
   const notKept: { branch: string; why: string }[] = [];
   // Without its own `.git`, git would answer for a repository around the folder.
@@ -102,7 +197,6 @@ async function keepUnknownFeatureBranches(dbPath: string, workspaceDir: string):
   const listed = await git("for-each-ref", "--format=%(refname:short)", "refs/heads/harness/f/");
   if (listed.status !== 0) return { keptBranches, notKept };
   const known = featuresWithWork(dbPath);
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   for (const branch of listed.stdout.split(/\r?\n/).filter(Boolean)) {
     const feature = branch.slice("harness/f/".length);
     if (known.has(feature)) continue;
@@ -136,13 +230,14 @@ export async function restorePoint(input: {
   fs.copyFileSync(source, aside);
   const hadPlans = fs.existsSync(planCopyOf(source));
   if (hadPlans) fs.cpSync(planCopyOf(source), asidePlans, { recursive: true });
+  const recorded = readCode(source);
   const planDir = path.join(input.workspaceDir, ".ef-harness", "plans");
   try {
-    runBackupBefore({ dbPath: input.dbPath, backupsDir, step: "restore", planDir });
+    backupWithCode({ dbPath: input.dbPath, backupsDir, step: "restore", planDir, workspaceDir: input.workspaceDir });
     await input.close();
     await restoreVacuumBackup(input.dbPath, aside);
     if (hadPlans) fs.cpSync(asidePlans, planDir, { recursive: true, force: true });
-    return { restored: input.id, planFiles: hadPlans, ...(await keepUnknownFeatureBranches(input.dbPath, input.workspaceDir)) };
+    return { restored: input.id, planFiles: hadPlans, ...(await fitCode(input.dbPath, input.workspaceDir, recorded)) };
   } finally {
     fs.rmSync(aside, { force: true });
     fs.rmSync(asidePlans, { recursive: true, force: true });
@@ -217,5 +312,5 @@ export async function restoreOverNewerData(input: {
   if (fs.existsSync(planDir)) fs.cpSync(planDir, path.join(keptIn, "plans"), { recursive: true });
   await restoreVacuumBackup(input.dbPath, source);
   if (hadPlans) fs.cpSync(planCopyOf(source), planDir, { recursive: true, force: true });
-  return { restored: input.id, planFiles: hadPlans, keptIn, ...(await keepUnknownFeatureBranches(input.dbPath, input.workspaceDir)) };
+  return { restored: input.id, planFiles: hadPlans, keptIn, ...(await fitCode(input.dbPath, input.workspaceDir, readCode(source))) };
 }
