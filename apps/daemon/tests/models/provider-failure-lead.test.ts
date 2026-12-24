@@ -12,6 +12,7 @@ describe("provider failure text", () => {
 
   it("names an empty account and a rate limit differently", () => {
     expect(failureKind(providerFailureLead({ kind: "billing", httpStatus: 402 }, "deepseek"))).toBe("account");
+    expect(failureKind("Spending cap reached: $10.16 of $10.00 used on this project. Raise the cap to continue.")).toBe("account");
     expect(failureKind(providerFailureLead({ kind: "rate_limit", httpStatus: 429 }, "openai"))).toBe("transient");
     expect(providerFailureLead({ kind: "malformed_request", httpStatus: 400 }, "openai")).toBe("");
   });

@@ -622,12 +622,14 @@ export async function run(
     const failedIds = [...new Set(unrecoverableFailures.map((failure) => failure.featureId))];
     const names = failedIds.map(titleOf);
     const details = unrecoverableFailures.map((failure) => failure.message);
+    // The model did nothing wrong when the money ran out: say that, not "could not plan".
+    const spent = details.map((detail) => /(?:Spending cap reached|Today's spending limit).*$/s.exec(detail)?.[0]).find((text) => text !== undefined);
     return {
       ok: false,
       status: "rejected",
       projectId,
-      reason: "feature_plans_failed",
-      message: `Could not plan: ${names.join(", ")} — press Retry`,
+      reason: spent !== undefined ? "spending_cap_reached" : "feature_plans_failed",
+      message: spent !== undefined ? `${spent} Then press Retry: what is already planned is kept.` : `Could not plan: ${names.join(", ")} — press Retry`,
       masterPlan,
       phase0Recipes,
       featureArchitectures: wave1ArchResult,
