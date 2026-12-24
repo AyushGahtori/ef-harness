@@ -46,7 +46,6 @@ const SHARDS = {
     "packages/ipc/tests/transport/pipe-stdin.system.test.ts",
     "packages/ipc/tests/transport/session-token-store.test.ts",
     "packages/ipc/tests/transport/named-pipe-acl.system.test.ts",
-    "packages/ipc/tests/streams/pipe.test.ts",
   ],
   launchers: [
     "packages/governor/tests/human-steps/batch-command.system.test.ts",
@@ -134,6 +133,25 @@ const SHARDS = {
     "packages/planner/tests/phase0/gate0-verifier.release.test.ts",
     "packages/planner/tests/sequential-runner/barrel-rollback.release.test.ts",
   ],
+  // These hold a time limit that they miss only while other test processes share the four cores, so here they run one
+  // at a time, with the same limits. The two whole tiers leave them out (vitest.config.ts reads EF_LEFT_OUT).
+  "one-at-a-time": [
+    "apps/daemon/tests/canvas/architecture-snapshot-enrichment.test.ts",
+    "packages/db/tests/migrations/durable-turns.test.ts",
+    "packages/db/tests/migrations/v3.test.ts",
+    "packages/db/tests/recovery/replay.test.ts",
+    "packages/db/tests/secret-purge/swarm-events-purge.test.ts",
+    "packages/db/tests/secret-purge/secret-purge.system.test.ts",
+    "packages/db/tests/write-queue/stress.test.ts",
+    "packages/intake/tests/converters/pdf.test.ts",
+    "packages/integrator/tests/merge-queue/merge-queue.system.test.ts",
+    "packages/ipc/tests/streams/pipe.test.ts",
+    "packages/planner/tests/views-export/state-machine-and-topics.test.ts",
+    "packages/ship-deploy/tests/wire/c71-wire.test.ts",
+    "packages/spec-expansion/tests/contradictions/catalog-layer.test.ts",
+    "packages/steering/tests/m3/durable-chain.test.ts",
+    "packages/test-env/tests/orchestrator/lifecycle.system.test.ts",
+  ],
   // The two whole tiers, not file lists.
   fast: null,
   system: null,
@@ -177,8 +195,9 @@ const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "
 const args = [vitest, "run", "--reporter=default", "--reporter=json", "--reporter=junit", `--outputFile.json=${json}`, `--outputFile.junit=${path.join(out, `${label}.junit.xml`)}`];
 if (SHARDS[name] === null) args.push("--project", name);
 if (part) args.push(`--shard=${part}`);
-// The system shards leave the desktop smoke test to the job that builds the app (vitest.config.ts reads this).
-const env = name === "system" ? { ...process.env, EF_NO_DESKTOP_SMOKE: "1" } : process.env;
+// The whole tiers leave out what has its own job: the desktop smoke test and the one-at-a-time files.
+const leftOut = [...SHARDS["desktop-smoke"], ...SHARDS["one-at-a-time"]].join(",");
+const env = SHARDS[name] === null ? { ...process.env, EF_LEFT_OUT: leftOut } : name === "one-at-a-time" ? { ...process.env, EF_ONE_AT_A_TIME: "1" } : process.env;
 const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, env, stdio: "inherit" });
 if (!fs.existsSync(json)) fail(`vitest wrote no result (exit ${run.status ?? run.signal})`);
 
