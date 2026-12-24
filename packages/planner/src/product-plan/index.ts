@@ -6,6 +6,7 @@ export {
   featureProductView,
   permissionLines,
   productRequirements,
+  workerQualityLines,
   type FeatureProductView,
   type ProductRequirement,
 } from "./requirements.js";

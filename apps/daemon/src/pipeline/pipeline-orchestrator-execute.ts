@@ -27,6 +27,7 @@ import type {
 import {
   buildArchitectureRequirements,
   buildPlanningInputs,
+  hasScreens,
   workerRuleLines,
   readLeftOutFeatures,
   readNegativeConstraints,
@@ -599,7 +600,7 @@ export async function executePipeline(
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
-        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan) } : {}),
+        ...(specResult.expandedSpec.productPlan ? { product: architectProductLines(specResult.expandedSpec.productPlan, { screens: hasScreens(specResult.expandedSpec.profile) }) } : {}),
         keepExistingFeatures: dev.bundleText.length > 0,
         ...(dev.useDraftRepair &&
         cachedArchitecture?.lastDraftRaw &&

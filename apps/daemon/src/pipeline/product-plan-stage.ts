@@ -16,6 +16,7 @@ import {
 import { describeError } from "../diagnostics/describe-error.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
+import { hasScreens } from "./pipeline-planning-inputs.js";
 import type { ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 
 const META_PRODUCT_PLAN = "product_plan";
@@ -137,7 +138,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   };
   input.stateDb.setMeta(META_PRODUCT_PLAN, JSON.stringify(record));
   if (problems.length > 0) input.onNote?.(`The product plan still has ${String(problems.length)} open point(s); they are listed in PRODUCT.md.`);
-  storeItems(input.stateDb, record.plan, decisions, input.expandedSpec.profile !== "headless_cli" && input.expandedSpec.profile !== "backend_api");
+  storeItems(input.stateDb, record.plan, decisions, hasScreens(input.expandedSpec.profile));
   return record;
 }
 

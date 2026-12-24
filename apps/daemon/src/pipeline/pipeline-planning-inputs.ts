@@ -2,7 +2,7 @@
 
 import crypto from "node:crypto";
 import type { ProjectStateDb } from "@ef-harness/db";
-import { PHASE0_FOUNDATION, permissionLines, productRequirements, type ProjectKind } from "@ef-harness/planner";
+import { PHASE0_FOUNDATION, permissionLines, productRequirements, workerQualityLines, type ProjectKind } from "@ef-harness/planner";
 import { type ArchitectureStageAccepted } from "./architecture-stage.js";
 import {
   type PlanningContractSpec,
@@ -74,9 +74,12 @@ export function universalRuleLines(
   return [...new Set(lines)];
 }
 
+/** A product plan is built as an app with screens unless it is an API or a command line tool. */
+export const hasScreens = (profile: ExpandedSpecArtifact["profile"]): boolean => profile !== "headless_cli" && profile !== "backend_api";
+
 /**
- * What workers are told. With a product plan, who may do what comes from its permissions, not from the generated
- * M01 matrix rules.
+ * What workers are told. With a product plan no generated matrix line is sent: who may do what comes from its
+ * permissions, and the rest is said in plain quality lines.
  */
 export function workerRuleLines(
   expandedSpec: ExpandedSpecArtifact,
@@ -84,8 +87,12 @@ export function workerRuleLines(
 ): string[] {
   const plan = expandedSpec.productPlan;
   if (!plan) return universalRuleLines(expandedSpec.rules, archRules);
-  const other = (rules: readonly { readonly id: string; readonly text: string }[]) => rules.filter((rule) => !rule.id.startsWith("rule:M01:"));
-  return [...universalRuleLines(other(expandedSpec.rules), other(archRules)), ...permissionLines(plan)];
+  const other = (rules: readonly { readonly id: string; readonly text: string }[]) => rules.filter((rule) => !/^rule:M\d/.test(rule.id));
+  return [
+    ...universalRuleLines(other(expandedSpec.rules), other(archRules)),
+    ...permissionLines(plan),
+    ...workerQualityLines(plan, { screens: hasScreens(expandedSpec.profile) }),
+  ];
 }
 
 /** The requirements of architecture and planning: from the product plan when there is one, else from the matrices. */
@@ -102,8 +109,7 @@ export function buildArchitectureRequirements(
 }> {
   if (expandedSpec.productPlan) {
     // Not filtered by the negative constraints: the plan was checked against them, and "no online payment" must stay.
-    const screens = expandedSpec.profile !== "headless_cli" && expandedSpec.profile !== "backend_api";
-    return productRequirements(expandedSpec.productPlan, expandedSpec.decisions, { screens }).map((item) => ({ ...item, kind: "spec_item" as const }));
+    return productRequirements(expandedSpec.productPlan, expandedSpec.decisions, { screens: hasScreens(expandedSpec.profile) }).map((item) => ({ ...item, kind: "spec_item" as const }));
   }
   const out: Array<{
     readonly id: string;
