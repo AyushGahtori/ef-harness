@@ -9,6 +9,7 @@ import {
   parseProductPlan,
   productRequirements,
   validateProductPlan,
+  withRetentionAssumption,
   type ProductDecision,
   type ProductPlan,
   type ProductPlanRecord,
@@ -140,7 +141,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const problems = best.problems.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
   const record: StoredProductPlan = {
     inputHash,
-    plan: renameDecisions(best.plan, real),
+    plan: withRetentionAssumption(renameDecisions(best.plan, real), decisions.map((item) => item.value)),
     problems,
     sources: Object.fromEntries(decisions.map((item) => [item.id, item.value.slice(0, 160)])),
   };

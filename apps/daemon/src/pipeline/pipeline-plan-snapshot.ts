@@ -65,17 +65,21 @@ export function productSummary({ plan, problems }: ProductPlanRecord): PlanProdu
   };
 }
 
-/** What the chat says about the product plan when the plan is ready. Empty without one. */
-export function productText(record: ProductPlanRecord | null): string {
-  if (!record) return "";
-  const { version1, later, assumptions } = productSummary(record);
+/** What the chat says about the product plan and the review when the plan is ready. Empty without either. */
+export function productText(record: ProductPlanRecord | null, reviewNotes: readonly string[] = []): string {
   const list = (title: string, lines: readonly string[]): string => (lines.length === 0 ? "" : `\n\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}`);
-  const wrong = assumptions.length === 0 ? "" : "\nTell me if one of these is wrong.";
+  const notes = list("What the review still sees:", [
+    ...reviewNotes.slice(0, 3).map((note) => note.slice(0, 200)),
+    ...(reviewNotes.length > 3 ? [`${String(reviewNotes.length - 3)} more in the plan preview.`] : []),
+  ]);
+  if (!record) return notes;
+  const { version1, later, assumptions } = productSummary(record);
   return [
     list("Version 1 does this:", version1.slice(0, 12)),
     list("This comes later:", later.slice(0, 5).map((item) => `${item.title}: ${item.reason}`)),
     list("I assumed:", assumptions.slice(0, 6).map((item) => item.text)),
-    wrong,
+    assumptions.length === 0 ? "" : "\nTell me if one of these is wrong.",
+    notes,
   ].join("");
 }
 

@@ -89,6 +89,14 @@ describe("the product plan", () => {
   });
 });
 
+describe("what the review still sees", () => {
+  it("is shown only when there is something", () => {
+    const connected = createConnectedShell({ snapshot: createDaemonSnapshot({ projectInfo, discovery, planPreview: { ...planPreview, reviewNotes: ["Two orders can get one number."] } } as never) });
+    expect(words("spec-plan", connected.shell.daemon.store.view())).toContain("What the review still sees Two orders can get one number.");
+    expect(words("spec-plan")).not.toContain("What the review still sees");
+  });
+});
+
 describe("a plan with no code", () => {
   it("says so, offers to build it later, and warns of no missing build", () => {
     expect(words("now")).toContain("Plan finished. No code will be written");

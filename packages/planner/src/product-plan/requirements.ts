@@ -107,11 +107,40 @@ export function productRequirements(
   return out;
 }
 
+const PERSONAL = /contact_data|personal (?:data|details|information)|\b(?:phone|e-?mail|postal address|home address|date of birth)\b/i;
+const KEPT_FOR = /\b(?:keep|kept|delete|deleted|remove|removed|retain|retained|erase|erased)\b[^.\n]*\b(?:days?|weeks?|months?|years?)\b|\bafter \d+ (?:days?|weeks?|months?|years?)\b[^.\n]*(?:delete|remove|erase)/i;
+
+/** Whether the app keeps details about people, as far as the answers and the plan say. */
+export function keepsPersonalDetails(plan: ProductPlan, answers: readonly string[] = []): boolean {
+  const said = [...answers, ...plan.rules.map((rule) => rule.text), ...plan.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => item.story)];
+  return said.some((line) => PERSONAL.test(line));
+}
+
+/** What the owner or the plan said about how long personal details are kept, or undefined. */
+function keptFor(plan: ProductPlan, answers: readonly string[]): string | undefined {
+  return [...plan.rules.map((rule) => rule.text), ...answers].find((line) => KEPT_FOR.test(line) && /personal|details|name|phone|e-?mail|address|order|record|data/i.test(line));
+}
+
+/** How long personal details are kept is told to the owner as an assumption when nobody said it. */
+export function withRetentionAssumption(plan: ProductPlan, answers: readonly string[]): ProductPlan {
+  const covered = keptFor(plan, answers) !== undefined || plan.assumptions.some((item) => /personal|details|name|phone|e-?mail/i.test(item.text) && /\b(?:kept|keep|delet|remov)/i.test(item.text));
+  if (covered || !keepsPersonalDetails(plan, answers)) return plan;
+  const assumption = {
+    text: "Names and contact details people give are kept until you remove them; nothing is deleted on a timer.",
+    why: "You did not say how long to keep them",
+    if_wrong: "They would be removed after the time you choose",
+  };
+  return { ...plan, assumptions: [...plan.assumptions, assumption] };
+}
+
 /** What holds in every part, said plainly. Each line stands for one kind of generated matrix line it replaces. */
 function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly string[] = []): [string, string][] {
   // A fixed line never says the opposite of what was settled for this app.
   const settled = [...answers, ...plan.rules.map((rule) => rule.text)].join("\n");
   const lastSaveWins = /last[ _-](?:save|write|change)[ _-]wins|last (?:save|change) is kept/i.test(settled);
+  const said = [settled, ...plan.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => `${item.title}. ${item.story}`)].join("\n");
+  const sampleData = /sample_(?:plus_add|only)|\b(?:sample|example|demo|seed) (?:data|entries|items|records|content)\b|with a few examples/i.test(said);
+  const personal = keepsPersonalDetails(plan, answers);
   const hiddenNotRemoved = /soft[ _-]delete|(?:deleted|removed)[^.\n]*(?:is hidden|are hidden|stays?\b|kept)|(?:is|are) hidden, (?:not|never) (?:deleted|removed)/i.test(settled);
   const signIn = plan.actors.some((actor) => actor.signs_in);
   return [
@@ -130,6 +159,8 @@ function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly stri
         : "When two people change or take the same thing at once, one of them is told; nothing is overwritten without a word or given out twice.",
     ],
     ["QUAL-personal-details", `Personal details are kept only where they are needed${hiddenNotRemoved ? " and are never written to logs." : ", are never written to logs, and are removed when their record is deleted."}`],
+    ...(personal ? ([["QUAL-kept-how-long", keptFor(plan, answers) ?? "Personal details are kept until the owner removes them; nothing deletes them on a timer."]] as [string, string][]) : []),
+    ...(sampleData ? ([["QUAL-sample-data", "Sample data is marked as sample data and never mixes with or overwrites what people saved."]] as [string, string][]) : []),
     ["QUAL-keeps-data", "A new version of the app never loses what people saved."],
     ["QUAL-outside-failure", "When another service fails or is slow, the person is told and nothing is left half done."],
     ...(screens ? ([["QUAL-small-screens", "Every screen can be used on a narrow phone screen."]] as [string, string][]) : []),
