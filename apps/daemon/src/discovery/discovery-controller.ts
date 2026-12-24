@@ -419,7 +419,9 @@ export class DiscoveryController {
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
       const snapshot = this.snapshotSectionSync();
       const names = new Map(enrichedCatalog.depthCatalog.map((entry) => [entry.criterionId, entry.label]));
-      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id, sendResult.turnId);
+      // Only what was really saved is called understood: an answer that is already settled is kept as it was.
+      const saved = openingReview && { ...openingReview, credits: openingReview.credits.filter((c) => runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, c.criterionId)?.fields.value === c.value) };
+      const base = formatDiscoveryReply(saved, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id, sendResult.turnId);
       // WP11: a replaced purpose is named once, and an instruction with no product asks which product to plan, once per thread.
       const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
       const askWhichProduct = shouldAskWhichProduct({
