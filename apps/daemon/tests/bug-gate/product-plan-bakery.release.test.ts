@@ -64,7 +64,8 @@ describe("planning with a product plan", () => {
 
       const preview = (await snapshot(run)).planPreview;
       expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });
-      expect(preview.product.assumptions).toHaveLength(1);
+      // The plan's own, and the one code adds about how long names and phone numbers are kept.
+      expect(preview.product.assumptions).toHaveLength(2);
       expect(preview.product.later).toEqual([{ title: "Look up older orders", reason: expect.stringContaining("Today's orders are enough") }]);
       expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);
 
