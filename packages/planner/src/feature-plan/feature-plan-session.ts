@@ -106,6 +106,10 @@ export class FeaturePlanningSession {
       compileStarted: this.compileStartedAt !== null,
       workerCode: input.workerCode ?? null,
     });
+    this.db.retireEarlierPlan(
+      input.featureId,
+      new Set([...plan.tasks, plan.integration].map((task) => task.id).concat([plan.journeyCheck, ...checksOf(plan)].map((check) => check.id), authored.cases.map((item) => item.checkId))),
+    );
     this.db.transaction(() => {
       this.normalizer.commit(
         materialize({

@@ -19,7 +19,7 @@ export interface RecordedTasks {
   /** Tasks that had no record and now do. */
   readonly added: readonly string[];
   readonly dependencies: number;
-  /** Records of an id that a rename left behind, now superseded. */
+  /** Records that a rename or a dropped feature left behind, now superseded. */
   readonly replaced: readonly string[];
 }
 
@@ -32,7 +32,7 @@ export function recordPlannedTasks(
 ): RecordedTasks {
   const tasks = plans.flatMap((plan) => [...plan.tasks, plan.integration]);
   const planned = new Set(tasks.map((task) => task.id));
-  const replaced = supersede(state, renames.map((rename) => rename.from).filter((id) => !planned.has(id)));
+  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...tasksOfDroppedFeatures(state)].filter((id) => !planned.has(id)));
   const added: string[] = [];
   let dependencies = 0;
 
@@ -83,6 +83,17 @@ export function recordPlannedTasks(
     }
   });
   return { added, dependencies, replaced };
+}
+
+/** Tasks nobody started, of a feature that the newest design no longer has. */
+function tasksOfDroppedFeatures(state: ProjectStateDb): string[] {
+  const rows = state.writer.all(
+    `SELECT t.id AS id FROM nodes t JOIN nodes f ON f.id = json_extract(t.fields, '$.feature') AND f.kind = 'feature'
+       LEFT JOIN task_runtime tr ON tr.task = t.id
+      WHERE t.kind = 'task' AND t.status = 'active' AND f.status IN ('superseded', 'retired')
+        AND json_extract(t.fields, '$.task_type') IS NOT NULL AND (tr.state IS NULL OR tr.state IN ('DRAFTED', 'READY'))`,
+  ) as readonly { readonly id: string }[];
+  return rows.map((row) => row.id);
 }
 
 /** Takes a renamed task's old record, and every link to or from it, out of the plan. */
