@@ -88,6 +88,10 @@ jobs:
           git init -q ../ef-harness-app
           git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
           git -C ../ef-harness-app checkout -q FETCH_HEAD
+      # The packaging release test stages gitleaks from PATH, as a release machine has it.
+      - name: gitleaks, for the packaging release test
+        if: matrix.shard == 'release-proof'
+        run: choco install gitleaks --yes --no-progress
       - name: How fast this runner is
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
