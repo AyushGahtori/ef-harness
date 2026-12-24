@@ -1,3 +1,4 @@
+import { flushCheckpointWrites } from "../resume/checkpoint-store.js";
 import path from "node:path";
 import { CLI_COMMAND_CATALOG, claudeBillsPerToken } from "../connections/cli-command-catalog.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -1020,6 +1021,8 @@ export async function executePipeline(
   try {
     planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, keep: (featureId, feature) => {
       self.noteDevFeature(dev, featureId, feature);
+      // Notes are written on a delay; this one must be on disk now.
+      flushCheckpointWrites();
       planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
     }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
   } catch (error) {
