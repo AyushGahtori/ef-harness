@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–100 completed; file 101 is running.
+Last update: files 1–120 completed; file 121 is running.
 
 ## Done
 
@@ -104,6 +104,26 @@ Last update: files 1–100 completed; file 101 is running.
 98. PASS — packages/planner/tests/scheduler/simulation.release.test.ts (6.7s)
 99. PASS — packages/planner/tests/scripts/plan-score.release.test.ts (14.9s)
 100. PASS — packages/planner/tests/sequential-runner/barrel-rollback.release.test.ts (43.4s)
+101. PASS — packages/planner/tests/sequential-runner/parallel-worktrees.release.test.ts (24.0s)
+102. FAIL — packages/planner/tests/views-export/benchmark.release.test.ts (6.3s; incremental export 250.1 ms vs 150 ms limit)
+103. PASS — packages/runtime-adapters/tests/conformance/broker-verdict.release.test.ts (17.4s)
+104. PASS — packages/runtime-adapters/tests/conformance/conformance.release.test.ts (13.2s)
+105. PASS — packages/sandbox/tests/tier-c-d-selector/tier-c-live.release.test.ts (24.0s)
+106. FAIL — packages/sim/tests/m0/m0.release.test.ts (135.7s; 10 crash runs failed)
+107. PASS — scripts/opencode-fork/conformance/conformance.release.test.mjs (6.1s)
+108. FAIL — scripts/opencode-fork/patches.release.test.mjs (9.4s; sibling clone missing)
+109. FAIL — scripts/packaging/fusion-bundle-fork-tree.release.test.mjs (7.1s; sibling clone missing)
+110. FAIL — scripts/packaging/fusion-staging.release.test.mjs (10.8s; built opencode-plugin artifact missing)
+111. FAIL — scripts/packaging/phase7-fork-tree.release.test.mjs (7.8s; sibling clone missing)
+112. FAIL — tests/e2e/docs-parity/docs-parity.release.test.mjs (18.5s; policy scan rejected `antigravity` in CLI auth handling)
+113. PASS — tests/e2e/m6-exit-gate/cert-linux-ci-case-repair.release.test.ts (57.8s)
+114. FAIL — tests/e2e/m6-exit-gate/full-release-withheld.release.test.ts (109.1s; one case exceeded its 60s timeout)
+115. PASS — tests/e2e/m6-exit-gate/release-veto.release.test.ts (142.5s)
+116. PASS — tests/e2e/m6-exit-gate/v1-release-scorecard.release.test.ts (50.1s)
+117. FAIL — tests/e2e/packaging/packaging.release.test.mjs (472.9s; temporary bundled Git init/status failed)
+118. FAIL — tests/e2e/perf-scale/perf-scale-certification.release.test.ts (137.5s; PowerShell Security/Get-Acl failed to load)
+119. PASS — tests/e2e/perf-scale/slo-16gb-laptop-ui.release.test.ts (19.4s)
+120. PASS — tests/e2e/perf-scale/slo-200mb-db-migration.release.test.ts (29.6s)
 
 ## Failure groups so far
 
@@ -112,12 +132,12 @@ Last update: files 1–100 completed; file 101 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
-- Counts through 100: 88 pass, 12 fail, 0 not run so far.
-- Not run: 52 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 120: 98 pass, 22 fail, 0 not run so far.
+- Not run: 32 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 101, `packages/planner/tests/sequential-runner/parallel-worktrees.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 121, `tests/e2e/perf-scale/slo-300-entity-export.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
