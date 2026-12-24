@@ -681,7 +681,8 @@ async function main(): Promise<void> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         method: "build.start",
-        params: { wait: false, crew: "allow-internet" },
+        // The same words the Start button sends: packages may be installed.
+        params: { wait: false, crew: "install allow-internet" },
         opId: `build-${String(Date.now())}`,
         sync: true,
       }),
