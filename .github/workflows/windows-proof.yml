@@ -38,6 +38,7 @@ jobs:
           - { shard: release-proof }
           - { shard: desktop-smoke }
           - { shard: fast }
+          - { shard: one-at-a-time }
           - { shard: system, part: 1/4 }
           - { shard: system, part: 2/4 }
           - { shard: system, part: 3/4 }
@@ -121,6 +122,17 @@ jobs:
           # Electron no longer downloads its program when the package is installed.
           node node_modules/electron/install.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # The older packaging pipeline ships the pinned Git, as the release does.
+      - name: The pinned Git, npm and pnpm, for the packaging release test
+        if: matrix.shard == 'release-proof'
+        shell: pwsh
+        run: |
+          node scripts/packaging/fetch-release-tools.mjs "$env:RUNNER_TEMP\ef-tools"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "EF_TOOLS_DIR=$env:RUNNER_TEMP\ef-tools" >> $env:GITHUB_ENV
+      - name: Why the on-disk crash runs failed on a Windows computer
+        if: matrix.shard == 'release-proof'
+        run: node scripts/ci/m0-cause.mjs
       - name: How fast this runner is
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
@@ -158,13 +170,6 @@ jobs:
           }
           Write-Output "::error::the desktop smoke test recorded $($dumps.Count) BLOCKED step(s)"
           exit 1
-      # A test that runs out of time on this runner only: where its time goes, so no limit is changed on a guess.
-      - name: Where the slow merge-queue test spends its time
-        if: ${{ !cancelled() && matrix.part == '4/4' }}
-        run: node scripts/ci/trace-slow.mjs packages/integrator/tests/merge-queue/merge-queue.system.test.ts
-      - name: The early-crash time limit, run alone
-        if: ${{ !cancelled() && matrix.part == '4/4' }}
-        run: node scripts/ci/trace-slow.mjs packages/test-env/tests/orchestrator/lifecycle.system.test.ts
       - name: The tooling self-tests
         if: ${{ !cancelled() && matrix.shard == 'fast' }}
         shell: bash

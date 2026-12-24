@@ -149,6 +149,13 @@ export async function runStopAndResume(options?: { leak?: boolean; bypassResume?
       const zombie = await unreapedChild();
       zombieParent = zombie.parent;
       assembly.jobs.assignProcess(job.id, zombie.pid);
+      if (process.platform === "win32") {
+        // Windows has no process that stays after it is stopped. So the leaked one is a live process that the stop fails
+        // to end; the stop's own check for survivors is what is tested, and it is ended below.
+        const supervisor = assembly.jobs as unknown as { signalInterrupt(): void; hardKill(): void };
+        supervisor.signalInterrupt = () => undefined;
+        supervisor.hardKill = () => undefined;
+      }
     } else {
       assembly.jobs.spawnInJob(job.id);
     }
@@ -251,6 +258,10 @@ export async function runStopAndResume(options?: { leak?: boolean; bypassResume?
 }
 
 function unreapedChild(): Promise<{ parent: ReturnType<typeof spawn>; pid: number }> {
+  if (process.platform === "win32") {
+    const parent = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });
+    return Promise.resolve({ parent, pid: parent.pid! });
+  }
   return new Promise((resolve, reject) => {
     const parent = spawn(
       "python3",

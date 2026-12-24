@@ -8,6 +8,10 @@ import { defineConfig } from "vitest/config";
 import { workspaceAliases } from "./packages/test-kit/src/aliases";
 
 // scripts/test-kit/** are node:test self-tests of the test tooling; scripts/run-tests.mjs runs them with node --test.
+// The Windows proof (scripts/ci/run-shard.mjs) gives some files their own job; the whole tiers then leave them out there.
+const LEFT_OUT = (process.env.EF_LEFT_OUT ?? "").split(",").filter(Boolean);
+const ONE_AT_A_TIME = process.env.EF_ONE_AT_A_TIME === "1";
+
 const NOT_TESTS = ["**/node_modules/**", "**/dist/**", "**/test-results/**", "**/.git/**", "scripts/test-kit/**", "opencode/**"];
 const FAST = ["**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs"];
 const SYSTEM = ["**/*.system.test.ts", "**/*.system.test.tsx", "**/*.system.test.mjs"];
@@ -38,11 +42,11 @@ export default defineConfig({
         test: {
           name: "fast",
           include: FAST,
-          exclude: NOT_FAST,
+          exclude: [...NOT_FAST, ...LEFT_OUT],
           // Forks, not threads: the native modules in intake and portability segfault (exit 139) in worker threads.
           pool: "forks",
           // Never more than the computer has: ten forks on a four-core runner push database tests past their 5 s.
-          maxWorkers: Math.min(10, os.availableParallelism()),
+          maxWorkers: ONE_AT_A_TIME ? 1 : Math.min(10, os.availableParallelism()),
           sequence: { groupOrder: 1 },
           // One module graph per worker, shared by its files: the modules are imported once, not once per file.
           // Measured on db + providers + discovery (114 files): isolate true 45 s, isolate false 14 s, same 620 tests.
@@ -65,10 +69,9 @@ export default defineConfig({
         test: {
           name: "system",
           include: SYSTEM,
-          // The Windows proof runs the desktop app smoke test in its own job, which builds the app first.
-          exclude: process.env.EF_NO_DESKTOP_SMOKE ? [...NOT_TESTS, "tests/system/fused-app.smoke.system.test.ts"] : NOT_TESTS,
+          exclude: [...NOT_TESTS, ...LEFT_OUT],
           pool: "forks",
-          maxWorkers: 4,
+          maxWorkers: ONE_AT_A_TIME ? 1 : 4,
           sequence: { groupOrder: 2 },
           environment: "node",
           testTimeout: 30_000,

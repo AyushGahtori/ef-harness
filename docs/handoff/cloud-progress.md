@@ -8,6 +8,11 @@ are Sonnet at medium effort, two at most.
 The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium. At most two run at the
 same time, the test AI included.
 
+Owner's direction, 24 December: planning is the product. Architecture, how the work is divided, feature research, feature
+planning and MVP planning have to be excellent; code quality comes second. The lead does the thinking and guides two or
+three Sonnet agents at medium effort. The design is in `docs/plans/PRODUCT-PLAN-STAGE.md`. The bakery is planned again
+with it before it is built.
+
 ## Steps
 - [x] Linux set up: Node 24, install, build, fast tests. Chromium needs a link for the version Playwright asks for:
       in `/opt/pw-browsers`, `chromium-1255 -> chromium-1243` and the same for `chromium_headless_shell`.
