@@ -7,8 +7,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
-import type { AppBootPort } from "@ef-harness/integrator";
+import type { AppBootPort, BootedApp } from "@ef-harness/integrator";
 import { journeyGaps, parseJourneySteps, type CoverageRequirement, type JourneyStep } from "@ef-harness/planner";
+import { firstDayData, type FirstDayData } from "./first-day-data.js";
 import { serverEnv } from "../preview/dev-process.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import {
@@ -600,6 +601,8 @@ export async function runJourneys(input: {
   /** Where the app's job registry is kept. */
   readonly stateDir: string;
   readonly ports?: JourneyPorts | undefined;
+  /** The checkout's files from before the app first ran, when it has already run. */
+  readonly firstDay?: FirstDayData | undefined;
 }): Promise<JourneyResult[]> {
   const result = (journey: FeatureJourney, status: JourneyResult["status"], detail: string): JourneyResult => ({
     featureId: journey.featureId,
@@ -656,9 +659,13 @@ export async function runJourneys(input: {
   }
 
   let browser: AuditBrowser | null = null;
-  let app: Awaited<ReturnType<AppBootPort["boot"]>> | null = null;
+  let app: BootedApp | null = null;
+  // An app started from outside keeps its own data; ours starts every journey as on its first day.
+  const firstDay = input.ports?.boot === undefined ? (input.firstDay ?? firstDayData(input.checkoutPath)) : null;
+  let used = false;
   try {
     try {
+      firstDay?.restore();
       app = await boot.boot();
     } catch (error) {
       return all("failed", `the app did not start: ${firstLine(error)}`);
@@ -674,7 +681,20 @@ export async function runJourneys(input: {
             continue;
           }
         }
-        const problem = await runSteps(journey.steps, app.baseUrl!, browser, binPath);
+        if (used && firstDay !== null) {
+          const running: BootedApp | null = app;
+          app = null;
+          await running?.stop();
+          firstDay.restore();
+          try {
+            app = await boot.boot();
+          } catch (error) {
+            results.push(result(journey, "failed", `the app did not start a second time: ${firstLine(error)}`));
+            continue;
+          }
+        }
+        used = true;
+        const problem = await runSteps(journey.steps, app!.baseUrl!, browser, binPath);
         if (problem === "" && journey.steps.some(needsBrowser)) anyBrowserJourneyPassed = true;
         results.push(result(journey, problem === "" ? "passed" : "failed", problem));
       } catch (error) {
@@ -683,7 +703,7 @@ export async function runJourneys(input: {
     }
 
     // Run lightweight negative empty-input probes when all planned journeys passed so empty/null crashes are not missed.
-    if (!results.some((r) => r.status === "failed") && app.baseUrl) {
+    if (!results.some((r) => r.status === "failed") && app?.baseUrl) {
       const apiPaths = discoverPostApiPaths(planned, input.checkoutPath);
       if (apiPaths.length > 0) {
         const apiProblem = await probeEmptyApiInputs(app.baseUrl, apiPaths);

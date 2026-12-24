@@ -9,7 +9,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { AppBootPort } from "@ef-harness/integrator";
+import type { AppBootPort, BootedApp } from "@ef-harness/integrator";
 import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
 import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
 import { readProjectConfig } from "./project-setup.js";
@@ -125,76 +125,82 @@ export function createProjectAppBootPort(input: {
   /** How long the server must stay alive and keep answering after first response (catches crash-on-boot timers). */
   readonly stabilityMs?: number;
 }): AppBootPort {
-  return {
-    async boot() {
-      const scripts = runScriptsOf(input.worktreePath);
-      const production = scripts.build !== null && scripts.start !== null;
-      const command = production ? scripts.start! : scripts.dev ?? scripts.start;
-      if (command === null) {
-        const files = staticRootOf(input.worktreePath);
-        if (files !== null) return serveFiles(files);
-        throw new Error("no dev/start script in .ef/project.yaml or package.json");
+  // Started again for the same files, the app is not built again.
+  let built = false;
+  const start = async (wantedPort?: number): Promise<BootedApp> => {
+    const scripts = runScriptsOf(input.worktreePath);
+    const production = scripts.build !== null && scripts.start !== null;
+    const command = production ? scripts.start! : scripts.dev ?? scripts.start;
+    if (command === null) {
+      const files = staticRootOf(input.worktreePath);
+      if (files !== null) return serveFiles(files);
+      throw new Error("no dev/start script in .ef/project.yaml or package.json");
+    }
+    fs.mkdirSync(input.stateDir, { recursive: true });
+    const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
+    let spawnedJob: Awaited<ReturnType<PreviewJobSupervisor["spawn"]>> | null = null;
+    try {
+      if (production && !built) {
+        const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
+        const done = await Promise.race([build.exited, wait(BUILD_TIMEOUT_MS).then(() => null)]);
+        const output = outputTail(build);
+        await jobs.terminate(build.jobId);
+        if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
+        if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
+        built = true;
       }
-      fs.mkdirSync(input.stateDir, { recursive: true });
-      const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
-      let spawnedJob: Awaited<ReturnType<PreviewJobSupervisor["spawn"]>> | null = null;
-      try {
-        if (production) {
-          const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
-          const done = await Promise.race([build.exited, wait(BUILD_TIMEOUT_MS).then(() => null)]);
-          const output = outputTail(build);
-          await jobs.terminate(build.jobId);
-          if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
-          if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
+      // The project's own port when it is free: many apps listen there whatever PORT says.
+      const port = await freeLoopbackPort(wantedPort ?? scripts.port);
+      const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
+      spawnedJob = job;
+      const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
+      // Verify the server stays alive briefly after its first answer (catches servers that start then die).
+      const stabilityMs = Math.max(0, input.stabilityMs ?? DEFAULT_STABILITY_MS);
+      const stableUntil = Date.now() + stabilityMs;
+      while (Date.now() < stableUntil) {
+        const exited = job.poll();
+        if (exited !== null) {
+          throw new Error(`\`${command}\` exited shortly after starting (code ${String(exited.code ?? "unknown")}):\n${outputTail(job)}`);
         }
-        // The project's own port when it is free: many apps listen there whatever PORT says.
-        const port = await freeLoopbackPort(scripts.port);
-        const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
-        spawnedJob = job;
-        const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
-        // Verify the server stays alive briefly after its first answer (catches servers that start then die).
-        const stabilityMs = Math.max(0, input.stabilityMs ?? DEFAULT_STABILITY_MS);
-        const stableUntil = Date.now() + stabilityMs;
-        while (Date.now() < stableUntil) {
-          const exited = job.poll();
-          if (exited !== null) {
-            throw new Error(`\`${command}\` exited shortly after starting (code ${String(exited.code ?? "unknown")}):\n${outputTail(job)}`);
-          }
-          await wait(Math.min(100, Math.max(1, stableUntil - Date.now())));
-        }
-        const exitedAfterWait = job.poll();
-        if (exitedAfterWait !== null) {
-          throw new Error(`\`${command}\` exited shortly after starting (code ${String(exitedAfterWait.code ?? "unknown")}):\n${outputTail(job)}`);
-        }
-        // Any answer will do: a page that says 500 is read by the browser check, not taken for a dead server.
-        const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(10_000), redirect: "manual" }).then(
-          () => true,
-          () => false,
-        );
-        if (!stillUp || job.poll() !== null) {
-          throw new Error(`\`${command}\` stopped answering right after boot:\n${outputTail(job)}`);
-        }
-        return {
-          baseUrl,
-          pid: job.pid,
-          alive: () => job.poll() === null,
-          stop: async () => {
-            await killTree(job.pid);
-            // `alive` is asked right after: give the exit a moment to be seen.
-            await Promise.race([job.exited, wait(5_000)]);
-            await jobs.close();
-          },
-        };
-      } catch (error) {
-        if (spawnedJob !== null) {
-          await killTree(spawnedJob.pid);
-          await Promise.race([spawnedJob.exited, wait(5_000)]);
-        }
-        await jobs.close();
-        throw error;
+        await wait(Math.min(100, Math.max(1, stableUntil - Date.now())));
       }
-    },
+      const exitedAfterWait = job.poll();
+      if (exitedAfterWait !== null) {
+        throw new Error(`\`${command}\` exited shortly after starting (code ${String(exitedAfterWait.code ?? "unknown")}):\n${outputTail(job)}`);
+      }
+      // Any answer will do: a page that says 500 is read by the browser check, not taken for a dead server.
+      const stillUp = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(10_000), redirect: "manual" }).then(
+        () => true,
+        () => false,
+      );
+      if (!stillUp || job.poll() !== null) {
+        throw new Error(`\`${command}\` stopped answering right after boot:\n${outputTail(job)}`);
+      }
+      return {
+        baseUrl,
+        pid: job.pid,
+        alive: () => job.poll() === null,
+        stop: async () => {
+          await killTree(job.pid);
+          // `alive` is asked right after: give the exit a moment to be seen.
+          await Promise.race([job.exited, wait(5_000)]);
+          await jobs.close();
+        },
+      };
+    } catch (error) {
+      if (spawnedJob !== null) {
+        await killTree(spawnedJob.pid);
+        await Promise.race([spawnedJob.exited, wait(5_000)]);
+      }
+      await jobs.close();
+      // Another program took the port between the look and the start: that is not the app's fault, so once more elsewhere.
+      if (wantedPort === undefined && /EADDRINUSE|address already in use|port \d+ is (?:already )?in use/i.test(String(error))) {
+        return start(20_000 + Math.floor(Math.random() * 20_000));
+      }
+      throw error;
+    }
   };
+  return { boot: () => start() };
 }
 
 /** A child started before the job held it escapes the job, so the tree is killed by id as well. */
