@@ -180,7 +180,7 @@ describe("synthesizeSingleWaveArchitecture", () => {
         { op: "create", id: "F-Orders", kind: "feature", title: "Orders", text: "Orders", status: "active", fields: {} },
         { op: "create", id: "contract:place-order", kind: "contract", title: "Place order", text: "POST /api/orders places an order", status: "active", fields },
       ],
-      edges: [{ op: "add", src: "F-Orders", type: "produces_contract", dst: "contract:place-order" }],
+      edges: [{ op: "create", src: "F-Orders", type: "produces_contract", dst: "contract:place-order" }],
     });
     const result = await synthesizeSingleWaveArchitecture(
       stage,
