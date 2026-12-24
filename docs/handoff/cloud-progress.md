@@ -42,6 +42,24 @@ every feature worked in a real browser.
 The first run was planned and partly built on older code, and its starter files were patched by hand. It finds blockers,
 it is not the proof. The proof is a new run on the final code without any patch.
 
+## Second run (fresh, no hand patches to the app), blockers so far
+15. While planning, every check on a `.tsx` file was refused because the rule read it as `.ts`; each refusal cost a paid call.
+16. A hidden check that expects the same error text as a visible one stopped the whole build ("expectation leaked").
+17. A worker whose code crashed on a hidden example was told `observed=null` instead of how it crashed.
+18. An example on a fixed value, or on one part of the answer (`result['x']`, `result.map(...)`), could never pass.
+19. "Tasks builds on Storage" was ignored when the plan named no link between their tasks, so a task called code that was
+    not there yet.
+
+A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between
+journeys, stale "known failing" list, a used helper counted as an opened page, "no soft delete" read as soft delete, a
+repair retry past the spending cap). All fixed.
+
+## Linux test state on 24 December (before the freeze)
+Fast: 6048 passed, 2 failed (both explained and fixed or passing alone), 23 skipped. System: 1978 passed, 67 skipped, 3
+failures explained and fixed. `tests/system/fused-app.smoke` needs the desktop app, which cannot be built in this
+session: one of its packages is fetched from a GitHub repository the session may not read. It runs on GitHub's machine.
+Lint: 485 old findings, nearly all unused names and import paths. None is a proven fault.
+
 ## How to run the real run on Linux
 `EF_HARNESS_TEST_PLAINTEXT_VAULT=1 node --import tsx tools/real-model/run.ts start --dir <folder outside the repo>
 --title "Simple To-Do List" --mode custom`. The key store is Windows only; that variable gives tests a stand-in elsewhere.
