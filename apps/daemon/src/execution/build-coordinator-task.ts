@@ -1067,7 +1067,7 @@ function holdForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, tas
   return { taskId, outcome: "held" as const };
 }
 
-/** What the tasks before this one export, so a wiring task knows what there is to connect. */
+/** What the tasks this one builds on export, and where, so no worker has to guess an import. */
 function finishedModules(runtime: ActiveProjectRuntime, task: PlannedTaskRow): string {
   const lines = task.dependsOn.flatMap((id) => {
     const row = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [id])[0];
@@ -1114,7 +1114,7 @@ export function compileNarrowBrief(
   if (persistedCompiledBrief.length > 0) {
     // The stored brief predates anything the user asked to change (B5), so those words are added to it.
     const asked = (task.changes ?? []).map((change) => `\nChange you must make: ${change}`).join("");
-    const compactBrief = `${limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"))}${asked}`;
+    const compactBrief = `${limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"))}${asked}${finishedModules(runtime, task)}`;
     return hintStep
       ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.${feedback}`
       : `${compactBrief}${feedback}`;

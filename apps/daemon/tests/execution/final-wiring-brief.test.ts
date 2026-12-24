@@ -17,6 +17,7 @@ const detail = (over: object): object => ({
 
 const nodes: Record<string, object> = {
   "FI-APP": { text: "Connect every feature's API handlers in handleApi.", fields: JSON.stringify({ detail: detail({}) }) },
+  "session-route": { fields: JSON.stringify({ compiled_brief_text: "Call checkSession." }) },
   "tasks-feature-integration": {
     fields: JSON.stringify({ write_scope: ["src/tasks/index.ts"], detail: detail({ exports: [{ name: "handleCreateTask", kind: "function", signature: "handleCreateTask(db: Database, body: unknown)" }] }) }),
   },
@@ -35,13 +36,21 @@ const db = {
   },
 };
 
+const self = {
+  slicer: new KnowledgePacketSlicer(),
+  retryFeedback: new Map(),
+  carriedFiles: new Map(),
+  opts: { pipelineOrchestrator: { readPlanSnapshot: () => ({ projectKind: "web_saas" }) } },
+};
+
+it("tells a task with a prepared brief where the parts it builds on are", () => {
+  const task = { taskId: "session-route", title: "Session route", featureId: "F-a", writeScope: ["src/route.ts"], implementsRequirementIds: [], dependsOn: ["tasks-feature-integration"], level: "Junior" };
+  const brief = compileNarrowBrief(self as never, { stateDb: db, projectId: "p", title: "To-do" } as never, task as never, "att-1", "0".repeat(40));
+  expect(brief).toContain("Call checkSession.");
+  expect(brief).toContain("src/tasks/index.ts\n  - handleCreateTask(db: Database, body: unknown)");
+});
+
 it("tells the worker what to connect", () => {
-  const self = {
-    slicer: new KnowledgePacketSlicer(),
-    retryFeedback: new Map(),
-    carriedFiles: new Map(),
-    opts: { pipelineOrchestrator: { readPlanSnapshot: () => ({ projectKind: "web_saas" }) } },
-  };
   const task = { taskId: "FI-APP", title: "Full-application wiring", featureId: "phase0-foundation", writeScope: ["src/server.ts"], implementsRequirementIds: [], dependsOn: ["tasks-feature-integration"], level: "Senior" };
   const brief = compileNarrowBrief(self as never, { stateDb: db, projectId: "p", title: "To-do" } as never, task as never, "att-1", "0".repeat(40));
   expect(brief).toContain("Connect every feature's API handlers in handleApi.");
