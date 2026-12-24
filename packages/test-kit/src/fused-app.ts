@@ -441,7 +441,8 @@ async function launch(): Promise<FusedApp> {
       // --port and ignores the free port in service.json.
       OPENCODE_DESKTOP_SERVER_CHANNEL: "built",
       OPENCODE_DESKTOP_ISOLATED_SERVER: "0",
-      OPENCODE_VERSION: "2.4.5",
+      // The version the built CLI really has. Any other one, and the app stops the service it started as out of date.
+      OPENCODE_VERSION: (JSON.parse(readFileSync(path.join(path.dirname(cliBin), "..", "package.json"), "utf8")) as { version: string }).version,
       OPENCODE_DESKTOP_USER_DATA: userData,
       OPENCODE_DESKTOP_CLI_DEV: shim,
       BUN_EXE: findBun(),
