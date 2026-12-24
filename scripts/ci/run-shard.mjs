@@ -129,6 +129,10 @@ const SHARDS = {
     "tests/e2e/perf-scale/slo-board-500-tasks.release.test.ts",
     "tests/e2e/perf-scale/slo-startup-ipc.release.test.ts",
     "tests/e2e/packaging/packaging.release.test.mjs",
+    // Their Windows-sandbox tests are marked it.runIf(win32), so only this machine runs them.
+    "packages/planner/tests/phase0/controller.release.test.ts",
+    "packages/planner/tests/phase0/gate0-verifier.release.test.ts",
+    "packages/planner/tests/sequential-runner/barrel-rollback.release.test.ts",
   ],
   // The two whole tiers, not file lists.
   fast: null,
