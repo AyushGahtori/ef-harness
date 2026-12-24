@@ -43,6 +43,7 @@ const SHARDS = {
     "apps/daemon/tests/portability/portability-rpc.system.test.ts",
     "packages/ipc/tests/transport/session-token-acl.system.test.ts",
     "packages/ipc/tests/transport/powershell-env.system.test.ts",
+    "packages/ipc/tests/transport/pipe-stdin.system.test.ts",
     "packages/ipc/tests/transport/session-token-store.test.ts",
     "packages/ipc/tests/transport/named-pipe-acl.system.test.ts",
     "packages/ipc/tests/streams/pipe.test.ts",
