@@ -72,7 +72,7 @@ describe("the checks", () => {
 
   it("3: the actor exists and may do something, and nobody without an account is asked to sign in", () => {
     has(problems((plan) => (plan.capabilities[0].actor = "guest")), /actor "guest" is not in actors/);
-    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission allows the owner/);
+    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission lets the owner do it/);
     has(problems((plan) => (plan.permissions[1].action = "sign in and place")), /permissions\[1\]: the customer has no account/);
     has(problems((plan) => (plan.capabilities[1].acceptance[0].given = "the customer is logged in")), /CAP-place-order.*no acceptance case may ask them to sign in/);
     has(problems((plan) => (plan.rules[0].text = "A customer must register before ordering.")), /no rule may ask them to sign in/);
@@ -138,6 +138,16 @@ describe("what the first real run showed", () => {
     raw.capabilities[0]!.story = "A customer opens the shop page and sees every bread, without making an account.";
     raw.permissions.push({ actor: "customer", action: "make", object: "an account", allowed: false, basis: ["D1"] });
     expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([]);
+  });
+});
+
+describe("a capability and its permission", () => {
+  it("are linked by id, not by any allowed one of the same actor", () => {
+    const raw = bakeryPlan();
+    raw.permissions[1]!.capability = "CAP-see-products";
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('capability CAP-place-order: no permission lets the customer do it. Add "capability": "CAP-place-order"');
+    (raw.permissions[1] as { capability: unknown }).capability = ["CAP-place-order", "CAP-nothing"];
+    expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([expect.stringContaining('names "CAP-nothing"')]);
   });
 });
 

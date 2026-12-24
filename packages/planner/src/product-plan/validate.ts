@@ -152,10 +152,14 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
   const actor = (name: string) => plan.actors.find((item) => sameName(item.name, name));
   for (const item of plan.capabilities) {
     if (!actor(item.actor)) say(`capability ${item.id}: actor "${item.actor}" is not in actors. Use one of them or add it.`);
-    else if (inVersionOne(item.priority) && !plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor))) {
-      say(`capability ${item.id}: no permission allows the ${item.actor} anything. Add a permissions entry with allowed true.`);
+    else if (inVersionOne(item.priority) && !plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor) && one.capability.some((id) => sameName(id, item.id)))) {
+      say(`capability ${item.id}: no permission lets the ${item.actor} do it. Add "capability": "${item.id}" to the permissions entry of the ${item.actor} that allows it, or add one with allowed true.`);
     }
   }
+  const known = new Set(plan.capabilities.map((item) => item.id.toLowerCase()));
+  plan.permissions.forEach((item, i) => {
+    for (const id of item.capability.filter((one) => !known.has(one.toLowerCase()))) say(`permissions[${String(i)}]: "capability" names "${id}", which is not a capability id.`);
+  });
   plan.permissions.forEach((item, i) => {
     if (!actor(item.actor)) say(`permissions[${String(i)}]: actor "${item.actor}" is not in actors.`);
   });

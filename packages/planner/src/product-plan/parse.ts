@@ -48,6 +48,7 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
     })),
     permissions: records(raw["permissions"]).map((item) => ({
       actor: text(item["actor"]),
+      capability: texts(item["capability"] ?? item["capabilities"]),
       action: text(item["action"]),
       object: text(item["object"]),
       allowed: truth(item["allowed"], true),

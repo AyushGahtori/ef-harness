@@ -32,6 +32,8 @@ export interface ProductCapability {
 
 export interface ProductPermission {
   readonly actor: string;
+  /** The capabilities this permission is for; empty for a general one, such as something forbidden. */
+  readonly capability: readonly string[];
   readonly action: string;
   readonly object: string;
   readonly allowed: boolean;
