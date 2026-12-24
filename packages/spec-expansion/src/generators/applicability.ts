@@ -116,6 +116,10 @@ function decide(matrixId: MatrixId, graph: SettledProjectGraph, context: Applica
     }
     case "M10": {
       if (context.entities.length === 0) return skip(matrixId, "no_entities");
+      // The answers said no personal data: nothing to classify, redact or keep for a time.
+      if (context.entities.every((entity) => entity.attrs.noPersonalData === true && entityClass(entity) === "normal")) {
+        return skip(matrixId, "no_personal_data");
+      }
       const privacy =
         hasTouch(context, "personal_data") ||
         hasTouch(context, "destructive_write") ||

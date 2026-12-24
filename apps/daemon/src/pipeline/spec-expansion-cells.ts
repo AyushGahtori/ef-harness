@@ -194,9 +194,10 @@ export function buildConcreteEarsForCell(cell: OpenCell, valueText: string): str
     return `If ${cell.title} fails under "${safeValue}", then the system shall show a visible error banner and provide a retry control without crashing.`;
   }
   if (cell.matrixId === "M02") {
-    return `When a user executes ${cell.title} on ${cell.subject}, the system shall persist the lifecycle change under '${safeValue}' and enforce ownership constraints.`;
+    return `When a user executes ${cell.title} on ${cell.subject}, the system shall persist the lifecycle change under '${safeValue}'.`;
   }
   if (cell.matrixId === "M04") {
+    if (/\/200\/201$/.test(cell.title)) return `When a caller requests ${cell.title}, the API shall answer with HTTP 200 or 201 and the result.`;
     const status =
       cell.title.match(/\b(200|201|400|401|403|404|409|422|429|500)\b/)?.[1] ??
       cell.subject.match(/\b(200|201|400|401|403|404|409|422|429|500)\b/)?.[1] ??
