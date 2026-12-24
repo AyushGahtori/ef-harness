@@ -23,10 +23,13 @@ describe("project merge queue", () => {
         const proof = path.join(root, "parallel.log");
         const wait = (id: string): string =>
           [
-            "import { appendFileSync } from 'node:fs';",
+            "import { appendFileSync, readFileSync } from 'node:fs';",
             `const file = ${JSON.stringify(proof)};`,
             `appendFileSync(file, '${id} start ' + Date.now() + '\\n');`,
-            "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);",
+            // Stays until the other check has started too, so that running at once shows on a slow computer. Checks run one
+            // after the other never meet: the first gives up here, ends, and the order below fails.
+            "const until = Date.now() + 20000;",
+            `while (!readFileSync(file, 'utf8').includes('${id === "F-Menu" ? "F-Email" : "F-Menu"} start') && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`,
             `appendFileSync(file, '${id} end ' + Date.now() + '\\n');`,
             `console.log(${JSON.stringify(id)});`,
             "",
