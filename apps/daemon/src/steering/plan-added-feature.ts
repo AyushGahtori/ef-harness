@@ -9,7 +9,8 @@ import { journeyForWorker } from "../execution/journey-check.js";
 import { codeAt, codeFiles } from "../lanes/look.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
-const MAX_FILES = 8;
+/** One feature from the screen to where it is kept can touch this many files; a plan that lost some could not be built. */
+const MAX_FILES = 16;
 const MAX_CHECKS = 6;
 /** About 15,000 tokens: a small app whole, the fitting files of a larger one. */
 const MAX_CODE = 60_000;

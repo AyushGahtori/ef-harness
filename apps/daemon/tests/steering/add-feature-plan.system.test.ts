@@ -43,6 +43,14 @@ describe("a feature added during a build", () => {
     stateDb.close();
   });
 
+  it("keeps every file of a feature that goes from the screen to the data", async () => {
+    const { stateDb, fields } = project();
+    const files = Array.from({ length: 10 }, (_, index) => `src/part-${String(index)}.ts`);
+    await planAddedFeature({ db: stateDb, modelGateway: gateway({ brief: "b", files, checks: [{ file: files[0], export: "f", expected: 1 }] }), featureId: "f", taskId: "t", words: "due dates" });
+    expect(fields().write_scope).toEqual(files);
+    stateDb.close();
+  });
+
   it("is planned against the code on the build's branch, never against settings or tests", async () => {
     const { stateDb } = project();
     const folder = tempDir("add-feature-code");
