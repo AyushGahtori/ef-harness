@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–120 completed; file 121 is running.
+Last update: files 1–141 completed; file 142 is running.
 
 ## Done
 
@@ -124,6 +124,27 @@ Last update: files 1–120 completed; file 121 is running.
 118. FAIL — tests/e2e/perf-scale/perf-scale-certification.release.test.ts (137.5s; PowerShell Security/Get-Acl failed to load)
 119. PASS — tests/e2e/perf-scale/slo-16gb-laptop-ui.release.test.ts (19.4s)
 120. PASS — tests/e2e/perf-scale/slo-200mb-db-migration.release.test.ts (29.6s)
+121. FAIL — tests/e2e/perf-scale/slo-300-entity-export.release.test.ts (104.8s; harness state incremental 1354 ms vs 150 ms, rehydrate 40.1s vs 2s, graph compile 179 ms vs 100 ms)
+122. PASS — tests/e2e/perf-scale/slo-50-workers-db.release.test.ts (6.7s)
+123. PASS — tests/e2e/perf-scale/slo-board-500-tasks.release.test.ts (7.0s)
+124. FAIL — tests/e2e/perf-scale/slo-startup-ipc.release.test.ts (6.4s; PowerShell Security/Get-Acl failed to load)
+125. PASS — tests/e2e/review-trials/area-a.release.test.ts (5.8s)
+126. PASS — tests/e2e/review-trials/area-b.release.test.ts (3.9s)
+127. PASS — tests/e2e/review-trials/area-c.release.test.ts (3.5s)
+128. PASS — tests/e2e/review-trials/area-d.release.test.ts (3.4s)
+129. PASS — tests/e2e/review-trials/area-e.release.test.ts (3.1s)
+130. PASS — tests/e2e/review-trials/area-f.release.test.ts (4.3s)
+131. FAIL — tests/e2e/review-trials/area-g.release.test.ts (19.2s; forbidden compliance scan found `antigravity`)
+132. PASS — tests/e2e/review-trials/area-h.release.test.ts (16.5s)
+133. PASS — tests/e2e/review-trials/area-i.release.test.ts (3.6s)
+134. PASS — tests/e2e/review-trials/area-j.release.test.ts (4.4s)
+135. FAIL — tests/e2e/review-trials/completeness.release.test.ts (24.7s; Area G found the same forbidden compliance string)
+136. PASS — tests/e2e/review-trials/trial-1.release.test.ts (6.6s)
+137. PASS — tests/e2e/review-trials/trial-2.release.test.ts (6.3s)
+138. PASS — tests/e2e/review-trials/trial-3.release.test.ts (6.6s)
+139. PASS — tests/e2e/review-trials/trial-4.release.test.ts (5.4s)
+140. PASS — tests/e2e/review-trials/trial-5.release.test.ts (9.2s)
+141. PASS — tests/e2e/review-trials/trial-6.release.test.ts (9.1s)
 
 ## Failure groups so far
 
@@ -132,12 +153,12 @@ Last update: files 1–120 completed; file 121 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
-- Counts through 120: 98 pass, 22 fail, 0 not run so far.
-- Not run: 32 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 141: 115 pass, 26 fail, 0 not run so far.
+- Not run: 11 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 121, `tests/e2e/perf-scale/slo-300-entity-export.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 142, `tests/e2e/security-audit/audit-dpapi-secret-purge.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 472.9-second packaging run, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
