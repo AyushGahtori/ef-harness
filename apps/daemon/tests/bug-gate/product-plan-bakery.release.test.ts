@@ -50,6 +50,15 @@ describe("planning with a product plan", () => {
       expect(preview.product).toMatchObject({ version1: ["See breads and cakes", "Order for pickup", "Mark orders ready"], openPoints: [] });
       expect(preview.product.assumptions).toHaveLength(1);
       expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);
+
+      // Both walks ran: one over the design, one for each feature, and they found nothing to say.
+      const walked = (name: string) => run.requests.filter((item) => item.text.includes(`You are ${name}@1`));
+      expect(walked("architecture-walk")).toHaveLength(1);
+      expect(walked("architecture-walk")[0]!.text).toContain('"not_in_version_1"');
+      const features = new Set((await planNow(run)).plan.tasks.map((task) => task.featureId));
+      expect(walked("task-walk").length).toBeGreaterThan(0);
+      expect(walked("task-walk").length).toBeLessThanOrEqual(features.size);
+      expect(preview).not.toHaveProperty("reviewNotes");
     } finally {
       await run.close();
     }
