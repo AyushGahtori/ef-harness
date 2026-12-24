@@ -79,13 +79,29 @@ function harness(options: { broken?: ReadonlySet<string>; neverFixed?: ReadonlyS
   return { world, input, port, calls };
 }
 
+/** The task a call is about: the first one in its last message. Later ones are only mentioned, as neighbours. */
+function writtenTask(call: Call): string | undefined {
+  return /"task":\{"id":"([^"]+)"/.exec(call.messages.at(-1)!.text)?.[1];
+}
+
+/** The tasks a model writes: all but the starter files, which come from EF's own recipe. */
+function modelTasks(world: ReturnType<typeof planAuthorWorld>) {
+  return world.tasks.filter((task) => task.type !== "phase0");
+}
+
 describe("Q06: task author on the model, with cached forks and patch repair", () => {
   it("replays recorded answers with zero live calls and hits the rubric targets", async () => {
     const { world, input, port, calls } = harness();
     const result = await authorTasks({ world, port, parallelism: 3 });
     expect(result.size).toBe(world.tasks.length);
-    expect([...result.values()].every((item) => item.basis === "model" && item.modelCalls === 1)).toBe(true);
-    expect(calls).toHaveLength(world.tasks.length);
+    // The starter-file tasks are EF's own recipe: they never cost a call. Every other task costs exactly one.
+    const written = modelTasks(world);
+    expect(written.length).toBeGreaterThan(5);
+    for (const task of world.tasks) {
+      const wanted = task.type === "phase0" ? ["derived", 0] : ["model", 1];
+      expect([result.get(task.id)!.basis, result.get(task.id)!.modelCalls], task.id).toEqual(wanted);
+    }
+    expect(calls).toHaveLength(written.length);
 
     const dir = tempDir("ef-task-author-md");
     dirs.push(dir);
@@ -108,10 +124,11 @@ describe("Q06: task author on the model, with cached forks and patch repair", ()
   it("forks of one feature share their leading messages and never see each other", async () => {
     const { world, port, calls } = harness();
     await authorTasks({ world, port, parallelism: 1 });
-    const featureId = world.tasks[0]!.featureId;
-    const siblings = world.tasks.filter((task) => task.featureId === featureId);
+    const written = modelTasks(world);
+    const featureId = written[0]!.featureId;
+    const siblings = written.filter((task) => task.featureId === featureId);
     expect(siblings.length).toBeGreaterThan(1);
-    const mine = calls.filter((call) => siblings.some((task) => call.messages.at(-1)!.text.includes(`"task":{"id":"${task.id}"`)));
+    const mine = calls.filter((call) => siblings.some((task) => writtenTask(call) === task.id));
     expect(mine.length).toBe(siblings.length);
     const lead = mine[0]!.messages.slice(0, -1);
     expect(lead.length).toBeGreaterThanOrEqual(3);
@@ -135,7 +152,8 @@ describe("Q06: task author on the model, with cached forks and patch repair", ()
     );
     const second = await authorTasks({ world, port, stored });
     expect(calls.length).toBe(callsAfterFirst);
-    expect([...second.values()].every((item) => item.cached && item.modelCalls === 0)).toBe(true);
+    expect([...second.values()].every((item) => item.modelCalls === 0)).toBe(true);
+    expect(modelTasks(world).every((task) => second.get(task.id)!.cached)).toBe(true);
   });
 
   it("repairs a bad citation by patch on the same conversation", async () => {
