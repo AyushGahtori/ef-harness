@@ -22,13 +22,19 @@ Goal: make EF Harness launch ready, and good enough to show on a CV with a few r
 3. Known gaps: a paused build does not start when a change is typed; `/status` shows no progress during a build;
    the planner still adds sign-in and privacy rules to a local app without login; `portability.import` into a new folder.
 4. Freeze, then every test once: fast, system, release; `bad-model` and `whole-path` again.
-5. On the owner's Windows PC only: installer build, merge into the `ef-harness` folder (branch ef-brand), rebuild the
-   bundle, the plugin and the desktop app. The owner's folder still has the version of 23 Dec, 13:40.
+5. Installer build and Windows tests on GitHub Actions (see below). The owner's own `ef-harness` folder still has the
+   version of 23 Dec, 13:40; it is updated when the PC is back. `docs/plans/owner/README-brand.md` is the owner's
+   polished front page: join it with the README's corrected claims.
 6. `final-report.md` with a table of what needs the owner.
 
-## What the cloud cannot do
-It runs Linux. The Windows sandbox guard, Windows key storage, the installer, `.cmd` launchers and the installed app can
-only be tested on Windows. Never call those "tested" from the cloud.
+## Windows without the owner's PC
+From 24 Dec the owner has no Windows PC at hand, and the cloud runs Linux. Use GitHub Actions with `runs-on: windows-latest`
+(free for a public repository): one workflow, started by hand (`workflow_dispatch`), that builds, runs the Windows-only
+tests in parallel shards (sandbox guard, vault, launchers, whole path, installer script), builds the UNSIGNED installer,
+installs it silently on the runner, starts it once, and uploads installer, logs and screenshots as artifacts.
+Do this early: it is the only proof on Windows. Say "tested on GitHub's Windows machine", never "on a user's PC".
+On Linux run everything else; tests that need Windows are skipped there and must be counted as skipped, not passed.
+The repository is PUBLIC: never commit names, e-mail addresses, keys, recorded requests or personal paths.
 
 ## Coming later from the owner
 Branch `feat/release-proof` (all release tests, by another AI) and its report `release-proof-report.md`. Check its claims,
