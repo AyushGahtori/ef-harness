@@ -639,7 +639,7 @@ async function runClaimedBuild(
         : finalPhaseStatus === "paused" && self.modelNote !== null
         ? `Build paused: ${self.modelNote}`
         : finalPhaseStatus === "completed"
-        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).${finalAudit.notChecked ? ` Not checked: ${finalAudit.notChecked.join(", ")}.` : ""}${untriedNote(behaviour)}`
+        ? `Build completed (${acceptedTaskIds.length} accepted${leftOutNote(runtime.stateDb)}).${finalAudit.notChecked ? ` Not checked: ${finalAudit.notChecked.join(", ")}.` : ""}${untriedNote(behaviour)}${smallProblemsNote(finalAudit.smallProblems)}`
         : finalCheckUnrun
         ? `Build paused: the finished app could not be checked, so it is not marked finished. Say /build to run the check again. Reason: ${(finalAudit.reason ?? "unknown").replace(/^completion wave (?:failed|did not run): /, "").slice(0, 400)}`
         : finalPhaseStatus === "paused"
@@ -822,4 +822,11 @@ function currentAgentSlots(): number {
 function agentReserveRamMb(): number | undefined {
   const raw = Number(process.env.EF_HARNESS_AGENT_RESERVE_MB);
   return Number.isFinite(raw) && raw > 0 ? raw : undefined;
+}
+
+/** The small problems the final check found, said once, with what to do about them. */
+export function smallProblemsNote(problems: readonly string[] | undefined): string {
+  if (problems === undefined || problems.length === 0) return "";
+  const short = (text: string): string => (text.length > 240 ? `${text.slice(0, 237)}...` : text);
+  return ` Small problems found and not fixed: ${problems.map((text, index) => `${String(index + 1)}) ${short(text)}`).join(" ")} Tell me in the chat which ones to fix.`;
 }

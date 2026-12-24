@@ -200,6 +200,9 @@ export async function completionAudit(
         !finding.advisory && (finding.severity === "critical" || finding.severity === "high"),
     );
 
+    // Too small to hold the app back, but real: the person hears of them.
+    const small = [...new Set(allFindings.filter((finding) => !finding.advisory && !blocking.includes(finding)).map((finding) => finding.detail.trim()))].slice(0, SMALL_PROBLEMS_SHOWN);
+
     const summary: FinalAuditSummary = {
       ran: true,
       runId,
@@ -216,6 +219,7 @@ export async function completionAudit(
             })),
           }
         : {}),
+      ...(small.length > 0 ? { smallProblems: small } : {}),
       behaviour,
       ...(self.auditNotChecked.length + unproven.length === 0 ? {} : { notChecked: [...self.auditNotChecked, ...unproven] }),
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
@@ -242,6 +246,7 @@ export async function completionAudit(
   }
 }
 
+const SMALL_PROBLEMS_SHOWN = 5;
 const META_PASSED_AUDIT = "final_audit_passed";
 const META_PASSED_BROWSER = "final_audit_browser_passed";
 interface PassedInBrowser {

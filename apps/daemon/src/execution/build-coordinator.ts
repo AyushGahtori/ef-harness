@@ -315,6 +315,8 @@ export interface FinalAuditSummary {
   readonly passed?: boolean;
   /** Checks that could not run, in words for the person. */
   readonly notChecked?: readonly string[];
+  /** Real problems the check found that do not stop the app from being used. */
+  readonly smallProblems?: readonly string[];
   readonly blockingFindingCount?: number;
   readonly blockingFindings?: readonly {
     readonly id: string;

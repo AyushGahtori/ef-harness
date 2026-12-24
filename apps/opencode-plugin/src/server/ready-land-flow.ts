@@ -78,6 +78,7 @@ export function readBuildSummary(
   // "Passed" is said only when there is nothing to add to it.
   const open = [
     ...(strings(audit.notChecked).length > 0 ? [`not checked: ${strings(audit.notChecked).join(", ")}`] : []),
+    ...(strings(audit.smallProblems).length > 0 ? [`small problems found and not fixed: ${strings(audit.smallProblems).join(" | ")}`] : []),
     ...(untried.length > 0 ? [`not tried: ${untried.slice(0, 12).join(", ")}${untried.length > 12 ? `, and ${String(untried.length - 12)} more` : ""}`] : []),
     ...(contractOnly > 0 ? [`${count(contractOnly, "task")} only checked for being there`] : []),
   ];

@@ -62,6 +62,85 @@ export default defineConfig({
 });
 `;
 
+/** Plain elements already look tidy, so a page is presentable before anyone designs it. No class names to learn. */
+const BASE_STYLES = `/* Styles plain elements only. Add your own classes below or in other files. */
+:root {
+  color-scheme: light;
+  --text: #1c2230;
+  --muted: #5b6475;
+  --line: #d9dee7;
+  --surface: #ffffff;
+  --page: #f4f6fa;
+  --accent: #2952cc;
+  --accent-strong: #1f3f9e;
+  --danger: #b42318;
+  --radius: 10px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 16px; }
+h2 { font-size: 1.25rem; margin: 24px 0 12px; }
+h3 { font-size: 1.05rem; margin: 16px 0 8px; }
+p { margin: 0 0 12px; }
+a { color: var(--accent); }
+form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 20px; }
+label { font-weight: 600; }
+input, select, textarea, button { font: inherit; }
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]), select, textarea {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid #8b94a5;
+  border-radius: var(--radius);
+}
+input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+button {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-weight: 600;
+  color: var(--accent-strong);
+  background: var(--surface);
+  border: 1px solid #8b94a5;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button[type="submit"] { color: #ffffff; background: var(--accent); border-color: var(--accent); }
+button[type="submit"]:hover { background: var(--accent-strong); }
+button:disabled { opacity: 0.6; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+main ul, main ol { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+main li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+main li > button { margin-left: auto; }
+main li > button ~ button { margin-left: 0; }
+nav ul { display: flex; flex-wrap: wrap; gap: 12px; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+fieldset { flex: 1 1 100%; border: 1px solid var(--line); border-radius: var(--radius); }
+img { max-width: 100%; height: auto; }
+[role="alert"] { flex-basis: 100%; margin: 0 0 12px; color: var(--danger); font-weight: 600; }
+[role="status"] { color: var(--muted); }
+`;
+
 function entrySource(projectKind: ProjectKind, stackOverview?: string): { readonly path: string; readonly source: string } {
   if (projectKind === "headless_cli") {
     return { path: "src/cli.ts", source: "export const entry = \"cli\";\nexport function main(): number {\n  return 0;\n}\n" };
@@ -165,14 +244,16 @@ export function filesForTask(
       const viteReact = isViteReactStack(stackOverview);
       const viteFiles: Record<string, string> = viteReact
         ? {
-            "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
+            "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
+            "src/styles/base.css": BASE_STYLES,
             "vite.config.ts": VITE_CONFIG,
             "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
             "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
           }
         : projectKind === "web_saas" && isPlainPageStack(stackOverview)
           ? {
-              "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n  </head>\n  <body>\n    <main id="app">\n      <h1>Starter Ready</h1>\n    </main>\n    <script type="module" src="/src/main.js"></script>\n  </body>\n</html>\n`,
+              "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <main id="app">\n      <h1>Starter Ready</h1>\n    </main>\n    <script type="module" src="/src/main.js"></script>\n  </body>\n</html>\n`,
+              "src/styles/base.css": BASE_STYLES,
               "src/main.js": `// What each finished feature adds to the page is connected here.\ndocument.querySelector("#app")?.setAttribute("data-ready", "true");\n`,
             }
           : {};

@@ -2,6 +2,7 @@
 import { parseFinalProjectAuditorV1, ShardedFinalProjectAuditor } from "@ef-harness/integrator";
 import { expect, it } from "vitest";
 import { brokenAddress, serverSaid } from "../../src/execution/audit-repair.js";
+import { smallProblemsNote } from "../../src/execution/build-coordinator-loop.js";
 import { FINAL_AUDIT_REVIEW_TEXT } from "../../src/prompts/final-audit.js";
 
 it("shows an answer that EF's own reader accepts", () => {
@@ -26,4 +27,9 @@ it("knows the same broken address on every page and size", () => {
 it("gives a repair what the server printed, or says that the error is hidden", () => {
   expect(serverSaid("Error: no such table: tasks\n  at list (src/tasks.ts:3)")).toContain("no such table: tasks");
   expect(serverSaid("VITE ready in 164 ms")).toContain("hides it");
+});
+
+it("tells the person about small problems, and says nothing when there are none", () => {
+  expect(smallProblemsNote([])).toBe("");
+  expect(smallProblemsNote(["The error text vanishes.", "x".repeat(400)])).toMatch(/not fixed: 1\) The error text vanishes\. 2\) x{237}\.\.\. Tell me/);
 });
