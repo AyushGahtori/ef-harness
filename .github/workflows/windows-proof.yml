@@ -131,9 +131,12 @@ jobs:
           $dumps = @(Get-ChildItem -Path $evidence -Filter 'step*.txt' -ErrorAction SilentlyContinue | Sort-Object Name)
           if (-not $dumps) { Write-Output 'no step was recorded as BLOCKED'; exit 0 }
           Copy-Item $evidence test-results\desktop-smoke-evidence -Recurse
-          foreach ($dump in $dumps) {
+          # The first dump in full, with the logs; the later ones usually show the same screen.
+          Write-Output "===== $($dumps[0].Name)"
+          Get-Content $dumps[0].FullName
+          foreach ($dump in $dumps | Select-Object -Skip 1) {
             Write-Output "===== $($dump.Name)"
-            Get-Content $dump.FullName -TotalCount 80
+            Get-Content $dump.FullName -TotalCount 12
           }
           Write-Output "::error::the desktop smoke test recorded $($dumps.Count) BLOCKED step(s)"
           exit 1
@@ -141,6 +144,9 @@ jobs:
       - name: Where the slow merge-queue test spends its time
         if: ${{ !cancelled() && matrix.part == '4/4' }}
         run: node scripts/ci/trace-slow.mjs packages/integrator/tests/merge-queue/merge-queue.system.test.ts
+      - name: The early-crash time limit, run alone
+        if: ${{ !cancelled() && matrix.part == '4/4' }}
+        run: node scripts/ci/trace-slow.mjs packages/test-env/tests/orchestrator/lifecycle.system.test.ts
       - name: The tooling self-tests
         if: ${{ !cancelled() && matrix.shard == 'fast' }}
         shell: bash
