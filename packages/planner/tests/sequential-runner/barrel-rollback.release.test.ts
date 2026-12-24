@@ -9,6 +9,9 @@ import { feature, lab, task, writingWorker, type Lab } from "./helpers.js";
  * Release check: the post-merge smoke runs a real TypeScript barrel typecheck (TS2307) and rolls the merge back. It needs a
  * real tsc run, so it is not in the system budget. It runs with the release gate.
  */
+// Runs commands in the Windows sandbox. Other systems have none, so there EF holds the task instead of running it.
+const onWindows = it.runIf(process.platform === "win32");
+
 describe("sequential-runner barrel rollback, release", () => {
   const envs: Lab[] = [];
 
@@ -22,7 +25,7 @@ describe("sequential-runner barrel rollback, release", () => {
     return env;
   }
 
-  it("rolls a broken barrel back to the pre-merge sha and opens hint 1", async () => {
+  onWindows("rolls a broken barrel back to the pre-merge sha and opens hint 1", async () => {
     const env = open();
     env.db.ensureProject({ wave: 0, gate0: "PASSED" });
     const branch = feature(env, "barrel", 1);

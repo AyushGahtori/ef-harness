@@ -85,6 +85,8 @@ export default defineConfig({
           name: "release",
           include: RELEASE,
           exclude: NOT_TESTS,
+          // Windows keeps keys with DPAPI, which other systems do not have: there the test key store stands in.
+          env: process.platform === "win32" ? {} : { EF_HARNESS_TEST_PLAINTEXT_VAULT: "1" },
           pool: "forks",
           maxWorkers: 1,
           sequence: { groupOrder: 3 },

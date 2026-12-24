@@ -51,7 +51,9 @@ const viteUrl = (file: string): string => pathToFileURL(fs.realpathSync(path.joi
 
 const PACKAGES: Readonly<Record<string, Package>> = {
   typescript: copy("typescript", "5.9.0"),
-  "@types/node": made("22.0.0", { types: "index.d.ts" }, () => ({ "index.d.ts": "export {};\n" })),
+  // The real types: the starter's server file uses node:http, and a feature lands only when it type checks.
+  "@types/node": copy("@types/node", "22.0.0", { dependencies: { "undici-types": "7.0.0" } }),
+  "undici-types": copy("undici-types", "7.0.0"),
   react: copy("react", "18.3.1"),
   "react-dom": copy("react-dom", "18.3.1", { dependencies: { scheduler: "1.0.0" }, peerDependencies: { react: "^18.3.0" } }),
   scheduler: copy("scheduler", "1.0.0"),

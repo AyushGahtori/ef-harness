@@ -279,6 +279,9 @@ function scriptedArchitectModel(): ArchitectModelPort {
   };
 }
 
+// Runs commands in the Windows sandbox. Other systems have none, so there EF holds the task instead of running it.
+const onWindows = it.runIf(process.platform === "win32");
+
 describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator & Steering", () => {
   it("runs Discovery -> SpecExpansion -> Research -> Architecture -> Planning -> plan_preview, handles reopen_discovery, and blocks build.start until explicit plan.approveStart", async () => {
     const profileDir = trackTempDir("ef-step4a-plan-");
@@ -843,7 +846,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
     }
   });
 
-  it("handles mid-build steering (read-only query, selective feature hold, add feature, immediate Pause/Stop) and enforces welcome-back gate until build.resume", async () => {
+  onWindows("handles mid-build steering (read-only query, selective feature hold, add feature, immediate Pause/Stop) and enforces welcome-back gate until build.resume", async () => {
     const profileDir = trackTempDir("ef-step4a-steer-");
     const workspaceDir = trackTempDir("ef-step4a-steer-ws-");
     const pipePath = uniquePipe("ef-step4a-steer");
