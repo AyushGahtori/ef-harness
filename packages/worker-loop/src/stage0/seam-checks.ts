@@ -12,6 +12,8 @@ export interface UndeclaredImport {
   readonly path: string;
   readonly line: number;
   readonly specifier: string;
+  /** The packages the manifest does list, so a refusal can say what may be used instead. */
+  readonly declared: readonly string[];
   readonly packageName: string;
   /** Repository-relative package.json that should declare it, or "" when none was found. */
   readonly manifest: string;
@@ -83,6 +85,7 @@ export function findUndeclaredImports(
         path: rel,
         line: item.line,
         specifier: item.specifier,
+        declared: [...(manifest?.declared ?? [])].filter((dep) => !dep.startsWith("@types/")).sort(),
         packageName: name,
         manifest: manifestDir === null ? "" : manifestDir.length === 0 ? "package.json" : `${manifestDir}/package.json`,
       });

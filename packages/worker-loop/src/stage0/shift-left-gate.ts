@@ -132,7 +132,7 @@ export async function runShiftLeftGate(input: ShiftLeftGateInput): Promise<Shift
       path: miss.path,
       line: miss.line,
       ruleId: "R6_UNDECLARED_DEPENDENCY",
-      message: `imports ${miss.packageName} but ${miss.manifest || "no package.json"} does not declare it; add a sidecar dependencyRequest`,
+      message: `imports ${miss.packageName} but ${miss.manifest || "no package.json"} does not declare it; ${useInstead(miss.declared)}`,
       fingerprint: "",
     });
   }
@@ -143,6 +143,12 @@ export async function runShiftLeftGate(input: ShiftLeftGateInput): Promise<Shift
     sidecars,
     findings,
   };
+}
+
+/** A worker cannot install anything, so a refusal names what is there. */
+function useInstead(declared: readonly string[]): string {
+  const listed = declared.length === 0 ? "it lists none" : declared.slice(0, 40).join(", ");
+  return `nothing can be installed in this task, so use a listed package (${listed}) or one of Node's own modules (SQLite: DatabaseSync from node:sqlite)`;
 }
 
 /** Compact warm-retry feedback for the worker: one line per finding, blocking ones first. */
