@@ -222,7 +222,7 @@ function assertCheckClean(check: PlannedCheck, publicPaths: readonly string[] = 
     publicPaths,
   );
   if (issues.length > 0) {
-    throw new FeaturePlanError("weak_visible_check", `Visible check ${check.id} failed the oracle lint`, {
+    throw new FeaturePlanError("weak_visible_check", `Visible check ${check.id} was refused: ${issues.map((issue) => issue.message).join("; ")}`, {
       checkId: check.id,
       issues: issues.map((issue) => issue.code),
     });

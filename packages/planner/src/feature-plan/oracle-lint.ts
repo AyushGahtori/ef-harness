@@ -18,7 +18,7 @@ export interface LintIssue {
 const EXPECT_MATCHER =
   /expect\(\s*([^()\n]*?)\s*\)\s*(\.not)?\s*\.\s*(toBeDefined|toBeUndefined|toBeTruthy|toBeFalsy|toBeNull|toBe|toEqual)\s*\(\s*([^()\n]*?)\s*\)/g;
 
-const PRIVATE_PATH = /(?:^|[\s"'`(])((?:src|app|packages)\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx))/g;
+const PRIVATE_PATH = /(?:^|[\s"'`(])((?:src|app|packages)\/[A-Za-z0-9_./-]+\.[jt]sx?)\b/g;
 const TAILWIND =
   /className\s*[:=]|tailwind|\b(?:bg|text|flex|grid|px|py|pt|pb|pl|pr|rounded|shadow|w|h)-[A-Za-z0-9[\]/-]+/;
 const UI_HOOK = /getByRole\s*\(|getByLabelText\s*\(|getByTestId\s*\(|\brole\s*[:=]|aria-label|data-testid/;

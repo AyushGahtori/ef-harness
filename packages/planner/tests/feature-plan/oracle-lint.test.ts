@@ -82,3 +82,23 @@ function codes(assertion: string, kind: "api" | "ui" | "unit" = "api"): string[]
     kind,
   }).map((issue) => issue.code);
 }
+
+describe("a task's own React file", () => {
+  const check = (file: string) => ({
+    assertion: "expect(result).toBe('Delete Buy milk')",
+    input: '["Buy milk"]',
+    expected: '"Delete Buy milk"',
+    entryPoint: file,
+    kind: "unit" as const,
+  });
+
+  it("is public, whatever its ending", () => {
+    for (const file of ["src/web/task-list.tsx", "src/web/task-list.jsx", "src/web/task-client.ts"]) {
+      expect(lintOracleCase(check(file), [file])).toEqual([]);
+    }
+  });
+
+  it("is named in full when it belongs to another task", () => {
+    expect(lintOracleCase(check("src/web/task-list.tsx"), []).map((issue) => issue.message).join()).toContain("src/web/task-list.tsx");
+  });
+});
