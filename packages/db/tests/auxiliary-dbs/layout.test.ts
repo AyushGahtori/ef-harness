@@ -71,7 +71,7 @@ describe("harness data layout", () => {
       expect(publicRoot.warning).toMatch(/world-readable/);
       expect(publicRoot.warning).toMatch(/Settings → Storage/);
     }
-    const devDrive = "Z:\\EFHarness-private-dev-drive";
+    const devDrive = process.platform === "win32" ? "Z:\\EFHarness-private-dev-drive" : "/opt/EFHarness-private-dev-drive";
     if (!fs.existsSync(devDrive)) {
       const relocated = assessDataRootPrivacy(devDrive);
       expect(relocated.insideLocalAppData).toBe(false);
