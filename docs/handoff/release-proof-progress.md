@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–90 completed; file 91 is running.
+Last update: files 1–100 completed; file 101 is running.
 
 ## Done
 
@@ -94,6 +94,16 @@ Last update: files 1–90 completed; file 91 is running.
 88. FAIL — packages/integrator/tests/undo/undo-engine.release.test.ts (156.2s, 2 failed: one 30s test timeout, one 2.09s vs 2s limit)
 89. PASS — packages/meta-lab/tests/fault-sim/chaos-sweep.release.test.ts (65.7s)
 90. PASS — packages/planner/tests/design-system/design-system.release.test.ts (15.8s)
+91. PASS — packages/planner/tests/graph-compiler/stress.release.test.ts (5.4s)
+92. PASS — packages/planner/tests/phase0/controller.release.test.ts (253.9s)
+93. PASS — packages/planner/tests/phase0/gate0-verifier.release.test.ts (155.0s)
+94. PASS — packages/planner/tests/plan-preview/interactive-plan-editor.release.test.ts (11.3s)
+95. PASS — packages/planner/tests/revisions/engine.release.test.ts (6.0s)
+96. PASS — packages/planner/tests/revisions/impact-walk.release.test.ts (5.3s)
+97. PASS — packages/planner/tests/scheduler/heft-rank.release.test.ts (8.4s)
+98. PASS — packages/planner/tests/scheduler/simulation.release.test.ts (6.7s)
+99. PASS — packages/planner/tests/scripts/plan-score.release.test.ts (14.9s)
+100. PASS — packages/planner/tests/sequential-runner/barrel-rollback.release.test.ts (43.4s)
 
 ## Failure groups so far
 
@@ -102,12 +112,12 @@ Last update: files 1–90 completed; file 91 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 12 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Files 56–60 require `OPENCODE_V245_EXE`, which is not set. File 64 measured 58.6 ms against a 50 ms threshold. File 83 had 14 passes and one failure in Windows temp cleanup. File 88 had a 30s timeout and a cancellation duration of 2.09s vs 2s. Rerun each file alone after the sequential sweep before classification.
-- Counts through 90: 78 pass, 12 fail, 0 not run so far.
-- Not run: 62 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 100: 88 pass, 12 fail, 0 not run so far.
+- Not run: 52 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 91, `packages/planner/tests/graph-compiler/stress.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 270.4-second build-flow pass, and 126.4-second preview pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 101, `packages/planner/tests/sequential-runner/parallel-worktrees.release.test.ts`, is running. The 539.7-second merge queue run, 484.8-second brownfield pass, 270.4-second build-flow pass, and 253.9-second Phase 0 pass are slow; the merge queue file failed during cleanup. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
