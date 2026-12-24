@@ -47,12 +47,14 @@ describe("a capability that disappears", () => {
 describe("what the owner asked for and what is already built", () => {
   it("is an open point when only a later item cites a wish, and not when the answer itself says no", () => {
     const raw = bakeryPlan();
-    raw.capabilities.push({ ...raw.capabilities[0]!, id: "CAP-gift-cards", title: "Gift cards", priority: "later", basis: ["wish", "refusal"] });
+    raw.capabilities.push({ ...raw.capabilities[0]!, id: "CAP-gift-cards", title: "Gift cards", priority: "later", basis: ["wish", "refusal", "choice", "unasked"] });
     const decisions = [
       { id: "wish", title: "Gifts", value: "Sell gift cards", basis: "explicit" },
       { id: "refusal", title: "Online", value: "No online payment", basis: "explicit" },
+      { id: "choice", title: "Cards", value: "card_payments", basis: "explicit" },
+      { id: "unasked", title: "Refunds", value: "not_applicable", basis: "explicit" },
     ];
-    expect(putOffWishes(read(raw), decisions)).toEqual([expect.stringContaining("Sell gift cards")]);
+    expect(putOffWishes(read(raw), decisions)).toEqual([expect.stringContaining("Sell gift cards"), expect.stringContaining('"card payments"')]);
   });
 
   it("adds a built feature no capability names", () => {
