@@ -83,14 +83,17 @@ try {
     $folder = Join-Path $env:RUNNER_TEMP 'first start\my project'
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $uri = "$($service.url)/api/plugin?location%5Bdirectory%5D=$([uri]::EscapeDataString($folder))"
-    try {
-      $plugins = Invoke-WebRequest -Uri $uri -Headers $auth -TimeoutSec 180 -UseBasicParsing
-      $evidence['plugin.list'] = $plugins.Content.Substring(0, [Math]::Min(3000, $plugins.Content.Length))
-      $checks['plugin.efListed'] = $plugins.Content -match 'ef-harness'
-    } catch {
-      $evidence['plugin.error'] = "$($_.Exception.Message)"
-      $checks['plugin.efListed'] = $false
+    # The service answers before the folder's plugins have finished loading, so ask until EF is listed.
+    $plugins = Wait-For 180 {
+      try {
+        $reply = Invoke-WebRequest -Uri $uri -Headers $auth -TimeoutSec 60 -UseBasicParsing
+        $script:pluginList = $reply.Content.Substring(0, [Math]::Min(3000, $reply.Content.Length))
+        if ($reply.Content -match 'ef-harness') { $reply }
+      } catch { $script:pluginError = "$($_.Exception.Message)" }
     }
+    $checks['plugin.efListed'] = [bool]$plugins
+    $evidence['plugin.list'] = $script:pluginList
+    if (-not $plugins) { $evidence['plugin.error'] = $script:pluginError }
   }
   $backend = Wait-For 180 { Get-Harnessd }
   $checks['backend.processFromInstall'] = [bool]$backend
@@ -124,7 +127,7 @@ try {
   foreach ($name in $sources.Keys) {
     if (-not (Test-Path -LiteralPath $sources[$name])) { continue }
     $n = 0
-    foreach ($file in Get-ChildItem -LiteralPath $sources[$name] -Recurse -File -Filter '*.log' -Force -ErrorAction SilentlyContinue) {
+    foreach ($file in Get-ChildItem -LiteralPath $sources[$name] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(log|jsonl)$' }) {
       New-Item -ItemType Directory -Force -Path (Join-Path $logs $name) | Out-Null
       $n += 1
       Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $logs "$name\$n-$($file.Name)") -ErrorAction SilentlyContinue

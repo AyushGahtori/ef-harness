@@ -53,6 +53,10 @@ jobs:
           $roaming = Join-Path $account 'AppData\Roaming'
           $temp = Join-Path $local 'Temp'
           New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
+          # A real profile folder grants its owner by name. D:\ grants only groups, which a sandboxed (restricted) process
+          # does not carry: without this line the guard refused writes inside its own worktree.
+          icacls $account /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
       - name: Enable long paths
         run: git config --global core.longpaths true
@@ -84,6 +88,10 @@ jobs:
           git init -q ../ef-harness-app
           git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
           git -C ../ef-harness-app checkout -q FETCH_HEAD
+      # The packaging release test stages gitleaks from PATH, as a release machine has it.
+      - name: gitleaks, for the packaging release test
+        if: matrix.shard == 'release-proof'
+        run: choco install gitleaks --yes --no-progress
       - name: How fast this runner is
         run: node scripts/ci/measure-runner.mjs
       - name: Tests (${{ matrix.shard }})
