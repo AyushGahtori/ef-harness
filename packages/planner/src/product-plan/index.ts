@@ -7,6 +7,7 @@ export {
   permissionLines,
   productRequirements,
   workerQualityLines,
+  withRetentionAssumption,
   permissionWords,
   type FeatureProductView,
   type ProductRequirement,

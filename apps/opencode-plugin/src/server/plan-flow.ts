@@ -22,6 +22,24 @@ export interface PlanSummary {
   readonly raiseCapTo: number | undefined;
   /** No sandbox here can block the internet and the developer has not yet accepted that for this project. */
   readonly networkOpen: boolean;
+  /** Version 1, what comes later, what was assumed and what the review still sees. Empty without any of them. */
+  readonly details: string;
+}
+
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+function planDetails(preview: Record<string, unknown>): string {
+  const product = rec(preview.product);
+  const notes = list(preview.reviewNotes).map(String);
+  const part = (title: string, lines: readonly string[]): string => (lines.length === 0 ? "" : `\n\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}`);
+  const assumed = list(product.assumptions).map((item) => String(rec(item).text ?? ""));
+  return [
+    part("Version 1 does this:", list(product.version1).map(String)),
+    part("This comes later:", list(product.later).map((item) => `${String(rec(item).title ?? "")}: ${String(rec(item).reason ?? "")}`)),
+    part("I assumed:", assumed),
+    assumed.length === 0 ? "" : "\nTell me if one of these is wrong.",
+    part("What the review still sees:", [...notes.slice(0, 5), ...(notes.length > 5 ? [`${String(notes.length - 5)} more.`] : [])]),
+  ].join("");
 }
 
 /** The one line about money, from `plan.get`'s forecast or the `pipeline.plan_preview` event. */
@@ -55,6 +73,7 @@ export function readPlanSummary(planGet: unknown): PlanSummary {
     estimate: estimateLine(body.forecast),
     raiseCapTo: rec(body.forecast).willExceedCap === true ? num(rec(body.forecast).recommendedCapUsd) : undefined,
     networkOpen: rec(body.network).blocked === false && rec(body.network).allowed !== true,
+    details: preview.available === true ? planDetails(preview) : "",
   };
 }
 

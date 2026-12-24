@@ -168,7 +168,10 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
       "Deferred.",
     );
   });
-  define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 })), await isPlanOnlyProject(client)));
+  define("plan", "Show the plan summary", async () => {
+    const summary = readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }));
+    return `${describePlan(summary, await isPlanOnlyProject(client))}${summary.details}`;
+  });
   define("retry", "Run planning again from where it stopped", async () => (await retryPlanning(client)).message);
   define("build", "Start the build: /build agents=3 L1=low L3=max (also: install, allow-internet)", async (_session, args) => (await startBuild(client, args)).message);
   define("answer", "See what EF asked you, and answer: /answer 2 use Postgres", async (_session, args) => {

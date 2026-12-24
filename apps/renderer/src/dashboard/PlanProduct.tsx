@@ -2,8 +2,33 @@
 import type { DaemonView } from "../shell/types.js";
 
 export function PlanProduct({ view }: { readonly view: DaemonView }) {
-  const product = view.planPreview?.available ? view.planPreview.product : undefined;
-  if (!product) return null;
+  const preview = view.planPreview?.available ? view.planPreview : undefined;
+  return preview ? (
+    <>
+      {preview.product ? <Product product={preview.product} /> : null}
+      <ReviewNotes notes={preview.reviewNotes ?? []} />
+    </>
+  ) : null;
+}
+
+const SHOWN_NOTES = 5;
+
+function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <section className="ef-card ef-notes" aria-label="What the review still sees" data-review-notes="true">
+      <h3 className="ef-section-title">What the review still sees</h3>
+      <ul>
+        {notes.slice(0, SHOWN_NOTES).map((note, index) => (
+          <li key={`${String(index)}-${note}`}>{note}</li>
+        ))}
+      </ul>
+      {notes.length > SHOWN_NOTES ? <p>And {notes.length - SHOWN_NOTES} more.</p> : null}
+    </section>
+  );
+}
+
+function Product({ product }: { readonly product: NonNullable<NonNullable<DaemonView["planPreview"]>["product"]> }) {
   return (
     <section className="ef-card ef-notes" aria-label="What version 1 does" data-plan-product="true">
       <h3 className="ef-section-title">What version 1 does</h3>

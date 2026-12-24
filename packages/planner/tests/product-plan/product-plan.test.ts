@@ -4,6 +4,7 @@ import {
   architectProductLines,
   permissionWords,
   workerQualityLines,
+  withRetentionAssumption,
   featureProductView,
   isUsableProductPlan,
   parseProductPlan,
@@ -148,6 +149,24 @@ describe("a capability and its permission", () => {
     expect(validateProductPlan(parseProductPlan(raw)!, facts).join("\n")).toContain('capability CAP-place-order: no permission lets the customer do it. Add "capability": "CAP-place-order"');
     (raw.permissions[1] as { capability: unknown }).capability = ["CAP-place-order", "CAP-nothing"];
     expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([expect.stringContaining('names "CAP-nothing"')]);
+  });
+});
+
+describe("sample data and how long details are kept", () => {
+  const plan = parseProductPlan(bakeryPlan())!;
+  const lines = (answers: string[]) => workerQualityLines(plan, { screens: true, answers }).join("\n");
+
+  it("say something only when they apply", () => {
+    expect(lines([])).not.toMatch(/QUAL-sample-data|QUAL-kept-how-long/);
+    expect(lines(["sample_plus_add"])).toContain("QUAL-sample-data:");
+    expect(lines(["basic_contact_data"])).toContain("QUAL-kept-how-long: Personal details are kept until the owner removes them");
+    expect(lines(["basic_contact_data", "Orders are deleted after 30 days."])).toContain("QUAL-kept-how-long: Orders are deleted after 30 days.");
+  });
+
+  it("tell the owner the assumption when they did not say", () => {
+    expect(withRetentionAssumption(plan, [])).toBe(plan);
+    expect(withRetentionAssumption(plan, ["basic_contact_data"]).assumptions.at(-1)!.text).toContain("kept until you remove them");
+    expect(withRetentionAssumption(plan, ["basic_contact_data", "We delete orders after 30 days."])).toBe(plan);
   });
 });
 

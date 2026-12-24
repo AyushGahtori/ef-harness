@@ -1044,7 +1044,7 @@ export async function executePipeline(
   if (approval.decision.waitingForExplicitStart) {
     const tasks = planResult.compiledTasks.length;
     const inPlan = planChanges.length > 0 ? ` It has your change${planChanges.length === 1 ? "" : "s"}: ${planChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
-    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null);
+    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
     const promptText = isPlanOnly(stateDb)
       ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}${product}`
       : `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}.${inPlan} ` +

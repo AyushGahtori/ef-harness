@@ -91,8 +91,15 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
     `</dl>`,
     crew.length > 0 ? `<ul aria-label="Estimated crew">${crew}</ul>` : "",
     productSummaryHtml(preview),
+    reviewNotesHtml(preview.reviewNotes ?? []),
     startButton,
   ].join("");
+}
+
+function reviewNotesHtml(notes: readonly string[]): string {
+  if (notes.length === 0) return "";
+  const more = notes.length > 5 ? `<p>And ${String(notes.length - 5)} more.</p>` : "";
+  return `<h3>What the review still sees</h3><ul>${notes.slice(0, 5).map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>${more}`;
 }
 
 function productSummaryHtml({ product }: PlanPreviewSnapshotSection): string {
