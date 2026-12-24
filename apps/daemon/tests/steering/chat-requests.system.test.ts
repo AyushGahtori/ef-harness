@@ -2,6 +2,7 @@
 import { describe, expect, it, afterEach } from "vitest";
 import { closeOpenProjectStateDbs, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { tempDir } from "@ef-harness/test-kit";
+import { readLeftOut } from "../../src/execution/held-tasks.js";
 import { SteeringHandler } from "../../src/steering/steering-handler.js";
 import type { ActiveProjectRuntime } from "../../src/project/project-runtime.js";
 
@@ -41,6 +42,10 @@ function project(answer?: (text: string) => unknown) {
     buildCoordinator: {
       pauseAll: async () => void (calls.paused += 1),
       stop: async () => void (calls.stopped += 1),
+      runningTasks: new Map(),
+      heldNotes: new Map(),
+      requeued: new Set(),
+      loadWaveTasks: () => (db.writer.prepare("SELECT n.id AS taskId, n.title AS title, r.state AS state FROM nodes n JOIN task_runtime r ON r.task = n.id").all([]) as object[]).map((row) => ({ ...row, dependsOn: [] })),
     } as never,
   });
   const all = (sql: string) => db.writer.prepare(sql).all([]) as Array<Record<string, string>>;
@@ -172,8 +177,10 @@ describe("a change that could mean many tasks", () => {
     }
     expect((await say("take that back")).reply).toMatch(/Which part should I take out: .*"Add due dates to tasks".*nothing has changed/);
     const result = await say("Forget about the due dates request");
-    expect(result.reply).toContain('Held back, so it will not be built: task-steer-1');
-    expect(result.held).toEqual(["task-steer-1"]);
+    expect(result.reply).toContain('Taken out, so it will not be built: "Add due dates to tasks"');
+    // Left out for good, and not a held task the build would wait for.
+    expect([...readLeftOut(db)]).toEqual(["task-steer-1"]);
+    expect(result.held).toEqual([]);
   });
 
   it("asks which one by name, without task ids", async () => {

@@ -14,6 +14,7 @@ import {
   reentry,
   router as steeringRouter,
 } from "@ef-harness/steering";
+import { leaveOutTask } from "../execution/held-tasks.js";
 import { planAddedFeature } from "./plan-added-feature.js";
 import { classifyByWords, classifyMessage, DEFAULT_QUESTION, type Classification } from "../chat/classify-message.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
@@ -557,6 +558,7 @@ export class SteeringHandler {
         }
         const held: string[] = [];
         const built: string[] = [];
+        const dropped: string[] = [];
         for (const taskId of affected) {
           const state = stateOf(taskId);
           // Tried and not finished, with no build running: nothing of it is in the app.
@@ -565,11 +567,20 @@ export class SteeringHandler {
             built.push(taskId);
             continue;
           }
+          // Asked for in chat and taken back in chat: it is out, and the build does not wait for it.
+          if (taskId.startsWith("task-steer-")) {
+            leaveOutTask(this.opts.buildCoordinator, runtime, taskId);
+            sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE task = ?", [taskId]);
+            dropped.push(taskId);
+            changed = true;
+            continue;
+          }
           if (!targetIds.includes(taskId)) targetIds.push(taskId);
           this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
           held.push(taskId);
           changed = true;
         }
+        if (dropped.length > 0) say(`Taken out, so it will not be built: ${dropped.map((id) => `"${shortTasks.find((task) => task.taskId === id)?.title ?? id}"`).join(", ")}.`);
         if (held.length > 0) say(`Held back, so it will not be built: ${held.map(titled).join(", ")}.`);
         if (built.length > 0) changeTasks(built, words);
         return { ok: true, detail: replies.join(" ") };
