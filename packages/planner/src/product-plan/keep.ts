@@ -176,7 +176,10 @@ export function keepCapabilities(plan: ProductPlan, lost: readonly ProductCapabi
   };
 }
 
-const PUT_OFF = /\b(?:no|not|never|without|none|nobody|later|afterwards|next version)\b|n't\b|^no_|not_in_this_release/i;
+/** A picked choice is stored as "card_payments"; people read "card payments". */
+const plainWish = (value: string): string => (/^[a-z0-9_]+$/.test(value) ? value.replace(/_/g, " ") : value.slice(0, 160));
+
+const PUT_OFF = /\b(?:no|not|never|without|none|nobody|later|afterwards|next version)\b|n't\b|^(?:no|not|none|never)_|not_in_this_release/i;
 
 /**
  * An answer of the owner that only a "later" or "no" item cites is not in version 1: they are told. An answer that
@@ -192,7 +195,7 @@ export function putOffWishes(plan: ProductPlan, decisions: readonly ProductDecis
     .filter((decision) => decision.basis === "explicit" && !elsewhere.has(decision.id) && !PUT_OFF.test(decision.value))
     .flatMap((decision) => {
       const items = plan.capabilities.filter((item) => !inVersionOne(item.priority) && item.basis.includes(decision.id));
-      return items.length === 0 ? [] : [`You asked for this and it is not in version 1: "${decision.value.slice(0, 160)}" (see ${items.map((item) => item.title).join(", ")}).`];
+      return items.length === 0 ? [] : [`You asked for this and it is not in version 1: "${plainWish(decision.value)}" (see ${items.map((item) => item.title).join(", ")}).`];
     });
 }
 
