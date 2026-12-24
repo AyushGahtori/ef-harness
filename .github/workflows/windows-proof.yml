@@ -42,15 +42,20 @@ jobs:
           - { shard: system, part: 3/4 }
           - { shard: system, part: 4/4 }
     steps:
-      - name: Enable long paths
-        run: git config --global core.longpaths true
-      # The runner gives TEMP by its short name (RUNNER~1). A person's own account normally has the long one.
-      - name: A temp folder spelled in full
+      # Measured on this runner (the "How fast" step): writing and flushing 200 files takes 1 to 2 s on C:, where the
+      # runner's account lives, and 0.1 s on D:. Database tests ran out of time on C: alone. So the account's folders are
+      # on D: for the tests; no time limit is changed. It also spells TEMP in full (the runner gives RUNNER~1).
+      - name: The test account's folders on the fast drive
         shell: pwsh
         run: |
-          $temp = Join-Path $env:LOCALAPPDATA 'Temp'
-          "TEMP=$temp" >> $env:GITHUB_ENV
-          "TMP=$temp" >> $env:GITHUB_ENV
+          $account = Join-Path $env:RUNNER_TEMP 'account'
+          $local = Join-Path $account 'AppData\Local'
+          $roaming = Join-Path $account 'AppData\Roaming'
+          $temp = Join-Path $local 'Temp'
+          New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
+          "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
+      - name: Enable long paths
+        run: git config --global core.longpaths true
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
