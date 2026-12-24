@@ -15,6 +15,14 @@
     "version": "1.1.0",
     "sha256": "7a283f2ebd6ec93b1bdc9a9cb6501fb1181e54b882432460da75a5e6f47ae0a0"
   },
+  "plan.architecture-walk": {
+    "version": "1.0.0",
+    "sha256": "dfcf025d5d43fcbf7aca21863a8df02f48a9bf5b59ea2b317310f69768f2de10"
+  },
+  "plan.task-walk": {
+    "version": "1.0.0",
+    "sha256": "ee07c0beea2e9de93fd9ab29c6446d30d0a1256f3b0a8ad17e3b20118bd2e7e9"
+  },
   "product-plan.role": {
     "version": "1.0.0",
     "sha256": "62a728a9119315990a0e09e3a3327d9c6129b0cb206d6ab11b8e5ef5563abfb3"

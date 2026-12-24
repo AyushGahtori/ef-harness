@@ -59,6 +59,7 @@ import { isTaskInstruction } from "@ef-harness/discovery";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { draftFiles } from "./draft-files.js";
 import { settledAccess } from "./settled-access.js";
+import { runReviewedArchitecture } from "./architecture-review.js";
 
 export interface BriefTurnSource {
   readonly projectUserTurns: () => readonly { readonly text: string }[];
@@ -522,7 +523,8 @@ export async function executePipeline(
       const effectiveArchMode =
         existingRepo?.mode ?? (continuationObservedSubsystems.length > 0 ? "brownfield" : undefined);
 
-      archResult = await archWatch.guard(archStage.run({
+      const walk = { gateway: self.modelGateway, stateDb, ...(specResult.expandedSpec.productPlan ? { plan: specResult.expandedSpec.productPlan } : {}), brief: userBrief, decisions: specResult.expandedSpec.decisions, say: (text: string) => activity({ stage: "architecture", kind: "check", status: "started", text }) };
+      archResult = await archWatch.guard(runReviewedArchitecture(archStage, walk, {
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(self.now())}`,

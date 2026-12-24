@@ -83,6 +83,8 @@ export {
   skeletonDraft,
   verifyMermaidSyntax,
   violation,
+  applyRepairResponse,
+  buildRepairInstruction,
   wordBudgetViolation,
 } from "./system-arch/index.js";
 export type {
