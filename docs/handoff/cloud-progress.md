@@ -17,6 +17,8 @@ with it before it is built.
       in `/opt/pw-browsers`, `chromium-1255 -> chromium-1243` and the same for `chromium_headless_shell`.
 - [x] Fast and system tests on Linux: every failure fixed or explained, file by file. No full second run yet.
 - [ ] `.github/workflows/windows-proof.yml` green. Starts by itself when a push to `feat/backend-plan` changes it.
+      Before a push, on Linux: `node scripts/ci/run-shard.mjs check` (the fast tests run it too) says whether every
+      test file that needs Windows is in a shard.
       Runs so far failed; a helper agent works on it. The unsigned installer does build there.
 - [x] Journey agent's last three points; `whole-path-web` passes 3 of 3 on Linux.
 - [x] `feat/release-proof` checked and merged. Its secret leak fix is real. Open from it: ten on-disk crash runs of

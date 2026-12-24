@@ -2,6 +2,7 @@
 // Runs one shard of the Windows proof (.github/workflows/windows-proof.yml) and counts what really ran.
 //
 //   node scripts/ci/run-shard.mjs <shard> [i/n]
+//   node scripts/ci/run-shard.mjs check          only: is every test file that needs Windows in a shard? (any system)
 //
 // Fails when a test fails, when nothing passed, when a listed file is missing or gave no result, or when a test file
 // that behaves differently on Windows is in no shard. Results are written to test-results/windows/.
@@ -179,15 +180,19 @@ function fail(message) {
 }
 
 const [name, part] = process.argv.slice(2);
-if (!(name in SHARDS)) fail(`unknown shard: ${name}`);
+if (name !== "check" && !(name in SHARDS)) fail(`unknown shard: ${name}`);
 
 const listed = new Set(Object.values(SHARDS).flatMap((files) => files ?? []));
 // scripts/test-kit holds node:test self-tests that vitest does not run (scripts/run-tests.mjs runs them).
 const unlisted = walk(ROOT).filter((file) => !listed.has(file) && !file.startsWith("scripts/test-kit/") && WINDOWS_BRANCH.test(fs.readFileSync(path.join(ROOT, file), "utf8")));
 if (unlisted.length > 0) fail(`test files with Windows-only behaviour that are in no shard: ${unlisted.join(", ")}`);
 const files = SHARDS[name] ?? [];
-const missing = files.filter((file) => !fs.existsSync(path.join(ROOT, file)));
+const missing = (name === "check" ? [...listed] : files).filter((file) => !fs.existsSync(path.join(ROOT, file)));
 if (missing.length > 0) fail(`listed test files do not exist: ${missing.join(", ")}`);
+if (name === "check") {
+  console.log(`every test file with Windows-only behaviour is in a shard (${listed.size} files listed)`);
+  process.exit(0);
+}
 
 const label = part ? `${name}-${part.replace("/", "of")}` : name;
 const out = path.join(ROOT, "test-results", "windows");
