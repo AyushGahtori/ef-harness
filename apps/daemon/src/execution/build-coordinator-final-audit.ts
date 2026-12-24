@@ -54,6 +54,9 @@ import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot
 import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
 
+/** Enough of what the app printed for the last few errors with their traces. */
+const SERVER_OUTPUT_KEPT = 3_000;
+
 /**
  * Runs the post-build completion audit against an immutable checkout of `harness/integration`:
  * Layer A deterministic checks, Layer B live route crawl (for UI projects with boot/browser ports),
@@ -91,6 +94,7 @@ export async function completionAudit(
   try {
     const runId = store.beginRun(runtime.projectId);
     self.auditNotChecked = [];
+    self.auditServerOutput = "";
     const snapshot = await self.readCheckoutSnapshot(slotPath);
     const catalog = self.readCanonicalCatalog(runtime.stateDb);
     const shardInputs = await self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
@@ -127,6 +131,7 @@ export async function completionAudit(
       stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
       ports: options.finalAuditPorts,
       firstDay,
+      onOutput: (text) => (self.auditServerOutput = `${self.auditServerOutput}\n${text}`.trim().slice(-SERVER_OUTPUT_KEPT)),
     }));
     const journeyFeature = new Map<string, string>();
     const journeyFindings: ConfirmedFinding[] = [];
@@ -610,7 +615,6 @@ export async function runLayerBAudit(
   options: BuildRunOptions,
   context?: LayerBContext,
 ): Promise<{ readonly summary: LayerBSummary; readonly findings: readonly ConfirmedFinding[] }> {
-  void self;
   const kind = toProjectKind(rawProjectKind);
   if (!isUiProjectKind(kind)) return skipped("non-UI project");
   const given = options.finalAuditPorts;
@@ -671,6 +675,7 @@ export async function runLayerBAudit(
       findings.push(...report.findings);
       findings.push(...(await screenCheckFindings(store, runId, app.baseUrl, context?.checks ?? [])));
     } finally {
+      self.auditServerOutput = (app.output?.() ?? "").slice(-SERVER_OUTPUT_KEPT);
       await app.stop();
     }
     if (app.alive()) findings.push(layerBFinding("leaked-process", `Leaked process ${String(app.pid)} after teardown`));

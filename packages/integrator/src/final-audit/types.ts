@@ -272,6 +272,8 @@ export interface ShardRun {
 
 export interface BootedApp {
   readonly baseUrl: string | null;
+  /** The last lines the app printed, where a server error shows its cause. */
+  readonly output?: () => string;
   readonly pid: number;
   readonly stop: () => Promise<void>;
   readonly alive: () => boolean;

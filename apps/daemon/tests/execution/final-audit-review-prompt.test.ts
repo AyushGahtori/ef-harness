@@ -1,7 +1,7 @@
 // covers: the finished app's code review is told the answer shape EF accepts, with lines it can point at
 import { parseFinalProjectAuditorV1, ShardedFinalProjectAuditor } from "@ef-harness/integrator";
 import { expect, it } from "vitest";
-import { brokenAddress } from "../../src/execution/audit-repair.js";
+import { brokenAddress, serverSaid } from "../../src/execution/audit-repair.js";
 import { FINAL_AUDIT_REVIEW_TEXT } from "../../src/prompts/final-audit.js";
 
 it("shows an answer that EF's own reader accepts", () => {
@@ -21,4 +21,9 @@ it("knows the same broken address on every page and size", () => {
   expect(brokenAddress("/ @ 375px HTTP 500 http://127.0.0.1:3000/api/tasks")).toBe("/api/tasks");
   expect(brokenAddress('it never appeared. Server error HTTP 502 on http://127.0.0.1:3001/api/tasks?x=1')).toBe("/api/tasks");
   expect(brokenAddress("the answer was 404")).toBeNull();
+});
+
+it("gives a repair what the server printed, or says that the error is hidden", () => {
+  expect(serverSaid("Error: no such table: tasks\n  at list (src/tasks.ts:3)")).toContain("no such table: tasks");
+  expect(serverSaid("VITE ready in 164 ms")).toContain("hides it");
 });

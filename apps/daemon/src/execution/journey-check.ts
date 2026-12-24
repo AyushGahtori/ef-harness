@@ -603,6 +603,8 @@ export async function runJourneys(input: {
   readonly ports?: JourneyPorts | undefined;
   /** The checkout's files from before the app first ran, when it has already run. */
   readonly firstDay?: FirstDayData | undefined;
+  /** Gets what the app printed each time it is about to be stopped. */
+  readonly onOutput?: ((text: string) => void) | undefined;
 }): Promise<JourneyResult[]> {
   const result = (journey: FeatureJourney, status: JourneyResult["status"], detail: string): JourneyResult => ({
     featureId: journey.featureId,
@@ -684,6 +686,7 @@ export async function runJourneys(input: {
         if (used && firstDay !== null) {
           const running: BootedApp | null = app;
           app = null;
+          input.onOutput?.(running?.output?.() ?? "");
           await running?.stop();
           firstDay.restore();
           try {
@@ -732,6 +735,7 @@ export async function runJourneys(input: {
     return results;
   } finally {
     await browser?.close().catch(() => undefined);
+    input.onOutput?.(app?.output?.() ?? "");
     await app?.stop().catch(() => undefined);
   }
 }
