@@ -741,8 +741,7 @@ export async function runPhase0IfNeeded(
       markSetupTasksDone(runtime.stateDb);
       return null;
     }
-    // The note says the setup passed, but its files are gone (N10): run it again from the start.
-    fs.rmSync(path.join(dataDir, "phase0-state.json"), { force: true });
+    // The note says the setup passed, but its files are gone (N10): the controller redoes the lost tasks.
   }
   // Phase 0 must run with HEAD attached to `harness/integration`, and the harness must never
   // switch the developer's own checkout. An attached linked worktree gives both: a real branch

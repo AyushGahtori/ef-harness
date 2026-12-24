@@ -148,9 +148,9 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
   "plan.changeModel": { working: "Starting…", result: replanned },
   "pipeline.stop": { working: "Stopping…", result: (r) => said(r.stopped, "Planning stopped.", r, "Nothing was running.") },
   "backups.list": read("backups.list"),
-  "backups.restore": { working: "Restoring…", then: ["backups.list"], result: (r) => said(r.restored, "Restored.", r, "Nothing was restored.") },
+  "backups.restore": { working: "Restoring…", then: ["backups.list"], result: (r) => said(r.restored, typeof r.note === "string" ? `Restored. ${r.note}` : "Restored.", r, "Nothing was restored.") },
   "backups.newer": read("backups.newer"),
-  "backups.restoreNewer": { working: "Restoring…", then: ["backups.newer"], result: (r) => said(r.restored, "Restored. The newer data was kept in the backups folder.", r, "Nothing was restored.") },
+  "backups.restoreNewer": { working: "Restoring…", then: ["backups.newer"], result: (r) => said(r.restored, `Restored. The newer data was kept in the backups folder.${typeof r.note === "string" ? ` ${r.note}` : ""}`, r, "Nothing was restored.") },
   "project.writeState": read("project.writeState"),
   "project.useHere": {
     working: "Taking over…",

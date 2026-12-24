@@ -181,14 +181,21 @@ function copyDaemon(resourcesRoot) {
 
 function copyHostTools(resourcesRoot, notes) {
   const gitName = process.platform === "win32" ? "git.exe" : "git";
-  const gitSrc = findOnPath(gitName);
+  // On Windows git.exe runs only with the files around it: a copy of the one file cannot even start a repository.
+  // So the whole pinned MinGit folder is shipped, the one a release ships (lib/tools-staging.mjs).
+  const minGit = process.platform === "win32" ? path.join(process.env.EF_TOOLS_DIR ?? "", "git") : null;
+  if (minGit !== null && (!process.env.EF_TOOLS_DIR || !fs.existsSync(path.join(minGit, "cmd", gitName)))) {
+    throw new Error("set EF_TOOLS_DIR to a folder with MinGit in git/ (node scripts/packaging/fetch-release-tools.mjs <folder>)");
+  }
+  const gitSrc = minGit === null ? findOnPath(gitName) : path.join(minGit, "cmd", gitName);
   if (!gitSrc) {
     throw new Error(`real ${gitName} was not found on PATH`);
   }
   const gitDestDir = path.join(resourcesRoot, "bin", "mingit", "cmd");
   ensureDir(gitDestDir);
   const gitDest = path.join(gitDestDir, gitName);
-  fs.copyFileSync(gitSrc, gitDest);
+  if (minGit === null) fs.copyFileSync(gitSrc, gitDest);
+  else fs.cpSync(minGit, path.dirname(gitDestDir), { recursive: true, force: true, dereference: true });
   fs.chmodSync(gitDest, 0o755);
   const gitVersion = readToolVersion(gitDest);
   fs.writeFileSync(
