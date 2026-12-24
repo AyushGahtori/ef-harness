@@ -29,6 +29,7 @@ interface Running {
 
 /** Every process on the computer, with the command that started it. */
 function processes(): Running[] {
+  if (process.platform !== "win32") return posixProcesses();
   const listed = execFileSync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"],
@@ -39,6 +40,24 @@ function processes(): Running[] {
     parent: row.ParentProcessId,
     command: row.CommandLine ?? "",
   }));
+}
+
+/** The same list on Linux, read from /proc. A process that ends while it is read is left out. */
+function posixProcesses(): Running[] {
+  const found: Running[] = [];
+  for (const name of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
+      const [state, parent] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      // A process that has ended and only waits to be collected is not left running.
+      if (state === "Z") continue;
+      found.push({ pid: Number(name), parent: Number(parent), command: fs.readFileSync(`/proc/${name}/cmdline`, "utf8").replaceAll("\0", " ") });
+    } catch {
+      continue;
+    }
+  }
+  return found;
 }
 
 /** What this test started (directly or not), or what still names the run's folder. */
