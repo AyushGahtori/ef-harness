@@ -1,5 +1,5 @@
 // covers: AREA-DURABLE — bug gate: the backend is killed at 10 random moments and the project opens every time
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +71,13 @@ describe("a backend that is killed", () => {
           // Say where the backend was when it did not answer: its log is in a profile the run deletes.
           const log = path.join(profileDir, "logs", "harnessd.jsonl");
           const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-40).join("\n") : "(no log)";
-          throw new Error(`after kill ${String(round + 1)}, ${String(Date.now() - asked)} ms, backend exit ${String(live.child.exitCode)}: ${String(error)}\n${tail}`);
+          // What it is waiting on: its own child processes, and whether it answers when asked again.
+          const children =
+            process.platform === "win32"
+              ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${String(live.child.pid)}" | ForEach-Object { "$($_.Name) since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" }`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).stdout
+              : "";
+          const again = await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).then(() => "answered", String);
+          throw new Error(`after kill ${String(round + 1)}: ${String(error)}; asked again: ${again} after ${String(Date.now() - asked)} ms; backend exit ${String(live.child.exitCode)}\nchildren at the stall:\n${children}\n${tail}`);
         })) as { project: { projectId: string } };
         expect(opened.project.projectId, `after kill ${String(round + 1)}`).toBe(created.project.projectId);
         await expect(live.channel.request("snapshot.get", {})).resolves.toMatchObject({ sections: expect.anything() });
