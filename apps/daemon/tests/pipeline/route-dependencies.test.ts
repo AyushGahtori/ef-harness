@@ -22,3 +22,17 @@ describe("a task that uses another feature's route", () => {
     expect(addRouteDependencies([waiting, loans], routes).added).toEqual([]);
   });
 });
+
+describe("a page that calls what its screen names", () => {
+  it("lists those contracts and starts after their routes, in its own feature too", () => {
+    const shop = [{ id: "contract:list", featureId: "F-Shop", route: "/api/products" }, { id: "contract:order", featureId: "F-Order", route: "/api/orders" }];
+    const plans = [
+      plan("F-Shop", [task("list-route", { contractIds: ["contract:list"] })]),
+      plan("F-Order", [task("order-route", { contractIds: ["contract:order"] }), task("order-page", { contractIds: ["contract:order"], wiringNeeds: [{ kind: "route", path: "/order", symbol: "OrderPage" }] })]),
+    ];
+    const result = addRouteDependencies(plans, shop, [{ route: "/order", calls: ["contract:list", "contract:order"] }]);
+    const page = result.plans[1]!.tasks[1]!;
+    expect(page.dependsOn).toEqual(["list-route", "order-route"]);
+    expect(page.contractIds).toEqual(["contract:order", "contract:list"]);
+  });
+});

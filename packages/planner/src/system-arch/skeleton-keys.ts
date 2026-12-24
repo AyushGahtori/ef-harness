@@ -49,7 +49,7 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton)];
+  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton), ...onceViolations(skeleton), ...limitViolations(skeleton)];
 }
 
 const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
@@ -168,7 +168,57 @@ function statusViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
   return [...found.values()];
 }
 
+const ONCE_KEY = /idempotency.?key/i;
+const KEY_COLUMN = /idempot|dedup|(?:request|client|attempt|submission)_?(?:id|key|token|ref)/i;
+
+/** A contract that answers a repeated request the same way needs the key kept in a table, or a restart forgets it. */
+function onceViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const keeps = (entity: SystemSkeleton["entities"][number]): boolean =>
+    /idempot|processed/i.test(entity.table) ||
+    entity.fields.some(
+      (field) =>
+        KEY_COLUMN.test(field.name) &&
+        (field.unique === true ||
+          (entity.indexes ?? []).some((index) => index.unique === true && index.columns.includes(field.name)) ||
+          (entity.unique_together ?? []).some((columns) => columns.includes(field.name))),
+    );
+  return skeleton.contracts
+    .filter((contract) => ONCE_KEY.test(JSON.stringify(contract)))
+    .filter((contract) => !skeleton.entities.some((entity) => (entity.owner === contract.producer || /idempot|processed/i.test(entity.table)) && keeps(entity)))
+    .map((contract) =>
+      violation(
+        "idempotency_not_stored",
+        `${contract.id} takes an idempotency key, but no table of ${contract.producer} stores it as unique, so a repeat after a restart is done twice. Add a column "idempotency_key" (nullable, unique) to the table it writes, or a processed_requests table with a unique key.`,
+        [contract.id],
+      ),
+    );
+}
+
+const snake = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+/** Columns a person does not write free text into, or whose form sets the length. */
+const NOT_TYPED = /(?:^|_)(?:id|at|date|time|hash|salt|token|key|password|email|url|status|kind|type|state|role|number|code|currency|locale)$/i;
+
+/** Text a person types in has its longest length written once, in the column; else every task makes up its own. */
+function limitViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const found = new Set<string>();
+  for (const contract of skeleton.contracts) {
+    if (!/^(?:POST|PUT|PATCH)$/i.test(contract.method ?? "")) continue;
+    const sent = new Set([...(contract.request_type ?? "").matchAll(/(\w+)\??\s*:\s*string\b/g)].map((match) => snake(match[1]!)));
+    for (const entity of skeleton.entities.filter((item) => item.owner === contract.producer)) {
+      for (const field of entity.fields) {
+        const name = snake(field.name);
+        // `name` in a request fills `customer_name` too.
+        const taken = [...sent].some((one) => name === one || name.endsWith(`_${one}`) || one.endsWith(`_${name}`));
+        if (!taken || !/text|char|string/i.test(field.type) || field.enum || field.references || field.max_length !== undefined || NOT_TYPED.test(name)) continue;
+        found.add(`${entity.table}.${field.name}`);
+      }
+    }
+  }
+  if (found.size === 0) return [];
+  return [violation("field_limit_missing", `A person types into ${[...found].join(", ")}, and no column says how long it may be. Add "max_length" to each.`, [...found])];
+}
+
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "route_method_disagrees" || code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "route_method_disagrees" || code === "account_never_created" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }

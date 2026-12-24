@@ -116,6 +116,7 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
         ...(column.unique === true ? { unique: true } : {}),
         ...(column.enum?.length ? { enum: column.enum } : {}),
         ...(column.references ? { references: column.references } : {}),
+        ...(column.max_length ? { max_length: column.max_length } : {}),
       })),
     })),
     contracts: byId(context.contracts).map((contract) => ({

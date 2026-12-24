@@ -4,8 +4,8 @@
     "sha256": "0d49ad7b2d3e2873ac54ad4ff92e58cdcf3d89f4db683b72379132079edf2ec5"
   },
   "feature-planner.schema-guide": {
-    "version": "1.13.0",
-    "sha256": "b7d0868684f03da935ddf489bee9f0547a11aec5302aee250b0b6544351eb07b"
+    "version": "1.14.0",
+    "sha256": "d5587c1be8317fbc40bbaa460234ff9901987d01d02c443804887b2fa71f29b1"
   },
   "final-audit.review": {
     "version": "1.0.0",
@@ -16,8 +16,8 @@
     "sha256": "7a283f2ebd6ec93b1bdc9a9cb6501fb1181e54b882432460da75a5e6f47ae0a0"
   },
   "plan.architecture-walk": {
-    "version": "1.1.0",
-    "sha256": "5896bef754f8c38550a309898d6b7e9698caf7e24fdba6802e0628358ac5dad1"
+    "version": "1.2.0",
+    "sha256": "cefe907b49724b1ee5277b7f81df15362f0dbe7e10b130edbb6815f18798dbe0"
   },
   "plan.task-walk": {
     "version": "1.0.0",
@@ -64,8 +64,8 @@
     "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
   },
   "system-architect.role": {
-    "version": "1.3.0",
-    "sha256": "035423096acd784016f390bae1f116db277c2b4a4999037975a74ca8d00c7f45"
+    "version": "1.4.0",
+    "sha256": "12bef46d51bf0e74a3b647188751a35d0fec360ea5fe478c171e04f785deeac5"
   },
   "system-architect.zone2": {
     "version": "1.0.0",

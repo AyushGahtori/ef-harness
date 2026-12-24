@@ -59,6 +59,7 @@ import {
 import { checkPlanCompleteness, featureProductView, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
 import { draftFiles } from "./draft-files.js";
 import { featureInputsHash, reusableFeaturePlans } from "./feature-reuse.js";
+import { exportThroughIndex } from "./feature-exports.js";
 import { addRouteDependencies } from "./route-dependencies.js";
 import {
   addRealDependencies,
@@ -755,7 +756,10 @@ export async function run(
     // task authoring so dependency edges are canonical on pass 1 and detail_hash never ping-pongs on resume.
     const dependencies = addRealDependencies(featurePlans);
     featurePlans.splice(0, featurePlans.length, ...dependencies.plans);
-    const onRoutes = addRouteDependencies(featurePlans, input.contracts ?? []);
+    const exported = exportThroughIndex(featurePlans);
+    featurePlans.splice(0, featurePlans.length, ...exported.plans);
+    if (exported.findings.length > 0) self.onLog?.("warn", "planning.index_exports.added", { items: exported.findings.slice(0, 50) });
+    const onRoutes = addRouteDependencies(featurePlans, input.contracts ?? [], [...screensByFeature.values()].flat());
     featurePlans.splice(0, featurePlans.length, ...onRoutes.plans);
     if (onRoutes.added.length > 0) self.onLog?.("info", "planning.route_dependencies.added", { count: onRoutes.added.length });
     if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });

@@ -110,7 +110,7 @@ export function journeyForWorker(db: ProjectStateDb, featureId: string | null): 
   if (journeys.length === 0) return "";
   const line = (step: JourneyStep, index: number): string =>
     `${String(index + 1)}. ${describeStep(step)}${step.do === "request" && step.body !== undefined ? ` sending ${step.body.slice(0, 160)}` : ""}`;
-  return `\n\n## How the finished app will be checked\nThese steps are run on the finished app, in order. Build it so that every one holds.\n${journeys
+  return `\n\n## How the finished app will be checked\nEach list below is run on its own, on the finished app as on its first day with no data, its steps in order. Build it so that every one holds.\n${journeys
     .map((journey) => `${journeys.length > 1 ? `${journey.title}:\n` : ""}${journey.steps.map(line).join("\n")}`)
     .join("\n")}`;
 }

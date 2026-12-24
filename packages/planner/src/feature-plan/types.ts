@@ -158,6 +158,7 @@ export interface EntityColumnInput {
   readonly default?: string;
   readonly enum?: readonly string[];
   readonly references?: { readonly table: string; readonly column?: string; readonly on_delete?: string };
+  readonly max_length?: number;
 }
 
 export interface EntityInput {

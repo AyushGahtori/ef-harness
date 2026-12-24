@@ -104,6 +104,22 @@ export function workerRuleLines(
   ];
 }
 
+/** What the design fixed once and every task must follow: how long typed text may be, and what one key stands for. */
+export function sharedRuleLines(
+  entities: readonly { readonly table?: string; readonly columns?: readonly { readonly name: string; readonly max_length?: number }[] }[],
+  contracts: readonly object[],
+): string[] {
+  const limits = entities.flatMap((entity) =>
+    (entity.columns ?? []).flatMap((column) => (column.max_length ? [`${entity.table ?? ""}.${column.name} at most ${String(column.max_length)} characters`] : [])),
+  );
+  return [
+    ...(limits.length === 0 ? [] : [`Longest text, the same in the page, the server and the table: ${limits.join("; ")}.`]),
+    ...(/idempotency.?key/i.test(JSON.stringify(contracts))
+      ? ["An idempotency key belongs to one attempt of the person: made when the form is opened, sent again on a double press or a retry after a lost answer, and made new only after success."]
+      : []),
+  ];
+}
+
 /** The requirements of architecture and planning: from the product plan when there is one, else from the matrices. */
 export function buildArchitectureRequirements(
   expandedSpec: ExpandedSpecArtifact,

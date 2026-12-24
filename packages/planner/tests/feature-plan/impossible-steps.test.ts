@@ -27,3 +27,26 @@ describe("journey steps that no correct app can pass", () => {
     expect(impossibleSteps([post("/api/loans", '{"toolId":"t-9"}'), status(404)])).toEqual([]);
   });
 });
+
+const goto = (path: string): JourneyStep => ({ do: "goto", path });
+const fill = (target: string, value: string): JourneyStep => ({ do: "fill", target, value });
+const click = (name: string): JourneyStep => ({ do: "click", target: `role=button[name=${name}]` });
+
+describe("a journey starts on an empty app", () => {
+  it("names a thing it uses and never made", () => {
+    const found = impossibleSteps([goto("/order"), fill("label=Quantity for Sourdough", "2"), click("Place order")]);
+    expect(found[0]).toContain("Sourdough");
+    expect(impossibleSteps([goto("/products"), fill("label=Name", "Sourdough"), click("Add product"), fill("label=Quantity for Sourdough", "2"), click("Save Sourdough")])).toEqual([]);
+  });
+
+  it("raises nothing for a to-do journey", () => {
+    expect(impossibleSteps([goto("/"), fill("label=New task", "Buy milk"), click("Add"), click("Delete Buy milk"), fill("label=Email for notifications", "a@b.co")])).toEqual([]);
+  });
+
+  it("names a sign-in to an account the journey never set up", () => {
+    const signIn = [goto("/owner/sign-in"), fill("label=Email", "o@b.co"), fill("label=Password", "correct-horse-9"), click("Sign in")];
+    expect(impossibleSteps(signIn, [], ["/owner/setup"])[0]).toContain("/owner/setup");
+    expect(impossibleSteps([goto("/owner/setup"), click("Set up owner"), ...signIn], [], ["/owner/setup"])).toEqual([]);
+    expect(impossibleSteps(signIn)).toEqual([]);
+  });
+});
