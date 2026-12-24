@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bakeryPlan } from "./bakery.js";
-import { addLaterItems, keepReviewLater, lostLifecycles, lostRules, parseProductPlan, type KeptFacts } from "../../src/product-plan/index.js";
+import { addLaterItems, keepReviewLater, changedRules, keepLifecycles, lostLifecycles, lostRules, parseProductPlan, type KeptFacts } from "../../src/product-plan/index.js";
 
 const decision = (id: string, value: string) => ({ id, title: id, value, basis: "explicit" });
 const facts = (changed: string[] = [], more: ReturnType<typeof decision>[] = []): KeptFacts => {
@@ -46,5 +46,35 @@ describe("what a review put off", () => {
     const again = keepReviewLater(before, reworded);
     expect(again.capabilities).toHaveLength(before.capabilities.length);
     expect(keepReviewLater(again, parseProductPlan(bakeryPlan())).capabilities.map((item) => item.title)).toContain("No reminder is sent");
+  });
+});
+
+describe("part of a lifecycle, and a rule that says something else", () => {
+  const life = { thing: "order", states: ["new", "ready", "paid", "cancelled"], moves: [{ from: "new", to: "ready", actor: "owner" }, { from: "new", to: "cancelled", actor: "owner" }], basis: ["D1"] };
+  const short = { ...life, states: ["new", "ready", "paid"], moves: [life.moves[0]!] };
+  const plan = (lifecycles: (typeof life)[]) => ({ ...parseProductPlan(bakeryPlan()), lifecycles });
+  const quiet = facts([], [decision("D1", "as before")]);
+
+  it("counts a lost state or move as lost, and puts it back", () => {
+    const lost = lostLifecycles([life], plan([short]), quiet);
+    expect(lost).toEqual([{ ...life, states: ["cancelled"], moves: [life.moves[1]] }]);
+    expect(keepLifecycles(plan([short]).lifecycles, lost)).toEqual([life]);
+  });
+
+  it("lets it go when an answer changed or the owner asked", () => {
+    expect(lostLifecycles([life], plan([short]), facts(["D1"], [decision("D1", "new answer")]))).toEqual([]);
+    expect(lostLifecycles([life], plan([short]), facts(["D9"], [decision("D1", "as before"), decision("D9", "Nobody can cancel: remove cancelled")]))).toEqual([]);
+    // A removal that is about something else explains nothing, also for a state with a short name.
+    expect(lostLifecycles([life], plan([{ ...life, states: ["ready", "paid", "cancelled"] }]), facts(["D9"], [decision("D1", "as before"), decision("D9", "Remove the photos")]))).toHaveLength(1);
+  });
+
+  it("names a rule that says something else under the same id", () => {
+    const rule = { id: "RULE-week", text: "A tool is lent for 14 days.", basis: ["D1"] };
+    const now = (text: string, basis = ["D1"]) => ({ ...parseProductPlan(bakeryPlan()), rules: [{ ...rule, text, basis }] });
+    expect(changedRules([rule], now("A tool is lent for 14 days at most."), quiet)).toEqual([]);
+    expect(changedRules([rule], now("A tool is lent for 7 days."), quiet)).toHaveLength(1);
+    expect(changedRules([rule], now("Members pay a deposit at the counter."), quiet)).toHaveLength(1);
+    expect(changedRules([rule], now("A tool is never lent for 14 days."), quiet)).toHaveLength(1);
+    expect(changedRules([rule], now("A tool is lent for 7 days.", ["D2"]), facts(["D2"], [decision("D1", "as before"), decision("D2", "7 days")]))).toEqual([]);
   });
 });
