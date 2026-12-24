@@ -12,14 +12,23 @@ export interface FastImportResult {
   readonly durationMs: number;
 }
 
+/** A temporary folder for what one git process reads or writes, removed afterwards. */
+function withScratch<T>(prefix: string, use: (folder: string) => T): T {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return use(folder);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /**
  * Stores many blobs with one git process and returns their ids in the order given. One process per file cost tens of
  * milliseconds each on Windows: a few hundred records took longer than the whole export may.
  */
 export function writeBlobs(repoPath: string, contents: readonly string[]): readonly string[] {
   if (contents.length === 0) return [];
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ef-blobs-"));
-  try {
+  return withScratch("ef-blobs-", (folder) => {
     const files = contents.map((content, index) => {
       const file = path.join(folder, String(index));
       fs.writeFileSync(file, content, "utf8");
@@ -37,9 +46,7 @@ export function writeBlobs(repoPath: string, contents: readonly string[]): reado
       throw new Error(`git hash-object failed: ${result.stderr ?? result.stdout}`);
     }
     return ids;
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
+  });
 }
 
 function mktree(repoPath: string, lines: readonly string[]): string {
@@ -88,7 +95,12 @@ function identityEnv(): NodeJS.ProcessEnv {
   return { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 }
 
-function commitViaTreeCache(
+/**
+ * The next commit on the branch, made by one git process: separate processes for the blobs, each folder's tree, the commit
+ * and the branch cost about 46 ms each on Windows. The tree is exactly the files already exported plus these changes.
+ * fast-import answers with the new ids in its marks file, and refuses to move the branch other than forward.
+ */
+function commitViaFastImport(
   repoPath: string,
   parent: string,
   ops: readonly FastImportFileOp[],
@@ -96,30 +108,50 @@ function commitViaTreeCache(
   blobCache: Record<string, string>,
 ): { readonly commitSha: string; readonly blobCache: Record<string, string> } {
   const entries = new Map<string, string>(Object.entries(blobCache));
-  const written = ops.filter((op) => op.mode !== "delete");
-  const ids = writeBlobs(repoPath, written.map((op) => op.content ?? ""));
   for (const op of ops) if (op.mode === "delete") entries.delete(op.path);
-  written.forEach((op, index) => entries.set(op.path, ids[index]!));
-  const treeSha = buildTreeSha(repoPath, entries);
-  const commit = spawnSync("git", ["commit-tree", treeSha, "-p", parent, "-m", message], {
-    cwd: repoPath,
-    encoding: "utf8",
-    windowsHide: true,
-    env: identityEnv(),
+  const written = ops.filter((op) => op.mode !== "delete");
+  const lines: string[] = [];
+  written.forEach((op, index) => {
+    const content = op.content ?? "";
+    lines.push("blob", `mark :${index + 1}`, `data ${Buffer.byteLength(content, "utf8")}`, content);
+    entries.set(op.path, `:${index + 1}`);
   });
-  if (commit.status !== 0) {
-    throw new Error(`git commit-tree failed: ${commit.stderr ?? commit.stdout}`);
-  }
-  const commitSha = (commit.stdout ?? "").trim();
-  const updateRef = spawnSync("git", ["update-ref", HARNESS_STATE_BRANCH, commitSha], {
-    cwd: repoPath,
-    encoding: "utf8",
-    windowsHide: true,
+  const commitMark = written.length + 1;
+  const body = `${message}\n`;
+  lines.push(`commit ${HARNESS_STATE_BRANCH}`, `mark :${commitMark}`);
+  lines.push(`committer EF Harness <foundation@ef-harness.local> ${Math.floor(Date.now() / 1000)} +0000`);
+  lines.push(`data ${Buffer.byteLength(body, "utf8")}`, body, `from ${parent}`, "deleteall");
+  for (const [filePath, id] of entries) lines.push(`M 100644 ${id} ${filePath}`);
+
+  return withScratch("ef-import-", (folder) => {
+    const marksFile = path.join(folder, "marks");
+    const result = spawnSync("git", ["fast-import", "--quiet", `--export-marks=${marksFile}`], {
+      cwd: repoPath,
+      input: `${lines.join("\n")}\n`,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.status !== 0) {
+      throw new Error(`git fast-import failed: ${result.stderr ?? result.stdout}`);
+    }
+    const ids = new Map(
+      fs
+        .readFileSync(marksFile, "utf8")
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => line.split(" ") as [string, string]),
+    );
+    const idOf = (id: string): string => {
+      const found = id.startsWith(":") ? ids.get(id) : id;
+      if (found === undefined) throw new Error(`git fast-import gave no id for ${id}`);
+      return found;
+    };
+    return {
+      commitSha: idOf(`:${commitMark}`),
+      blobCache: Object.fromEntries([...entries].map(([filePath, id]) => [filePath, idOf(id)])),
+    };
   });
-  if (updateRef.status !== 0) {
-    throw new Error(`git update-ref failed: ${updateRef.stderr ?? updateRef.stdout}`);
-  }
-  return { commitSha, blobCache: Object.fromEntries(entries) };
 }
 
 function importInitialFastImport(repoPath: string, ops: readonly FastImportFileOp[], message: string): string {
@@ -225,7 +257,7 @@ export class GitFastImportWriter {
       };
     }
 
-    const incremental = commitViaTreeCache(this.repoPath, parent, ops, message, blobCache);
+    const incremental = commitViaFastImport(this.repoPath, parent, ops, message, blobCache);
     return {
       commitSha: incremental.commitSha,
       noop: false,
