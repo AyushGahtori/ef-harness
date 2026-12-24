@@ -108,7 +108,8 @@ jobs:
           bun install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Location packages\cli
-          bun run script/build.ts --single --skip-install
+          # --baseline: the desktop build takes the CLI from cli-<os>-x64-baseline, and downloads another one without it.
+          bun run script/build.ts --single --baseline --skip-install
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Location ..\desktop
           bun run build
