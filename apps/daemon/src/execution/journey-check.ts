@@ -99,13 +99,15 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
   }));
 }
 
-/** The finished app's journey for a feature, as the worker reads it before writing code. */
-export function journeyForWorker(db: ProjectStateDb, featureId: string): string {
-  const steps = readFeatureJourneys(db).find((journey) => journey.featureId === featureId)?.steps ?? [];
-  if (steps.length === 0) return "";
+/** The finished app's journey for a feature (or, with no feature, for all of them), as the worker reads it before writing code. */
+export function journeyForWorker(db: ProjectStateDb, featureId: string | null): string {
+  const journeys = readFeatureJourneys(db).filter((journey) => journey.steps.length > 0 && (featureId === null || journey.featureId === featureId));
+  if (journeys.length === 0) return "";
   const line = (step: JourneyStep, index: number): string =>
     `${String(index + 1)}. ${describeStep(step)}${step.do === "request" && step.body !== undefined ? ` sending ${step.body.slice(0, 160)}` : ""}`;
-  return `\n\n## How the finished app will be checked\nThese steps are run on the finished app, in order. Build it so that every one holds.\n${steps.map(line).join("\n")}`;
+  return `\n\n## How the finished app will be checked\nThese steps are run on the finished app, in order. Build it so that every one holds.\n${journeys
+    .map((journey) => `${journeys.length > 1 ? `${journey.title}:\n` : ""}${journey.steps.map(line).join("\n")}`)
+    .join("\n")}`;
 }
 
 const UNPROVEN_SHOWN = 8;

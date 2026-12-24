@@ -139,4 +139,15 @@ describe("wiring the shared files", () => {
     expect(missingWiring("import { Theme } from './theme';\n<Theme>", [{ kind: "provider", path: "src/theme", symbol: "Theme" }])).toEqual([]);
     expect(missingWiring("const ThemeToggle = 1;", [{ kind: "provider", path: "src/theme", symbol: "Theme" }])).toHaveLength(1);
   });
+
+  it("a page that is imported from its own file and used is connected, whatever it is called there", () => {
+    const need = { kind: "route" as const, path: "/", symbol: "TaskScreen", files: ["src/web/root-page.tsx"] };
+    const app = (head: string, body: string): string => `${head}\nexport function App() { const hash = "#/"; ${body} }`;
+    expect(missingWiring(app('import RootPage from "./web/root-page";', "return <RootPage />;"), [need])).toEqual([]);
+    expect(missingWiring(app('import { Screen as Page } from "@/web/root-page.js";', "return <Page />;"), [need])).toEqual([]);
+    expect(missingWiring(app("", 'const Page = lazy(() => import("./web/root-page")); return <Page />;'), [need])).toEqual([]);
+    expect(missingWiring(app("", "return <main />;"), [need])).toHaveLength(1);
+    expect(missingWiring(app('import RootPage from "./web/root-page";', "return <main />;"), [need])).toHaveLength(1);
+    expect(missingWiring(app('import RootPage from "./other/page";', "return <RootPage />;"), [need])).toHaveLength(1);
+  });
 });

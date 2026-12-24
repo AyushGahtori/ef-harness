@@ -37,11 +37,33 @@ const hasLiteral = (text: string, value: string): boolean => quotes.some((quote)
 const hasWord = (text: string, symbol: string): boolean => symbol !== "" && new RegExp(`(?<![\\w$])${escapeRe(symbol)}(?![\\w$])`).test(text);
 const pageLiterals = (text: string): string[] => [...text.matchAll(/(["'`])(\/[\w\-/]*)\1/g)].map((match) => match[2]!);
 
+const moduleKey = (file: string): string => file.replace(/\.[cm]?[jt]sx?$/, "").replace(/\/index$/, "");
+
+/** Whether `text` imports something from one of `files` and uses it, whatever name it gives it. */
+function usesModule(text: string, files: readonly string[]): boolean {
+  const keys = files.map((file) => `/${moduleKey(file)}`);
+  const from = (specifier: string): boolean => {
+    const wanted = moduleKey(specifier.replace(/^(?:\.{1,2}\/|[@~]\/)+/, ""));
+    return /^[.@~]+\//.test(specifier) && wanted !== "" && keys.some((key) => key.endsWith(`/${wanted}`));
+  };
+  for (const match of text.matchAll(/^\s*import\s+(?!type\b)([^"';]+?)\s+from\s*["']([^"']+)["']/gm)) {
+    if (!from(match[2]!)) continue;
+    const names = match[1]!
+      .replace(/[{}]/g, ",")
+      .split(",")
+      .map((part) => part.trim().split(/\s+as\s+/).at(-1)!.trim())
+      .filter((name) => /^[A-Za-z_$][\w$]*$/.test(name));
+    const rest = text.replace(match[0], "");
+    if (names.some((name) => hasWord(rest, name))) return true;
+  }
+  return [...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].some((match) => from(match[1]!));
+}
+
 /** The needs `text` (the shared files together) does not yet meet. */
-export function missingWiring<T extends WiringNeed>(text: string, needs: readonly T[]): T[] {
+export function missingWiring<T extends WiringNeed & { readonly files?: readonly string[] }>(text: string, needs: readonly T[]): T[] {
   return needs.filter((need) => {
     if (need.kind === "nav") return !hasLiteral(text, need.path);
-    if (need.kind === "route") return !(hasLiteral(text, need.path) || hasWord(text, need.symbol));
+    if (need.kind === "route") return !(hasLiteral(text, need.path) || hasWord(text, need.symbol) || usesModule(text, need.files ?? []));
     return !hasWord(text, need.symbol);
   });
 }

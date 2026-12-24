@@ -18,10 +18,55 @@ function script(body: string): string {
   return `${body.trim()}\n`;
 }
 
-function entrySource(projectKind: ProjectKind): { readonly path: string; readonly source: string } {
+/** A Vite app's own server file: the dev server and the preview server hand it every /api request. */
+const API_ENTRY = `import type { IncomingMessage, ServerResponse } from "node:http";
+
+/**
+ * Every /api request arrives here, from \`dev\` and from \`preview\` (see vite.config.ts), so this file starts no server
+ * of its own. Connect each feature's handlers here by method and path. Pages are not served from this file.
+ */
+export async function handleApi(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  response.writeHead(404, { "content-type": "application/json" });
+  response.end(JSON.stringify({ error: { code: "NOT_FOUND", message: \`Nothing answers \${request.method ?? "GET"} \${request.url ?? "/"}\` } }));
+}
+`;
+
+const VITE_CONFIG = `import { createServer, defineConfig, type Connect, type Plugin, type ViteDevServer } from "vite";
+import react from "@vitejs/plugin-react";
+
+/** Sends every /api request to handleApi in src/server.ts, in \`dev\` and in \`preview\`. */
+function api(): Plugin {
+  const answer = (load: () => Promise<ViteDevServer>): Connect.NextHandleFunction => (request, response, next) => {
+    if (!/^\\/api(?:[/?]|$)/.test(request.url ?? "")) return next();
+    load()
+      .then((vite) => vite.ssrLoadModule("/src/server.ts"))
+      .then((server) => server["handleApi"](request, response))
+      .catch(next);
+  };
+  return {
+    name: "api",
+    configureServer: (vite) => {
+      vite.middlewares.use(answer(() => Promise.resolve(vite)));
+    },
+    configurePreviewServer: (preview) => {
+      let loader: Promise<ViteDevServer> | undefined;
+      const start = () => createServer({ configFile: false, appType: "custom", server: { middlewareMode: true, hmr: false, ws: false } });
+      preview.middlewares.use(answer(() => (loader ??= start())));
+      preview.httpServer.on("close", () => void loader?.then((vite) => vite.close()));
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [react(), api()],
+});
+`;
+
+function entrySource(projectKind: ProjectKind, stackOverview?: string): { readonly path: string; readonly source: string } {
   if (projectKind === "headless_cli") {
     return { path: "src/cli.ts", source: "export const entry = \"cli\";\nexport function main(): number {\n  return 0;\n}\n" };
   }
+  if (isViteReactStack(stackOverview)) return { path: "src/server.ts", source: API_ENTRY };
   return { path: "src/server.ts", source: "export const entry = \"server\";\nexport function health(): { readonly ok: true } {\n  return { ok: true };\n}\n" };
 }
 
@@ -34,7 +79,7 @@ function tokensJson(): string {
   return `${JSON.stringify({ color, space: { "4": { $type: "dimension", $value: "4px" } } }, null, 2)}\n`;
 }
 
-function isViteReactStack(stackOverview?: string): boolean {
+export function isViteReactStack(stackOverview?: string): boolean {
   const stack = (stackOverview ?? "").toLowerCase();
   return /\bvite\b/.test(stack) || (/\breact\b/.test(stack) && !/\bnext(?:\.js|js| \d+)\b/.test(stack));
 }
@@ -114,14 +159,14 @@ export function filesForTask(
   projectKind: ProjectKind,
   stackOverview?: string,
 ): Readonly<Record<string, string>> {
-  const entry = entrySource(projectKind);
+  const entry = entrySource(projectKind, stackOverview);
   switch (taskId) {
     case "P0.1": {
       const viteReact = isViteReactStack(stackOverview);
       const viteFiles: Record<string, string> = viteReact
         ? {
             "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
-            "vite.config.ts": `import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig({\n  plugins: [react()],\n});\n`,
+            "vite.config.ts": VITE_CONFIG,
             "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
             "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
           }

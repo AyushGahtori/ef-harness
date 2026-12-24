@@ -11,6 +11,7 @@ import {
 import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
 import { narrativeOf } from "./narrative.js";
 import { exportModules, resolveBareExport } from "../../feature-plan/journey-script.js";
+import { isViteReactStack } from "../../phase0/foundation-files.js";
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
 export interface GoldFeature {
@@ -198,6 +199,9 @@ function assembleTasks(
     : primaryFlow
       ? `"${primaryFlow.title}" completes with visible result`
       : "the primary end-to-end journey completes with visible result";
+  const stackNames = isRecord(input.draft) ? arrayOf(input.draft.stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`) : [];
+  // The starter's vite.config.ts already hands /api to this file (see phase0/foundation-files.ts).
+  const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
   const completion: GoldTask = {
     id: "FI-APP",
     title: "Full-application wiring, seed verification, and end-to-end journey",
@@ -205,7 +209,9 @@ function assembleTasks(
     level: "Senior",
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
-    goal: "Wire every feature route into the app entry, apply schema.sql, seed fixtures, and run the end-to-end journey.",
+    goal: servesApi
+      ? "Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request. The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server."
+      : "Wire every feature route into the app entry, apply schema.sql, seed fixtures, and run the end-to-end journey.",
     checks: [
       {
         id: "CHK-E2E",

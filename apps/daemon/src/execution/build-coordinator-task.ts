@@ -15,7 +15,7 @@ import {
 } from "@ef-harness/completeness-gate";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import type { broker as portabilityBroker } from "@ef-harness/portability";
-import { GitWorkspace, type SliceGraph } from "@ef-harness/planner";
+import { GitWorkspace, parseTaskDetail, type SliceGraph } from "@ef-harness/planner";
 import { opencode } from "@ef-harness/runtime-adapters";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { sha256Hex, verifierLeafAudit, type HintLadderPayload } from "@ef-harness/verifier";
@@ -1065,6 +1065,20 @@ function holdForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, tas
   return { taskId, outcome: "held" as const };
 }
 
+/** What the tasks before this one export, so a wiring task knows what there is to connect. */
+function finishedModules(runtime: ActiveProjectRuntime, task: PlannedTaskRow): string {
+  const lines = task.dependsOn.flatMap((id) => {
+    const row = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [id])[0];
+    if (typeof row?.fields !== "string") return [];
+    const fields = JSON.parse(row.fields) as { detail?: unknown; write_scope?: unknown };
+    const { detail } = parseTaskDetail(fields.detail);
+    if (detail === null || detail.exports.length === 0) return [];
+    const files = Array.isArray(fields.write_scope) ? fields.write_scope.join(", ") : id;
+    return [`- ${files}`, ...detail.exports.map((item) => `  - ${item.signature === "" ? item.name : item.signature}`)];
+  });
+  return lines.length === 0 ? "" : `\n\n## What the finished parts export\nRead a file before you import from it: its code is what counts.\n${lines.join("\n")}`;
+}
+
 export function compileNarrowBrief(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -1076,14 +1090,18 @@ export function compileNarrowBrief(
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
   // Seen before the first line of code: what will be done to the finished app, and what must show.
-  const feedback = `${journeyForWorker(runtime.stateDb, task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
+  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
   let persistedCompiledBrief = "";
+  let detail: unknown;
+  let planned = "";
   try {
-    const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [
+    const nodeRow = sqlAll(runtime.stateDb, "SELECT fields, text FROM nodes WHERE id = ?", [
       task.taskId,
-    ])[0] as { fields?: unknown } | undefined;
+    ])[0] as { fields?: unknown; text?: unknown } | undefined;
+    if (typeof nodeRow?.text === "string") planned = nodeRow.text.trim();
     if (typeof nodeRow?.fields === "string") {
-      const parsedFields = JSON.parse(nodeRow.fields) as { compiled_brief_text?: unknown };
+      const parsedFields = JSON.parse(nodeRow.fields) as { compiled_brief_text?: unknown; detail?: unknown };
+      detail = parsedFields.detail;
       if (typeof parsedFields.compiled_brief_text === "string") {
         persistedCompiledBrief = parsedFields.compiled_brief_text.trim();
       }
@@ -1108,11 +1126,13 @@ export function compileNarrowBrief(
         version: 1,
         contentHash: sha256Hex(taskText),
         title: taskGoal(task),
-        text: taskText,
+        text: planned === "" || planned === taskGoal(task) ? taskText : `${taskText}\n${planned}`,
         status: "active",
         fields: {
           write_scope: [...task.writeScope],
           implements: [...task.implementsRequirementIds],
+          // The steps the plan wrote for this task (the final wiring task has no prepared brief, only these).
+          ...(detail === undefined ? {} : { detail: detail as SliceGraph["nodes"][number]["fields"][string] }),
         },
       },
     ],
@@ -1140,7 +1160,7 @@ export function compileNarrowBrief(
   });
   const rawText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
   // The attempt MCP lease serves kb.get/kb.search and harness.run, so the brief advertises them.
-  const baseText = limitBrief(rawText.replace(/\n{3,}/g, "\n\n"));
+  const baseText = limitBrief(`${rawText}${finishedModules(runtime, task)}`.replace(/\n{3,}/g, "\n\n"));
   return hintStep
     ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.${feedback}`
     : `${baseText}${feedback}`;
