@@ -149,9 +149,8 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
   if (plan.actors.length === 0) say("actors: name the people who use the app.");
   const actor = (name: string) => plan.actors.find((item) => sameName(item.name, name));
   for (const item of plan.capabilities) {
-    if (!inVersionOne(item.priority)) continue;
     if (!actor(item.actor)) say(`capability ${item.id}: actor "${item.actor}" is not in actors. Use one of them or add it.`);
-    else if (!plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor))) {
+    else if (inVersionOne(item.priority) && !plan.permissions.some((one) => one.allowed && sameName(one.actor, item.actor))) {
       say(`capability ${item.id}: no permission allows the ${item.actor} anything. Add a permissions entry with allowed true.`);
     }
   }

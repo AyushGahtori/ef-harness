@@ -236,7 +236,9 @@ export async function executePipeline(
           changes: readPlanChanges(stateDb),
           exclusions: readNegativeConstraints(stateDb),
           ...(self.onLog ? { onLog: self.onLog } : {}),
-          onNote: (text) => activity({ stage: "spec_expansion", kind: "step", status: "done", text }),
+          onNote: (text) => {
+            if (!self.stopRequested) activity({ stage: "spec_expansion", kind: "step", status: "done", text });
+          },
         }),
       );
     } catch (error) {
