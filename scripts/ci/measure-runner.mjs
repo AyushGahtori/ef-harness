@@ -40,6 +40,13 @@ const waited = time(() => {
   }
 });
 holder.kill();
+const again = fs.mkdtempSync(path.join(os.tmpdir(), "ef-held-"));
+const second = spawn(process.execPath, ["-e", "process.stdout.write('up'); setTimeout(() => {}, 1000)"], { cwd: again, stdio: ["ignore", "pipe", "ignore"] });
+await new Promise((resolve) => second.stdout.once("data", resolve));
+const from = performance.now();
+const asyncOutcome = await fs.promises.rm(again, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).then(() => "removed", (error) => `failed with ${error.code}`);
+console.log(`::notice title=speed::the async rm of a folder in use for 1 s: ${asyncOutcome} after ${Math.round(performance.now() - from)} ms`);
+second.kill();
 console.log(`::notice title=speed::rmSync of a folder in use for 1 s: ${outcome} after ${waited} ms (node ${process.version})`);
 // And a real git folder, whose object files are read only.
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ef-repo-"));
