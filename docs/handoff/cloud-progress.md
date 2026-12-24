@@ -2,11 +2,10 @@
 
 The working note of the cloud session. A session that starts again after a usage limit continues from here.
 Owner's rule for usage: the AI that plays the model in test runs is Haiku at low or medium effort only; helper agents
-are Sonnet at medium effort, two at most.
+are Sonnet at medium effort, two or three at once.
 
 ## Owner's rule for helpers
-The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium. At most two run at the
-same time, the test AI included.
+The test AI is Haiku at low or medium effort, nothing else. Helper agents are Sonnet at medium, two or three at once.
 
 Owner's direction, 24 December: planning is the product. Architecture, how the work is divided, feature research, feature
 planning and MVP planning have to be excellent; code quality comes second. The lead does the thinking and guides two or
@@ -104,6 +103,13 @@ can show the first one again until a reload.
 42. When planning used up the spending cap, EF said the model had failed twice and told the person to add another one. It now names the cap and says to raise it and press Retry.
 43. After a change to the plan, the tasks and checks of the earlier plan stayed active. The build ran both plans, and an old check still demanded a login to place an order. A feature that is planned again now drops its earlier, unstarted tasks, checks and links first.
 44. The message `password: "Password is required"` was taken for a leaked secret, so a correct sign-in task was refused. Plain words are no longer read as a key.
+45. After an earlier version was restored, the next build could not start: the first setup did not accept its own earlier work. Lost setup tasks are now done again, and branches the records do not know are kept under `harness/kept/`.
+46. The planner heard one fault per round and gave up after ten. It now hears all of them at once.
+47. Files, checks and documents of features that a new design dropped stayed in the plan files.
+48. Closing EF while an AI key was being removed left a connection nobody could remove.
+49. Every table lost its unique keys, allowed values, defaults and parent tables: the planning step saved a thinner copy over the architect's. `schema.sql`, the planner and the workers now get all of it, and a note such as "now" is never written as a default value.
+50. Questions that do not apply were listed at the top of `PRODUCT.md` as wishes that were put off.
+51. Restoring an earlier version brought back the plan and not the code. Now both, and the newer code is kept.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
