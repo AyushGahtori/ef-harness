@@ -35,6 +35,30 @@ export function architectureSectionData(plan: AssembledPlan): ArchitectureSectio
   };
 }
 
+/** A table and a picture of how people get from page to page. */
+function navSection(plan: AssembledPlan): string[] {
+  const nav = plan.nav;
+  if (!nav || nav.pages.length < 2) return [];
+  const id = (route: string): string => `p${String(nav.pages.findIndex((page) => page.route === route))}`;
+  const cell = (values: readonly string[], empty: string): string => (values.length === 0 ? empty : values.join("; ")).replace(/\|/g, "/");
+  return [
+    "## How people get around",
+    "",
+    ...nav.starts,
+    "",
+    "| Page | For | Reached from | Leads to |",
+    "| --- | --- | --- | --- |",
+    ...nav.pages.map((page) => `| \`${page.route}\` | ${page.signedIn ? "signed in" : "anyone"} | ${cell(page.from, "nothing")} | ${cell(page.leads.map((route) => `\`${route}\``), "-")} |`),
+    "",
+    "```mermaid",
+    "flowchart LR",
+    ...nav.pages.map((page) => `  ${id(page.route)}["${page.route.replace(/["\[\]{}]/g, "")}"]`),
+    ...nav.pages.flatMap((page) => page.leads.map((to) => `  ${id(page.route)} --> ${id(to)}`)),
+    "```",
+    "",
+  ];
+}
+
 export function renderArchitectureMd(plan: AssembledPlan, data: ArchitectureSectionData = architectureSectionData(plan)): string {
   const cited: Cited = new Set();
   // The data and API narrative stay in their topic files; ARCHITECTURE.md states them as tables instead.
@@ -59,6 +83,7 @@ export function renderArchitectureMd(plan: AssembledPlan, data: ArchitectureSect
     ...openQuestionsSection(data.openQuestions),
     ...stackSection(plan),
     ...(plan.blocks?.length ? ["## Shared building blocks", "", ...plan.blocks.map((item) => `- ${item}`), ""] : []),
+    ...navSection(plan),
     ...(plan.sides?.length ? ["## Browser and server", "", ...plan.sides.map((item) => `- ${item}`), ""] : []),
     ...environmentSection(plan),
     ...featuresSection(plan),

@@ -351,6 +351,8 @@ export function skeletonDraft(
         states: screen.states,
         calls: screen.calls,
         screen_owner: screen.owner,
+        ...(screen.signed_in !== undefined ? { signed_in: screen.signed_in } : {}),
+        ...(screen.reached_from ? { reached_from: screen.reached_from } : {}),
       }),
     );
   }

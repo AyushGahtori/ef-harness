@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — a unit check is compared with the signature of the function it calls, as the runner calls it
 import { describe, expect, it } from "vitest";
-import { fitCheck, misfits, parseSignature, type FitCheck } from "../../src/task-author/check-fit.js";
+import { fitCheck, misfits, parseSignature, signatureFor, type FitCheck } from "../../src/task-author/check-fit.js";
 import { MAX_TASK_AUTHOR_REPAIRS, authorTasks, buildTaskContextPacket, type AuthorCheck, type AuthorWorld, type TaskAuthorNode, type TaskAuthorPort } from "../../src/task-author/index.js";
 
 /** One leaf task with one check. */
@@ -78,6 +78,42 @@ describe("what a check is compared with", () => {
 
   it("leaves an assertion that looks at one part to the runner", () => {
     expect(misfits(check("f", "[]", "[]", "expect(result.orders).toEqual([])"), parseSignature("f(): { orders: string[] }")!)).toEqual([]);
+  });
+});
+
+describe("only a check that can never pass is weakened", () => {
+  const fitted = (input: string, expected: string, signature: string) => fitCheck(check("f", input, expected), parseSignature(signature)!);
+
+  it.each([
+    ["no cookie", "", "401", "GET(request: Request, context: { params: Record<string, string> }): Promise<Response>"],
+    ["a cookie", '[{"cookie":"session=1"}]', "200", "GET(request: Request, context: { params: Record<string, string> }): Promise<Response>"],
+    ["a body", '[{"body":{"title":""}}]', "400", "POST(request: Request): Promise<Response>"],
+    ["a Next.js handler", '[{"cookie":"s=1"}]', "200", "GET(request: NextRequest): Promise<NextResponse>"],
+  ])("leaves a route handler check alone: %s", (_what, input, expected, signature) => {
+    expect(misfits(check("f", input, expected), parseSignature(signature)!)).toEqual([]);
+    expect(fitted(input, expected, signature)).toBeNull();
+  });
+
+  it.each([
+    ["an argument of another type", "[5]", '"A"', "f(text: string): string"],
+    ["a value that is missing", "[]", "3", "f(left: number): number"],
+    ["a string for an object", '["x"]', "false", "f(draft: { id: string }): boolean"],
+    ["a status in an object answer", "[]", "401", "f(): { status: number; body: unknown }"],
+    ["a shape of type names", "[]", '{"$type":"string"}', "f(): string"],
+  ])("keeps the check on %s", (_what, input, expected, signature) => {
+    expect(fitted(input, expected, signature)).toBeNull();
+  });
+
+  it.each(['[{}, "Dune"]', '["db", "Dune"]', '[null, "Dune"]'])("reads the database stand-in of %s as the runner does", (input) => {
+    expect(misfits(check("f", input, '"Dune"'), parseSignature("f(db: DatabaseSync, title: string): string")!)).toEqual([]);
+    expect(fitted(input, '"Dune"', "f(db: DatabaseSync, title: string): string")).toBeNull();
+    // A function that opens the database itself: the stand-in goes, never the real value.
+    expect(fitted(input, '"Dune"', "f(title: string): string")).toMatchObject({ input: '["Dune"]' });
+  });
+
+  it("takes no signature from two exports of one name that differ", () => {
+    const exports = [{ name: "f", signature: "f(a: string): string" }, { name: "f", signature: "f(a: string): number" }];
+    expect(signatureFor(check("f", "[]", "1"), exports)).toBeNull();
   });
 });
 

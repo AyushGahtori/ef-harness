@@ -368,6 +368,15 @@ export function unfitChecks(plan) {
 }
 
 /** The router's form where the plan names the starter's router; else the form most of the handlers have. */
+/** Unit checks that only ask whether the export is there, planned so or given up by the planner. */
+export function existenceChecks(plan) {
+  const title = "Checks that only confirm that something exists";
+  const units = plan.features.flatMap((feature) => feature.tasks.flatMap((task) => (task.checks ?? []).filter((check) => check.kind === "unit").map((check) => ({ feature, check }))));
+  if (units.length === 0) return skipped("existence_checks", title, "no unit check");
+  const offenders = units.filter(({ check }) => check.example?.assertion === "module_contract").map(({ feature, check }) => at(feature.file, `${check.id} (${check.exportName ?? "no export"})`));
+  return result("existence_checks", title, offenders, { note: `of ${units.length} unit checks` });
+}
+
 export function handlerShapes(plan) {
   const title = "Route handlers in another shape than the plan's own";
   const request = "takes a Request";
@@ -395,6 +404,27 @@ export function pagesBehindIndex(plan) {
     return exports.some((m) => m[2] !== "component" && m[2] !== "type") ? exports.filter((m) => m[2] === "component").map((m) => at(doc.id, `index.ts exports the page ${m[1]} next to server code`)) : [];
   });
   return result("pages_behind_index", title, offenders, { note: `of ${doors.length} index files` });
+}
+
+/** From the plan's own table; an older plan has none, so a task text that leads to the page is looked for. */
+export function unreachablePages(plan) {
+  const title = "Pages nobody can reach";
+  const rows = [...(plan.files["ARCHITECTURE.md"] ?? "").matchAll(/^\| `(\/[^`]*)` \| (?:anyone|signed in) \| ([^|]*) \|/gm)];
+  if (rows.length > 0) {
+    const offenders = rows.filter((row) => row[2].trim() === "nothing").map((row) => at("ARCHITECTURE.md", row[1]));
+    return result("unreachable_pages", title, offenders, { note: `of ${rows.length} pages` });
+  }
+  // Without a recorded page list, the addresses the journeys open are the pages.
+  const opened = plan.features.flatMap((f) => (f.journey ?? []).filter((step) => step.do === "goto").map((step) => step.path));
+  const routes = [...new Set([...pagesOf(plan).map((page) => page.path), ...opened].filter((route) => route !== "/"))];
+  if (routes.length === 0 || plan.taskDocs.length === 0) return skipped("unreachable_pages", title, "no pages besides the front page, or no task files");
+  const said = plan.taskDocs.map((doc) => doc.text).join("\n");
+  const offenders = routes.filter((route) => {
+    const address = `${route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`;
+    const lead = "\\b(?:link\\w*|menu|redirect\\w*|navigat\\w*|goes to|go to|sends? (?:them |the \\w+ )?to)\\b";
+    return !new RegExp(`${lead}[^.\\n]{0,80}${address}|${address}[^.\\n]{0,40}\\b(?:link|menu entry)\\b`, "i").test(said);
+  });
+  return result("unreachable_pages", title, offenders.map((route) => at("tasks", `no task links to ${route}`)), { note: `of ${routes.length} pages, read from the task texts` });
 }
 
 export function missingDependencies(plan) {
@@ -583,8 +613,10 @@ export function scorePlan(plan) {
     missingData(plan),
     routeConflicts(plan),
     pageCoverage(plan),
+    unreachablePages(plan),
     journeySteps(plan),
     unfitChecks(plan),
+    existenceChecks(plan),
     handlerShapes(plan),
     pagesBehindIndex(plan),
     missingDependencies(plan),

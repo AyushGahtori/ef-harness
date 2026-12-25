@@ -51,6 +51,34 @@ describe("restore an earlier version", () => {
   });
 });
 
+describe("a restore that fails", () => {
+  it("keeps the chosen copy, although saving the current state pushed it out of the list", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-restore-fail-"));
+    try {
+      const dbPath = path.join(root, "state.db");
+      const backupsDir = path.join(root, "backups");
+      const start = Date.parse("2026-01-01T00:00:00Z");
+      for (let index = 1; index <= 5; index += 1) {
+        write(dbPath, `copy ${String(index)}`, index);
+        runBackupBefore({ dbPath, backupsDir, step: "restore", now: start + index * 60_000 });
+      }
+      const oldest = listRestorePoints(backupsDir).at(-1)!.id;
+      const close = (): never => {
+        throw new Error("the database is busy");
+      };
+      await expect(restorePoint({ dbPath, workspaceDir: root, id: oldest, close })).rejects.toThrow("busy");
+
+      expect(listRestorePoints(backupsDir).map((point) => point.id)).toContain(oldest);
+      await restorePoint({ dbPath, workspaceDir: root, id: oldest, close: () => undefined });
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      expect(db.prepare("SELECT value FROM meta WHERE key = 'note'").get()).toEqual({ value: "copy 1" });
+      db.close();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 }

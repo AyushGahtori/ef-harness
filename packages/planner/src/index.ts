@@ -1338,3 +1338,4 @@ export type { EntityColumnInput, WiringNeed } from "./feature-plan/index.js";
 export type { GoldPlanInput } from "./views-export/index.js";
 export * from "./design-docs/index.js";
 export * from "./product-plan/index.js";
+export { linkedJourneys, menuFile, navLines, navPlan, navScreens, type NavPlan } from "./system-arch/nav.js";

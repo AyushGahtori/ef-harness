@@ -1,3 +1,4 @@
+import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
 import { ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
@@ -49,6 +50,8 @@ export interface AssembledPlan {
   readonly tasks: readonly GoldTask[];
   /** Shared pieces of the starter: its own section in ARCHITECTURE.md, and told to every writer of code. */
   readonly blocks: readonly string[];
+  /** How people get from page to page; null where EF does not plan that. */
+  readonly nav: NavPlan | null;
   /** Vite apps: which files of each feature run where. */
   readonly sides: readonly string[];
   readonly conventions: readonly string[];
@@ -131,16 +134,19 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const rule =
     input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
   const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule });
+  // How people get from page to page, from the screens of the design. An existing repository has its own menus.
+  const nav = rule === null ? null : navPlan(navScreens(active.filter((node) => node.fields.arch_role === "screen").map((node) => node.fields)), contracts.map((item) => ({ route: item.route ?? "", ...(item.method !== undefined ? { method: item.method } : {}) })));
+  const menu = nav === null || rule === null ? [] : navLines(nav, menuFile(rule));
   // With the starter's router there is one error shape, whatever was drafted.
   const errorEnvelope = starterRoutes ? "{ ok: false, error: { code: string; message: string } }" : typeof draft.error_envelope === "string" ? draft.error_envelope : "";
   const world = authorWorld({
-    tasks: assembled.tasks,
+    tasks: withMenu(assembled.tasks, menu),
     contracts,
     entities,
     adrs,
     decisions,
     flows,
-    conventions: [...conventions, ...blocks],
+    conventions: [...conventions, ...blocks, ...menu],
     handlers: starterRoutes,
     ownTests: input.testCommand !== undefined,
     browser: rule === "vite",
@@ -149,12 +155,12 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     active,
     requirementGroups: requirementGroupsOf(input),
   });
-  const tasks = withDetails(assembled.tasks, world, active);
+  const tasks = withDetails(withMenu(assembled.tasks, menu), world, active);
   const sides = rule === "vite" ? sidesByFeature(tasks, features) : [];
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), nav, sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
@@ -885,6 +891,19 @@ function withDetails(tasks: readonly GoldTask[], world: AuthorWorld, active: Gol
     }
     const chosen = detail ?? derived.get(task.id);
     return chosen === undefined ? task : { ...task, detail: chosen };
+  });
+}
+
+/** The wiring task draws the menu and a page task draws the links inside its page: said in their goals. */
+function withMenu(tasks: readonly GoldTask[], menu: readonly string[]): GoldTask[] {
+  if (menu.length === 0) return [...tasks];
+  return tasks.map((task) => {
+    if (task.id === "FI-APP") return { ...task, goal: `${task.goal} Draw the menu and every link with exactly these words. ${menu.join(" ")}` };
+    const own = menu.filter((line) => {
+      const from = /^The page (\/\S*) has a link/.exec(line)?.[1];
+      return from !== undefined && task.writeScope.some((file) => /\.[jt]sx$/.test(file)) && new RegExp(`(?:^|\\s)${from}(?=[\\s.,]|$)`).test(task.goal);
+    });
+    return own.length === 0 ? task : { ...task, goal: `${task.goal} It must: ${own.join(" ")}` };
   });
 }
 

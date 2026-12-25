@@ -1,6 +1,7 @@
 // covers: AREA-PLAN — one form for route handlers and one signature for each export
 import { describe, expect, it } from "vitest";
-import { buildingBlocks, isRequestHandler, usesStarterRoutes } from "../../src/phase0/handlers.js";
+import { buildingBlocks, handlerMisfits, isRequestHandler, usesStarterRoutes } from "../../src/phase0/handlers.js";
+import { linkMisfits } from "../../src/system-arch/nav.js";
 import { MAX_TASK_AUTHOR_REPAIRS, authorTasks, settleSignatures, type AuthorWorld, type TaskAuthorNode, type TaskDetail } from "../../src/task-author/index.js";
 
 const OWNER = "requireOwner(db: DatabaseSync, token: string | undefined, nowUtc: string)";
@@ -89,5 +90,26 @@ describe("a handler in another shape", () => {
     expect(told).toHaveLength(MAX_TASK_AUTHOR_REPAIRS);
     expect(told[0]).toContain("a route handler is GET(request: Request");
     expect(out.get("route")!.detail.exports[0]!.signature).toBe("GET(request: Request, context: { params: Record<string, string> }): Promise<Response>");
+  });
+});
+
+describe("steps that still speak of another shape", () => {
+  const route = [{ name: "POST", signature: "POST(request: Request): Promise<Response>" }];
+  it.each(["Read req.body and check the name.", "Take the token from req.cookie.", "Use request.params.orderId."])("is said in the repair: %s", (detail) => {
+    expect(handlerMisfits(route, [{ detail }])).toEqual([expect.stringContaining("await request.json()")]);
+  });
+  it("is quiet for the right words, and for a task with no handler", () => {
+    expect(handlerMisfits(route, [{ detail: "Read await request.json() and context.params.orderId." }])).toEqual([]);
+    expect(handlerMisfits([{ name: "save", signature: "save(req: Draft): void" }], [{ detail: "Read req.body." }])).toEqual([]);
+  });
+});
+
+describe("a link a page must have", () => {
+  const goal = 'Show the shop. It must: The page / has a link "Order for pickup" to /order.';
+  it("is asked for in the repair when no step draws it", () => {
+    expect(linkMisfits(goal, [{ detail: "List the breads." }])).toEqual([expect.stringContaining('"Order for pickup"')]);
+    expect(linkMisfits(goal, [{ detail: 'Add the link "Order for pickup" to /order.' }])).toEqual([]);
+    // The wiring task's menu lines are not a page's own must.
+    expect(linkMisfits('Draw the menu. The page / has a link "Order for pickup" to /order.', [{ detail: "x" }])).toEqual([]);
   });
 });

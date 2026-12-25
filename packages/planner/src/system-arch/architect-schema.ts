@@ -1,3 +1,4 @@
+import { navScreens } from "./nav.js";
 import { type DraftCleanups, normalizeArchitectDraft } from "./draft-normalize.js";
 import {
   type ArchitectureViolation,
@@ -268,14 +269,16 @@ function readQualityTarget(value: unknown, path: string, errors: string[]): Qual
 function readScreen(value: unknown, path: string, errors: string[]): ScreenSpec | null {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["route", "purpose", "states", "calls", "owner"], path, errors);
+  exactKeys(record, ["route", "purpose", "states", "calls", "owner", "signed_in", "reached_from"], path, errors);
   const route = readText(record.route, `${path}.route`, errors);
   const purpose = readText(record.purpose, `${path}.purpose`, errors);
   const states = readTextList(record.states, `${path}.states`, errors);
   const calls = record.calls === undefined ? [] : readIdList(record.calls, `${path}.calls`, errors);
   const owner = readId(record.owner, `${path}.owner`, errors);
   if (!route || !purpose || !states || !calls || !owner) return null;
-  return { route, purpose, states, calls, owner };
+  // Optional, and never a reason to refuse a draft: what cannot be read is left out.
+  const [links] = navScreens([record]);
+  return { route, purpose, states, calls, owner, ...(links?.signed_in !== undefined ? { signed_in: links.signed_in } : {}), ...(links?.reached_from ? { reached_from: links.reached_from } : {}) };
 }
 
 function readOperations(value: unknown, path: string, errors: string[]): OperationsSpec | null {

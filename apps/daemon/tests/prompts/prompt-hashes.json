@@ -64,8 +64,8 @@
     "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
   },
   "system-architect.role": {
-    "version": "1.4.0",
-    "sha256": "12bef46d51bf0e74a3b647188751a35d0fec360ea5fe478c171e04f785deeac5"
+    "version": "1.5.0",
+    "sha256": "afafe05cf05312c8d4ae0f03ebd5954707bee478957b10b7e7b5375258802c60"
   },
   "system-architect.zone2": {
     "version": "1.0.0",

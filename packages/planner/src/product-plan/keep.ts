@@ -64,8 +64,8 @@ export interface KeptFacts {
   readonly earlier?: ProductPlan;
 }
 
-// "cancel" alone is something an app does ("customers can cancel"), so it removes nothing.
-const REMOVES = /^\s*(?:no\b|(?:please\s+)?cancel the\b)|\b(?:remove|delete|drop|without|no longer|not (?:need|want)|n't (?:need|want)|should not|shouldn't|must not|cannot|can't|take out|leave out|get rid|stop|no more|instead of|for now)\b/i;
+// Only words that ask to take something out. "cancel" is something an app does, and "cannot" or "must not" state a rule.
+const REMOVES = /^\s*(?:no\b(?!\s+\S+\s+(?:can|may|should|must)\b)|(?:please\s+)?cancel the\b)|\b(?:remove|delete|drop|without|no longer|(?:not|don't|doesn't|do not|does not) (?:need|want)|take out|leave out|get rid|stop|no more|instead of|for now|(?:should|must) not be \w+(?:able|ible))\b/i;
 
 /** A settled change that accounts for a capability of version 1 being gone or put off. */
 function explained(old: ProductCapability, now: ProductCapability | undefined, facts: KeptFacts): boolean {
@@ -101,11 +101,17 @@ function asksToRemove(about: string, facts: KeptFacts): boolean {
       ].join(" "),
     ),
   );
+  // A word that several parts share names none of them by itself.
+  const items = [...(plan?.capabilities.map((item) => new Set(words(`${item.title} ${item.story}`))) ?? []), ...(plan?.rules.map((item) => new Set(words(item.text))) ?? [])];
+  const common = (word: string): boolean => everywhere.has(word) || items.filter((have) => have.has(word)).length > 1;
   return facts.decisions.some((item) => {
     if (!facts.changed.has(item.id) || !REMOVES.test(item.value)) return false;
     const asked = new Set(words(item.value).filter((word) => !FILLER.has(word)));
     const narrower = [...asked].some((word) => named.has(word) && !everywhere.has(word));
-    return words(about).some((word) => asked.has(word) && !(narrower && everywhere.has(word)));
+    const own = [...new Set(words(about))];
+    const shared = own.filter((word) => asked.has(word) && !(narrower && everywhere.has(word)));
+    // One shared common word is enough only when the change speaks of nothing else.
+    return shared.length > 0 && (shared.some((word) => !common(word)) || shared.length > 1 || [...asked].every((word) => own.includes(word)));
   });
 }
 

@@ -91,7 +91,8 @@ h3 { font-size: 1.05rem; margin: 16px 0 8px; }
 p { margin: 0 0 12px; }
 a { color: var(--accent); }
 form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 20px; }
-label { font-weight: 600; }
+label { font-weight: 600; margin-right: 8px; }
+button + button { margin-left: 8px; }
 input, select, textarea, button { font: inherit; }
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]), select, textarea {
   flex: 1 1 200px;
@@ -119,7 +120,7 @@ button[type="submit"] { color: #ffffff; background: var(--accent); border-color:
 button[type="submit"]:hover { background: var(--accent-strong); }
 button:disabled { opacity: 0.6; cursor: default; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-main ul, main ol { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+main ul, main ol { list-style: none; margin: 12px 0 16px; padding: 0; display: grid; gap: 8px; }
 main li {
   display: flex;
   flex-wrap: wrap;
