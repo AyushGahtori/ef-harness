@@ -166,3 +166,11 @@ export function navScreens(raw: readonly unknown[]): NavScreen[] {
 
 /** The file that draws the menu, by stack rule. */
 export const menuFile = (rule: "vite" | "next"): string => (rule === "vite" ? "src/App.tsx" : "src/components/navigation/AppNavigation.tsx");
+
+/** A sentence for each link a page task must draw (its goal says "It must:") that no step of its answer names. */
+export function linkMisfits(goal: string, steps: readonly { readonly detail: string }[]): string[] {
+  const must = goal.split(" It must: ")[1] ?? "";
+  return [...must.matchAll(/has a link "([^"]+)" to (\/\S*?)\.(?=\s|$)/g)]
+    .filter(([, words]) => !steps.some((step) => step.detail.includes(words!)))
+    .map(([, words, to]) => `This page must have a link "${words!}" to ${to!}, with exactly these words: add it to a step.`);
+}

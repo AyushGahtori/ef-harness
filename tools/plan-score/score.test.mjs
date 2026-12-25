@@ -15,7 +15,7 @@ function soundPlan() {
   return {
     decisions: ["| What | Customers do not need an account. | explicit |", "| Orders | Customers cannot change an order. | explicit |"],
     schema: "CREATE TABLE teas (\n  id TEXT,\n  name TEXT\n);\nCREATE TABLE sessions (\n  id TEXT,\n  token TEXT\n);\n",
-    architecture: "# Tea\n\nThe owner signs in and gets a session cookie. GET /api/teas lists the teas.\n\n## Open questions\n\n1. Which green is the header?\n",
+    architecture: "# Tea\n\nThe owner signs in and gets a session cookie. GET /api/teas lists the teas.\n\n| Page | For | Reached from | Leads to |\n| --- | --- | --- | --- |\n| `/` | anyone | people start here | - |\n\n## Open questions\n\n1. Which green is the header?\n",
     product: "# Plan\n\n## Version 1\n\n### See the teas\n\n## Comes later\n\n- **Gift cards**: nobody asked for them yet (proposed by EF)\n",
     features: {
       "F-Teas": {
@@ -102,6 +102,7 @@ const FAULTS = [
   }],
   ["unfit_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.expected = "true")],
   ["handler_shapes", (p) => void p.docs.push({ id: "orders-route", wave: 1, goal: "Orders.", exports: ["- Exports `POST` (function): POST(req: { body: string }): { status: number }", "- Exports `GET` (function): GET(request: Request): Promise<Response>", "- Exports `PUT` (function): PUT(request: Request): Promise<Response>"] })],
+  ["unreachable_pages", (p) => void (p.architecture += "\n| `/order` | anyone | nothing | - |\n")],
   ["existence_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.assertion = "module_contract")],
   ["pages_behind_index", (p) => void p.docs.push({ id: "teas-index", wave: 1, goal: "Index.", writes: ["src/features/teas/index.ts"], exports: ["- Exports `listTeas` (function): listTeas(): Tea[]", "- Exports `TeaPage` (component): TeaPage(): JSX.Element"] })],
   ["setup_tasks", (p) => {
