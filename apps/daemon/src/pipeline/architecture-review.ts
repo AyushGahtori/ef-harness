@@ -81,12 +81,12 @@ function split(findings: readonly WalkFinding[], plan: ProductPlan | undefined):
   return { now: findings.filter((item) => !isLater(item)), later: findings.filter(isLater) };
 }
 
-/** The sign-in rules the design contradicts itself about. The check needs no model and no tasks. */
-function signInFaults(draft: string): WalkFinding[] {
+/** Sign-in rules the design contradicts itself about, and values that may change between seeing and saving. No model, no tasks. */
+function codedFaults(draft: string): WalkFinding[] {
   try {
     return findInconsistencies(consistencyPlanOfDesign(JSON.parse(draft)))
-      .filter((item) => item.check === "e" && item.trust === "block" && item.part.kind === "design")
-      .map((item) => ({ case: "sign-in", step: item.place, section: "contracts", problem: `${item.place}: ${item.sides[0]}, but ${item.sides[1]}.`, change: item.change, severity: "blocks" as const, needsNewFeature: false }));
+      .filter((item) => (item.check === "e" || item.check === "n") && item.trust === "block" && item.part.kind === "design")
+      .map((item) => ({ case: item.check === "e" ? "sign-in" : "changed-meanwhile", step: item.place, section: "contracts", problem: `${item.place}: ${item.sides[0]}, but ${item.sides[1]}.`, change: item.change, severity: "blocks" as const, needsNewFeature: false }));
   } catch {
     return [];
   }
@@ -118,7 +118,7 @@ export async function runReviewedArchitecture(
     return first;
   }
   const { now, later } = split(found, deps.plan);
-  const coded = signInFaults(draft);
+  const coded = codedFaults(draft);
   if (now.length + coded.length === 0) {
     save({ later });
     return first;

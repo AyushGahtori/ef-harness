@@ -1,7 +1,7 @@
 import { TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
 
 /** Bump when the guide, the example or the rules below change: it is part of the cache key of every task. */
-export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.9";
+export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.10";
 
 /** One compact, generic web-app task. Written for the prompt only; it names nothing from any real plan. */
 const EXAMPLE = {
@@ -50,6 +50,7 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   "Name no package the context does not name: the worker cannot install one. Prefer what Node has, for example DatabaseSync from node:sqlite for SQLite.",
   "When the conventions name src/db/database.ts, the first setup has made it: getDatabase(): DatabaseSync gives the one open database with every table. A route handler calls it and passes the database on; stores and services take it as their first parameter; no task opens another one. The test of a store or service opens its own with openDatabase(\":memory:\") from that file and passes it in.",
   "final_checks in the shared context, when present, are run on the finished app exactly as written. Where this task makes a text, name, address or status they expect, give those exact words; never write another wording for the same thing.",
+  "When the conventions name src/http/router.ts, a task that serves an address exports one function for each method, named GET, POST, PUT, PATCH or DELETE, with exactly the signature the conventions give: the server's route table can call nothing else. Its own logic may sit in other functions behind it.",
   'A check of the task with a "call" is run on your code exactly like that. A db: DatabaseSync parameter and a now parameter are passed for it and are not written in the call; with those left out, the signature of that export takes the values of the call and returns what it expects.',
   "acceptance is a behaviour a person can check by running a test. Do not accept the task because a file exists.",
   "",

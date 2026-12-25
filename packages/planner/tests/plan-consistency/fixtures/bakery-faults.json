@@ -1,4 +1,5 @@
 {
+  "openQuestions": [{"question": "Which currency are the prices in?", "default": "Prices are stored as whole minor units with no currency sign, shown as a plain number with two decimals."}],
  "product": {
   "problem": "Customers cannot order the bakery's breads and cakes ahead for pickup, and the owner has no simple list of those orders.",
   "success": "A customer picks a bread or cake, leaves a name and phone number, and the owner sees the order and marks it ready.",

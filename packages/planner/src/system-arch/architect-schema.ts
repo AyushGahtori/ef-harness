@@ -561,7 +561,7 @@ function readEnv(value: unknown, path: string, errors: string[]) {
 function readRisk(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "text", "impact", "mitigation", "owner_feature"], path, errors);
+  exactKeys(record, ["id", "text", "impact", "mitigation", "owner_feature", "covers"], path, errors);
   const id = readId(record.id, `${path}.id`, errors);
   const text = readText(record.text, `${path}.text`, errors);
   const impact = record.impact === undefined ? undefined : readText(record.impact, `${path}.impact`, errors);
@@ -574,6 +574,7 @@ function readRisk(value: unknown, path: string, errors: string[]) {
     ...(impact !== undefined ? { impact } : {}),
     ...(mitigation !== undefined ? { mitigation } : {}),
     ...(owner !== undefined ? { owner_feature: owner } : {}),
+    ...(Array.isArray(record.covers) ? { covers: record.covers.filter((one: unknown): one is string => typeof one === "string") } : {}),
   };
 }
 
@@ -665,14 +666,28 @@ function readDiagram(value: unknown, path: string, errors: string[]) {
 function readAdr(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "title", "choice", "justified_by"], path, errors);
+  exactKeys(record, ["id", "title", "choice", "justified_by", "other_options", "worse", "rethink_when"], path, errors);
   const id = readId(record.id, `${path}.id`, errors);
   const title = readText(record.title, `${path}.title`, errors);
   const choice = readText(record.choice, `${path}.choice`, errors);
   const justifiedBy = readIdList(record.justified_by, `${path}.justified_by`, errors);
   if (!id || !title || !choice || !justifiedBy) return null;
   if (justifiedBy.length === 0) errors.push(`${path}.justified_by must cite a decision or research fact`);
-  return { id, title, choice, justified_by: justifiedBy };
+  // The record never refuses a draft: what cannot be read is left out, and the synthesizer asks for it.
+  const said = (item: unknown): string => (typeof item === "string" ? item.trim() : "");
+  const options = (Array.isArray(record.other_options) ? record.other_options : []).flatMap((item: unknown) => {
+    const one = (item ?? {}) as { option?: unknown; why_not?: unknown };
+    return said(one.option) && said(one.why_not) ? [{ option: said(one.option), why_not: said(one.why_not) }] : [];
+  });
+  return {
+    id,
+    title,
+    choice,
+    justified_by: justifiedBy,
+    ...(options.length > 0 ? { other_options: options } : {}),
+    ...(said(record.worse) ? { worse: said(record.worse) } : {}),
+    ...(said(record.rethink_when) ? { rethink_when: said(record.rethink_when) } : {}),
+  };
 }
 
 function readEvent(value: unknown, path: string, errors: string[]) {

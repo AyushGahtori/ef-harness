@@ -3,7 +3,7 @@
  * existing task repair, the plan is checked and compiled again, and only those cases are walked again.
  * Each feature's repair stands or falls on its own, and one that is not used is said. It never stops planning.
  */
-import { openForOwner, type ConsistencyFinding, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
+import { efFaults, openForOwner, type ConsistencyFinding, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
@@ -392,6 +392,8 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   if (input.findings !== undefined) {
     saveConsistency(input.stateDb, still === null ? ["The plan was not checked for contradictions."] : openForOwner(still));
     input.log?.("planning.consistency.done", { found: checked?.length ?? null, open: still?.length ?? null });
+    const own = efFaults(still ?? []);
+    if (own.length > 0) input.log?.("planning.consistency.ef_fault", { faults: own.slice(0, 20) });
   }
   // What still stops a case is put into the brief of the task it names, or of the walked feature's last task.
   for (const one of [...left, ...untouched]) {

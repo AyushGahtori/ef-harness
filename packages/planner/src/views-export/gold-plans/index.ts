@@ -47,7 +47,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
     fs.writeFileSync(file, body, "utf8");
     written.push(file);
   };
-  if (input.product) write(path.join(dir, PRODUCT_DOC), renderProductMd(input.product));
+  if (input.product) write(path.join(dir, PRODUCT_DOC), renderProductMd(input.product, plan.architect.openQuestions));
   write(path.join(dir, "ARCHITECTURE.md"), renderArchitectureMd(plan));
   for (const doc of renderTopicDocs(plan)) write(path.join(dir, ...doc.path.split("/")), doc.body);
   for (const doc of [...renderApiReference(plan), ...renderDataReference(plan)]) write(path.join(dir, ...doc.path.split("/")), doc.body);

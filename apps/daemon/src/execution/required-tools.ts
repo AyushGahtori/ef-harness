@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { vault } from "@ef-harness/governor";
+import { NODE_NEEDED } from "@ef-harness/shared-contracts";
 
 export type ToolName = "git" | "npm" | "pnpm";
 
@@ -56,9 +57,6 @@ export function packageManagerFor(workspaceDir: string): "pnpm" | "npm" | null {
     return "pnpm";
   }
 }
-
-/** Checks and tests load TypeScript through `module.registerHooks`, which came with this version. */
-const NODE_NEEDED = [22, 15] as const;
 
 function tooOld(version: string): boolean {
   const [major = 0, minor = 0] = version.replace(/^v/, "").split(".").map(Number);

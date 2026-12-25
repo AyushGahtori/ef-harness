@@ -1,3 +1,5 @@
+import { unweighedDecisions } from "./decision-records.js";
+import { coverPlanOf, missingRisks } from "./risk-cover.js";
 import {
   TOUCHES_TAGS,
   countSkeletonWords,
@@ -141,6 +143,8 @@ export class SystemArchitectureSynthesizer {
         // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
         const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
         blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
+        // Asked of new plans only: a draft made before the product plan existed is left as it is.
+        if (input.product) blocking = [...blocking, ...unweighedDecisions(skeleton.adrs), ...missingRisks(coverPlanOf(skeleton))];
         if (split.size > 0) {
           const said = [...split].map(([part, home]) => `make ${part} part of ${home}`).join(", ");
           blocking = [...blocking, violation("feature_too_small", `A feature is an area with its own data or pages. These own no table and work only on another's data: ${said} (move their requirements, contracts, screens and seams there and remove them).`, [...split.keys()])];
@@ -595,14 +599,14 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   '  "rules": [{ "id": "rule:id", "text": "text", "scope_predicate": { "any": ["interactive_ui"], "all": [] }, "check_kind": "contract" }],',
   '  "conventions": ["non-blank convention string"],',
   '  "env_manifest": [{ "name": "ENV_VAR_NAME", "required": true, "description": "text" }],',
-  '  "risks": [{ "id": "risk:id", "text": "text", "impact": "text", "mitigation": "text", "owner_feature": "F-Feature" }],',
+  '  "risks": [{ "id": "risk:id", "text": "text", "impact": "text", "mitigation": "text", "owner_feature": "F-Feature", "covers": ["contract:name"] }],',
   '  "topology": { "directories": ["src/core"], "packages": [{ "name": "app-web", "path": ".", "runtime": "browser" }] },',
   '  "stack": [{ "name": "TypeScript", "version": "5", "boundary": "text" }],',
   '  "auth": { "model": "text", "tenant": "text", "session": "text", "contract_id": "contract:auth-session" },',
   '  "feature_map": [{ "id": "F-Feature", "title": "text", "depends_on": [], "requirements": ["R1", "R7"], "owns": ["entity:Name"] }],',
   '  "seams": [{ "id": "seam:a-b", "from": "F-A", "to": "F-B", "contract_id": "contract:name" }],',
   '  "diagrams": [{ "id": "diagram:context", "kind": "context", "source": "flowchart LR\\n  A[User] --> B[App]" }],',
-  '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"] }],',
+  '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"], "other_options": [{ "option": "text", "why_not": "text" }], "worse": "text", "rethink_when": "text" }],',
   '  "events": [{ "id": "event:name", "name": "event.name", "owner": "F-Feature" }],',
   '  "routes": [{ "kind": "page_route", "value": "/", "owner": "F-Feature" }],',
   '  "error_envelope": "text",',
@@ -615,8 +619,8 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   '  "operations": { "environments": ["text"], "deploy": "text", "logging": "text", "backup": "text", "rollback": "text" },',
   '  "open_questions": [{ "question": "text", "default": "text" }]',
   "}",
-  "Prompt rules for the product keys: every list screen has a list endpoint in calls; anything that must happen once has a unique key or a processed-events table; every quality target and risk mitigation says how it is proved (proved_by); do not invent facts, list them under open_questions with a default. Every screens[].calls entry must be a contract id above.",
-  "All keys above except flows are required; every other key shown inside entities, fields, contracts and risks is optional but strongly preferred: give every status column an enum or a state_machine, every *_id column a references, every HTTP contract a method, route, response_type and statuses, every risk a mitigation, and 2 or more flows for the main user journeys.",
+  "Prompt rules for the product keys: every list screen has a list endpoint in calls; anything that must happen once has a unique key or a processed-events table; every quality target says how it is proved (proved_by); do not invent facts, list them under open_questions with a default. Every screens[].calls entry must be a contract id above.",
+  "All keys above except flows are required; every other key shown inside entities, fields, contracts and risks is optional but strongly preferred: give every status column an enum or a state_machine, every *_id column a references, every HTTP contract a method, route, response_type and statuses, and 2 or more flows for the main user journeys.",
   'Worked example (shape only): { "id": "entity:Order", "table": "orders", "owner": "F-Orders", "fields": [{ "name": "id", "type": "text", "nullable": false, "unique": true }, { "name": "user_id", "type": "text", "nullable": false, "references": { "table": "users", "column": "id", "on_delete": "restrict" } }, { "name": "status", "type": "text", "nullable": false, "default": "placed", "enum": ["placed", "paid", "refunded"] }], "relations": [{ "target": "entity:User", "kind": "references" }], "indexes": [{ "columns": ["user_id"] }], "state_machine": { "column": "status", "states": ["placed", "paid", "refunded"], "transitions": [{ "from": "placed", "to": "paid", "trigger": "payment.succeeded" }, { "from": "paid", "to": "refunded", "trigger": "refund.requested", "guard": "within 30 days" }] } } and { "id": "contract:create-order", "producer": "F-Orders", "consumers": ["F-Checkout"], "schema": "POST /api/orders creates an order", "method": "POST", "route": "/api/orders", "request_type": "{ itemId: string; quantity: number }", "response_type": "{ id: string; status: string }", "statuses": [{ "code": 201, "when": "created" }, { "code": 400, "error_code": "INVALID_INPUT", "when": "quantity below 1" }, { "code": 404, "error_code": "ITEM_NOT_FOUND", "when": "unknown itemId" }] }.',
   'Enums: components[].action is "keep" or "rewrite"; diagrams[].kind is "context", "data_flow", "sequence", or "state"; routes[].kind is "http_route" or "page_route".',
   'If genuinely missing a user decision, return ONLY: { "blocked": true, "reason": "text", "missing_ids": ["id"] }.',
@@ -629,6 +633,8 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "- Each entity has exactly one owner (entity.owner == the single feature in feature_map listing it in owns, or omit owns). component.name must not duplicate entity.table.",
   "- Every entity.owner, contract.producer (or 'phase0-foundation'), contract.consumers[], seam.from, seam.to, event.owner, route.owner must resolve to a feature in feature_map (or 'phase0-foundation').",
   "- Every adr.justified_by must be non-empty and cite supplied decision or research IDs.",
+  "- risks: one for each address a stranger can write to and each table about people, ids in covers; also think of passwords over plain Wi-Fi, a lost data file, two people at once. A mitigation is done by a contract or screen, or starts \"Accepted:\" or \"The owner\". Promise no test or backup that nothing does.",
+  "- Every adr has other_options (a real alternative, why not here), worse (what the choice costs this app) and rethink_when. None repeats the choice.",
 ].join("\n");
 
 /**

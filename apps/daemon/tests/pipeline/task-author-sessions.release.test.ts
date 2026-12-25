@@ -117,7 +117,10 @@ describe("Q06: task author on the model, with cached forks and patch repair", ()
       entities: world.entities.map((entity) => entity.table),
       ruleIds: [...world.rules.map((rule) => rule.id), "arch:conventions", "arch:topology"],
     });
-    expect(score.mean).toBeGreaterThanOrEqual(8);
+    // A setup task is EF's own short text: nothing is made up there to satisfy the score.
+    const setup = new Set(world.tasks.filter((task) => task.type === "phase0").map((task) => task.title));
+    const scored = score.tasks.filter((task) => !setup.has(task.title));
+    expect(scored.reduce((sum, task) => sum + task.score, 0) / scored.length).toBeGreaterThanOrEqual(8);
     expect(score.min).toBeGreaterThanOrEqual(6);
   });
 

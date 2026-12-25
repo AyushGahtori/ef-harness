@@ -11,8 +11,7 @@ const SCAFFOLD_FILES = [
   "eslint.config.mjs",
   "prettier.config.mjs",
   ".env.example",
-  "vitest.config.ts",
-  "tests/phase0/scaffold-smoke.test.ts",
+  "tests/phase0/scaffold-smoke.mjs",
 ] as const;
 
 /** Routes the Phase 0 scaffold serves; a plan's check that calls one is not a missing contract (scorecard check 3). */
@@ -35,7 +34,7 @@ const NEXT_SCAFFOLD_STEPS = [
   "Write .env.example with empty values and no live credentials.",
   "Add src/components/navigation/AppNavigation.tsx: a named export with a next/link entry for each main screen the architecture lists (for example Deck, Liked, and Orders).",
   "Add the root layout src/app/layout.tsx that mounts AppNavigation above the page children, and src/app/globals.css. Feature tasks add their own src/app pages and src/app/api routes.",
-  "Add vitest.config.ts and tests/phase0/scaffold-smoke.test.ts that imports src/app/layout.tsx.",
+  "Add a first start-up check, tests/phase0/scaffold-smoke.mjs.",
   "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
 ];
 
@@ -90,42 +89,26 @@ export function phase0Catalog(
   const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry, ...(router ? [ROUTER_MODULE, ENVELOPE_MODULE] : []), "README.md"];
   const ui = isUiProjectKind(profile.projectKind) && !profile.brownfield;
   const smokeScope = ui
-    ? ["tests/smoke/**", "tests/e2e/**", "playwright.config.ts", "test-env/**", ".github/workflows/ci.yml"]
+    ? ["tests/smoke/**", "tests/e2e/**", "test-env/**", ".github/workflows/ci.yml"]
     : ["tests/smoke/**", "test-env/**", ".github/workflows/ci.yml"];
-  const smokeSteps = ui
-    ? [
-        "Wire the test environment so servers lease loopback ports in 41000-48999 and tear down with zero leaked child processes.",
-        "Add a Playwright smoke project and an HTTP smoke that requests the application health route.",
-        "Add a CI workflow stub that runs typecheck, lint, and the smoke suite on the integration branch.",
-      ]
-    : cli
-      ? [
-          "Wire the test environment so any local stub leases loopback ports in 41000-48999 and tears down cleanly.",
-          "Add a CLI smoke harness that runs the built entry with fixture arguments and asserts exit code 0.",
-          "Add a CI workflow stub that runs typecheck, lint, and the CLI smoke suite.",
-        ]
-      : [
-          "Wire the test environment so servers lease loopback ports in 41000-48999 and tear down with zero leaked child processes.",
-          "Add an HTTP smoke harness against the API health route. Do not add a browser project.",
-          "Add a CI workflow stub that runs typecheck, lint, and the HTTP smoke suite.",
-        ];
+  const smokeSteps = [
+    "Ready-made: small start-up checks, the list of ports the tests may use, and a file that runs the checks on GitHub.",
+    "These checks only show that the starter runs. They say nothing about the features.",
+  ];
 
   const recipes: Phase0Recipe[] = [
     recipe({
       id: "P0.1",
-      title: "Project scaffold, manifest, lockfile, configs, env example, and test runner",
+      title: "Project setup: package file, settings and the first files",
       stage: "serial",
       dependsOn: [],
       level: "Junior",
       writeScope: scaffoldWrites,
       steps: nextWeb ? NEXT_SCAFFOLD_STEPS : [
-        ...(router ? [`Write ${ROUTER_MODULE} and ${ENVELOPE_MODULE}: the router that turns Node's requests into Request and Response, and the one shape of every answer.`] : []),
-        "Create the package manifest with a private name, type module, and scripts for typecheck, lint, and test.",
-        "Add a strict TypeScript config, an ESLint flat config, and a Prettier config.",
-        "Write .env.example with empty values and no live credentials.",
-        `Add vitest.config.ts and tests/phase0/scaffold-smoke.test.ts that imports ${entry}.`,
-        `Add the runnable entry module ${entry}.`,
-        "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
+        ...(router ? [`Ready-made: ${ROUTER_MODULE} and ${ENVELOPE_MODULE} receive the requests and give every answer one shape.`] : []),
+        "Ready-made: package.json with the commands, the compiler settings and .env.example without any keys.",
+        `Ready-made: the first files the app starts from, among them ${entry}.`,
+        "The packages are installed and their versions are locked in pnpm-lock.yaml.",
       ],
       expectedOutputs: scaffoldWrites,
       refs: ["package-manager"],
@@ -138,10 +121,8 @@ export function phase0Catalog(
       level: "Mid",
       writeScope: ["db/.gitignore", "db/schema.sql", "db/migrations/**", "db/template/**", "src/db/**"],
       steps: [
-        "Write the skeleton schema with primary keys, ownership, and the relations other features share.",
-        "Add a migration harness that applies and rolls back the skeleton on an empty database.",
-        "Create db/schema.sql from .ef-harness/plans/schema.sql and a deterministic migration plus seed runner.",
-        "Write src/db/database.ts: getDatabase() opens the one database of the app and makes the tables of db/schema.sql; openDatabase(file) opens another file, or \":memory:\" in a test.",
+        "Ready-made: an empty first database layout with a way to apply it and to take it back.",
+        "The code that opens the app's one data file, with the tables of the plan.",
       ],
       expectedOutputs: ["db/schema.sql", "db/migrations/**", "db/template/**", "src/db/**"],
       refs: ["schema.sql"],
@@ -171,10 +152,8 @@ export function phase0Catalog(
         "src/styleguide/**",
       ],
       steps: [
-        "Author design/tokens.json as W3C design tokens: color roles, type scale, 4px spacing, radii, elevation, motion, light and dark.",
-        "Compile tokens with Style Dictionary into CSS variables and the Tailwind theme.",
-        "Add shadcn/ui-style primitives and layout templates for app shell, list, detail, form, auth, and print.",
-        "Add a dev-only /__styleguide route rendering all design-system primitives.",
+        "Ready-made: a few basic colours and placeholders for a button, a page frame and a style page.",
+        "The look of each page comes from the feature tasks.",
       ],
       expectedOutputs: [
         "design/tokens.json",
@@ -193,9 +172,7 @@ export function phase0Catalog(
       level: "Junior",
       writeScope: ["src/domain/**", "src/validation/**", "brand/**"],
       steps: [
-        "Add shared domain types that later features import instead of redeclaring.",
-        "Add canonical validation schemas for those types.",
-        "Add a brand asset registry and do not copy binary assets into feature folders.",
+        "Ready-made: placeholder files for types and checks that several features share, and an empty list of brand files.",
       ],
       expectedOutputs: ["src/domain/**", "src/validation/**", "brand/**"],
       refs: ["brand-registry"],
@@ -219,9 +196,7 @@ export function phase0Catalog(
       level: "Mid",
       writeScope: ["src/observability/**", "src/health/**", "src/clock/**"],
       steps: [
-        "Add request logging and a health-check middleware.",
-        "Add a deterministic clock and seed hook so tests never read the wall clock.",
-        "Keep this tree disjoint from auth, domain, and UI trees.",
+        "Ready-made: placeholders for writing a log line, a health answer and a fixed clock for tests.",
       ],
       expectedOutputs: ["src/observability/**", "src/health/**", "src/clock/**"],
       refs: [],
@@ -234,9 +209,7 @@ export function phase0Catalog(
       level: "Junior",
       writeScope: ["plugins/jsx-source-tag/**", "src/preview/**"],
       steps: [
-        "Add a dev-only JSX source-tagging plugin for the preview.",
-        "Add the preview server entrypoint.",
-        "Do not enable the source-tagging plugin in production builds.",
+        "Ready-made: placeholders for the preview. They add nothing to the app people use.",
       ],
       expectedOutputs: ["plugins/jsx-source-tag/**", "src/preview/**"],
       refs: ["preview"],

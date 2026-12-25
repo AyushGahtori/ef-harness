@@ -851,3 +851,4 @@ export {
   OPENCODE_CHAT_MIN_VERSION,
 } from "./opencode-versions.js";
 export { SHOP_WORDING, type ShopWording } from "./vocabularies/shop-wording.js";
+export { NODE_NEEDED } from "./vocabularies/node-version.js";

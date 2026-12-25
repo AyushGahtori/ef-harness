@@ -84,6 +84,14 @@ describe("ARCHITECTURE.md layout", () => {
     expect(md).toContain("## Quality targets\n\nNot decided yet — see open questions.");
   });
 
+  it("shows each decision with what else was possible and what it costs; an old one shows its choice", () => {
+    const record = { arch_role: "adr", other_options: [{ option: "A database server", why_not: "Somebody would have to run it" }], worse: "One computer holds everything", rethink_when: "A second shop opens" };
+    const plan = input();
+    const md = renderArchitectureMd(assembleGoldPlan({ ...plan, nodes: [...plan.nodes, node("adr:file", "decision", "One data file", "All data is in one file.", record), node("adr:old", "decision", "No payments", "Nothing is paid online.", { arch_role: "adr" })] }));
+    expect(md).toContain("All data is in one file.\n\n- Also possible: A database server. Not taken: Somebody would have to run it.\n- What gets worse: One computer holds everything.\n- Think again when: A second shop opens.\n");
+    expect(md).toContain("#### No payments\n\nNothing is paid online.\n");
+  });
+
   it("numbers the journey steps without contract or entity suffixes", () => {
     const md = renderArchitectureMd(assembleGoldPlan(input()));
     expect(md).toContain("1. visitor: submits the form\n");

@@ -1,11 +1,15 @@
+import { holdsByAbsence } from "../../product-plan/requirements.js";
+import { NODE_NEEDED } from "@ef-harness/shared-contracts";
 import { withRouteUse } from "./route-use.js";
 import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
 import { ENVELOPE_MODULE, ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
+import { withOwnRisks } from "../../system-arch/risk-cover.js";
+import { journeyEnd } from "./journey-end.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
-import { usedByOthers } from "../../product-plan/owner-pages.js";
+import { hosted, usedByOthers } from "../../product-plan/owner-pages.js";
 import { inVersionOne } from "../../product-plan/parse.js";
 import {
   authorAllDeterministic,
@@ -30,12 +34,33 @@ export interface GoldFeature {
   readonly journey: GoldCheck | null;
 }
 
+export interface GoldAdr {
+  readonly id: string;
+  readonly title: string;
+  readonly choice: string;
+  readonly otherOptions?: readonly { readonly option: string; readonly whyNot: string }[];
+  readonly worse?: string;
+  readonly rethinkWhen?: string;
+}
+
+/** The decision record as it was stored, by the architect's own key names. */
+function recordOf(fields: Record<string, unknown>): Pick<GoldAdr, "otherOptions" | "worse" | "rethinkWhen"> {
+  const options = arrayOf(fields.other_options).flatMap((item) =>
+    isRecord(item) && typeof item.option === "string" && typeof item.why_not === "string" ? [{ option: item.option, whyNot: item.why_not }] : [],
+  );
+  return {
+    ...(options.length > 0 ? { otherOptions: options } : {}),
+    ...(typeof fields.worse === "string" ? { worse: fields.worse } : {}),
+    ...(typeof fields.rethink_when === "string" ? { rethinkWhen: fields.rethink_when } : {}),
+  };
+}
+
 export interface AssembledPlan {
   /** See GoldPlanInput.testCommand. */
   readonly testCommand?: string | null;
   readonly entities: readonly GoldEntity[];
   readonly contracts: readonly GoldContract[];
-  readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
+  readonly adrs: readonly GoldAdr[];
   readonly env: readonly { readonly name: string; readonly required: boolean; readonly description: string }[];
   readonly risks: readonly {
     readonly id: string;
@@ -43,6 +68,7 @@ export interface AssembledPlan {
     readonly impact?: string;
     readonly mitigation?: string;
     readonly ownerFeature?: string;
+    readonly covers?: readonly string[];
   }[];
   readonly flows: readonly GoldFlow[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
@@ -77,6 +103,8 @@ export interface AskedFor {
   readonly id: string;
   readonly title: string;
   readonly taskIds: readonly string[];
+  /** A rule kept by building nothing of the kind: no task is missing for it. */
+  readonly byAbsence?: boolean;
   /** Acceptance cases the journeys show, of how many. Absent for a rule. */
   readonly journey?: { readonly shown: number; readonly of: number };
 }
@@ -97,9 +125,9 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const contracts = mergeContracts(active, draft.contracts);
   const adrs = mergeAdrs(active, draft.adrs);
   const env = mergeEnv(active, draft.env_manifest);
-  const risks = mergeRisks(active, draft.risks);
+  const drafted = mergeRisks(active, draft.risks);
   const architect = architectKeys(active);
-  const stack = arrayOf(draft.stack).flatMap(stackRow);
+  const stack = realStack(arrayOf(draft.stack).flatMap(stackRow), input.testCommand !== undefined);
   const topology = isRecord(draft.topology) && Array.isArray(draft.topology.directories)
     ? draft.topology.directories.filter((item): item is string => typeof item === "string")
     : [];
@@ -124,6 +152,21 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
+  // With a product plan the risks no app may leave unsaid are there, in EF's words where the design has none.
+  const risks = input.product === undefined ? drafted : withOwnRisks(
+    {
+      contracts: contracts.map((one) => ({ id: one.id, producer: one.producer, method: one.method ?? "", route: one.route, statuses: one.statuses ?? [] })),
+      entities: entities.map((raw) => {
+        const one = raw as unknown as Record<string, unknown>;
+        return { id: String(one.id ?? ""), table: String(one.table ?? one.canonical_name ?? one.name ?? ""), owner: String(one.owner ?? ""), columns: arrayOf(one.columns ?? one.fields).flatMap((column) => (isRecord(column) && typeof column.name === "string" ? [column.name] : [])) };
+      }),
+      risks: drafted,
+    },
+    {
+      dataFile: entities.length > 0 && input.masterPlan?.brownfield !== true && stack.some((item) => /sqlite/i.test(item.name)),
+      overWifi: usedByOthers(input.product.plan) && !hosted(input.product.plan, Object.values(input.product.sources)),
+    },
+  );
   const flows = mergeFlows(active);
   // The starter's own router (see phase0/handlers.ts): only where the first setup writes it.
   const starterRoutes =
@@ -182,7 +225,7 @@ function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] 
       ...row(item.id, item.title),
       journey: { shown: item.acceptance.filter((_, index) => proven.has(`${item.id}#${String(index + 1)}`)).length, of: item.acceptance.length },
     })),
-    ...plan.rules.map((item) => row(item.id, item.text)),
+    ...plan.rules.map((item) => ({ ...row(item.id, item.text), ...(holdsByAbsence(item) ? { byAbsence: true } : {}) })),
   ];
 }
 
@@ -274,6 +317,14 @@ function assembleTasks(
     : primaryFlow
       ? `"${primaryFlow.title}" completes with visible result`
       : "the primary end-to-end journey completes with visible result";
+  // The result the last steps of a feature's own journey show: the feature whose address ends the main flow first.
+  const lastContract = [...(primaryFlow?.steps ?? [])].reverse().find((step) => step.contract !== undefined)?.contract;
+  const ownerFirst = input.nodes.find((node) => node.id === lastContract)?.fields.producer;
+  const end = [...input.featurePlans]
+    .filter(isRecord)
+    .sort((a, b) => Number(b.featureId === ownerFirst) - Number(a.featureId === ownerFirst))
+    .map((feature) => journeyEnd(feature.journey))
+    .find((found) => found !== null);
   const stackNames = arrayOf(draftWithNodes(input).stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`);
   // The starter's vite.config.ts already hands /api to this file (see phase0/foundation-files.ts).
   const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
@@ -293,7 +344,7 @@ function assembleTasks(
     // A file the setup wrote first is changed after it, never beside it.
     dependsOn: [...integrationIds, ...phase0.filter((task) => task.id === "P0.1" ? appFiles.length > 0 : task.writeScope.some((file) => appFiles.includes(file))).map((task) => task.id)],
     goal: `${starterRoutes
-      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
+      ? `List every feature\'s handler in the routes table of src/server.ts, one entry { method, path, handler } each, where handler is that file\'s export named after the method (GET, POST and so on), imported under its own name, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`}${pages === null ? "" : ` ${pages} is yours: it shows each page, imported from the page's own file.`}`,
@@ -303,9 +354,10 @@ function assembleTasks(
         kind: "ui",
         entryPoint: "e2e/journey.spec.ts",
         exportName: "",
-        input: e2eInput,
-        expected: e2eExpected,
-        assertion: "expect(page.getByRole('main')).toBeVisible()",
+        input: end?.input ?? e2eInput,
+        expected: end?.expected || e2eExpected,
+        // Only a plan whose journeys show nothing keeps the look at the page; the plan check reports that.
+        assertion: end?.assertion ?? "expect(page.getByRole('main')).toBeVisible()",
       },
     ],
     wave: master?.completionWave.index ?? maxWave + 1,
@@ -644,11 +696,12 @@ function mergeAdrs(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["
     id: node.id,
     title: node.title,
     choice: node.text,
+    ...recordOf(node.fields),
   }));
   if (fromNodes.length > 0) return fromNodes;
   return arrayOf(raw).flatMap((item) => {
     if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, title: typeof item.title === "string" ? item.title : item.id, choice: typeof item.choice === "string" ? item.choice : "" }];
+    return [{ id: item.id, title: typeof item.title === "string" ? item.title : item.id, choice: typeof item.choice === "string" ? item.choice : "", ...recordOf(item) }];
   });
 }
 
@@ -675,6 +728,7 @@ function mergeRisks(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan[
       ...(typeof item.impact === "string" ? { impact: item.impact } : {}),
       ...(typeof item.mitigation === "string" ? { mitigation: item.mitigation } : {}),
       ...(typeof item.owner_feature === "string" ? { ownerFeature: item.owner_feature } : {}),
+      ...(Array.isArray(item.covers) ? { covers: stringList(item.covers) } : {}),
     }];
   };
   const draft = arrayOf(raw).flatMap(read);
@@ -697,6 +751,26 @@ function featureIds(input: GoldPlanInput): string[] {
 function stackRow(value: unknown): AssembledPlan["stack"] {
   if (!isRecord(value) || typeof value.name !== "string") return [];
   return [{ name: value.name, version: typeof value.version === "string" ? value.version : "", boundary: typeof value.boundary === "string" ? value.boundary : "" }];
+}
+
+const OTHER_TEST_TOOL = /^(?:vitest|jest|mocha|jasmine|ava|playwright|cypress)\b/i;
+const NODE = /^node(?:\.?js)?$/i;
+
+/**
+ * For a new app the stack says what EF really uses, whatever was drafted: the Node version a build demands, and one
+ * test runner, Node's own. An existing repository keeps its own.
+ */
+function realStack(stack: AssembledPlan["stack"], existing: boolean): AssembledPlan["stack"] {
+  if (existing) return stack;
+  const [major, minor] = NODE_NEEDED;
+  const out = stack.flatMap((row) => {
+    if (OTHER_TEST_TOOL.test(row.name)) return [];
+    if (!NODE.test(row.name)) return [row];
+    const [asked = 0, part = 0] = row.version.split(".").map((item) => Number.parseInt(item, 10) || 0);
+    return asked > major || (asked === major && part >= minor) ? [row] : [{ ...row, version: `${String(major)}.${String(minor)} or newer` }];
+  });
+  if (out.length === stack.length) return out;
+  return [...out, { name: "node:test", version: "part of Node.js", boundary: "The tests, started with tests/ef-run.cjs" }];
 }
 
 function diagramSlug(id: string, kind: string): string {

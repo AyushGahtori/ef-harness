@@ -119,7 +119,8 @@ function askedSection(context: Context): string[] {
     "| What you asked for | Built by task | Cases the journey shows |",
     "| --- | --- | --- |",
     ...asked.map((item) => {
-      const built = item.taskIds.length === 0 ? "no task yet (open point)" : item.taskIds.map(link).join(", ");
+      const none = item.byAbsence === true ? "nothing to build: it holds because this is left out (no separate check)" : "no task yet (open point)";
+      const built = item.taskIds.length === 0 ? none : item.taskIds.map(link).join(", ");
       return `| ${cell(item.title)} | ${built} | ${item.journey ? `${String(item.journey.shown)} of ${String(item.journey.of)}` : ""} |`;
     }),
     "",
@@ -177,6 +178,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
   const pad = padOf(context);
   const number = task.number ?? 0;
   const label = `Task ${pad(number)}`;
+  const starter = task.type === "phase0" && plan.testCommand === undefined;
   const branch = `task/${pad(number)}-${taskSlug(task.id)}`;
   const ref = (id: string): string => {
     const n = context.numberOf.get(id);
@@ -223,7 +225,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     "",
     "#### Edge Cases And Failure Modes",
     "",
-    ...(detail ? detail.edge_cases.map((item) => `- **${item.case}**: ${item.handling}`) : []),
+    ...(starter ? ["None of its own: EF writes this task from its starter and no AI is asked."] : detail ? detail.edge_cases.map((item) => `- **${item.case}**: ${item.handling}`) : []),
     "",
     "#### Bug Prevention And Invariants",
     "",
@@ -257,9 +259,10 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     "",
     "#### Verification, Testing And Acceptance Criteria",
     "",
+    ...(starter ? ["- Before the first feature task EF checks the starter as a whole: the packages install from the lock file, the app passes the type check and builds, and no key or password is in the files. This does not show that any feature works."] : []),
     ...(hasRealCheck(task) ? [] : (task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`)),
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
-    runLine(plan, task),
+    ...(starter ? [] : [runLine(plan, task)]),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",
     `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,
