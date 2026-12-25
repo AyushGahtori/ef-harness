@@ -95,6 +95,38 @@ describe("planning again after a change (M5)", () => {
   }, 120_000);
 });
 
+describe("planning the same project again", () => {
+  it("writes each task's brief afresh: an earlier brief is never part of the next one", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-brief-again-"));
+    dirs.push(rootDir);
+    const { stateDb, projectId } = stateDbPool.open();
+    const run = () =>
+      new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace"), now: () => 1_700_000_000_000 }).run({
+        projectId,
+        projectKind: "mobile_web",
+        ...specs("the match"),
+        parallelism: { hardwareSlots: 1, providerSlots: 1 },
+        featureModel: {
+          complete: async (request) => (request.role === "feature-planner@1" ? deterministicFeaturePlan(request.input) : deterministicOracle(request.input)),
+        } as PlannerOracleModel,
+      });
+    /** Words of each task's saved brief. It grew by the whole earlier brief each time, until planning refused it as too big. */
+    const sizes = (): [string, number][] =>
+      (stateDb.writer.all("SELECT id, json_extract(fields, '$.compiled_brief_text') AS brief FROM nodes WHERE kind = 'task' AND status = 'active' ORDER BY id") as { id: string; brief: string | null }[])
+        .flatMap((row) => (row.brief === null ? [] : [[row.id, row.brief.split(/\s+/).length] as [string, number]]));
+
+    const start = await run();
+    expect(start.ok ? "planned" : `${start.reason}: ${start.message}`).toBe("planned");
+    const first = sizes();
+    expect(first.length).toBeGreaterThan(0);
+    for (let again = 0; again < 2; again += 1) {
+      const next = await run();
+      expect(next.ok ? "planned" : `${next.reason}: ${next.message}`).toBe("planned");
+    }
+    expect(sizes()).toEqual(first);
+  }, 120_000);
+});
+
 describe("what decides whether a saved feature plan is used again", () => {
   const inputs = (brief: string, story: string) => ({ feature: { id: "F-Menu" }, product: { owner_brief: brief, capabilities: [{ story }] } });
 
