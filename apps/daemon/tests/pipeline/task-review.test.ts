@@ -20,7 +20,7 @@ const planFor = (feature: string) =>
   feature === "F-Loans" ? plan : { ...plan, featureId: feature, tasks: [task(formId(feature), form.goal)], integration: task(`${formId(feature)}-done`, "Join the parts.", { taskType: "integration", dependsOn: [formId(feature)] }) };
 const patchFor = (feature: string) => ({ addTasks: [], changeTasks: [{ id: formId(feature), goal: `Send toolId to POST /api/${feature === "F-Loans" ? "loans" : feature.slice(2).toLowerCase()}.` }], removeTaskIds: [], reasons: ["name"] });
 
-async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails?: boolean; configured?: boolean; features?: readonly string[]; refuses?: (goals: readonly string[]) => string | null; patches?: unknown[] } = {}) {
+async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails?: boolean; configured?: boolean; features?: readonly string[]; refuses?: (goals: readonly string[]) => string | null; patches?: unknown[]; findings?: (goals: readonly string[]) => readonly object[] | null } = {}) {
   const meta = new Map<string, string>();
   const stateDb = { writer: { all: () => [] }, getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) } as never;
   const asked: { label: string; text: string }[] = [];
@@ -41,6 +41,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
   const first = { ok: true, planId: "first" } as never;
   const kept: string[] = [];
   const result = await reviewTasks({
+    ...(options.findings === undefined ? {} : { findings: () => options.findings!(goals()) as never }),
     gateway,
     stateDb,
     result: first,
@@ -57,7 +58,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
       return { ok: true, planId: goals().join(" | ") } as never;
     },
   });
-  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
+  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, consistency: readPlanReview(stateDb).consistency, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -192,5 +193,51 @@ describe("a fault is repaired where it can be", () => {
     const bad = await reviewed([{ findings: [A] }], { patch: { ...patch, journey: [{ do: "dance" }] } });
     expect(bad.feature.featurePlan.journey).toEqual([]);
     expect(bad.record.refused!.join(" ")).toContain("journey");
+  });
+});
+
+describe("what code finds contradicting itself in the finished plan", () => {
+  const found = {
+    check: "c", trust: "block", place: "loan-form, check lend", sides: ["The example is expected to succeed", "it has no toolId"], change: "Send toolId.",
+    plain: "A test sends incomplete data and expects it to work.", part: { kind: "feature", featureId: "F-Loans", taskId: "loan-form" },
+  };
+  /** The check as it would answer for the plan in hand: silent once the patch is in. */
+  const untilPatched = (goals: readonly string[]) => (goals.some((goal) => goal.includes("toolId")) ? [] : [found]);
+  const labels = (run: { asked: { label: string }[] }) => run.asked.map((call) => call.label);
+
+  it("is patched with the finding as its reason, and judged by the check, not by a second walk", async () => {
+    const run = await reviewed([{ findings: [] }], { findings: untilPatched });
+    expect(labels(run)).toEqual(["F-Loans · walk-through", "F-Loans · walk repair"]);
+    expect(run.asked[1]!.text).toContain("it has no toolId");
+    expect(run.result.planId).toContain("toolId");
+    expect(run.record.open).toEqual([]);
+    expect(run.consistency).toEqual([]);
+  });
+
+  it("is patched once only, and what stays open is told in plain words and written into the task", async () => {
+    const run = await reviewed([{ findings: [] }], { findings: () => [found] });
+    expect(labels(run).filter((label) => label.endsWith("repair"))).toHaveLength(1);
+    expect(run.consistency).toEqual([found.plain]);
+    expect(run.fixes["loan-form"]![0]).toContain("it has no toolId");
+  });
+
+  it("starts no repair for a warning, or for what only EF's own code or the owner can change", async () => {
+    const others = [{ ...found, trust: "warn" }, { ...found, plain: "EF writes two test tools.", part: { kind: "ef" } }];
+    const run = await reviewed([{ findings: [] }], { findings: () => others });
+    expect(labels(run)).toEqual(["F-Loans · walk-through"]);
+    expect(run.consistency).toEqual(["EF writes two test tools."]);
+  });
+
+  it("says that the plan was not checked, rather than that nothing was found", async () => {
+    const run = await reviewed([{ findings: [] }], { findings: () => null });
+    expect(run.consistency).toEqual(["The plan was not checked for contradictions."]);
+    const broken = await reviewed([{ findings: [] }], { findings: () => { throw new Error("no"); } });
+    expect(broken.consistency).toEqual(["The plan was not checked for contradictions."]);
+  });
+
+  it("still says what is open when no model is set up", async () => {
+    const run = await reviewed([], { configured: false, findings: () => [found] });
+    expect(run.asked).toEqual([]);
+    expect(run.consistency).toEqual([found.plain]);
   });
 });

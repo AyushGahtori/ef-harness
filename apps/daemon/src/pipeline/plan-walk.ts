@@ -89,6 +89,8 @@ export interface PlanReviewRecord {
   readonly tasks?: WalkRecord;
   readonly checks?: readonly string[];
   readonly weak?: WeakParts;
+  /** Contradictions still in the finished plan, in the owner's words. */
+  readonly consistency?: readonly string[];
 }
 
 /** Parts of a plan that are there but thinner than they should be. Each is one sentence on the plan screen. */
@@ -163,9 +165,14 @@ export function saveCheckNotes(stateDb: ProjectStateDb, checks: readonly string[
   stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), checks }));
 }
 
+export function saveConsistency(stateDb: ProjectStateDb, consistency: readonly string[]): void {
+  stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), consistency }));
+}
+
 /** What the plan preview says about the two walks, in plain words. */
 export function reviewNotes(record: PlanReviewRecord): string[] {
-  const notes: string[] = weakNotes(record.weak ?? {});
+  // What the plan says twice and differently comes first: it is certain, where the rest is a judgement.
+  const notes: string[] = [...(record.consistency ?? []), ...weakNotes(record.weak ?? {})];
   for (const [part, name] of [["architecture", "design"], ["tasks", "build steps"]] as const) {
     const walk = record[part];
     if (walk === undefined) continue;

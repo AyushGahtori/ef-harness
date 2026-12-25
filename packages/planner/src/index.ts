@@ -1342,3 +1342,5 @@ export * from "./product-plan/index.js";
 export { linkedJourneys, menuFile, navLines, navPlan, navScreens, type NavPlan } from "./system-arch/nav.js";
 export { repeatedMoves, saysOtherwise, settleRepeatedMoves, moveLine, type MoveContract, type RepeatedMove } from "./task-author/repeated-moves.js";
 export type { UnsettledMove } from "./task-author/repeated-moves.js";
+export { consistencyPlanOf, consistencyPlanOfDesign, findInconsistencies, findingText, openForOwner } from "./plan-consistency/index.js";
+export type { ConsistencyPlan, Finding as ConsistencyFinding } from "./plan-consistency/index.js";
