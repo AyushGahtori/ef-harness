@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dependencyStoreRootOf, isCanonicalLockfile, type GitWorkspace } from "@ef-harness/planner";
+import { dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -374,11 +374,36 @@ async function commitFiles(repo: string, parent: string, files: ReadonlyMap<stri
 }
 
 /** Adds files to `harness/integration` without checking it out. */
-async function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): Promise<void> {
+async function commitToIntegration(repo: string, files: ReadonlyMap<string, string>, message = "chore: project setup"): Promise<void> {
   const tip = (await execGit(["-C", repo, "rev-parse", BRANCH])).stdout.trim();
-  const commit = await commitFiles(repo, tip, files, "chore: project setup");
+  const commit = await commitFiles(repo, tip, files, message);
   const moved = await execGit(["-C", repo, "update-ref", `refs/heads/${BRANCH}`, commit, tip]);
   if (moved.status !== 0) throw new Error(`git update-ref failed: ${moved.stderr}`);
+}
+
+/** Whether work of any feature is already in `harness/integration`. Before that, no app has run and no data can be lost. */
+export async function featureWorkLanded(repo: string): Promise<boolean> {
+  const found = await execGit(["-C", repo, "log", BRANCH, "-E", "--grep=^(Integrate |feat\\()", "-1", "--format=%H"]);
+  return found.status === 0 && found.stdout.trim() !== "";
+}
+
+/**
+ * The first setup writes the plan's tables once. When the plan changes before any feature landed, this puts the tables of
+ * the new plan there; without it every task would be built on the tables of the old plan. Later a task changes them itself
+ * (it also has to bring saved data along), and files somebody else changed are left alone. True when it wrote them.
+ */
+export async function renewPlannedTables(repo: string): Promise<boolean> {
+  const planned = plannedDatabaseFiles(repo);
+  if (planned === null) return false;
+  const read = async (file: string): Promise<string | null> => {
+    const shown = await execGit(["-C", repo, "show", `${BRANCH}:${file}`]);
+    return shown.status === 0 ? shown.stdout.replaceAll("\r\n", "\n").trimEnd() : null;
+  };
+  const current = await read("db/schema.sql");
+  if (current === null || current === planned["db/schema.sql"]!.trimEnd()) return false;
+  if (current !== (await read("db/migrations/0001_up.sql")) || (await featureWorkLanded(repo))) return false;
+  await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
+  return true;
 }
 
 /** The compiler names errors in source and settings files only, so a change to none of them cannot add one. */

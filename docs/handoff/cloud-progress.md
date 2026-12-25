@@ -112,6 +112,11 @@ can show the first one again until a reload.
 49. Every table lost its unique keys, allowed values, defaults and parent tables: the planning step saved a thinner copy over the architect's. `schema.sql`, the planner and the workers now get all of it, and a note such as "now" is never written as a default value.
 50. Questions that do not apply were listed at the top of `PRODUCT.md` as wishes that were put off.
 51. Restoring an earlier version brought back the plan and not the code. Now both, and the newer code is kept.
+52. No task said which wish it builds. Now each task names them, code checks that every wish and rule of version 1 has a task, and the task list shows it as a table. What has none is listed openly in `PRODUCT.md`.
+53. Features were linked to guessed addresses instead of the architect's contracts, so half the routes existed twice.
+54. A wish that was removed came back through the kept rules, and a restore did not say that files of the built app stay in the folder. Both now said or fixed.
+55. Real default texts, dates and times got lost on the way to `schema.sql` (made by the fix for 49); length limits are now checked by the database.
+56. The first setup copied the plan's tables once. A plan made again before anything was built was built on the old tables. The build now renews them until the first feature lands; after that a task does it, so saved data is kept.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

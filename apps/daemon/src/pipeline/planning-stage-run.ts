@@ -1,5 +1,7 @@
 /** PlanningStage: the main planning run. */
 
+import { repoProfile } from "@ef-harness/brownfield";
+import { featureWorkLanded } from "../execution/project-setup.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import path from "node:path";
 import {
@@ -384,6 +386,10 @@ export async function run(
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
   const groupRegistry = new RequirementGroupRegistry();
   const architectureFacts = self.readArchitectureFacts();
+  // Until a feature has landed, the build itself puts a changed plan's tables in place (`renewPlannedTables`).
+  const databaseExists =
+    self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass" &&
+    (repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb)) || (await featureWorkLanded(self.workspaceDir)));
   const screensByFeature = readScreensByFeature(self.stateDb);
   const productViewOf = (requirements: readonly { readonly id: string }[]) =>
     featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
@@ -478,7 +484,7 @@ export async function run(
             facts: architectureFacts,
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
-            databaseExists: self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass",
+            databaseExists,
             screens: screensByFeature.get(feature.id) ?? [],
           });
           const withProduct = input.product
