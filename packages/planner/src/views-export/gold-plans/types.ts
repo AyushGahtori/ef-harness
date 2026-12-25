@@ -122,6 +122,11 @@ export interface GoldPlanInput {
     readonly dependsOn: readonly string[];
   }[];
   readonly traceabilityPassed?: boolean;
+  /**
+   * Set for an existing repository, which EF's test runner is not put into: its own test command, or null when it has
+   * none. Absent for a new project.
+   */
+  readonly testCommand?: string | null;
   /** The product plan, written as PRODUCT.md and linked from the plan files. */
   readonly product?: ProductPlanRecord;
   /** Waves, Phase 0 recipes and the completion wave. Without it waves fall back to one wave. */

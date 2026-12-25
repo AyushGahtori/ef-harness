@@ -71,6 +71,17 @@ describe("the tables of a changed plan", () => {
     expect(await renewPlannedTables(repo)).toBe(false);
   });
 
+  it.each([false, true])("come to an app that was set up with no database at all (a feature landed: %s)", async (landed) => {
+    await git("rm", "-q", "-r", "db", "src/db");
+    await commit("set up without any table");
+    if (landed) await commit("Integrate F-Ordering");
+    await newPlan();
+    expect(await renewPlannedTables(repo)).toBe(true);
+    expect(await branchFile("db/schema.sql")).toBe(NEW.trim());
+    expect(await branchFile("src/db/database.ts")).toContain("getDatabase");
+    expect(await renewPlannedTables(repo)).toBe(false);
+  });
+
   it("wait for a task once a feature has landed", async () => {
     await commit("Integrate F-Ordering");
     await newPlan();

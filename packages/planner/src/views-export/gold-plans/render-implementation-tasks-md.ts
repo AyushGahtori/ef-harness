@@ -80,7 +80,7 @@ function renderIndex(context: Context): string {
     "### Multi-Agent Git Worktree, Branch And Harmony Protocol",
     "",
     "Each task uses branch `task/NNN-<slug>`, commits only on that branch, and writes `.agent-handoffs/task-NNN.md`.",
-    "Run the task's own tests and `pnpm exec tsc --noEmit` before handing off.",
+    plan.testCommand === undefined ? "Run the task's own tests and `pnpm exec tsc --noEmit` before handing off." : "Run the task's own tests before handing off.",
     "",
     "### Target Code Map",
     "",
@@ -159,6 +159,17 @@ function hasRealCheck(task: GoldTask): boolean {
 function deliversLine(context: Context, task: GoldTask): string[] {
   const titles = (task.delivers ?? []).flatMap((id) => context.plan.asked?.find((item) => item.id === id)?.title ?? []);
   return [...(titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`]), ...(task.reviewNote ? [`- Review note: ${task.reviewNote}`] : [])];
+}
+
+/** How to see that the task works. An existing repository has its own command, or none that EF knows of. */
+function runLine(plan: AssembledPlan, task: GoldTask): string {
+  if (plan.testCommand !== undefined) {
+    return plan.testCommand === null ? "- The checks above must pass." : `- Run ${tick(plan.testCommand)}; it must pass.`;
+  }
+  const tests = testFileOf(task.writeScope);
+  return tests === null
+    ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass with ${task.writeScope.map(tick).join(", ")} in place.`
+    : `- Run ${tick(`node ${TEST_RUNNER} ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`;
 }
 
 function renderTaskFile(context: Context, task: GoldTask): string {
@@ -248,10 +259,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     "",
     ...(hasRealCheck(task) ? [] : (task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`)),
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
-    ((tests) =>
-      tests === null
-        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass with ${task.writeScope.map(tick).join(", ")} in place.`
-        : `- Run ${tick(`node ${TEST_RUNNER} ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testFileOf(task.writeScope)),
+    runLine(plan, task),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",
     `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,
