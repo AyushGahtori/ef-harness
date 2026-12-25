@@ -197,11 +197,19 @@ interface Named {
   readonly signature: string;
 }
 
-/** A sentence for each route handler of a task that the router could not call. */
-export function handlerMisfits(exports: readonly Named[]): string[] {
-  return exports
-    .filter((item) => HTTP_METHODS.test(item.name) && !isRequestHandler(item.signature))
+/** Reads that a real Request does not have. */
+const OTHER_READ = /\breq\.(?:body|cookies?|params|query|headers|url)\b|\brequest\.(?:cookies?|params|query)\b|\brequest\.body\.\w/;
+
+/** A sentence for each route handler of a task that the router could not call, and one for steps that read it so. */
+export function handlerMisfits(exports: readonly Named[], steps: readonly { readonly detail: string }[] = []): string[] {
+  const handlers = exports.filter((item) => HTTP_METHODS.test(item.name));
+  const shapes = handlers
+    .filter((item) => !isRequestHandler(item.signature))
     .map((item) => `Your export ${item.name} has the signature "${item.signature}". In this app a route handler is ${handlerSignature(item.name)}: change the signature and the steps to that.`);
+  const read = handlers.length === 0 ? undefined : steps.map((step) => OTHER_READ.exec(step.detail)?.[0]).find((found) => found !== undefined);
+  return read === undefined
+    ? shapes
+    : [...shapes, `Your steps read ${read}, which a handler does not get: it reads await request.json(), request.headers.get("cookie"), new URL(request.url) and context.params.`];
 }
 
 /** The same handlers, with the one form, for what no repair changed. */
