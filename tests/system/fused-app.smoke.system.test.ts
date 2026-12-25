@@ -329,7 +329,12 @@ describe("fused app smoke journey", () => {
       await fused.close({ keepProfile: true });
       fused = await fusedApp();
       // The header says where the project stands. The chat opens at its end, so a person scrolls up for the rest.
-      const header = await waitForScreen(/EF · [^\n]*Complete[^\n]*/, 60_000);
+      // With a side panel open the header is drawn short, and the whole line is what pointing at it shows.
+      let header = "";
+      for (const until = Date.now() + 60_000; !/Complete/.test(header); await pause(1_000)) {
+        header = (await fused.window.locator("[data-ef-status]").first().getAttribute("title", { timeout: 2_000 }).catch(() => "")) ?? "";
+        if (Date.now() > until) throw new Error(`the header never said the project is complete (${header || "no header"})`);
+      }
       const seen = [await screen()];
       await fused.window.mouse.move(640, 300);
       for (let turn = 0; turn < 40 && !seen.at(-1)?.includes(IDEA); turn += 1) {
