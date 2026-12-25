@@ -1,3 +1,3 @@
-Change this number and push to run the Windows proof again: 32
-# A line "only: <group>[,<group>]" runs those alone; without it, every group.
-only: launchers,desktop-smoke
+Change this number and push to run the Windows proof again: 33
+# A line "only: <group>[,<group>]" runs those alone ("system:3/4" is one part); without it, every group.
+only: desktop-smoke,system:3/4
