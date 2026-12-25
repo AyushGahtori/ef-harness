@@ -38,13 +38,16 @@ What you should know about these numbers:
 
 | Group | Linux | GitHub's Windows machine |
 |---|---|---|
-| Fast | 6,083 passed, 0 failed, 23 skipped | Passed |
-| System | OPEN | OPEN |
-| Release | OPEN | OPEN |
+| Fast | 6,651 passed, 0 failed, 23 skipped | OPEN |
+| System | 2,176 passed, 0 failed, 72 skipped | OPEN |
+| Release | 575 passed, 7 failed, 34 skipped (see below) | OPEN |
 | Misbehaving model | 30 of 30 | Passed |
 | Whole path, idea to finished app | 20 runs in a row passed | Passed |
 | Whole path in the browser | 3 of 3 | Passed |
 | Installer: build, silent install, first start | Windows only | Passed |
+
+The 7 release failures on Linux: six tests need a copy of OpenCode's own source code that this machine does not have, and
+one is a speed limit (EF's backend must start within 0.8 seconds; the machine was busy with two other EF projects).
 
 A skipped test is not a passed test. The skipped ones need Windows, an account that is not root, or files this machine
 does not have. "Tested on GitHub's Windows machine" is not the same as tested on a user's PC.
