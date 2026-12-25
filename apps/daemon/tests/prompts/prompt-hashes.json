@@ -23,9 +23,13 @@
     "version": "1.1.0",
     "sha256": "fd9dc1239917cd62664f7e5b26f086bea0c5e4383e3ae6c0ecade580b008a2fd"
   },
+  "product-plan.open-pages": {
+    "version": "1.0.0",
+    "sha256": "5160998c415e07658523c692577d66f2b855fc3067546233e078061c27728a5d"
+  },
   "product-plan.role": {
-    "version": "1.10.0",
-    "sha256": "1e88cbc66b23117cfe8c4a1be7e297fd8340b3f9ff787359cb48142082d63639"
+    "version": "1.11.0",
+    "sha256": "18eade568e608844da3ff9dc47ab33bc19dbaa2a676e0e5341133534636da35f"
   },
   "product-research.role": {
     "version": "1.2.0",
