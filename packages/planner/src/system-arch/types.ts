@@ -293,6 +293,8 @@ export interface RiskSpec {
   readonly impact?: string;
   readonly mitigation?: string;
   readonly owner_feature?: string;
+  /** Ids of the addresses and tables the risk is about. */
+  readonly covers?: readonly string[];
 }
 
 export interface PackageSpec {

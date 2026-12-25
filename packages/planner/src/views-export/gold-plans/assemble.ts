@@ -3,9 +3,10 @@ import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
 import { ENVELOPE_MODULE, ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
+import { withOwnRisks } from "../../system-arch/risk-cover.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
-import { usedByOthers } from "../../product-plan/owner-pages.js";
+import { hosted, usedByOthers } from "../../product-plan/owner-pages.js";
 import { inVersionOne } from "../../product-plan/parse.js";
 import {
   authorAllDeterministic,
@@ -64,6 +65,7 @@ export interface AssembledPlan {
     readonly impact?: string;
     readonly mitigation?: string;
     readonly ownerFeature?: string;
+    readonly covers?: readonly string[];
   }[];
   readonly flows: readonly GoldFlow[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
@@ -118,7 +120,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const contracts = mergeContracts(active, draft.contracts);
   const adrs = mergeAdrs(active, draft.adrs);
   const env = mergeEnv(active, draft.env_manifest);
-  const risks = mergeRisks(active, draft.risks);
+  const drafted = mergeRisks(active, draft.risks);
   const architect = architectKeys(active);
   const stack = arrayOf(draft.stack).flatMap(stackRow);
   const topology = isRecord(draft.topology) && Array.isArray(draft.topology.directories)
@@ -145,6 +147,21 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
+  // With a product plan the risks no app may leave unsaid are there, in EF's words where the design has none.
+  const risks = input.product === undefined ? drafted : withOwnRisks(
+    {
+      contracts: contracts.map((one) => ({ id: one.id, producer: one.producer, method: one.method ?? "", route: one.route, statuses: one.statuses ?? [] })),
+      entities: entities.map((raw) => {
+        const one = raw as unknown as Record<string, unknown>;
+        return { id: String(one.id ?? ""), table: String(one.table ?? one.canonical_name ?? one.name ?? ""), owner: String(one.owner ?? ""), columns: arrayOf(one.columns ?? one.fields).flatMap((column) => (isRecord(column) && typeof column.name === "string" ? [column.name] : [])) };
+      }),
+      risks: drafted,
+    },
+    {
+      dataFile: entities.length > 0 && input.masterPlan?.brownfield !== true && stack.some((item) => /sqlite/i.test(item.name)),
+      overWifi: usedByOthers(input.product.plan) && !hosted(input.product.plan, Object.values(input.product.sources)),
+    },
+  );
   const flows = mergeFlows(active);
   // The starter's own router (see phase0/handlers.ts): only where the first setup writes it.
   const starterRoutes =
@@ -697,6 +714,7 @@ function mergeRisks(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan[
       ...(typeof item.impact === "string" ? { impact: item.impact } : {}),
       ...(typeof item.mitigation === "string" ? { mitigation: item.mitigation } : {}),
       ...(typeof item.owner_feature === "string" ? { ownerFeature: item.owner_feature } : {}),
+      ...(Array.isArray(item.covers) ? { covers: stringList(item.covers) } : {}),
     }];
   };
   const draft = arrayOf(raw).flatMap(read);

@@ -117,6 +117,7 @@ export function skeletonDraft(
           ...(risk.impact !== undefined ? { impact: risk.impact } : {}),
           ...(risk.mitigation !== undefined ? { mitigation: risk.mitigation } : {}),
           ...(risk.owner_feature !== undefined ? { owner_feature: risk.owner_feature } : {}),
+          ...(risk.covers !== undefined ? { covers: risk.covers } : {}),
         })),
       }),
     );

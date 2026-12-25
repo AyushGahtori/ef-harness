@@ -52,7 +52,7 @@ const ROOT: Shape = {
     },
     rules: { keys: ["id", "text", "scope_predicate", "check_kind"], children: { scope_predicate: leaf("any", "all") } },
     env_manifest: leaf("name", "required", "description"),
-    risks: leaf("id", "text", "impact", "mitigation", "owner_feature"),
+    risks: leaf("id", "text", "impact", "mitigation", "owner_feature", "covers"),
     topology: { keys: ["directories", "packages"], children: { packages: leaf("name", "path", "runtime") } },
     stack: leaf("name", "version", "boundary"),
     auth: leaf("model", "tenant", "session", "contract_id", "reason"),

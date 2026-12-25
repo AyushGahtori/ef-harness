@@ -561,7 +561,7 @@ function readEnv(value: unknown, path: string, errors: string[]) {
 function readRisk(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "text", "impact", "mitigation", "owner_feature"], path, errors);
+  exactKeys(record, ["id", "text", "impact", "mitigation", "owner_feature", "covers"], path, errors);
   const id = readId(record.id, `${path}.id`, errors);
   const text = readText(record.text, `${path}.text`, errors);
   const impact = record.impact === undefined ? undefined : readText(record.impact, `${path}.impact`, errors);
@@ -574,6 +574,7 @@ function readRisk(value: unknown, path: string, errors: string[]) {
     ...(impact !== undefined ? { impact } : {}),
     ...(mitigation !== undefined ? { mitigation } : {}),
     ...(owner !== undefined ? { owner_feature: owner } : {}),
+    ...(Array.isArray(record.covers) ? { covers: record.covers.filter((one: unknown): one is string => typeof one === "string") } : {}),
   };
 }
 
