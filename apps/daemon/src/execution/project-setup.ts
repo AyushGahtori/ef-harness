@@ -409,11 +409,16 @@ export async function renewPlannedTables(repo: string): Promise<boolean> {
     return shown.status === 0 ? shown.stdout.replaceAll("\r\n", "\n").trimEnd() : null;
   };
   const current = await read("db/schema.sql");
-  // An app set up by an earlier version also lacks the file that opens the database.
-  const same = current === planned["db/schema.sql"]!.trimEnd() && (await read(DATABASE_MODULE)) !== null;
-  if (current === null || same) return false;
-  if (current !== (await read("db/migrations/0001_up.sql")) || (await featureWorkLanded(repo))) return false;
-  await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
+  const up = await read("db/migrations/0001_up.sql");
+  if (current === null || up === null) return false;
+  // An app set up by an earlier version lacks the file that opens the database. Adding it changes no data.
+  const missing = (await read(DATABASE_MODULE)) === null;
+  if ((current !== planned["db/schema.sql"]!.trimEnd() || missing) && current === up && !(await featureWorkLanded(repo))) {
+    await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
+    return true;
+  }
+  if (!missing) return false;
+  await commitToIntegration(repo, new Map([[DATABASE_MODULE, planned[DATABASE_MODULE]!]]), "chore: the file that opens the database");
   return true;
 }
 
@@ -448,6 +453,31 @@ export async function renewJourneys(repo: string, featureIds: readonly string[])
   }
   if (changes.size === 0) return false;
   await commitToIntegration(repo, changes, "chore: the journeys of the changed plan");
+  return true;
+}
+
+/**
+ * The branch carries the plan's documents from the first setup on. A changed plan has other files, so the branch gets
+ * the ones in the folder: workers and the person would otherwise read a plan that no longer exists.
+ */
+export async function renewPlanDocuments(repo: string): Promise<boolean> {
+  const root = ".ef-harness/plans";
+  const listed = await execGit(["-C", repo, "ls-tree", "-r", "-z", "--name-only", BRANCH, "--", `${root}/`]);
+  const inBranch = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : [];
+  if (inBranch.length === 0 || !fs.existsSync(path.join(repo, root, "master-plan.md"))) return false;
+  const changes = new Map<string, string | null>();
+  for (const file of inBranch) {
+    const planned = path.join(repo, file);
+    if (!fs.existsSync(planned)) {
+      changes.set(file, null);
+      continue;
+    }
+    const text = fs.readFileSync(planned, "utf8").replaceAll("\r\n", "\n");
+    const now = await execGit(["-C", repo, "show", `${BRANCH}:${file}`]);
+    if (now.status !== 0 || now.stdout.replaceAll("\r\n", "\n").trimEnd() !== text.trimEnd()) changes.set(file, text);
+  }
+  if (changes.size === 0) return false;
+  await commitToIntegration(repo, changes, "chore: the documents of the changed plan");
   return true;
 }
 

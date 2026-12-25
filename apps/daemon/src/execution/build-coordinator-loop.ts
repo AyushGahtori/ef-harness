@@ -23,7 +23,7 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { fitStoredChecks } from "../pipeline/check-fitting.js";
-import { installWaiting, prepareProject, readProjectConfig, renewJourneys, renewPlannedTables, renewStarter } from "./project-setup.js";
+import { installWaiting, prepareProject, readProjectConfig, renewJourneys, renewPlanDocuments, renewPlannedTables, renewStarter } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -161,6 +161,7 @@ async function runClaimedBuild(
       if (await renewStarter(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { router: "added" } }]);
       const planned = self.loadWaveTasks(runtime.stateDb).map((task) => task.featureId);
       if (await renewJourneys(runtime.workspaceDir, planned)) self.emit([{ type: "build.task_debug", payload: { journeys: "renewed" } }]);
+      if (await renewPlanDocuments(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { planDocuments: "renewed" } }]);
     }
   }
 

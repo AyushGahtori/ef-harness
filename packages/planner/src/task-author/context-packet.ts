@@ -114,6 +114,8 @@ export interface AuthorWorld {
   readonly handlers?: boolean;
   /** Set for a Vite app: pages run in the browser and must not reach server files (sides.ts). */
   readonly browser?: boolean;
+  /** False for an existing repository, which has its own way of testing. */
+  readonly efRunner?: boolean;
   /** What is done on the finished app to check it, for every feature: a message one shows may come from another. */
   readonly finalChecks?: readonly { readonly feature: string; readonly steps: readonly JourneyStep[] }[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];

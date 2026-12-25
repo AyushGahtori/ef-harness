@@ -102,11 +102,11 @@ function inside(dir: string, parent: string): boolean {
 
 /**
  * True when the folder moved since the copy and now holds work of the build (`build` is its branch before the restore):
- * merged, squashed or copied over. A copy that did not note the folder cannot tell, so it counts as holding it.
+ * merged, squashed or copied over. Null when the copy did not note where the folder was, so nothing can be said.
  */
-async function folderGotBuildWork(git: (...args: string[]) => ReturnType<typeof execGit>, recorded: CodeRecord, build: string): Promise<boolean> {
+async function folderGotBuildWork(git: (...args: string[]) => ReturnType<typeof execGit>, recorded: CodeRecord, build: string): Promise<boolean | null> {
   const then = recorded.head;
-  if (!then) return true;
+  if (!then) return null;
   if ((await git("rev-parse", "--verify", "-q", "HEAD")).stdout.trim() === then) return false;
   const shared = (await git("merge-base", build, "HEAD")).stdout.trim();
   if (shared !== "" && (await git("merge-base", "--is-ancestor", shared, then)).status !== 0) return true;
@@ -136,7 +136,8 @@ async function turnCodeBack(
   }
   const target = recorded.integration;
   const inFolder = current !== null && (await folderGotBuildWork(git, recorded, current));
-  if (current === target) return { turned: true, ...(inFolder ? { note: "What the build put into your folder since then is still there." } : {}) };
+  const unknown = "EF cannot tell whether your folder holds work of the newer build: this copy did not note where your folder was.";
+  if (current === target) return { turned: true, ...(inFolder === false ? {} : { note: inFolder === null ? unknown : "What the build put into your folder since then is still there." }) };
   const stay = (why: string) => ({ turned: false, note: `${NOT_TURNED}: ${why}` });
   if (target !== null && (await git("cat-file", "-e", `${target}^{commit}`)).status !== 0) {
     return stay("the commit this copy was saved with is no longer in the project's git.");
@@ -174,7 +175,7 @@ async function turnCodeBack(
     turned: true,
     note: inFolder
       ? `The build's own branch is back to what it was then, and the newer code is kept as ${kept}. Your folder was not changed: what the build put into it since then is still there.`
-      : `The code is back to what it was then. The newer code is kept as ${kept}.`,
+      : `The code is back to what it was then. The newer code is kept as ${kept}.${inFolder === null ? ` ${unknown}` : ""}`,
   };
 }
 

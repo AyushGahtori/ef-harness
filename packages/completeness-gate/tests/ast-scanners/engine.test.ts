@@ -57,6 +57,20 @@ describe("ast-scanners", () => {
     expect(ruleIds(await page('const sent = await send().catch(() => null);\n  return sent ? "Saved" : "";'))).toContain("swallowed-error");
   });
 
+  it("is not satisfied by a mention of the answer that cannot meet a null", async () => {
+    const page = (after: string) =>
+      audit([{ path: "src/save.ts", status: "A", content: `export async function save(): Promise<unknown> {
+  const response = await fetch("/api/save", { method: "POST" });
+  const body: any = await response.json().catch(() => null);
+  ${after}
+}
+` }]);
+    for (const bad of ["console.log(body);\n  return 1;", "return body;", "return body.id;", "send(body);\n  return 1;"]) expect(ruleIds(await page(bad)), bad).toContain("swallowed-error");
+    for (const good of ["return body?.id;", "return body ?? {};", "if (!body) return 0;\n  return 1;", "return body ? 1 : 0;", "return body && body.id;", "return body === null;", "return typeof body === 'object';", "if (body) return 1;\n  return 0;", "return body?.[0];"]) {
+      expect(ruleIds(await page(good)), good).not.toContain("swallowed-error");
+    }
+  });
+
   it("hard-fails an unapproved deferral id and records an approved one", async () => {
     const rejected = await audit([
       {
