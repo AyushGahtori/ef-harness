@@ -367,6 +367,24 @@ export function unfitChecks(plan) {
   return result("unfit_checks", title, offenders, { note: `of ${seen} unit checks with a signature` });
 }
 
+/** The router's form where the plan names the starter's router; else the form most of the handlers have. */
+export function handlerShapes(plan) {
+  const title = "Route handlers in another shape than the plan's own";
+  const request = "takes a Request";
+  const handlers = plan.taskDocs.flatMap((doc) =>
+    [...doc.text.matchAll(/^- Exports `(GET|POST|PUT|PATCH|DELETE)` \([^)]*\): (\1\(.*)$/gm)].map((m) => {
+      const takesRequest = /^\w+\(\s*(\)|\w+\??\s*:\s*Request\b)/.test(m[2]) && !/\)\s*:\s*(?![^]*Response)\S/.test(m[2]);
+      return { doc, signature: m[2], shape: takesRequest ? request : m[2].slice(m[1].length).replace(/\w+\??\s*:/g, "").replace(/\s+/g, "") };
+    }),
+  );
+  if (handlers.length === 0) return skipped("handler_shapes", title, "no task file exports a route handler");
+  const counts = new Map();
+  for (const one of handlers) counts.set(one.shape, (counts.get(one.shape) ?? 0) + 1);
+  const own = (plan.files["ARCHITECTURE.md"] ?? "").includes("src/http/router.ts") ? request : [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  const offenders = handlers.filter((one) => one.shape !== own).map((one) => at(one.doc.id, one.signature));
+  return result("handler_shapes", title, offenders, { note: `of ${handlers.length} exported handlers` });
+}
+
 export function missingDependencies(plan) {
   const title = "Tasks naming another feature's route without depending on it";
   const owned = plan.contracts.filter((c) => !c.stub && c.feature);
@@ -555,6 +573,7 @@ export function scorePlan(plan) {
     pageCoverage(plan),
     journeySteps(plan),
     unfitChecks(plan),
+    handlerShapes(plan),
     missingDependencies(plan),
     setupTasks(plan),
     requirementsWithoutTask(plan),
