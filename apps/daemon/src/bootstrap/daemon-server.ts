@@ -743,8 +743,17 @@ export class HarnessDaemon {
     this.token = generateSessionToken();
     this.server = net.createServer((socket) => this.onSocket(socket));
     this.startupPhase = "listen";
-    await this.listenWithRetry();
-    writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
+    // Before the pipe listens: a client reads the file and then connects, and the last run's token is refused.
+    const tokenFile = sessionTokenPath(this.opts.profileDir);
+    const before = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8") : null;
+    writeSessionToken(tokenFile, this.token);
+    try {
+      await this.listenWithRetry();
+    } catch (error) {
+      // The pipe is another backend's: it keeps the token its clients read.
+      if (before !== null) writeSessionToken(tokenFile, before);
+      throw error;
+    }
     this.startupPhase = "open_databases";
     writeBoot(this.opts.profileDir, this.startupPhase);
     await this.opts.beforeDatabasesServed?.();

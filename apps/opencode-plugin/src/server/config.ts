@@ -74,6 +74,27 @@ function packageBuildNewer(repoRoot: string, sinceMs: number): boolean {
   });
 }
 
+/** True when a source the backend is built from changed after `sinceMs`, as after a checkout. */
+function sourceNewer(repoRoot: string, sinceMs: number): boolean {
+  const list = (folder: string): fs.Dirent[] => {
+    try {
+      return fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  };
+  const packages = path.join(repoRoot, "packages");
+  const folders = [path.join(repoRoot, "apps", "daemon", "src"), ...list(packages).map((entry) => path.join(packages, entry.name, "src"))];
+  for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+    for (const entry of list(folder)) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) folders.push(full);
+      else if (fs.statSync(full).mtimeMs > sinceMs) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The daemon bundle (apps/daemon/dist-bundle/harnessd.mjs, BUG-003) is used when it exists, is at least as new
  * as the dist entry and the packages it was built from, and EF_DAEMON_UNBUNDLED is not 1. It loads about 40 files where
@@ -88,7 +109,7 @@ export function preferBundle(distEntry: string, env: Env = process.env): string 
   try {
     const built = fs.statSync(bundle).mtimeMs;
     const repoRoot = path.dirname(path.dirname(daemonDir));
-    return built >= fs.statSync(distEntry).mtimeMs && !packageBuildNewer(repoRoot, built) ? bundle : distEntry;
+    return built >= fs.statSync(distEntry).mtimeMs && !packageBuildNewer(repoRoot, built) && !sourceNewer(repoRoot, built) ? bundle : distEntry;
   } catch {
     return distEntry;
   }

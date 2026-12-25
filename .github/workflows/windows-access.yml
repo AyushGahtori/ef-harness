@@ -1,0 +1,41 @@
+# Can another ordinary Windows account read the backend's token or talk to its pipe (scripts/ci/probe-access.ps1)?
+# Started by hand (change .github/windows-access-trigger) and with every Windows proof run.
+name: windows-access
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/windows-access-trigger
+      - .github/windows-proof-trigger
+
+permissions:
+  contents: read
+
+jobs:
+  access:
+    name: a second account tries to get in
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - name: Install and build
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: The bundle the app ships
+        run: pnpm --filter @ef-harness/daemon run bundle
+      - name: Try as a second account
+        shell: powershell
+        run: .\scripts\ci\probe-access.ps1

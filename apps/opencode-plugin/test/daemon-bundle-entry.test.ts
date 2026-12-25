@@ -52,6 +52,12 @@ describe("preferBundle", () => {
     expect(preferBundle(missing.dist, OPT_IN)).toBe(missing.dist);
   });
 
+  it("uses dist when a source is newer than the bundle, as after a checkout", () => {
+    const { dist, daemonDir } = daemon(1000, 2000);
+    touch(path.join(daemonDir, "src", "bootstrap", "harnessd-main.ts"), 3000);
+    expect(preferBundle(dist, {})).toBe(dist);
+  });
+
   it("EF_DAEMON_UNBUNDLED=1 forces dist even with the opt-in and a newer bundle", () => {
     const { dist } = daemon(1000, 2000);
     expect(preferBundle(dist, { ...OPT_IN, EF_DAEMON_UNBUNDLED: "1" })).toBe(dist);

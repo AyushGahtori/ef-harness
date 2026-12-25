@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { bundleDaemon } from "../../apps/daemon/scripts/bundle-daemon.mjs";
 import { ensureFreshDevBuilds, preferDaemonBundle, rebuildDaemonBundle, resolveDaemonEntry, runDaemonBuild } from "./ef.mjs";
 
 let root;
@@ -49,6 +50,19 @@ describe("preferDaemonBundle", () => {
   it("uses dist when the bundle is older than dist", () => {
     const { repoRoot, dist } = layout({ distMs: 2000, bundleMs: 1000 });
     expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(dist);
+  });
+
+  it("uses dist when a source is newer than the bundle, as after a checkout", () => {
+    const { repoRoot, dist } = layout({ distMs: 1000, bundleMs: 2000 });
+    touch(path.join(repoRoot, "packages", "ipc", "src", "index.ts"), 3000);
+    expect(preferDaemonBundle({ distEntry: dist, repoRoot, env: {} })).toBe(dist);
+  });
+
+  it("leaves no old bundle behind when bundling fails", async () => {
+    const outDir = path.join(root, "dist-bundle");
+    touch(path.join(outDir, "harnessd.mjs"), 1000);
+    await expect(bundleDaemon({ outDir, daemonDir: path.join(root, "not-built"), skipBuild: true })).rejects.toThrow(/dist is not built/);
+    expect(fs.existsSync(path.join(outDir, "harnessd.mjs"))).toBe(false);
   });
 
   it("uses dist when there is no bundle", () => {
