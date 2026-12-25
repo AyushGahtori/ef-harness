@@ -55,6 +55,9 @@ function parseUsedPpmFromHeaders(headers: Readonly<Record<string, string>>): num
   return maxUsedPpm;
 }
 
+/** The connections this process has already cleared of a dead process's holds, per shared record. */
+const clearedConnections = new WeakMap<GlobalBrokerDb, Set<string>>();
+
 /**
  * Bridges `AllowancePacingController` (`@ef-harness/providers`) with `ProviderRelay`
  * response headers and `ThreePoolCapacityScheduler` (`@ef-harness/governor`) task admissions.
@@ -66,7 +69,7 @@ export class DaemonAllowancePacingBridge {
 
   constructor(
     projectId: string,
-    getBroker: () => GlobalBrokerDb | null,
+    private readonly getBroker: () => GlobalBrokerDb | null,
     private readonly now: () => number = () => Date.now(),
     diskFreeBytes: () => number = () => 64 * 1024 * 1024 * 1024,
   ) {
@@ -109,6 +112,15 @@ export class DaemonAllowancePacingBridge {
       ],
       priors: [],
     });
+    const broker = this.getBroker();
+    if (broker) {
+      const cleared = clearedConnections.get(broker) ?? new Set<string>();
+      if (!cleared.has(connectionId)) {
+        cleared.add(connectionId);
+        clearedConnections.set(broker, cleared);
+        await this.controller.releaseAbandoned(connectionId);
+      }
+    }
     this.registered.add(connectionId);
   }
 

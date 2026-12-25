@@ -123,3 +123,15 @@ export function releasePauseHolds(db: ProjectStateDb): void {
     // A database without the table has no holds.
   }
 }
+
+/**
+ * A build that is only now starting has nobody working on a task: one still marked as being built is left over from a
+ * backend that died, and would be reported as waiting for ever. Quick changes are built elsewhere and keep theirs.
+ */
+export function freeOrphanedTasks(db: ProjectStateDb): void {
+  try {
+    db.writer.prepare("UPDATE task_runtime SET state = 'READY', holder_attempt = NULL WHERE state IN ('LEASED', 'CODING', 'STATIC_AUDIT', 'CLEAN_VERIFY') AND feature <> 'quick'").run();
+  } catch {
+    // A database without the table has no tasks.
+  }
+}
