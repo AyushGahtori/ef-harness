@@ -48,8 +48,9 @@ describe("doing something twice", () => {
       rules: [], adrs: [], decisions: [], flows: [], conventions: [], errorEnvelope: "", stack: [], featureRootOf: () => "src",
     };
     const told: string[] = [];
-    const answer = { edge_cases: [{ case: "order already ready", handling: "answer 409 INVALID_TRANSITION" }] };
-    const node = { fork: () => node, prime: () => undefined, ask: async () => ({ scope_steps: [1, 2, 3, 4, 5].map((n) => ({ title: `Step ${String(n)}`, file: "src/ready.ts", detail: "Write this part of the handler that marks the order ready." })), acceptance: "The order is ready.", ...answer, invariants: [], exports: [], handoff_to: [] }), repair: async (problems: readonly string[]) => { told.push(...problems); return null; } };
+    const edge = (name: string, handling: string) => ({ case: name, handling });
+    const answer = { edge_cases: [edge("order already ready", "answer 409 INVALID_TRANSITION"), edge("unknown order", "answer 404"), edge("cancelled order", "answer 409"), edge("save failed", "answer 500")] };
+    const node = { fork: () => node, prime: () => undefined, ask: async () => ({ scope_steps: [1, 2, 3, 4, 5].map((n) => ({ title: `Step ${String(n)}`, file: "src/ready.ts", detail: "Write this part of the handler that marks the order ready." })), acceptance: "The order is ready.", ...answer, invariants: [1, 2, 3].map((n) => ({ name: `Rule ${String(n)}`, rule: `The status is stored ${String(n)}.`, source_id: "arch:topology" })), exports: [], handoff_to: [] }), repair: async (problems: readonly string[]) => { told.push(...problems); return null; } };
     await authorTasks({ world, port: { open: () => node } as TaskAuthorPort });
     expect(told.join(" ")).toContain("contradicts the contract: asking again to make a ready order ready is not a move");
   });
