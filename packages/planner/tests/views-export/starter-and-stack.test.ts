@@ -17,6 +17,16 @@ describe("the starter and the stack", () => {
     expect(files).not.toContain("playwright.config.ts");
   });
 
+  it("lists no setup file that the starter does not write", () => {
+    // The lock file comes from the package install.
+    const listed = [...phase0Catalog(profile as never).values()]
+      .filter((recipe) => /^P0\.\d$|TestRunner/.test(recipe.id))
+      .flatMap((recipe) => recipe.expectedOutputs)
+      .filter((output) => !output.includes("*") && output !== "pnpm-lock.yaml");
+    const written = Array.from({ length: 8 }, (_, index) => Object.keys(filesForTask(`P0.${String(index + 1)}`, "web_saas", stack))).flat();
+    expect(listed.filter((output) => !written.includes(output))).toEqual([]);
+  });
+
   it("asks for the Node.js a build demands and names one test runner", () => {
     const plan = assembleGoldPlan({
       nodes: [],

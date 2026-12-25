@@ -294,10 +294,14 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
   const allCodeSet = new Set(allCodeFiles.map((f) => f.toLowerCase()));
   const existingPlannedFiles: string[] = [];
   const missingPlannedFiles: string[] = [];
+  // EF's own setup writes what its setup tasks need. A plan saved by an earlier version also lists files the setup no
+  // longer writes: nobody has to write those.
+  const setupOnly = new Set(persistedPlan.tasks.filter((task) => task.band === "phase0").flatMap((task) => task.writeScope.map(normalizeRel)));
+  for (const task of persistedPlan.tasks.filter((task) => task.band !== "phase0")) for (const scope of task.writeScope) setupOnly.delete(normalizeRel(scope));
   for (const file of plannedScopeFiles) {
     if (allCodeSet.has(file.toLowerCase()) || fs.existsSync(path.join(input.workspaceDir, file))) {
       existingPlannedFiles.push(file);
-    } else {
+    } else if (!setupOnly.has(file)) {
       missingPlannedFiles.push(file);
     }
   }

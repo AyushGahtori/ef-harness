@@ -9,7 +9,6 @@ const SCAFFOLD_FILES = [
   "pnpm-lock.yaml",
   "tsconfig.json",
   "eslint.config.mjs",
-  "prettier.config.mjs",
   ".env.example",
   "tests/phase0/scaffold-smoke.mjs",
 ] as const;
@@ -265,12 +264,11 @@ export function phase0Catalog(
       stage: "parallel",
       dependsOn: [],
       level: "Junior",
-      writeScope: ["vitest.config.ts", "tests/smoke/**"],
+      writeScope: ["tests/smoke/**"],
       steps: [
-        "Add a minimal test runner configuration when the repository has zero tests.",
-        "Add a smoke test proving the runner executes cleanly without modifying existing source files.",
+        "Add a smoke test that Node.js runs on its own, when the repository has no tests. Do not add a second test tool.",
       ],
-      expectedOutputs: ["vitest.config.ts", "tests/smoke/**"],
+      expectedOutputs: ["tests/smoke/**"],
       refs: ["brownfield-test-runner"],
     }),
   ];
