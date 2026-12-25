@@ -18,6 +18,7 @@ import {
 import { BUILTIN_CRITERIA } from "./discovery-readiness.js";
 import {
   API_RE,
+  GUESS_NEEDS_WORDS,
   HOW_PAID,
   SELLS_RE,
   AUTH_RE,
@@ -324,6 +325,8 @@ export function resolveActivatedPackIds(
   decisions: readonly DecisionRecord[],
   openingReview: OpeningReviewResult | null,
   negativeConstraints: readonly string[],
+  /** False for a description in another language that was never put into English: the word rules see nothing in it. */
+  readable = !writtenInAnotherLanguage(transcript),
 ): string[] {
   // Every app keeps some data: the data points are always there, and the routine ones are chosen silently.
   const packs = new Set<string>(["core", "data"]);
@@ -338,19 +341,9 @@ export function resolveActivatedPackIds(
     // A model's guess never opens the points about paying: only the person's own words do (below).
     if (p === "payments") return;
     if (p === "notifications" && (messaging === "denied" || negativeConstraints.includes("no_messaging"))) return;
-    if (
-      (p === "mobile" || p === "native_mobile") &&
-      !/\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i.test(combined)
-    ) {
-      return;
-    }
-    if (p === "desktop" && !/\b(?:electron|tauri|desktop app)\b/i.test(combined)) return;
-    if (
-      p === "browser-extension" &&
-      !/\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(combined)
-    )
-      return;
-    packs.add(p === "privacy" ? "privacy-scale-obs" : p);
+    const name = p === "privacy" ? "privacy-scale-obs" : p;
+    if (readable && GUESS_NEEDS_WORDS[name]?.(combined) === false) return;
+    packs.add(name);
   };
 
   if (openingReview?.ok) {
@@ -444,6 +437,11 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
   },
   "actors.roles": {
     words: /\b(?:admins?|owners?|staff|managers?|roles?|permissions?|customers?|clients?|members?|teams?|employees?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|users)\b/i,
+  },
+  // Signing in: asked when the words name it, or people who see or do different things. A model's guess is not enough.
+  "auth.needed": {
+    words: new RegExp(`${AUTH_RE.source}|\\b(?:members?|clients?|students?|trainers?|staff|employees?|patients?|parents?|their own|pay(?:s|ing)? (?:online|in the app)|online payments?)\\b`, "i"),
+    plain: "public_anonymous",
   },
   // What the app costs to run: a shop that sells things has not raised it, paying online or naming a budget has.
   "constraints.deadline_budget": {

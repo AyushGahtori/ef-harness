@@ -62,6 +62,24 @@ export const SELLS_RE =
 /** The one plain question about money: how people pay. Only "online" opens the points about paying in the app. */
 export const HOW_PAID = "money.how_paid";
 
+/**
+ * Topics whose questions the model's guess alone must not open: the person's words have to name them too. Read only when
+ * the words can be read; for another language that could not be translated the guess stands.
+ */
+export const GUESS_NEEDS_WORDS: Readonly<Record<string, (said: string) => boolean>> = {
+  api: (said) => API_RE.test(said),
+  "ai-llm": (said) => /\b(?:ai|a\.i\.|artificial intelligence|chat ?gpt|llm|chat ?bot|assistant that|summari[sz]\w*|transcri\w*|recogni[sz]\w*|generat\w* (?:text|images?|pictures?|descriptions?)|writes? (?:it|them|texts?|descriptions?) for (?:me|us))\b/i.test(said),
+  cli: (said) => /\b(?:cli|command[- ]line|terminal|console (?:app|tool)|shell script)\b/i.test(said),
+  "privacy-scale-obs": (said) => PRIVACY_RE.test(said) || !isSmallLocalApp(said),
+  notifications: (said) => messagingStance(said) === "raised" || /\b(?:let(?:s|ting)? (?:\w+ ){1,2}know|tell(?:s|ing)? (?:me|us|them|people|customers?)|inform\w*|alerts?)\b/i.test(said),
+  mobile: (said) => NATIVE_RE.test(said),
+  native_mobile: (said) => NATIVE_RE.test(said),
+  desktop: (said) => /\b(?:electron|tauri|desktop app)\b/i.test(said),
+  "browser-extension": (said) => /\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(said),
+};
+
+const NATIVE_RE = /\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i;
+
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 

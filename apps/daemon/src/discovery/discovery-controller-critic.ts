@@ -66,6 +66,7 @@ export async function activateCorpusAndSeamsAndCritic(
       existingDecisions,
       openingReview,
       negativeConstraints,
+      signals.english,
     );
     runtime.stateDb.setMeta(META_ACTIVE_CORPUS_PACKS, JSON.stringify(activatedPacks));
 
