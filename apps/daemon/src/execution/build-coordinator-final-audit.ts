@@ -40,6 +40,7 @@ import { LocalBudgetLedger } from "@ef-harness/providers";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { browserProblems } from "./browser-split.js";
 import { META_PACKAGE_INSTALL, typeErrors } from "./project-setup.js";
 import { knownFailing } from "./known-failing.js";
 import { firstDayData } from "./first-day-data.js";
@@ -536,6 +537,10 @@ export async function runLayerAAudit(
   const checkRunner: CheckRunnerPort = {
     async run(kind) {
       const script = scriptNameFor(kind);
+      if (kind === "typecheck") {
+        const leaks = browserProblems(runtime.stateDb, slotPath);
+        if (leaks !== "") return { passed: false, detail: leaks };
+      }
       if (!script && kind === "typecheck") {
         const errors = await typeErrors(slotPath, null, commandIn(sandbox, slotPath, `final-audit-${kind}-${randomHex(2)}`));
         // Nothing to report is not the same as checked: TypeScript files nobody compiled are named.

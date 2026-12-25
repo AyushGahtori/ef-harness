@@ -1,4 +1,5 @@
-import { ROUTER_MODULE, buildingBlocks, usesStarterRoutes } from "../../phase0/handlers.js";
+import { fileSides } from "../../task-author/sides.js";
+import { ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
 import { inVersionOne } from "../../product-plan/parse.js";
@@ -46,6 +47,8 @@ export interface AssembledPlan {
   readonly tasks: readonly GoldTask[];
   /** Shared pieces of the starter: its own section in ARCHITECTURE.md, and told to every writer of code. */
   readonly blocks: readonly string[];
+  /** Vite apps: which files of each feature run where. */
+  readonly sides: readonly string[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
   /** Dependencies naming no task. Tests assert this is empty; the renderer prints an `unresolved:` marker. */
@@ -123,7 +126,9 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const hasTables = entities.length > 0 && (input.masterPlan?.phase0.some((recipe) => recipe.id === "P0.2") ?? false);
-  const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes });
+  const rule =
+    input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
+  const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule });
   // With the starter's router there is one error shape, whatever was drafted.
   const errorEnvelope = starterRoutes ? "{ ok: false, error: { code: string; message: string } }" : typeof draft.error_envelope === "string" ? draft.error_envelope : "";
   const world = authorWorld({
@@ -135,16 +140,18 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     flows,
     conventions: [...conventions, ...blocks],
     handlers: starterRoutes,
+    browser: rule === "vite",
     errorEnvelope,
     stack,
     active,
     requirementGroups: requirementGroupsOf(input),
   });
   const tasks = withDetails(assembled.tasks, world, active);
+  const sides = rule === "vite" ? sidesByFeature(tasks, features) : [];
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
@@ -261,7 +268,7 @@ function assembleTasks(
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
     goal: starterRoutes
-      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : "Start a server that hands every /api request to handleApi."}`
+      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : "Start a server that hands every /api request to handleApi."}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,
@@ -754,6 +761,7 @@ function readRequirementGroups(value: unknown): {
 }
 
 function authorWorld(input: {
+  readonly browser: boolean;
   readonly handlers: boolean;
   readonly tasks: readonly GoldTask[];
   readonly contracts: readonly GoldContract[];
@@ -839,6 +847,7 @@ function authorWorld(input: {
     flows: input.flows.map((flow) => ({ id: flow.id, title: flow.title, steps: flow.steps, failureModes: flow.failureModes })),
     conventions: input.conventions,
     ...(input.handlers ? { handlers: true } : {}),
+    ...(input.browser ? { browser: true } : {}),
     errorEnvelope: input.errorEnvelope,
     finalChecks: input.active.flatMap((node) => {
       const steps = node.kind === "check" && node.fields.gate === "feature_journey" ? parseJourneySteps(node.fields.journey_steps) : [];
@@ -871,6 +880,21 @@ function withDetails(tasks: readonly GoldTask[], world: AuthorWorld, active: Gol
     }
     const chosen = detail ?? derived.get(task.id);
     return chosen === undefined ? task : { ...task, detail: chosen };
+  });
+}
+
+/** One line per feature: its files by where they run. */
+function sidesByFeature(tasks: readonly GoldTask[], features: readonly GoldFeature[]): string[] {
+  const planned = tasks.map((task) => ({ id: task.id, writeScope: task.writeScope, dependsOn: task.dependsOn, exports: task.exports ?? [] }));
+  const signatures = new Map(tasks.map((task) => [task.id, (task.detail?.exports ?? []).map((item) => item.signature)] as const));
+  const sides = fileSides(planned, (id) => signatures.get(id) ?? []);
+  return features.flatMap((feature) => {
+    const files = [...new Set(tasks.filter((task) => task.featureId === feature.id).flatMap((task) => task.writeScope))].filter((file) => sides.has(file));
+    const parts = (["browser", "server", "shared"] as const).flatMap((side) => {
+      const own = files.filter((file) => sides.get(file) === side);
+      return own.length === 0 ? [] : [`${side}: ${own.map((file) => `\`${file}\``).join(", ")}`];
+    });
+    return parts.length === 0 ? [] : [`${feature.title} -- ${parts.join("; ")}`];
   });
 }
 

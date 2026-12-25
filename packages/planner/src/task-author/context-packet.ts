@@ -1,4 +1,5 @@
 import { callOf } from "./check-fit.js";
+import { browserImports } from "./sides.js";
 import type { JourneyStep } from "../feature-plan/journey-steps.js";
 import {
   catalogFrom,
@@ -111,6 +112,8 @@ export interface AuthorWorld {
   readonly errorEnvelope: string;
   /** Set when route handlers have the starter's one form (phase0/handlers.ts). */
   readonly handlers?: boolean;
+  /** Set for a Vite app: pages run in the browser and must not reach server files (sides.ts). */
+  readonly browser?: boolean;
   /** False for an existing repository, which has its own way of testing. */
   readonly efRunner?: boolean;
   /** What is done on the finished app to check it, for every feature: a message one shows may come from another. */
@@ -148,6 +151,8 @@ export interface TaskContextPacket {
     readonly rules: readonly AuthorRule[];
     readonly decisions: AuthorWorld["decisions"];
     readonly upstream: readonly { readonly task: AuthorTask; readonly exports: readonly string[] }[];
+    /** For a page: where to import each thing from, or that it must not. */
+    readonly imports?: readonly string[];
     readonly downstream: readonly AuthorTask[];
     readonly featureRoot: string;
     /** Every id an invariant's `source_id` may cite for this task. */
@@ -242,6 +247,9 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
     const found = world.tasks.find((other) => other.id === id);
     return found === undefined ? [] : [{ task: shownTask(world, found).task, exports: found.exports }];
   });
+  const imports = (world.browser ? browserImports(world.tasks, stored.id) : []).map((one) =>
+    one.side === "server" ? `${one.name}: server code (${one.from}), a page must not import it; ask its /api route` : `${one.name}: import from ${one.from}`,
+  );
   const decisions = world.decisions.slice(0, 4);
   const citable = [
     ...ALWAYS_CITABLE,
@@ -268,6 +276,7 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
       rules,
       decisions,
       upstream,
+      ...(imports.length > 0 ? { imports } : {}),
       downstream,
       featureRoot,
       citable: [...new Set(citable)],
