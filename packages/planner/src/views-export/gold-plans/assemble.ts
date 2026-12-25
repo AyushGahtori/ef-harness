@@ -129,12 +129,13 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     input.masterPlan !== undefined &&
     usesStarterRoutes(input.masterPlan.projectKind, stack.map((item) => item.name).join(", ")) &&
     (input.masterPlan.phase0.find((recipe) => recipe.id === "P0.1")?.writeScope.includes(ROUTER_MODULE) ?? false);
-  const assembled = resolveTaskExports(assembleTasks(input, flows, entities.length > 0, starterRoutes));
+  const rule =
+    input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
+  // A Vite app shows its pages and menu from one file, which no feature has: the wiring task's.
+  const assembled = resolveTaskExports(assembleTasks(input, flows, entities.length > 0, starterRoutes, rule === "vite" ? menuFile(rule) : null));
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const hasTables = entities.length > 0 && (input.masterPlan?.phase0.some((recipe) => recipe.id === "P0.2") ?? false);
-  const rule =
-    input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
   const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule });
   // How people get from page to page, from the screens of the design. An existing repository has its own menus.
   const nav = rule === null ? null : navPlan(navScreens(active.filter((node) => node.fields.arch_role === "screen").map((node) => node.fields)), contracts);
@@ -212,6 +213,7 @@ function assembleTasks(
   flows: readonly AssembledPlan["flows"][number][] = [],
   hasEntities = false,
   starterRoutes = false,
+  pageFile: string | null = null,
 ): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
   const master = input.masterPlan;
   // Only a new project gets its tables from Phase 0 (see phase0/worker.ts).
@@ -277,19 +279,21 @@ function assembleTasks(
       ? " Other people use the app from their own devices, so the server listens on process.env.HOST, else 0.0.0.0, port 3000, and at start it prints the address to open for each network address of this computer (os.networkInterfaces())."
       : " It listens on 127.0.0.1 only.";
   const onlyBuilt = " It sends the built page files and /api only: never a file of the project folder, of db/ or of the source.";
+  const pages = pageFile !== null && !withWave.some((task) => task.writeScope.includes(pageFile)) ? pageFile : null;
+  const appFiles = [...entryFiles, ...(pages === null ? [] : [pages])];
   const completion: GoldTask = {
     id: "FI-APP",
     title: "Full-application wiring, seed verification, and end-to-end journey",
     featureId: "phase0-foundation",
     level: "Senior",
-    writeScope: ["e2e/**", ...entryFiles],
+    writeScope: ["e2e/**", ...appFiles],
     // A file the setup wrote first is changed after it, never beside it.
-    dependsOn: [...integrationIds, ...phase0.filter((task) => task.writeScope.some((file) => entryFiles.includes(file))).map((task) => task.id)],
-    goal: starterRoutes
+    dependsOn: [...integrationIds, ...phase0.filter((task) => task.id === "P0.1" ? appFiles.length > 0 : task.writeScope.some((file) => appFiles.includes(file))).map((task) => task.id)],
+    goal: `${starterRoutes
       ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
-      : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,
+      : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`}${pages === null ? "" : ` ${pages} is yours: it shows each page, imported from the page's own file.`}`,
     checks: [
       {
         id: "CHK-E2E",
