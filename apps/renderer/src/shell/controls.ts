@@ -93,7 +93,11 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
     working: "Starting…",
     keep: "build.retryTask",
     then: ["build.waiting"],
-    result: (r) => said(r.applied, r.resumed ? `Trying again with ${String(r.model)}.` : `It will use ${String(r.model)} when the build is resumed.${why(r)}`, r, "Nothing was changed."),
+    result: (r) => {
+      const later = `when the build is resumed.${why(r)}`;
+      const words = typeof r.note === "string" ? `${r.note}${r.resumed ? "" : ` It starts ${later}`}` : r.resumed ? `Trying again with ${String(r.model)}.` : `It will use ${String(r.model)} ${later}`;
+      return said(r.applied, words, r, "Nothing was changed.");
+    },
   },
   "build.leaveOutTask": {
     working: "Checking…",

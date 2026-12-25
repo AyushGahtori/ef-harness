@@ -150,7 +150,7 @@ describe("the small fix card against the daemon", () => {
 });
 
 describe("the paused build card against the daemon", () => {
-  it("lists what waits, asks for a model, leaves a task out, raises the cap", async () => {
+  it("lists what waits, tries again, leaves a task out, raises the cap", async () => {
     const { runtime, press, draw } = await screen();
     seedMultiFeatureProject(runtime.stateDb, [
       { featureId: "feat-a", taskId: "task-a", title: "Add alpha", writeScope: ["a.ts"], check: { checkId: "c-a", entryPoint: "a.ts", exportName: "a", input: "x", expected: "x" } },
@@ -165,12 +165,11 @@ describe("the paused build card against the daemon", () => {
     coordinator.retryAt = Date.now() + 600_000;
     await press(control("build.waiting"));
     const card = draw(BuildWaitingCard as never, { now: Date.now() });
-    for (const words of ["Requests are limited.", "accepts requests again", "Add alpha", "The model would not do it.", "Try a stronger model"]) expect(card).toContain(words);
+    for (const words of ["Requests are limited.", "accepts requests again", "Add alpha", "The model would not do it.", "Try again"]) expect(card).toContain(words);
 
     const asked = await press(control("build.retryTask", { taskId: "task-a" }));
-    expect(asked.first).toMatchObject({ applied: false, needsModel: true });
-    expect(asked.message).toContain("No stronger model");
-    expect(draw(BuildWaitingCard as never)).toContain("Which model should try?");
+    expect(asked.first).toMatchObject({ applied: true, note: "No stronger model is set up, so this task is tried again with the same model." });
+    expect(asked.message).toContain("No stronger model is set up");
 
     const retried = await press(control("build.retryTask", { taskId: "task-a", model: "big-coder" }));
     expect(retried.first).toMatchObject({ applied: true, model: "big-coder", resumed: false });
