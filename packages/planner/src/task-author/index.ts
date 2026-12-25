@@ -33,6 +33,7 @@ export {
   TASK_AUTHOR_SCHEMA_GUIDE,
   TASK_AUTHOR_STAGE_GUIDE,
 } from "./prompt.js";
+export { callOf, checkMisfits, fitCheck, misfits, parseSignature, signatureFor, type FitCheck, type FittedCheck, type Signature } from "./check-fit.js";
 export { deterministicTaskDetail } from "./deterministic.js";
 export {
   TASK_DETAIL_LIMITS,
@@ -46,7 +47,7 @@ export {
   type ScopeStep,
   type TaskDetail,
 } from "./schema.js";
-export { AUTHOR_BLOCKLIST, validateTaskDetail, validationContextFor, type ValidateContext } from "./validate.js";
+export { AUTHOR_BLOCKLIST, asksForTests, correctTestSteps, validateTaskDetail, validationContextFor, type ValidateContext } from "./validate.js";
 
 import { buildTaskContextPacket, type AuthorWorld } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";

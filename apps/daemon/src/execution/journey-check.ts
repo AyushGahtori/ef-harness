@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { AppBootPort, BootedApp } from "@ef-harness/integrator";
-import { journeyGaps, parseJourneySteps, type CoverageRequirement, type JourneyStep } from "@ef-harness/planner";
+import { journeyGaps, localDay, parseJourneySteps, relativeDates, resolveDates, type CoverageRequirement, type JourneyStep } from "@ef-harness/planner";
 import { firstDayData, type FirstDayData } from "./first-day-data.js";
 import { serverEnv } from "../preview/dev-process.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
@@ -88,11 +88,12 @@ const fieldsOf = (raw: unknown): Record<string, unknown> => {
 /** Every active feature of the plan, with the steps written for it. EF's own first setup is not one a person can use. */
 export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
   const steps = new Map<string, JourneyStep[]>();
-  for (const row of sqlAll(db, "SELECT fields FROM nodes WHERE kind = 'check' AND status = 'active'")) {
+  for (const row of sqlAll(db, "SELECT n.fields, c.created_at FROM nodes n LEFT JOIN change_sets c ON c.id = n.change_set WHERE n.kind = 'check' AND n.status = 'active'")) {
     const fields = fieldsOf(row.fields);
     if (fields.gate !== "feature_journey" || typeof fields.feature !== "string") continue;
     const parsed = parseJourneySteps(fields.journey_steps);
-    if (parsed.length > 0) steps.set(fields.feature, parsed);
+    // A journey saved with a fixed date means it from the day it was planned. The file keeps what was written.
+    if (parsed.length > 0) steps.set(fields.feature, typeof row.created_at === "number" ? relativeDates(parsed, localDay(row.created_at)) : parsed);
   }
   // A feature the person took back is not in the app, so nobody tries it.
   const gone = leftOutScope(db).featureIds;
@@ -105,12 +106,14 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
 }
 
 /** The finished app's journey for a feature (or, with no feature, for all of them), as the worker reads it before writing code. */
-export function journeyForWorker(db: ProjectStateDb, featureId: string | null): string {
-  const journeys = readFeatureJourneys(db).filter((journey) => journey.steps.length > 0 && (featureId === null || journey.featureId === featureId));
+export function journeyForWorker(db: ProjectStateDb, featureId: string | null, now = Date.now()): string {
+  const planned = readFeatureJourneys(db).filter((journey) => journey.steps.length > 0 && (featureId === null || journey.featureId === featureId));
+  const journeys = resolveDates(planned, localDay(now));
+  const counted = JSON.stringify(planned) === JSON.stringify(journeys) ? "" : " Its dates are counted from the day of the check: never write one into the code.";
   if (journeys.length === 0) return "";
   const line = (step: JourneyStep, index: number): string =>
     `${String(index + 1)}. ${describeStep(step)}${step.do === "request" && step.body !== undefined ? ` sending ${step.body.slice(0, 160)}` : ""}`;
-  return `\n\n## How the finished app will be checked\nEach list below is run on its own, on the finished app as on its first day with no data, its steps in order. Build it so that every one holds.\n${journeys
+  return `\n\n## How the finished app will be checked\nEach list below is run on its own, on the finished app as on its first day with no data, its steps in order. Build it so that every one holds.${counted}\n${journeys
     .map((journey) => `${journeys.length > 1 ? `${journey.title}:\n` : ""}${journey.steps.map(line).join("\n")}`)
     .join("\n")}`;
 }
@@ -607,6 +610,8 @@ export async function runJourneys(input: {
   readonly ports?: JourneyPorts | undefined;
   /** The checkout's files from before the app first ran, when it has already run. */
   readonly firstDay?: FirstDayData | undefined;
+  /** The moment dates like {{today+2}} are counted from; now when left out. */
+  readonly now?: number | undefined;
   /** Gets what the app printed each time it is about to be stopped. */
   readonly onOutput?: ((text: string) => void) | undefined;
 }): Promise<JourneyResult[]> {
@@ -616,7 +621,9 @@ export async function runJourneys(input: {
     status,
     detail,
   });
-  let planned = input.journeys.filter((journey) => journey.steps.length > 0);
+  // One day for the whole run, also when it passes midnight.
+  const today = localDay(input.now ?? Date.now());
+  let planned = input.journeys.filter((journey) => journey.steps.length > 0).map((journey) => ({ ...journey, steps: resolveDates(journey.steps, today) }));
   const results = input.journeys.filter((journey) => journey.steps.length === 0).map((journey) => result(journey, "not_tested", "no journey was planned for it"));
   const all = (status: JourneyResult["status"], detail: string): JourneyResult[] => [...results, ...planned.map((journey) => result(journey, status, detail))];
 

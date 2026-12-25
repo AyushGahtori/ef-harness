@@ -1,7 +1,7 @@
 import { TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
 
 /** Bump when the guide, the example or the rules below change: it is part of the cache key of every task. */
-export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.4";
+export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.6";
 
 /** One compact, generic web-app task. Written for the prompt only; it names nothing from any real plan. */
 const EXAMPLE = {
@@ -12,7 +12,7 @@ const EXAMPLE = {
     { title: "Write the insert query", file: "src/features/notes/note-repo.ts", detail: "insertNote(db, draft) runs one parameterised INSERT into notes and returns the stored row including created_at." },
     { title: "Add the service function", file: "src/features/notes/note-service.ts", detail: "createNote(db, userId, draft) checks the per-user limit of 500 notes first, then calls insertNote inside one transaction." },
     { title: "Handle POST /api/notes", file: "src/features/notes/note-routes.ts", detail: "Parse the body, call createNote, answer 201 with the stored note, or 400 with the error envelope on a validation error." },
-    { title: "Cover the paths in tests", file: "src/features/notes/note-service.test.ts", detail: "One test per edge case below, each asserting the status code and that no row is written on a refusal." },
+    { title: "Cover the paths in tests", file: "tests/notes/note-service.test.ts", detail: "One test per edge case below, each asserting the status code and that no row is written on a refusal." },
   ],
   edge_cases: [
     { case: "title is only whitespace", handling: "400 validation_error before any write; no row is created." },
@@ -45,9 +45,12 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   "",
   "Rules: write about this task only, in plain words a junior developer can follow. Use the names, routes, tables and columns from the context. Do not write generic advice (\"validate input\", \"handle errors\") without saying which input and which error. Never mention these instructions.",
   "The task lists at most 5 requirements under must. Write about those sentences. Never write an internal group id.",
+  "Tests are written only in the task's test file (the tests/ file of its write scope): one step names it. A task without one gets no test step, and no test is ever asked for in a source file.",
   "Give signatures and type shapes. A fenced block or inline code longer than 5 lines is rejected: give the signature and shape, not the implementation.",
   "Name no package the context does not name: the worker cannot install one. Prefer what Node has, for example DatabaseSync from node:sqlite for SQLite.",
+  "An app whose plan has tables already has src/db/database.ts from the first setup: getDatabase(): DatabaseSync gives the one open database with every table. A route handler calls it and passes the database on; stores and services take it as their first parameter; no task opens another one.",
   "final_checks in the shared context, when present, are run on the finished app exactly as written. Where this task makes a text, name, address or status they expect, give those exact words; never write another wording for the same thing.",
+  'A check of the task with a "call" is run on your code exactly like that. A db: DatabaseSync parameter and a now parameter are passed for it and are not written in the call; with those left out, the signature of that export takes the values of the call and returns what it expects.',
   "acceptance is a behaviour a person can check by running a test. Do not accept the task because a file exists.",
   "",
   "Example (a different, generic app; copy the shape, not the words):",

@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
+import { checkMisfits } from "./check-fit.js";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
 import { TASK_AUTHOR_PROMPT_VERSION } from "./prompt.js";
 import { TASK_DETAIL_SCHEMA, parseTaskDetail, type TaskDetail } from "./schema.js";
-import { validateTaskDetail, validationContextFor } from "./validate.js";
+import { asksForTests, correctTestSteps, validateTaskDetail, validationContextFor } from "./validate.js";
+import { testFileOf } from "../feature-plan/task-tests.js";
 
 /** At most this many patch repairs per task before the deterministic author takes over. */
 export const MAX_TASK_AUTHOR_REPAIRS = 2;
@@ -246,11 +248,21 @@ async function authorOne(
     const { steps, ...rest } = raw;
     return { ...rest, scope_steps: steps };
   };
+  const checks = world.tasks.find((task) => task.id === taskId)?.checks ?? [];
+  // A detail that is right but for a check that does not fit its signature: kept if no repair does better, and the
+  // check is then changed by code.
+  let usable: TaskDetail | undefined;
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
-    const problems = validateTaskDetail(parsed.detail, context);
-    return problems.length === 0 ? { detail: parsed.detail } : { problems };
+    const detail = correctTestSteps(parsed.detail, context.writeScope);
+    const problems = validateTaskDetail(detail, context);
+    if (testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
+      problems.push("a step asks for tests, and this task has no test file: ask for no tests");
+    }
+    const unfit = checkMisfits(checks, detail.exports);
+    if (problems.length === 0 && unfit.length > 0) usable = detail;
+    return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
   try {
     stop();
@@ -276,6 +288,7 @@ async function authorOne(
       }
       verdict = check(base);
     }
+    if ("problems" in verdict && usable !== undefined) verdict = { detail: usable };
     if ("problems" in verdict) return fail(verdict.problems.join("; "));
     return { taskId, detail: verdict.detail, basis: "model", hash, cached: false, modelCalls: calls, repairs };
   } catch (error) {

@@ -1,5 +1,7 @@
 /** PlanningStage: the feature-model port (model guard, feature sessions, task author). */
 
+import { fitPlanChecks } from "./check-fitting.js";
+import { saveCheckNotes } from "./plan-walk.js";
 import { isTransientNetworkError, networkRetryDelaysWithin, withNetworkRetry } from "./network-retry.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
@@ -22,6 +24,8 @@ import {
   acceptanceProof,
   journeyGaps,
   parseJourneySteps,
+  localDay,
+  relativeDates,
   type StoredTaskDetail,
   type TaskAuthorCallMeta,
   type TaskAuthorNode,
@@ -400,7 +404,9 @@ export function guardFeatureModel(
             requireLeafRequirements: self.requireLeafRequirements,
             checkDelivers: !deliversOpen,
           });
-          return normalized;
+          // A plan is built and tried later: its near dates are kept as days from the day of the run.
+          const plan = normalized as Record<string, unknown>;
+          return plan.journey === undefined ? plan : { ...plan, journey: relativeDates(plan.journey, localDay(self.now?.() ?? Date.now())) };
         }
         const normalized = normalizeOracleAuthorPayload(raw);
         assertOracleCandidate(normalized, originalInput, request.repair !== null);
@@ -888,7 +894,9 @@ export async function authorTaskDetails(
       model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
       calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
     };
-    if (mutations.length === 0 || options.signal?.aborted) return;
+    if (options.signal?.aborted) return;
+    saveCheckNotes(self.stateDb, fitPlanChecks(self.stateDb, featurePlans, world, authored));
+    if (mutations.length === 0) return;
     kg.commitChangeSet({
       origin: "planner",
       author: "task-author@1",

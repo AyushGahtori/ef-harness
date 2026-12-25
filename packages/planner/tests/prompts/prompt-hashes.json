@@ -28,8 +28,8 @@
     "sha256": "747fa78269f7dbd022b9a8454f13cfe7375506fa756246a7de7f5c25b5b76843"
   },
   "task-author.schema-guide": {
-    "version": "1.3.0",
-    "sha256": "2be80603ced859a1ae7576a5e2da6a968cd56cd2544776549f5dad983fbf0360"
+    "version": "1.4.0",
+    "sha256": "02e85cf08b7294f003993a0f321ac600f3559a2b9ad4e4f04de81d80dd98386f"
   },
   "task-author.stage-guide": {
     "version": "1.1.0",

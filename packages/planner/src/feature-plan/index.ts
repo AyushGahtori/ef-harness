@@ -12,6 +12,7 @@ export { JitFeaturePlanner } from "./jit-feature-planner.js";
 export type { PlannerRun, ReplanRun } from "./jit-feature-planner.js";
 export { featureJourneyTestPath, renderFeatureJourneyScript, splitModuleExport } from "./journey-script.js";
 export { parseJourneySteps, type JourneyStep } from "./journey-steps.js";
+export { localDay, relativeDates, resolveDates } from "./journey-dates.js";
 export {
   ACCOUNT_ROUTE, impossibleSteps,
   acceptanceProof,
@@ -98,4 +99,5 @@ export {
 } from "./requirement-groups.js";
 export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";
 export { isSharedRegistryFile } from "./types.js";
+export { addTaskTests, TASK_TEST_FILE, testFileOf, writesLogic } from "./task-tests.js";
 export type { EntityColumnInput, WiringNeed } from "./types.js";

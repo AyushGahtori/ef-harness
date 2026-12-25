@@ -9,6 +9,7 @@ import { createWorkerKnowledge, fileWorkerNote, harnessToolSpec } from "./worker
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
+import { testReminder } from "./test-reminder.js";
 import { cachePolicyFor } from "../models/cache-policy.js";
 import { outputCeilingForProvider } from "../models/task-model-policy.js";
 import { currentModel, findModel, isModelNotFound, modelOutputLimit } from "../models/model-catalog.js";
@@ -800,6 +801,7 @@ export async function runNativeWorkerLoopAttempt(
   });
 
   let rateLimitWaits = 0;
+  let remindedOfTest = false;
   const reservations = new Map<string, number>();
   let spentUnits = 0;
 
@@ -1126,6 +1128,11 @@ export async function runNativeWorkerLoopAttempt(
             output: message,
             changedFiles: [...sub.changedPaths],
           });
+        }
+        const missing = remindedOfTest ? null : testReminder(input.worktreePath, input.writeScope, sub.changedPaths);
+        if (missing !== null) {
+          remindedOfTest = true;
+          return makeToolBody({ ok: false, summary: missing, output: missing, changedFiles: [...sub.changedPaths] });
         }
         return makeToolBody({
           ok: true,

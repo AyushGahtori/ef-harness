@@ -1,0 +1,32 @@
+// covers: AREA-PLAN — a task's test step points at its test file, never at a source file
+import { describe, expect, it } from "vitest";
+import { correctTestSteps, TASK_AUTHOR_SCHEMA_GUIDE, type TaskDetail } from "../../src/task-author/index.js";
+
+const source = "src/features/orders/status-rules.ts";
+const test = "tests/orders/orders-rules.test.ts";
+const step = (title: string, file = source, detail = "Do it.") => ({ title, file, detail });
+const detail = (...steps: ReturnType<typeof step>[]) => ({ scope_steps: steps }) as unknown as TaskDetail;
+const files = (value: TaskDetail) => value.scope_steps.map((item) => item.file);
+const five = [step("Define the statuses"), step("Write the rule"), step("Refuse a bad move"), step("Export the rule"), step("Run the task checks locally", source, "Run the task's own tests.")];
+
+describe("test steps", () => {
+  it("move to the task's test file", () => {
+    const out = correctTestSteps(detail(...five, step("Cover the paths in one test file", source, "One test per edge case.")), [source, test]);
+    expect(files(out)).toEqual([source, source, source, source, source, test]);
+  });
+
+  it("are added when the model named none", () => {
+    const out = correctTestSteps(detail(...five), [source, test]);
+    expect(out.scope_steps.at(-1)!.file).toBe(test);
+    expect(out.scope_steps).toHaveLength(6);
+  });
+
+  it("are dropped for a task that has no test file, while enough steps stay", () => {
+    const out = correctTestSteps(detail(...five, step("Write unit tests", "tests/orders/x.test.ts")), [source]);
+    expect(files(out)).toEqual([source, source, source, source, source]);
+  });
+
+  it("the model is told where tests go", () => {
+    expect(TASK_AUTHOR_SCHEMA_GUIDE).toContain("Tests are written only in");
+  });
+});

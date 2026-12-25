@@ -175,7 +175,7 @@ function resolveTaskExports(assembled: { tasks: GoldTask[]; unresolved: Assemble
 
 /** Without this the finished app has code for its data, but no file and no tables: every request answers 500. */
 const DATA_STORE =
-  "The tables are in db/schema.sql: run that file on the opened database at start, every statement can run again safely. When no setting names a database file, keep the data in db/app.sqlite; the app must work with no settings at all.";
+  "The database is ready to use: getDatabase() from src/db/database.ts opens db/app.sqlite, or the file DATABASE_FILE names, and makes the tables of db/schema.sql. Call it once at start so that a problem shows at once, and open no second database; the app must work with no settings at all.";
 
 function assembleTasks(
   input: GoldPlanInput,
@@ -366,6 +366,7 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
         entityIds: stringList(row.entityIds),
         requirementIds: stringList(row.requirementIds),
         ...(stringList(row.delivers).length > 0 ? { delivers: stringList(row.delivers) } : {}),
+        ...(typeof row.reviewNote === "string" ? { reviewNote: row.reviewNote } : {}),
         touches: stringList(row.touches),
         exports: stringList(row.exports),
       });
@@ -760,7 +761,7 @@ function authorWorld(input: {
     writeScope: task.writeScope,
     files: task.files ?? [],
     dependsOn: task.dependsOn,
-    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
+    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, ...(check.exportName ? { exportName: check.exportName } : {}), entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
     behaviors: task.behaviors ?? [],
     contractIds: task.contractIds ?? [],
     entityIds: task.entityIds ?? [],

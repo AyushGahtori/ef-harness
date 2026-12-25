@@ -74,6 +74,7 @@ function taskDocs(files) {
         dependsOn: [...depends.matchAll(/Task \d+ \(([^)]+)\)/g)].map((match) => match[1]),
         goal,
         scope,
+        steps: [...scope.matchAll(/^- \[ \].*?\(`([^`]+)`\)/gm)].map((match) => match[1]),
         writes: [...(/^- Owned Write Scope:(.*)$/m.exec(text)?.[1] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]),
       };
     });

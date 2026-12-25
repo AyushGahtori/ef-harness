@@ -53,3 +53,32 @@ describe("what stays unproven", () => {
     expect(journeyForWorker(db, "F-other")).toBe("");
   });
 });
+
+describe("a saved journey with a fixed date", () => {
+  const planned = new Date(2026, 11, 24, 12).getTime();
+  const saved = [
+    { do: "goto", path: "/" },
+    { do: "fill", target: "label=Pickup date", value: "2026-12-26" },
+    { do: "expectValue", target: "label=Pickup date", value: "2026-12-26" },
+  ];
+  const old = {
+    writer: {
+      prepare: (sql: string) => ({
+        all: () => {
+          if (sql.includes("kind = 'check'")) return [{ created_at: planned, fields: JSON.stringify({ gate: "feature_journey", feature: "F-order", journey_steps: saved }) }];
+          return sql.includes("kind = 'feature'") ? [{ id: "F-order", title: "Order" }] : [];
+        },
+      }),
+    },
+  } as never;
+
+  it("is read as days from the day it was planned", () => {
+    expect(readFeatureJourneys(old)[0]!.steps[1]).toEqual({ do: "fill", target: "label=Pickup date", value: "{{today+2}}" });
+  });
+
+  it("reaches a worker as a date of today, with a word not to write it into the code", () => {
+    const brief = journeyForWorker(old, "F-order", new Date(2027, 0, 10, 12).getTime());
+    expect(brief).toContain('type "2027-01-12" into label=Pickup date');
+    expect(brief).toContain("never write one into the code");
+  });
+});

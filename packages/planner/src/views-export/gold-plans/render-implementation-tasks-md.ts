@@ -1,3 +1,4 @@
+import { testFileOf } from "../../feature-plan/task-tests.js";
 import type { AssembledPlan } from "./assemble.js";
 import type { GoldTask } from "./types.js";
 
@@ -147,15 +148,14 @@ function dependsOnLinks(context: Context, task: GoldTask): string {
     .join(", ");
 }
 
-/** Path to type-check or test with: the check's own test file when it names one, else the feature's test folder. */
-function testTarget(task: GoldTask): string {
+/** What to run the tests of: the task's own test file or a check's, else a test folder it writes; null when it writes no test. */
+function testTarget(task: GoldTask): string | null {
   const named =
+    testFileOf(task.writeScope) ??
     task.checks.map((check) => check.entryPoint).find((entry) => /\.(?:spec|test)\.[a-z]+$/i.test(entry)) ??
     (task.files ?? task.writeScope).find((file) => /\.(?:spec|test)\.[a-z]+$/i.test(file));
   if (named !== undefined) return named;
-  const root = (task.files ?? task.writeScope).find((file) => file.includes("/")) ?? "";
-  const feature = root.split("/").slice(0, 3).join("/");
-  return feature === "" ? "tests" : feature.replace(/^src\//, "tests/");
+  return task.writeScope.find((file) => file.startsWith("tests/")) ?? null;
 }
 
 /** A behaviour check. File-exists lines are omitted once a task has one of these. */
@@ -168,7 +168,7 @@ function hasRealCheck(task: GoldTask): boolean {
 
 function deliversLine(context: Context, task: GoldTask): string[] {
   const titles = (task.delivers ?? []).flatMap((id) => context.plan.asked?.find((item) => item.id === id)?.title ?? []);
-  return titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`];
+  return [...(titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`]), ...(task.reviewNote ? [`- Review note: ${task.reviewNote}`] : [])];
 }
 
 function renderTaskFile(context: Context, task: GoldTask): string {
@@ -258,7 +258,10 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     "",
     ...(hasRealCheck(task) ? [] : (task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`)),
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
-    `- Run ${tick(`pnpm exec vitest run ${testTarget(task)}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`,
+    ((tests) =>
+      tests === null
+        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass.`
+        : `- Run ${tick(`pnpm exec vitest run ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testTarget(task)),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",
     `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,
