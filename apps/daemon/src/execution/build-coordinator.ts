@@ -1,7 +1,7 @@
 import type { proveRedBeforeGreen } from "./acceptance-checks.js";
 import type { BuildCrew } from "./build-crew.js";
 import { prepareProject } from "./project-setup.js";
-import { credentialProblem } from "./required-tools.js";
+import { credentialProblem, nodeProblem } from "./required-tools.js";
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
@@ -366,6 +366,7 @@ export function preflightPorts(self: BuildCoordinator, runtime: ActiveProjectRun
   // A run that brings its own worker needs no connected model.
   const needsModel = !options.taskExecutor && !options.fallbackWorker && !self.opts.fallbackWorker;
   return {
+    nodeCheck: () => nodeProblem(),
     // Nor does it start agent processes, so the memory floor does not apply to it.
     ...(needsModel ? {} : { freeMemoryBytes: () => Number.POSITIVE_INFINITY }),
     // A connected model means a saved key or sign-in has to be read.
