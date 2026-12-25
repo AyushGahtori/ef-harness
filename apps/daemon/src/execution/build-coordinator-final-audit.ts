@@ -746,8 +746,9 @@ async function screenCheckFindings(
       const locators = uiLocators(check);
       const signedIn = stepsSignedInOn(route, journeys);
       const problems = await problemsOnPage(browser, baseUrl, route, locators, {
+        unseen: (what) => self.auditNotChecked.push(`${what} (the check does not say what comes first)`),
         behindSignIn: () => {
-          if (signedIn === "") return false;
+          if (signedIn === null) return false;
           const unseen = locators.filter((locator) => !signedIn.includes((locator.name ?? locator.value).toLowerCase()));
           self.auditNotChecked.push(...unseen.map((locator) => `${describeLocator(locator)} on ${route}, which needs a sign-in`));
           return true;
@@ -763,16 +764,36 @@ async function screenCheckFindings(
   return findings;
 }
 
-/** What the journeys do that sign in and then go to `route`, in lower case; "" when none does. */
-export function stepsSignedInOn(route: string, journeys: readonly { readonly steps: readonly unknown[] | null }[]): string {
-  return journeys
-    .filter((journey) => {
-      const steps = (journey.steps ?? []) as readonly { readonly do?: string; readonly path?: string; readonly target?: string }[];
-      const password = steps.findIndex((step) => step.do === "fill" && /pass(?:word|code|phrase)|\bpin\b/i.test(step.target ?? ""));
-      return password >= 0 && steps.slice(password).some((step) => step.do === "goto" && (step.path ?? "").replace(/[?].*$/, "") === route);
-    })
-    .map((journey) => JSON.stringify(journey.steps).toLowerCase())
-    .join(" ");
+type JourneyStep = { readonly do?: string; readonly path?: string; readonly target?: string; readonly text?: string };
+
+/** What a step shows was there: the control it clicks or expects, or the words it expects. In lower case; "" for other steps. */
+function shownBy(step: JourneyStep): string {
+  if (step.do === "expectText") return (step.text ?? "").toLowerCase();
+  if (step.do !== "click" && step.do !== "expect") return "";
+  const target = step.target ?? "";
+  return (/\[name=(["']?)(.*?)\1\]/.exec(target)?.[2] ?? target.replace(/^[a-z-]+=/, "")).toLowerCase();
+}
+
+/** What journeys saw on `route` after signing in, one part a line; null when none opens it signed in. */
+export function stepsSignedInOn(route: string, journeys: readonly { readonly steps: readonly unknown[] | null }[]): string | null {
+  let visited = false;
+  const shown: string[] = [];
+  for (const journey of journeys) {
+    let signedIn = false;
+    let there = false;
+    for (const step of (journey.steps ?? []) as readonly JourneyStep[]) {
+      if (step.do === "fill" && /pass(?:word|code|phrase)|\bpin\b/i.test(step.target ?? "")) signedIn = true;
+      if (step.do === "goto") {
+        there = signedIn && (step.path ?? "").replace(/[?].*$/, "") === route;
+        visited ||= there;
+      }
+      if (!there) continue;
+      shown.push(shownBy(step));
+      // A followed link leaves the page.
+      if (step.do === "click" && /role=link\b/.test(step.target ?? "")) there = false;
+    }
+  }
+  return visited ? shown.filter(Boolean).join("\n") : null;
 }
 
 /** The pages the plan's UI checks name and the pages the code has, always with the front page. */
@@ -820,11 +841,11 @@ export function unseenAfterSteps(
   results: readonly { readonly featureId: string; readonly status: string }[],
 ): string[] {
   const passed = new Set(results.filter((result) => result.status === "passed").map((result) => result.featureId));
-  const looked = journeys.filter((journey) => passed.has(journey.featureId)).map((journey) => JSON.stringify(journey.steps).toLowerCase()).join(" ");
+  const looked = journeys.filter((journey) => passed.has(journey.featureId)).flatMap((journey) => ((journey.steps ?? []) as readonly JourneyStep[]).map(shownBy)).join("\n");
   const unseen = checks.flatMap((check) => {
     const words = expectedWords(check);
     if (!needsSteps(check) || words === "") return [];
-    return looked.includes(JSON.stringify(words).slice(1, -1).toLowerCase()) ? [] : [`that "${words}" is shown (${String(check.input)})`];
+    return looked.includes(words.toLowerCase()) ? [] : [`that "${words}" is shown (${String(check.input)})`];
   });
   return [...new Set(unseen)];
 }
