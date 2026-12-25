@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildEndText } from "../src/server/build-end.js";
-import { HarnessdBrainModel, latestInput } from "../src/server/brain-model.js";
+import { HarnessdBrainModel, latestInput, noteOwnLine } from "../src/server/brain-model.js";
 import { LiveProgress } from "../src/server/live-progress.js";
 import { headerPhase } from "../src/server/rpc-handlers.js";
 
@@ -63,10 +63,14 @@ describe("the header after a build that did not finish", () => {
 });
 
 describe("a turn run again after a restart", () => {
-  it("reads a line EF posted itself as no message", () => {
-    expect(latestInput([user("hello"), user("[EF] reply")])).toEqual({ kind: "empty" });
-    expect(latestInput([user("[EF] Build stopped")])).toEqual({ kind: "empty" });
-    expect(latestInput([user("[EF] Build stopped", "add a dark mode")])).toMatchObject({ kind: "text" });
+  it("reads a line EF posted itself as no message, and knows it by the message's metadata", () => {
+    const own = new Set<string>();
+    // The host hands the metadata to its context hook only; the model's prompt has the words alone.
+    noteOwnLine(own, "s1", [user("hello"), { ...user("[EF] reply"), metadata: { ef: true } }]);
+    expect(latestInput([user("hello"), user("[EF] reply")], own.has("s1"))).toEqual({ kind: "empty" });
+
+    noteOwnLine(own, "s1", [{ ...user("[EF] Build stopped"), metadata: { ef: true } }, user("[EF] Build stopped: task 3 failed.\nWhat does this mean?")]);
+    expect(latestInput([user("[EF] Build stopped: task 3 failed.\nWhat does this mean?")], own.has("s1"))).toMatchObject({ kind: "text" });
   });
 
   it("asks the backend nothing and says nothing", async () => {
@@ -74,6 +78,7 @@ describe("a turn run again after a restart", () => {
     const client = { on: () => undefined, off: () => undefined, call: async (method: string) => void calls.push(method) };
     const turns = {
       scripted: new Map(),
+      ownLast: new Set(["unknown-session"]),
       streamOpened: () => undefined,
       streamClosed: () => undefined,
       userText: async () => {
