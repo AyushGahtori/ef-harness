@@ -9,6 +9,7 @@ import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
+  isPasswordRule,
   protectManagers,
   withoutEmptyPromises,
   isUsableProductPlan,
@@ -194,7 +195,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   // Every capability seen so far: the plan before, then each answer.
   const seen = new Map<string, ProductCapability>((before?.capabilities ?? []).filter((item) => inVersionOne(item.priority)).map((item) => [item.id.toLowerCase(), item]));
   const permitted = [...(before?.permissions ?? [])];
-  const seenRules = new Map((before?.rules ?? []).map((item) => [item.id.toLowerCase(), item]));
+  const seenRules = new Map((before?.rules ?? []).filter((item) => !isPasswordRule(item)).map((item) => [item.id.toLowerCase(), item]));
   const seenLives = new Map((before?.lifecycles ?? []).map((item) => [item.thing.toLowerCase(), item]));
   const factsFor = (plan: ProductPlan) => ({ ...keptFacts, ...(plan.removed ? { removed: plan.removed } : {}) });
   const lost = (plan: ProductPlan) => ({
@@ -247,10 +248,10 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
         problems = [
           ...faults,
           ...gone.capabilities.map(lostMessage),
-          ...gone.rules.map((item) => `rule ${item.id} ("${item.text.slice(0, 160)}") was in the plan before and is now gone. Keep it with the same id, unless a decision changed it.`),
+          ...gone.rules.map((item) => `rule ${item.id} ("${item.text.slice(0, 160)}") was in the plan before and is now gone. Keep it with the same id. Only when a change the owner asked for takes it out, list it in "removed".`),
           ...gone.lifecycles.map((item) => {
             const moves = item.moves.map((move) => `${move.from} to ${move.to}`);
-            return `lifecycle ${item.thing}: the plan before had ${[...item.states.map((state) => `state "${state}"`), ...moves.map((move) => `the move ${move}`)].join(", ")}. Keep that, unless the owner asked to remove it.`;
+            return `lifecycle ${item.thing}: the plan before had ${[...item.states.map((state) => `state "${state}"`), ...moves.map((move) => `the move ${move}`)].join(", ")}. Keep that. Only when a change the owner asked for takes it out, list the thing in "removed".`;
           }),
           ...reworded(settled),
           ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),

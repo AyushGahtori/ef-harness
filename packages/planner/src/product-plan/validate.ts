@@ -128,6 +128,8 @@ function checkBasis(plan: ProductPlan, facts: ProductPlanFacts, say: (message: s
       say(`settled_conflicts: ${conflict.winner} is not the owner's explicit answer, so it cannot win over one. Make the explicit answer the winner.`);
     }
   }
+  // A change that takes something out is answered by saying so.
+  for (const item of plan.removed ?? []) cited.add(item.by);
   for (const decision of facts.decisions) {
     if (decision.basis === "explicit" && !cited.has(decision.id)) {
       say(`Decision ${decision.id} ("${decision.value.slice(0, 120)}") is the owner's and nothing cites it. Add "${decision.id}" to the basis of the capability, rule, permission or lifecycle it decides (something ruled out is a capability with priority "no"), or name it in settled_conflicts.`);
