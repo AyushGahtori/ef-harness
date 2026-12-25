@@ -624,6 +624,7 @@ export {
   isSharedRegistryFile,
   addTaskTests,
   TASK_TEST_FILE,
+  TEST_RUNNER,
   testFileOf,
   writesLogic,
   taskHasRunnableCheck,

@@ -3,13 +3,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
-import type { GitWorkspace } from "@ef-harness/planner";
+import { TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import { observeKnowledgePort, type KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import { createWorkerKnowledge, fileWorkerNote, harnessToolSpec } from "./worker-tools.js";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
-import { testReminder } from "./test-reminder.js";
+import { ownTestToRun, testReminder } from "./test-reminder.js";
 import { cachePolicyFor } from "../models/cache-policy.js";
 import { outputCeilingForProvider } from "../models/task-model-policy.js";
 import { currentModel, findModel, isModelNotFound, modelOutputLimit } from "../models/model-catalog.js";
@@ -1133,6 +1133,21 @@ export async function runNativeWorkerLoopAttempt(
         if (missing !== null) {
           remindedOfTest = true;
           return makeToolBody({ ok: false, summary: missing, output: missing, changedFiles: [...sub.changedPaths] });
+        }
+        const own = ownTestToRun(input.worktreePath, input.writeScope);
+        if (own !== null) {
+          const res = await input.sandboxEngine.executeSandboxedCommand({
+            attemptId: input.attemptId,
+            projectId: input.featureId,
+            command: [process.execPath, TEST_RUNNER, own],
+            worktreePath: input.worktreePath,
+            timeoutMs: 120_000,
+            priority: "worker",
+          });
+          if (res.exitCode !== 0 || res.timedOut) {
+            const message = `Your test file ${own} fails, and it would stop the merge. Fix it or the code, or delete the file if the test cannot run here.\n${res.stdoutSummary}\n${res.stderrSummary}`;
+            return makeToolBody({ ok: false, summary: message, output: message, changedFiles: [...sub.changedPaths] });
+          }
         }
         return makeToolBody({
           ok: true,
