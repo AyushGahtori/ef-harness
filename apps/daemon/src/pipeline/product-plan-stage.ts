@@ -9,6 +9,8 @@ import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
+  ownerSaid,
+  protectManagers,
   isUsableProductPlan,
   keepBuilt,
   keepCapabilities,
@@ -182,7 +184,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     ...(research.length > 0 ? { web_research: research } : {}),
     ...(input.changes.length > 0 ? { changes_asked: input.changes.map((item) => item.text) } : {}),
   };
-  const facts = { decisions: asked, exclusions: input.exclusions };
+  const facts = { decisions: asked, exclusions: input.exclusions, ownerWords: [input.ownerWords, ...sources.map((source) => source.text)].join("\n") };
   // What is new or says something else since the plan before: only that explains a capability going away.
   const changed = new Set(stored ? decisions.filter((item) => stored.sources[item.id] !== item.value.slice(0, 160)).map((item) => short.get(item.id)!) : []);
   const keptFacts = { ...facts, changed, ...(before ? { earlier: before } : {}) };
@@ -290,7 +292,9 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const back = keepCapabilities(best.plan, gone.capabilities, permitted);
   const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: keepLifecycles(back.lifecycles, gone.lifecycles) };
   const complete = keepBuilt(restored, built);
-  const whole = before ? keepReviewLater(before, complete, keptFacts) : complete;
+  const reviewed = before ? keepReviewLater(before, complete, keptFacts) : complete;
+  // Told and told again: what the model still leaves open to strangers is closed by code.
+  const whole = protectManagers(reviewed, ownerSaid(facts));
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   // Built features and what a review put off, added by code where the model left them out.
   const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));

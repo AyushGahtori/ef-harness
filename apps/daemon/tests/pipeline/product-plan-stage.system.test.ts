@@ -100,6 +100,17 @@ describe("the product plan step", () => {
     expect(again.asked).toHaveLength(0);
   });
 
+  it("closes the owner's pages to strangers, also when the model leaves them open twice", async () => {
+    const stateDb = project();
+    const open = bakeryPlan(["D1"]);
+    open.actors[1]!.signs_in = false;
+    const model = scripted(open, structuredClone(open));
+    const made = await makeProductPlan(input(stateDb, model.gateway));
+    expect(model.asked[1]!.at(-1)).toContain('Set "signs_in": true for the owner');
+    expect(made!.plan.actors.find((item) => item.name === "owner")?.signs_in).toBe(true);
+    expect(made!.plan.assumptions.map((item) => item.text)).toContain("The pages of the owner are protected by a password.");
+  });
+
   it("uses the best answer and records what is still wrong", async () => {
     const stateDb = project();
     const broken = bakeryPlan();
