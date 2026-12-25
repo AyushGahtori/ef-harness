@@ -24,11 +24,11 @@ describe("the verification command", () => {
       renderGoldPlanPack(dir, { ...fixture, featurePlans: featurePlans as never });
       const docs = fs.readdirSync(path.join(dir, "tasks")).map((name) => fs.readFileSync(path.join(dir, "tasks", name), "utf8"));
       const mine = docs.find((text) => text.includes(`(${given})`))!;
-      expect(mine).toContain(`node scripts/ef-test.cjs ${own}\``);
+      expect(mine).toContain(`node tests/ef-run.cjs ${own}\``);
       expect(mine).toContain(`(\`${own}\`)`);
       const others = docs.filter((text) => !/\.(?:test|spec)\./.test(text));
       expect(others.length).toBeGreaterThan(3);
-      for (const text of others) expect(text).not.toContain("ef-test.cjs");
+      for (const text of others) expect(text).not.toContain("ef-run.cjs");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
