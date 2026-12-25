@@ -11,6 +11,7 @@ import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { navPlan, navScreens } from "./nav.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
+import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
 import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
 import {
   buildPlacementInstruction,
@@ -129,6 +130,10 @@ export class SystemArchitectureSynthesizer {
         // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
         const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
         blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
+        const open = openReads(skeleton);
+        if (open.length > 0) {
+          blocking = [...blocking, violation("protected_read_open", `Only signed-in pages call ${open.map((item) => `${item.method ?? ""} ${item.route ?? item.id}`).join(", ")}: add the status 401 (without a sign-in) to each of these contracts, or call it from a public page too if strangers may read it.`, open.map((item) => item.id))];
+        }
         // Asked about once; what the architect then keeps stays. Code cannot tell in every language what was asked for.
         const unasked = first && input.product ? unaskedByItself(skeleton, [...input.product, ...input.requirements.map((item) => item.text)].join("\n")) : [];
         if (unasked.length > 0) {
@@ -165,6 +170,14 @@ export class SystemArchitectureSynthesizer {
         blocking = await this.persistAndCheck(placed, input);
         lastDraftRaw = addPlacementsToDraft(lastDraftRaw, placedByEf, names);
       }
+    }
+    // Still not said after the repairs: code adds the refusal, so the built app is asked as a stranger.
+    const unrefused = skeleton as SystemSkeleton | null;
+    if (!stop && unrefused !== null && blocking.some((item) => item.code === "protected_read_open")) {
+      const refused = withRefusedReads(unrefused);
+      skeleton = refused;
+      blocking = await this.persistAndCheck(refused, input);
+      lastDraftRaw = addRefusalsToDraft(lastDraftRaw, openReads(unrefused));
     }
     if (dropped.size > 0) {
       this.onLog?.("warn", "architecture.requirements.unknown_names_removed", { names: [...dropped] });
@@ -803,6 +816,19 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     );
   }
   return lines.join("\n");
+}
+
+/** The same refusals in the draft's own text, which is what a later change starts from. */
+function addRefusalsToDraft(draft: string, open: readonly { readonly id: string; readonly route?: string; readonly method?: string }[]): string {
+  try {
+    const parsed = JSON.parse(draft) as { contracts?: { id?: string; method?: string; route?: string; statuses?: unknown[] }[] };
+    for (const contract of parsed.contracts ?? []) {
+      if (open.some((item) => item.id === contract.id || (item.route === contract.route && item.method === contract.method))) contract.statuses = [...(contract.statuses ?? []), REFUSED_READ];
+    }
+    return JSON.stringify(parsed);
+  } catch {
+    return draft;
+  }
 }
 
 /** Anything that already says what draws the pages or serves them. */
