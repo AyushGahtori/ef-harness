@@ -1,7 +1,7 @@
 import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
-import { ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
+import { ENVELOPE_MODULE, ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
 import { usedByOthers } from "../../product-plan/owner-pages.js";
@@ -258,7 +258,8 @@ function assembleTasks(
   const integrationIds = withWave.filter((task) => task.type === "feature_integration").map((task) => task.id);
   const maxWave = withWave.reduce((max, task) => Math.max(max, task.wave), 1);
   const entryFiles = (master?.phase0.find((recipe) => recipe.id === "P0.1")?.expectedOutputs ?? []).filter(
-    (item) => /^src\/[^*]+\.[a-z]+$/.test(item),
+    // The router and the answer shape stay the first setup's: the wiring only lists routes in the entry.
+    (item) => /^src\/[^*]+\.[a-z]+$/.test(item) && item !== ROUTER_MODULE && item !== ENVELOPE_MODULE,
   );
   const primaryFlow = flows[0];
   const lastStep = primaryFlow?.steps[primaryFlow.steps.length - 1];
@@ -282,7 +283,8 @@ function assembleTasks(
     featureId: "phase0-foundation",
     level: "Senior",
     writeScope: ["e2e/**", ...entryFiles],
-    dependsOn: integrationIds,
+    // A file the setup wrote first is changed after it, never beside it.
+    dependsOn: [...integrationIds, ...phase0.filter((task) => task.writeScope.some((file) => entryFiles.includes(file))).map((task) => task.id)],
     goal: starterRoutes
       ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
       : servesApi

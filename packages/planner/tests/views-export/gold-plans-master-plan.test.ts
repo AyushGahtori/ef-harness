@@ -88,6 +88,16 @@ function input(overrides: Partial<GoldPlanInput> = {}): GoldPlanInput {
 }
 
 describe("gold plan with a master plan", () => {
+  it("gives the router files to the first setup alone, and wires the app after it", () => {
+    const master = masterPlan();
+    const files = ["package.json", "src/server.ts", "src/http/router.ts", "src/http/envelope.ts"];
+    const phase0 = master.phase0.map((recipe) => (recipe.id === "P0.1" ? { ...recipe, writeScope: files, expectedOutputs: files } : recipe));
+    const app = assembleGoldPlan(input({ masterPlan: { ...master, phase0 } })).tasks.find((task) => task.id === "FI-APP")!;
+    expect(app.writeScope).toEqual(["e2e/**", "src/server.ts"]);
+    expect(app.dependsOn).toContain("P0.1");
+    expect(app.dependsOn).not.toContain("P0.2");
+  });
+
   it("takes waves from the master plan, so F-Platform lands before F-Deck", () => {
     const assembled = assembleGoldPlan(input());
     const byId = new Map(assembled.tasks.map((task) => [task.id, task]));
@@ -115,7 +125,7 @@ describe("gold plan with a master plan", () => {
   it("the completion task depends on every feature integration by number and never owns src/**", () => {
     const assembled = assembleGoldPlan(input());
     const completion = assembled.tasks.find((task) => task.id === "FI-APP")!;
-    expect(completion.deps!.map((dep) => dep.id).sort()).toEqual(["deck-int", "platform-int"]);
+    expect(completion.deps!.map((dep) => dep.id).sort()).toEqual(["P0.1", "deck-int", "platform-int"]);
     expect(completion.writeScope).toContain("e2e/**");
     expect(completion.writeScope).not.toContain("src/**");
     expect(completion.writeScope).toContain("src/server.ts");
