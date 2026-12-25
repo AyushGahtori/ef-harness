@@ -33,6 +33,7 @@ import {
   navScreens,
   sidesOf,
 } from "@ef-harness/planner";
+import { settlePlanMoves } from "./plan-moves.js";
 import { deliveredSlice, withGoal, withoutDetail } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
 import type {
@@ -807,6 +808,11 @@ export async function run(
       self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText("G4", dependencies.unowned.length) });
       self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
     }
+
+    // A move made twice has one answer, the contract's, whatever a task said of it.
+    const moved = settlePlanMoves(self.stateDb, featurePlans, input.contracts ?? []);
+    featurePlans.splice(0, featurePlans.length, ...moved.plans);
+    if (moved.changed.length > 0) self.onLog?.("info", "planning.repeated_moves.settled", { tasks: moved.changed });
 
     // Every task that writes logic gets its own test file, before the plans are saved, recorded and described.
     // An existing repository keeps its own way of testing.

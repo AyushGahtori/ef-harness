@@ -4,6 +4,7 @@ import { handlerMisfits, withHandlerForm } from "../phase0/handlers.js";
 import { checkMisfits } from "./check-fit.js";
 import { sideMisfits, withoutPagesInIndex } from "./sides.js";
 import { linkMisfits } from "../system-arch/nav.js";
+import { moveLine, repeatedMoves, saysOtherwise } from "./repeated-moves.js";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
@@ -291,6 +292,16 @@ async function authorOne(
     return { ...rest, scope_steps: steps };
   };
   const checks = world.tasks.find((task) => task.id === taskId)?.checks ?? [];
+  // What a move made twice answers, for the contracts this task is given.
+  const cited = new Set(packet.task.contracts.map((contract) => contract.id));
+  const moves = repeatedMoves(
+    world.entities.flatMap((entity) => (entity.stateMachine ? [{ table: entity.table, states: entity.stateMachine.states }] : [])),
+    world.contracts.filter((contract) => cited.has(contract.id)),
+  );
+  const otherwise = (detail: TaskDetail): string[] => {
+    const texts = [...detail.scope_steps.map((step) => step.detail), ...detail.edge_cases.map((item) => `${item.case}: ${item.handling}`), ...detail.invariants.map((item) => item.rule)];
+    return moves.flatMap((move) => texts.filter((text) => saysOtherwise(text, move)).map((text) => `"${text.slice(0, 120)}" contradicts the contract: ${moveLine(move)}`));
+  };
   // A detail that is right but for a check that does not fit its signature: kept if no repair does better, and the
   // check is then changed by code.
   let usable: TaskDetail | undefined;
@@ -302,7 +313,7 @@ async function authorOne(
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps)];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
