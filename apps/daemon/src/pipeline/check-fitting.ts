@@ -60,9 +60,9 @@ export function fitStoredChecks(stateDb: ProjectStateDb): number {
       fields: JSON.parse(row.fields) as Record<string, unknown>,
     }));
   const checks = read("check").filter((row) => row.fields.kind === "unit" && typeof row.fields.export === "string" && typeof row.fields.input === "string" && typeof row.fields.expected === "string" && typeof row.fields.assertion === "string");
-  if (checks.length === 0) return 0;
+  const tasks = read("task");
   const exports = new Map<string, string>();
-  for (const task of read("task")) {
+  for (const task of tasks) {
     for (const text of textsIn(task.fields)) {
       for (const [, name, signature] of text.matchAll(/^(?:- )?exports function (\w+): (.+)$/gm)) exports.set(name!, signature!);
     }
@@ -76,8 +76,33 @@ export function fitStoredChecks(stateDb: ProjectStateDb): number {
     const { note: _note, ...example } = fitted;
     return [{ op: "update" as const, id, class: "compatible" as const, fields: { ...fields, ...example } }];
   });
-  if (updates.length > 0) {
-    bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "check-fit", summary: `${String(updates.length)} checks fitted to their signatures`, nodes: updates });
+  // The worker reads the check in its brief, so a brief that still quotes the old one is brought in line too.
+  const now = new Map([...checks, ...updates].map((row) => [row.id, row.fields.assertion as string] as const));
+  const briefs = tasks.flatMap(({ id, fields }) => {
+    const next = briefWith(fields, now);
+    return next === null ? [] : [{ op: "update" as const, id, class: "compatible" as const, fields: next }];
+  });
+  if (updates.length + briefs.length > 0) {
+    bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "check-fit", summary: `${String(updates.length)} checks fitted to their signatures`, nodes: [...updates, ...briefs] });
   }
   return updates.length;
+}
+
+/** A task's fields with each check quoted as it is now, or null when nothing changes. */
+function briefWith(fields: Record<string, unknown>, now: ReadonlyMap<string, string>): Record<string, unknown> | null {
+  const packet = fields.brief_packet as { readonly must?: unknown } | undefined;
+  if (typeof packet !== "object" || packet === null || !Array.isArray(packet.must)) return null;
+  let text = typeof fields.compiled_brief_text === "string" ? fields.compiled_brief_text : null;
+  let changed = false;
+  const must = (packet.must as readonly { readonly id?: unknown; readonly text?: unknown }[]).map((item) => {
+    const wanted = typeof item?.id === "string" ? now.get(item.id) : undefined;
+    if (wanted === undefined || typeof item.text !== "string" || item.text === wanted) return item;
+    changed = true;
+    const old = item.text;
+    // Once in the numbered list, next to its id, and once in the list of checks, on a line of its own.
+    text = text?.split(`${String(item.id)} ${old}\n`).join(`${String(item.id)} ${wanted}\n`).replace(`\n${old}\n`, () => `\n${wanted}\n`) ?? null;
+    return { ...item, text: wanted };
+  });
+  if (!changed) return null;
+  return { ...fields, brief_packet: { ...packet, must }, ...(text === null ? {} : { compiled_brief_text: text }) };
 }

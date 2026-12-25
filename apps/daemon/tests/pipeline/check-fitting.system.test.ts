@@ -53,7 +53,7 @@ describe("checks fitted to their signatures", () => {
       summary: "an older plan",
       nodes: [
         ...CHECKS.map((check) => ({ op: "create" as const, id: check.id, kind: "check" as const, title: check.id, text: check.assertion, status: "active" as const, fields: { kind: "unit", entry_point: "src/a.ts", export: check.exportName, input: check.input, expected: check.expected, assertion: check.assertion } })),
-        { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", brief_packet: { must: [{ text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
+        { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", compiled_brief_text: "### visible-checks\nexpect(result).toEqual([])\nexpect(a).toBe(1)\n## END\n1. check-orders check-orders expect(result).toEqual([])\n", brief_packet: { must: [{ id: "check-orders", text: "expect(result).toEqual([])", v: 1 }, { text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
       ],
     });
     // A build writes its check results with its own numbers; a change after it must still get a free one.
@@ -62,6 +62,9 @@ describe("checks fitted to their signatures", () => {
     const stored = (id: string) => JSON.parse((stateDb.writer.all("SELECT fields FROM nodes WHERE id = ?", [id])[0] as { fields: string }).fields) as Record<string, unknown>;
     expect(stored("check-orders")).toMatchObject({ assertion: "expect(result.orders).toEqual([])", entry_point: "src/a.ts" });
     expect(stored("check-pickup")).toMatchObject({ assertion: "module_contract" });
+    const task = stored("t1") as { compiled_brief_text: string; brief_packet: { must: { text: string }[] } };
+    expect(task.compiled_brief_text).toBe("### visible-checks\nexpect(result.orders).toEqual([])\nexpect(a).toBe(1)\n## END\n1. check-orders check-orders expect(result.orders).toEqual([])\n");
+    expect(task.brief_packet.must[0]).toEqual({ id: "check-orders", text: "expect(result.orders).toEqual([])", v: 1 });
     expect(fitStoredChecks(stateDb)).toBe(0);
   });
 });
