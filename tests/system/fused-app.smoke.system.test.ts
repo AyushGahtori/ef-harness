@@ -299,7 +299,8 @@ describe("fused app smoke journey", () => {
       for (;;) {
         const report = /(\d+) tasks? accepted, 0 failed/.exec(await screen());
         if (report) return report[0];
-        const failed = /\d+ tasks? accepted, [1-9]\d* failed|Build (stopped|failed)[^\n]*/.exec(await screen());
+        // A build that fails is also reported as "Planning stopped at coding": stop there and show the screen.
+        const failed = /\d+ tasks? accepted, [1-9]\d* failed|Build (stopped|failed|finished with)[^\n]*|Planning stopped[^\n]*/i.exec(await screen());
         if (failed) throw new Error(failed[0]);
         if (Date.now() > deadline) throw new Error("the build did not report its end");
         if ((await cardText()).includes("Leave it for now")) await answer("Leave it for now");
