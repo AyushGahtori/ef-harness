@@ -265,6 +265,14 @@ describe("static audit checks 6-11", () => {
     expect(report.receipt.allowedEscapes[0]?.noteId).toBe("T07-note-2");
   });
 
+  it("lets a test use a loose type, and still not switch the compiler off", () => {
+    const run = (file: string, text: string) => ruleIds(auditLeaf({ writeScope: ["e2e/**", "src/**"], files: [added(file, text)], entryPoints: [file] }));
+    const loose = "export const body = JSON.parse('{}') as any;\n";
+    expect(run("e2e/journey.spec.ts", loose)).not.toContain("check8.type-escape");
+    expect(run("src/kitchen/cast.ts", loose)).toContain("check8.type-escape");
+    expect(run("e2e/journey.spec.ts", "// @ts-nocheck\nexport const a = 1;\n")).toContain("check8.type-escape");
+  });
+
   it("allows a task-note on the previous line for as any", () => {
     const report = auditLeaf({
       files: [
