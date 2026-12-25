@@ -161,7 +161,7 @@ function openCodeConfig(pluginDir: string): Record<string, unknown> {
         name: "Stand-in",
         npm: "@ai-sdk/openai-compatible",
         options: { baseURL: standIn, apiKey: "not-a-key" },
-        models: { [STAND_IN_MODEL]: { name: "Scripted stand-in", tool_call: true, limit: { context: 200_000, output: 32_000 } } },
+        models: { [STAND_IN_MODEL]: { name: "Scripted stand-in", tool_call: true, limit: { context: 200_000, output: 32_000 }, ...standInPrice } },
       },
     },
   };
@@ -170,11 +170,14 @@ function openCodeConfig(pluginDir: string): Record<string, unknown> {
 export const STAND_IN_PROVIDER = "standin";
 export const STAND_IN_MODEL = "scripted";
 let standIn: string | null = null;
+let standInPrice: { cost?: { input: number; output: number } } = {};
 
 /** Before the first fusedApp(): the app's one model is the server at this loopback address (undefined: no model at all). */
-export function useStandInModel(baseURL: string | undefined): void {
+export function useStandInModel(baseURL: string | undefined, dollarsPerMillionTokens?: number): void {
   if (baseURL !== undefined && !/^http:\/\/127\.0\.0\.1:\d+\//.test(baseURL)) throw new Error("a stand-in model is served from 127.0.0.1 only");
   standIn = baseURL ?? null;
+  // A priced model makes real spend, so a test can reach a spending limit without paying anybody.
+  standInPrice = dollarsPerMillionTokens === undefined ? {} : { cost: { input: dollarsPerMillionTokens, output: dollarsPerMillionTokens } };
 }
 
 function writeOpenCodeConfig(dir: string, pluginDir: string): string {

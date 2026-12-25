@@ -261,11 +261,20 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     }
   };
 
+  /** The project's state moved: the next status reads the summary again, or a quick build's end is never shown. */
+  let moves = 0;
+  const projectMoved = (): void => {
+    moves += 1;
+    summaryCache = null;
+  };
+
   /** `projects.summary`, reused for a few seconds. */
   const projectsSummary = async (): Promise<Record<string, unknown>> => {
     if (summaryCache && Date.now() - summaryCache.at < SUMMARY_REUSE_MS) return summaryCache.value;
+    const movesBefore = moves;
     const summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
-    if (Array.isArray(summary.projects)) summaryCache = { at: Date.now(), value: summary };
+    // One read before the state moved is not kept.
+    if (moves === movesBefore && Array.isArray(summary.projects)) summaryCache = { at: Date.now(), value: summary };
     return summary;
   };
 
@@ -324,6 +333,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
 
   return {
     status,
+    projectMoved,
     retryDaemon: async (): Promise<BackendState> => ports.retryBackend(),
     retryRun: async (input?: unknown) => {
       await ports.ensureProject();
