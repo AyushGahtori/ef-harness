@@ -34,6 +34,7 @@ export {
   TASK_AUTHOR_STAGE_GUIDE,
 } from "./prompt.js";
 export { callOf, checkMisfits, fitCheck, misfits, parseSignature, signatureFor, type FitCheck, type FittedCheck, type Signature } from "./check-fit.js";
+export { settleSignatures } from "./settle-signatures.js";
 export { deterministicTaskDetail } from "./deterministic.js";
 export {
   TASK_DETAIL_LIMITS,

@@ -5,6 +5,7 @@ import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { FeaturePlanDatabase, HiddenCheckPoolStore } from "@ef-harness/planner";
 import { runUiCheck, type BrowserCheckOutcome } from "./browser-check.js";
 import { CHECK_IMPORT_HOOKS } from "@ef-harness/integrator";
+import { TASK_TEST_FILE } from "@ef-harness/planner";
 import {
   HarnessRunEngine,
   LocalArtifactManager,
@@ -373,7 +374,8 @@ export function repairPlanUnitChecks(db: ProjectStateDb): {
   for (const row of taskRows) {
     const fields = asRecord(row.fields);
     const feature = typeof fields.feature === "string" ? fields.feature : "";
-    const scope = stringList(fields.write_scope).filter((p) => !p.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(p));
+    // The task's test file is never the file a check or a stub is aimed at.
+    const scope = stringList(fields.write_scope).filter((p) => !p.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(p) && !TASK_TEST_FILE.test(p));
     if (feature && scope.length > 0) {
       const list = filesByFeature.get(feature) ?? [];
       list.push(...scope);

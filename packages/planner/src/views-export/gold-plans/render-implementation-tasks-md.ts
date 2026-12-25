@@ -1,4 +1,4 @@
-import { testFileOf } from "../../feature-plan/task-tests.js";
+import { testFileOf, TEST_RUNNER } from "../../feature-plan/task-tests.js";
 import type { AssembledPlan } from "./assemble.js";
 import type { GoldTask } from "./types.js";
 
@@ -74,7 +74,7 @@ function renderIndex(context: Context): string {
     "",
     "### Architectural Ground Truth And Non-Negotiable Invariants",
     "",
-    ...plan.conventions.map((item) => `- ${item}`),
+    ...[...plan.conventions, ...(plan.blocks ?? [])].map((item) => `- ${item}`),
     plan.errorEnvelope.length > 0 ? `- Error envelope: ${plan.errorEnvelope}` : "- Use the shared error envelope.",
     "",
     "### Multi-Agent Git Worktree, Branch And Harmony Protocol",
@@ -146,16 +146,6 @@ function dependsOnLinks(context: Context, task: GoldTask): string {
       return file === undefined ? `Task ${pad(dep.number)} (${dep.id})` : `[Task ${pad(dep.number)} (${dep.id})](${file})`;
     })
     .join(", ");
-}
-
-/** What to run the tests of: the task's own test file or a check's, else a test folder it writes; null when it writes no test. */
-function testTarget(task: GoldTask): string | null {
-  const named =
-    testFileOf(task.writeScope) ??
-    task.checks.map((check) => check.entryPoint).find((entry) => /\.(?:spec|test)\.[a-z]+$/i.test(entry)) ??
-    (task.files ?? task.writeScope).find((file) => /\.(?:spec|test)\.[a-z]+$/i.test(file));
-  if (named !== undefined) return named;
-  return task.writeScope.find((file) => file.startsWith("tests/")) ?? null;
 }
 
 /** A behaviour check. File-exists lines are omitted once a task has one of these. */
@@ -260,8 +250,8 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
     ((tests) =>
       tests === null
-        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass.`
-        : `- Run ${tick(`pnpm exec vitest run ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testTarget(task)),
+        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass with ${task.writeScope.map(tick).join(", ")} in place.`
+        : `- Run ${tick(`node ${TEST_RUNNER} ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testFileOf(task.writeScope)),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",
     `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,

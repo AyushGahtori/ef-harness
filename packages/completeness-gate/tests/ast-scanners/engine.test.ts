@@ -43,6 +43,20 @@ describe("ast-scanners", () => {
     expect(report.recordedDeferralIds).toEqual([]);
   });
 
+  it("lets a page treat an answer without readable JSON as empty, but only when it looks at the value", async () => {
+    const page = (after: string) =>
+      audit([{ path: "src/save.ts", status: "A", content: `export async function save(): Promise<string> {
+  const response = await fetch("/api/save", { method: "POST" });
+  ${after}
+}
+` }]);
+    const handled = await page('const body: unknown = await response.json().catch(() => null);\n  return body === null ? "Could not be saved" : "Saved";');
+    expect(ruleIds(handled)).not.toContain("swallowed-error");
+    expect(ruleIds(await page('const body: unknown = await response.json().catch(() => null);\n  return "Saved";'))).toContain("swallowed-error");
+    expect(ruleIds(await page('await response.json().catch(() => null);\n  return "Saved";'))).toContain("swallowed-error");
+    expect(ruleIds(await page('const sent = await send().catch(() => null);\n  return sent ? "Saved" : "";'))).toContain("swallowed-error");
+  });
+
   it("hard-fails an unapproved deferral id and records an approved one", async () => {
     const rejected = await audit([
       {

@@ -3,6 +3,7 @@
 import { repoProfile } from "@ef-harness/brownfield";
 import { featureWorkLanded } from "../execution/project-setup.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import fs from "node:fs";
 import path from "node:path";
 import {
   addTaskTests,
@@ -22,6 +23,9 @@ import {
   type MasterPlanFeatureInput,
   type MasterPlanRequest,
   type SealReceipt,
+  ROUTER_MODULE,
+  buildingBlocks,
+  usesStarterRoutes,
 } from "@ef-harness/planner";
 import { deliveredSlice } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
@@ -84,7 +88,6 @@ import {
 } from "./planning-plan-gate.js";
 import { dedupeIntegrationTaskIds, repairLeafGroupTasks } from "./planning-plan-normalize.js";
 import { recordPlannedTasks } from "./planning-task-records.js";
-import { projectRunsVitest } from "./task-test-runner.js";
 import {
   applyCapabilityCoverage,
   applyContractProducers,
@@ -392,6 +395,15 @@ export async function run(
   const databaseExists =
     self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass" &&
     (repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb)) || (await featureWorkLanded(self.workspaceDir)));
+  // The shared pieces of the starter, said to every planner and writer of code. An app that has features already gets
+  // the router lines only when it has the router.
+  const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb));
+  const starterRoutes =
+    !existing &&
+    usesStarterRoutes(projectKind, architectureFacts.stack.map((item) => item.name).join(", ")) &&
+    (!databaseExists || fs.existsSync(path.join(self.workspaceDir, ROUTER_MODULE)));
+  const blocks = buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes });
+  const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };
   const screensByFeature = readScreensByFeature(self.stateDb);
   const productViewOf = (requirements: readonly { readonly id: string }[]) =>
     featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
@@ -483,7 +495,7 @@ export async function run(
           const architectureContext = buildFeatureArchitectureContext({
             feature,
             contracts: input.contracts ?? [],
-            facts: architectureFacts,
+            facts: factsWithBlocks,
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
             databaseExists,
@@ -781,8 +793,8 @@ export async function run(
     }
 
     // Every task that writes logic gets its own test file, before the plans are saved, recorded and described.
-    const built = (self.stateDb.writer?.all("SELECT 1 AS one FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE') LIMIT 1") ?? []).length > 0;
-    if (projectRunsVitest(self.workspaceDir, built)) {
+    // An existing repository keeps its own way of testing.
+    if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb))) {
       const tested = addTaskTests(featurePlans);
       featurePlans.splice(0, featurePlans.length, ...tested.plans);
     }
@@ -1005,7 +1017,7 @@ export async function run(
   const projectPrefix = {
     projectId,
     stackOverview: input.stackOverview ?? `${projectKind} web application`,
-    universalRules: [...(input.universalRules ?? [])],
+    universalRules: [...(input.universalRules ?? []), ...blocks],
   };
 
   const compiledTasks: CompiledTaskSummary[] = [];

@@ -109,6 +109,8 @@ export interface AuthorWorld {
   readonly flows: readonly AuthorFlow[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
+  /** Set when route handlers have the starter's one form (phase0/handlers.ts). */
+  readonly handlers?: boolean;
   /** What is done on the finished app to check it, for every feature: a message one shows may come from another. */
   readonly finalChecks?: readonly { readonly feature: string; readonly steps: readonly JourneyStep[] }[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];

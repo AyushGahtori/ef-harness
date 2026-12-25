@@ -22,7 +22,8 @@ import { META_NETWORK_ALLOWED, openEnforcingSelector, setupIsolation } from "./h
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
-import { installWaiting, prepareProject, readProjectConfig, renewPlannedTables } from "./project-setup.js";
+import { fitStoredChecks } from "../pipeline/check-fitting.js";
+import { installWaiting, prepareProject, readProjectConfig, renewPlannedTables, renewStarter } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -128,6 +129,7 @@ async function runClaimedBuild(
   // Auto-repair any legacy bare-function unit checks (B1) before Phase 0 or task verification runs.
   try {
     repairPlanUnitChecks(runtime.stateDb);
+    fitStoredChecks(runtime.stateDb);
   } catch {
     // Best-effort repair; do not abort build loop on read-only or minimal test DBs.
   }
@@ -154,8 +156,9 @@ async function runClaimedBuild(
       self.lastRunResult = result;
       return result;
     }
-    if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb)) && (await renewPlannedTables(runtime.workspaceDir))) {
-      self.emit([{ type: "build.task_debug", payload: { plannedTables: "renewed" } }]);
+    if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb))) {
+      if (await renewPlannedTables(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { plannedTables: "renewed" } }]);
+      if (await renewStarter(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { router: "added" } }]);
     }
   }
 

@@ -35,7 +35,9 @@ function ownedFiles(packet: TaskContextPacket["task"]): string[] {
   const own = [...packet.task.files, ...packet.task.writeScope].filter((file) => isConcrete(file) && !TASK_TEST_FILE.test(file));
   const unique = [...new Set(own)];
   if (unique.length > 0) return unique;
-  return [`${packet.featureRoot}/${slug(packet.task.id)}.ts`];
+  // A setup task owns folders: the made-up file goes into one of them, so that no step leaves the scope.
+  const folder = packet.task.writeScope.find((entry) => entry.endsWith("/**") && !entry.startsWith("tests/"))?.slice(0, -3);
+  return [`${folder ?? packet.featureRoot}/${slug(packet.task.id)}.ts`];
 }
 
 function statusLine(contract: AuthorContract): string {
@@ -76,7 +78,8 @@ function steps(packet: TaskContextPacket): ScopeStep[] {
     add(`Write ${base(file)}`, file, `Implement ${behavior}. Keep everything this file exports inside ${packet.task.featureRoot}.`);
   }
   const tests = testFileOf(task.writeScope);
-  if (tests !== null) add(`Test ${task.id}`, tests, `One test for each edge case below, all in ${tests}.`);
+  const database = packet.task.entities.length > 0 ? ' Open the database with openDatabase(":memory:") from src/db/database.ts and pass it in.' : "";
+  if (tests !== null) add(`Test ${task.id}`, tests, `One node:test test (with node:assert) for each edge case below, all in ${tests}.${database}`);
   for (const behavior of task.behaviors.slice(files.slice(0, 4).length)) {
     add(`Cover behavior: ${behavior.slice(0, 60)}`, files[0] ?? "", `Make this behavior hold in ${files[0] ?? "the owned file"}: ${behavior}`);
   }

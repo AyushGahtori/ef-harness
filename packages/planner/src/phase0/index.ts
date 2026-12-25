@@ -77,4 +77,5 @@ export type {
 } from "./types.js";
 export { FoundationGate0Verifier, readExports } from "./verifier.js";
 export type { Gate0Evaluation, Gate0VerifyInput } from "./verifier.js";
-export { DATABASE_MODULE, DefaultPhase0Worker, plannedDatabaseFiles } from "./worker.js";
+export { DATABASE_MODULE, DefaultPhase0Worker, plannedDatabaseFiles, renewedStarterFiles } from "./worker.js";
+export { ENVELOPE_MODULE, ROUTER_MODULE, buildingBlocks, handlerSignature, isRequestHandler, usesStarterRoutes } from "./handlers.js";

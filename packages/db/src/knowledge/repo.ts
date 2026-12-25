@@ -396,7 +396,9 @@ export class KnowledgeGraphRepo {
     if (!material) {
       return { rev: this.readLastRev(), changeSetId: null, noop: true, idempotent: false };
     }
-    const rev = this.readLastRev() + 1;
+    // Parts of EF also number change sets from the table itself, so the counter alone can point at a number in use.
+    const newest = this.cached("newest-change-set", "SELECT COALESCE(MAX(rev), 0) AS rev FROM change_sets").get({});
+    const rev = Math.max(this.readLastRev(), mustInt(newest?.rev ?? 0)) + 1;
     const changeSetId = proposal.id ?? this.allocateInside("CS-");
     const createdAt = proposal.createdAt ?? Date.now();
     this.cached(

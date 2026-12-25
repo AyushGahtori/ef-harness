@@ -69,6 +69,7 @@ const source = (file: string, brief: string): string => {
   if (name === "index") {
     return [...plannedSteps].sort().map((step) => `export * from "./${step}.ts";`).join("\n") + '\nexport * from "./contracts/auth-session.ts";\n';
   }
+  if (file.startsWith("tests/")) return 'import { test } from "node:test";\n\ntest("the task has a test of its own", () => {});\n';
   const exported = name.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
   // A check the planner added itself: the brief's assertion is the only place the expected value is said.
   if (file.includes("/contracts/")) {

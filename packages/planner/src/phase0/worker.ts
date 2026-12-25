@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { filesForTask } from "./foundation-files.js";
+import { EARLIER_API_ENTRY, filesForTask } from "./foundation-files.js";
+import { ENVELOPE_MODULE, ENVELOPE_SOURCE, ROUTER_MODULE, ROUTER_SOURCE, SERVER_SOURCE } from "./handlers.js";
 import type { Phase0TaskWorker, TaskExecution, TaskExecutionContext } from "./ports.js";
 
 const PLANNED_TABLE = /^CREATE TABLE IF NOT EXISTS (\w+) \($/gm;
@@ -54,6 +55,15 @@ export function plannedDatabaseFiles(repoPath: string): Readonly<Record<string, 
     [DATABASE_MODULE]: DATABASE_SOURCE,
     "db/migrations/0001_down.sql": `PRAGMA foreign_keys = OFF;\n${down.map((name) => `DROP TABLE IF EXISTS ${name};\n`).join("")}`,
   };
+}
+
+/**
+ * An app set up before the router came, whose server file nothing has changed since: the files that bring it up to
+ * what its plan now says. Null otherwise.
+ */
+export function renewedStarterFiles(serverSource: string): Readonly<Record<string, string>> | null {
+  if (serverSource.trimEnd() !== EARLIER_API_ENTRY.trimEnd()) return null;
+  return { "src/server.ts": SERVER_SOURCE, [ROUTER_MODULE]: ROUTER_SOURCE, [ENVELOPE_MODULE]: ENVELOPE_SOURCE };
 }
 
 export class DefaultPhase0Worker implements Phase0TaskWorker {
