@@ -17,4 +17,5 @@ export {
 } from "./requirements.js";
 export { PRODUCT_DOC, linkProductDoc, renderProductMd, unbuiltTitles } from "./render.js";
 export { addLaterItems, keepBuilt, changedRules, keepCapabilities, keepLifecycles, keepReviewLater, keptMessages, lostCapabilities, lostLifecycles, lostMessage, lostRules, putOffWishes, settleIds, type KeptFacts, keepSettings } from "./keep.js";
+export { settleByDesign, type DesignedCall } from "./settle-design.js";
 export { NEWEST_CHANGE, fitOwnerWords } from "./owner-words.js";

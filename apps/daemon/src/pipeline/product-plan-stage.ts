@@ -2,12 +2,13 @@
  * The product plan step at the end of spec expansion: one model call, checks by code, one repair round. Its result is
  * kept in the project and its items are stored as spec_item nodes, so features can implement them.
  */
+import { parseJsonRecord } from "./planning-stage-support.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
-  addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
+  addLaterItems, settleByDesign, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
   isPasswordRule,
   markCodeRules,
@@ -417,6 +418,30 @@ export function addReviewLaterItems(
   saveRecord(stateDb, next);
   const file = path.join(plansDir, PRODUCT_DOC);
   if (fs.existsSync(file)) fs.writeFileSync(file, renderProductMd(next), "utf8");
+}
+
+/** Once the design is accepted: what it settled is said in the product plan and its requirement texts too. */
+export function settleProductPlan(stateDb: ProjectStateDb): void {
+  const record = readProductPlan(stateDb);
+  if (record === null) return;
+  const calls = (stateDb.writer.all("SELECT fields FROM nodes WHERE kind = 'contract' AND status = 'active'") as readonly Record<string, unknown>[]).map((row) => {
+    const fields = parseJsonRecord(row.fields);
+    return { method: String(fields.method ?? ""), route: String(fields.route ?? ""), requestType: String(fields.request_type ?? "") };
+  });
+  const plan = settleByDesign(record.plan, calls);
+  if (plan === record.plan) return;
+  saveRecord(stateDb, { ...record, plan });
+  const texts = new Map(productRequirements(plan, [], { screens: record.screens ?? false }).map((item) => [item.id, item.text]));
+  const rows = stateDb.writer.all("SELECT id, title, text, fields FROM nodes WHERE status = 'active' AND kind = 'spec_item'") as readonly Record<string, unknown>[];
+  const changed = rows.filter((row) => parseJsonRecord(row.fields).record_type === NODE_RECORD && texts.has(String(row.id)) && texts.get(String(row.id)) !== row.text);
+  if (changed.length === 0) return;
+  bindKnowledgeGraph(stateDb).commitChangeSet({
+    origin: "planner",
+    author: "product-plan@1",
+    summary: "the product plan says what the design settled",
+    nodes: changed.map((row) => ({ op: "update" as const, class: "compatible" as const, id: String(row.id), title: String(row.title), text: texts.get(String(row.id))!, status: "active" as const, fields: parseJsonRecord(row.fields) })),
+    edges: [],
+  });
 }
 
 /** Undefined when the question got no answer; the password stays then, and a later plan may ask again. */

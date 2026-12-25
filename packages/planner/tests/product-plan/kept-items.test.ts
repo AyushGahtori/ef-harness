@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bakeryPlan } from "./bakery.js";
-import { addLaterItems, keepReviewLater, changedRules, keepLifecycles, lostLifecycles, lostRules, parseProductPlan, type KeptFacts } from "../../src/product-plan/index.js";
+import { addLaterItems, keepReviewLater, settleByDesign, changedRules, keepLifecycles, lostLifecycles, lostRules, parseProductPlan, type KeptFacts } from "../../src/product-plan/index.js";
 
 const decision = (id: string, value: string) => ({ id, title: id, value, basis: "explicit" });
 const facts = (changed: string[] = [], more: ReturnType<typeof decision>[] = []): KeptFacts => {
@@ -47,6 +47,32 @@ describe("what a review put off", () => {
     const again = keepReviewLater(before, reworded);
     expect(again.capabilities).toHaveLength(before.capabilities.length);
     expect(keepReviewLater(again, parseProductPlan(bakeryPlan())).capabilities.map((item) => item.title)).toContain("No reminder is sent");
+  });
+});
+
+describe("what comes later, in the owner's words", () => {
+  const plan = parseProductPlan(bakeryPlan());
+
+  it("keeps a long finding's sentence whole and leaves out what EF already provides", () => {
+    const long = `No step sends the customer a reminder on the morning of the pickup day, ${"and the owner cannot say when that would be, ".repeat(4)}so it waits`;
+    const titles = addLaterItems(plan, [
+      { problem: long, change: "Send a reminder" },
+      { problem: "No task makes the running app reachable from other devices on the same network, so the step where other people open it cannot work.", change: "Add one" },
+      { problem: "No reminder is sent. The customer may forget.", change: "Send one" },
+    ]).capabilities.slice(plan.capabilities.length).map((item) => item.title);
+    expect(titles).toHaveLength(2);
+    expect(long.startsWith(titles[0]!)).toBe(true);
+    expect(long.charAt(titles[0]!.length)).toBe(",");
+    expect(titles[1]).toBe("No reminder is sent");
+  });
+
+  it("says one order for a double tap where the design gives each order a key", () => {
+    const two = { ...plan.capabilities[0]!, failure_cases: [{ goes_wrong: "a customer submits the order twice by tapping twice", sees: "the owner sees two identical new orders" }] };
+    const calls = [{ method: "POST", route: "/api/orders", requestType: "{ idempotencyKey: string; items: string[] }" }];
+    const settled = settleByDesign({ ...plan, capabilities: [two] }, calls);
+    expect(settled.capabilities[0]!.failure_cases[0]!.sees).toBe("one order only: the second tap is answered like the first and nothing is saved twice");
+    const without = { ...plan, capabilities: [two] };
+    expect(settleByDesign(without, [{ method: "POST", route: "/api/orders", requestType: "{ items: string[] }" }])).toBe(without);
   });
 });
 

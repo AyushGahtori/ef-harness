@@ -15,7 +15,7 @@ import {
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
-import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords } from "./product-plan-stage.js";
+import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords, settleProductPlan } from "./product-plan-stage.js";
 import { architectProductLines, consistencyPlanOf, findInconsistencies, fitOwnerWords, NEWEST_CHANGE } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
@@ -748,6 +748,7 @@ export async function executePipeline(
       },
     },
   ]);
+  if (archResult.status === "accepted") settleProductPlan(stateDb);
   self.setPhaseSafe("planning");
   const planningStartedAt = self.now();
   self.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "planning" });

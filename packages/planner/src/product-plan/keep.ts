@@ -259,13 +259,29 @@ export function keepReviewLater(before: ProductPlan, plan: ProductPlan, facts?: 
   return { ...plan, capabilities: [...capabilities, ...missing] };
 }
 
+/** The starter already does these: the app listens on the network and `npm run start` starts it. */
+const EF_DOES_IT = /\breachable\b|\b(?:other|another) (?:devices?|phones?|computers?)\b|\bsame (?:wi-?fi|network)\b|\blocal network\b|\bstarts? the (?:running )?(?:app|server)\b/i;
+const INTERNET = /\binternet\b|\bhost(?:ed|ing)\b|\bfrom anywhere\b|\boutside the (?:wi-?fi|network|shop|home)\b/i;
+const TITLE_CHARS = 160;
+
+/** The finding's first sentence, whole. A very long one ends at a comma or a word, never inside one. */
+function laterTitle(problem: string): string {
+  const said = problem.replace(/\b(?:contract|entity|screen|task|flow|risk|rule):[\w.-]+/gi, "").replace(/\s+/g, " ").trim();
+  const first = (/^.*?[.!?](?=\s|$)/.exec(said)?.[0] ?? said).replace(/[.!?]+$/, "");
+  if (first.length <= TITLE_CHARS) return first;
+  const cut = first.slice(0, TITLE_CHARS);
+  const comma = Math.max(cut.lastIndexOf(", "), cut.lastIndexOf("; "));
+  return comma > 60 ? cut.slice(0, comma) : `${cut.slice(0, cut.lastIndexOf(" "))} ...`;
+}
+
 /** What a walk-through found that version 1 does not cover: it is listed as later, not lost in a note. */
 export function addLaterItems(plan: ProductPlan, found: readonly { readonly problem: string; readonly change: string }[]): ProductPlan {
-  const fresh = found.filter((item) => !plan.capabilities.some((one) => sameName(one.title, item.problem.slice(0, 120))));
+  const provided = (problem: string): boolean => EF_DOES_IT.test(problem) && !INTERNET.test(problem);
+  const fresh = found.filter((item) => !provided(item.problem) && !plan.capabilities.some((one) => sameName(one.title, laterTitle(item.problem))));
   if (fresh.length === 0) return plan;
   const capabilities = fresh.map(
     (item): ProductCapability => ({
-      id: "", title: item.problem.slice(0, 120), actor: plan.actors[0]?.name ?? "", story: item.change, priority: "later",
+      id: "", title: laterTitle(item.problem), actor: plan.actors[0]?.name ?? "", story: item.change, priority: "later",
       reason: FOUND_BY_REVIEW, basis: ["proposed"], acceptance: [], failure_cases: [],
     }),
   );

@@ -12,7 +12,7 @@ import { runStoppable } from "../../src/pipeline/run-stop.js";
 import { renderProductMd } from "@ef-harness/planner";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
-import { addReviewLaterItems, makeProductPlan, noteUnbuilt, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
+import { addReviewLaterItems, makeProductPlan, noteUnbuilt, settleProductPlan, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
 import { buildCatalogPack } from "../../src/discovery/discovery-catalog.js";
 
 const cleanup: Array<() => void> = [];
@@ -408,6 +408,24 @@ describe("nothing is lost on the way", () => {
     expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("reminder");
     addReviewLaterItems(stateDb, found, plans);
     expect(readProductPlan(stateDb)!.plan.capabilities).toHaveLength(after.length);
+  });
+
+  it("says in the plan and its requirement what the accepted design settled about a double tap", async () => {
+    const stateDb = project();
+    const twice = bakeryPlan();
+    twice.capabilities[1]!.failure_cases = [{ goes_wrong: "the customer taps twice and sends the order twice", sees: "two identical orders" }];
+    await makeProductPlan(input(stateDb, scripted(twice).gateway));
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "architect",
+      summary: "design",
+      nodes: [{ op: "create", id: "contract:create-order", kind: "contract", title: "Create order", text: "", fields: { method: "POST", route: "/api/orders", request_type: "{ idempotencyKey: string }" } }],
+    });
+    settleProductPlan(stateDb);
+    expect(readProductPlan(stateDb)!.plan.capabilities[1]!.failure_cases[0]!.sees).toMatch(/^one order only/);
+    const [row] = stateDb.writer.all("SELECT text FROM nodes WHERE id = 'CAP-place-order'") as { text: string }[];
+    expect(row!.text).toContain("one order only");
+    expect(row!.text).not.toContain("two identical");
   });
 
   it("keeps the line about what no task builds when PRODUCT.md is written again", async () => {
