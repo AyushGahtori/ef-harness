@@ -1,0 +1,50 @@
+# Where the backend's start-up time goes on Windows (scripts/ci/measure-boot.mjs). Numbers only, no pass or fail.
+# Started by hand: change .github/windows-boot-trigger.
+name: windows-boot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/windows-boot-trigger
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    name: start-up times
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: The test account's folders on the fast drive
+        shell: pwsh
+        run: |
+          $account = Join-Path $env:RUNNER_TEMP 'account'
+          $local = Join-Path $account 'AppData\Local'
+          $roaming = Join-Path $account 'AppData\Roaming'
+          $temp = Join-Path $local 'Temp'
+          New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
+          icacls $account /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - name: Install and build
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: The bundle the app ships
+        run: pnpm --filter @ef-harness/daemon run bundle
+      - name: Measure
+        run: node scripts/ci/measure-boot.mjs
