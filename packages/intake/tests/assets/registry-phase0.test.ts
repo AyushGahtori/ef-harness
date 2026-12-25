@@ -186,6 +186,9 @@ function typecheck(file: string): string[] {
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     skipLibCheck: true,
     noResolve: true,
+    // Only what the generated file uses: reading every library and type package takes seconds.
+    lib: ["lib.es2022.d.ts"],
+    types: [],
   });
   return program.getSemanticDiagnostics()
     .filter((diagnostic) => diagnostic.file?.fileName.endsWith("assets.ts"))
