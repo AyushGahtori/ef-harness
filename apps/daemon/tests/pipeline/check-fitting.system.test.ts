@@ -56,6 +56,8 @@ describe("checks fitted to their signatures", () => {
         { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", brief_packet: { must: [{ text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
       ],
     });
+    // A build writes its check results with its own numbers; a change after it must still get a free one.
+    stateDb.writer.run("INSERT INTO change_sets(id, rev, origin, author, created_at) SELECT 'cs-chk', MAX(rev) + 1, 'kernel', 'clean-verifier', 0 FROM change_sets", []);
     expect(fitStoredChecks(stateDb)).toBe(2);
     const stored = (id: string) => JSON.parse((stateDb.writer.all("SELECT fields FROM nodes WHERE id = ?", [id])[0] as { fields: string }).fields) as Record<string, unknown>;
     expect(stored("check-orders")).toMatchObject({ assertion: "expect(result.orders).toEqual([])", entry_point: "src/a.ts" });
