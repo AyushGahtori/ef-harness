@@ -30,7 +30,7 @@ import {
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
 import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
-import { NEVER_DEFAULTED, onlinePaymentStance, ownWords } from "./topic-signals.js";
+import { HOW_PAID, NEVER_DEFAULTED, onlinePaymentStance, ownWords } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -342,6 +342,7 @@ export function applyAskValueDelegation(
     "product.purpose",
     "product.audience",
     "workflows.primary",
+    HOW_PAID,
   ]);
   if (mentionsAuth) {
     protectedFromAutoDefault.add("actors.roles");
@@ -382,16 +383,18 @@ export function applyAskValueDelegation(
 
   // Run AskValueInterrogationGuard to score impact x uncertainty on eligible non-must-ask items.
   try {
+    // "How people pay" is left out: once answered or handed to EF it is not put back to the person.
+    const scored = catalogData.depthCatalog.filter((entry) => entry.criterionId !== HOW_PAID);
     const store = new StateDbDepthDecisionStore(
       runtime,
-      catalogData.depthCatalog,
+      scored,
       depth.stages.profile().stage,
       self.now,
     ) as unknown as ConstructorParameters<typeof StageDepthController>[0];
     const guard = new AskValueInterrogationGuard(
       store,
       depth.floor,
-      new CatalogIndex(catalogData.depthCatalog),
+      new CatalogIndex(scored),
       { now: self.now },
     );
     // A very short opening says too little to score the rest by.

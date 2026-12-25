@@ -42,8 +42,8 @@ export function messagingStance(text: string): TopicStance {
 }
 
 const NO_ONLINE_PAYMENT_RE =
-  /\b(?:no|without|not? (?:need|want|take|use)|don['’]?t (?:need|want|take|use)|do not (?:need|want|take|use)) (?:any )?(?:online |card |digital |in-app )?(?:payments?|checkout|billing)\b|\b(?:pay(?:s|ing|ment)?|paid)\b[^.!?;]{0,30}\b(?:in (?:the|our|my) (?:shop|store|bakery|caf[eé]|restaurant|salon)|at the (?:counter|till|shop|door)|in cash|in person|on (?:pick-?up|collection|delivery)|when (?:they|you|i|we|he|she|people|customers) (?:pick|collect|come))\b|\bcash only\b/i;
-const ONLINE_PAYMENT_RE = /\b(?:pay(?:s|ing|ments?)? online|online payments?|card payments?|credit cards?|stripe|paypal|subscriptions?|buy now)\b/i;
+  /\b(?:no|without|not? (?:need|want|take|use)|don['’]?t (?:need|want|take|use)|do not (?:need|want|take|use)) (?:any )?(?:online |card |digital |in-app )?(?:payments?|checkout|billing)\b|\b(?:pay(?:s|ing|ment)?|paid)\b[^.!?;]{0,30}\b(?:in (?:the|our|my) (?:shop|store|bakery|caf[eé]|restaurant|salon)|at the (?:counter|till|shop|door)|in cash|in person|on (?:pick-?up|collection|delivery)|when (?:they|you|i|we|he|she|people|customers) (?:pick|collect|come))\b|\bcash only\b|\bnothing is (?:paid|sold)\b/i;
+const ONLINE_PAYMENT_RE = /\b(?:pay(?:s|ing|ments?)? (?:directly |right )?(?:in|inside|through|via|within) (?:the |my |our )?(?:app|website|site|web page)|in-app payments?|pay(?:s|ing|ments?)? online|online payments?|card payments?|credit cards?|stripe|paypal|subscriptions?|buy now)\b/i;
 
 /** Paying inside the app: "they pay in the shop" and "no online payment" end every point about cards and refunds. */
 export function onlinePaymentStance(text: string): TopicStance {
@@ -54,6 +54,13 @@ export function onlinePaymentStance(text: string): TopicStance {
   }
   return stance;
 }
+
+/** The app sells or charges something: only then is the person asked how people pay. */
+export const SELLS_RE =
+  /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|sell(?:s|ing)?|for sale|buy(?:s|ing|er|ers)?|purchas\w*|(?<!in )orders?(?! (?:by|of)\b)|charg(?:e|es|ing)(?! (?:my|the|a) (?:phone|battery))|checkout|invoic\w*|billing|subscri\w*|fees?|tickets? (?:for|to)|donat\w*|deposits?)\b/i;
+
+/** The one plain question about money: how people pay. Only "online" opens the points about paying in the app. */
+export const HOW_PAID = "money.how_paid";
 
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;

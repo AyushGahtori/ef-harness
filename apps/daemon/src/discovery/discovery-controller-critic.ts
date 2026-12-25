@@ -23,14 +23,16 @@ import {
 } from "./discovery-controller-support.js";
 import {
   extractNegativeConstraints,
+  asksHowPaid,
   parseCriticBody,
+  paysInApp,
   readProjectLocalQuestions,
   resolveActivatedPackIds,
   selectActiveSeams,
   selectHighSignalCorpusQuestions,
 } from "./discovery-catalog.js";
 import { discoverySignals } from "./owner-language.js";
-import { delegatesTheRest } from "./topic-signals.js";
+import { HOW_PAID, delegatesTheRest, onlinePaymentStance } from "./topic-signals.js";
 
 export async function activateCorpusAndSeamsAndCritic(
   self: DiscoveryController,
@@ -44,12 +46,16 @@ export async function activateCorpusAndSeamsAndCritic(
   if (trimmed.length === 0) return;
 
   // What the word rules read: the whole of the owner's text too, in English. The critic reads the person's own words.
-  const heard = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns()).text || trimmed;
+  const signals = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns());
+  const heard = signals.text || trimmed;
   const negativeConstraints = extractNegativeConstraints(heard);
   if (negativeConstraints.length > 0) {
     runtime.stateDb.setMeta(META_NEGATIVE_CONSTRAINTS, JSON.stringify(negativeConstraints));
     self.applyNegativeConstraintsToOpenDecisions(runtime, negativeConstraints);
   }
+
+  const modelSawMoney = openingReview?.ok === true && [...openingReview.certainDomains, ...openingReview.uncertainDomains].some((d) => d.pack === "payments");
+  keepHowPaidQuestion(self, runtime, heard, signals.english, modelSawMoney);
 
   const corpus = tryLoadCorpusBundle();
   if (corpus) {
@@ -124,6 +130,34 @@ export async function activateCorpusAndSeamsAndCritic(
   if (trimmed.length >= 100) {
     await self.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt, sourceTurnIds);
   }
+}
+
+/** Adds "how do people pay?" when it is open, and closes it once the person's words have answered it. */
+function keepHowPaidQuestion(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  heard: string,
+  readable: boolean,
+  modelSawMoney: boolean,
+): void {
+  const found = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, HOW_PAID);
+  if (found) {
+    const stance = onlinePaymentStance(heard);
+    if (found.fields.status !== "settled" && stance !== "none") {
+      const option = stance === "raised" ? "online" : "in_person";
+      self.applyDelegatedSettlement(runtime, found, option, "You said how people pay. You can change it at any time.", "mvp");
+    }
+    return;
+  }
+  if (!asksHowPaid(heard, readable, modelSawMoney)) return;
+  if (runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, "billing.activation")) return;
+  runtime.discovery.reviseScope({
+    workItemId: runtime.workItemId,
+    reason: "The app sells or charges something",
+    added: [{ decisionId: "D-money-how-paid", criterionId: HOW_PAID, title: "How do people pay?", neededForPlanning: true, critical: true }],
+  });
+  const added = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, HOW_PAID);
+  if (added) patchRawJsonField(runtime.stateDb, added.id, { must_ask: true });
 }
 
 export function applyNegativeConstraintsToOpenDecisions(
@@ -278,7 +312,10 @@ export async function runProjectLocalCriticIfNeeded(
     const prior = readProjectLocalQuestions(runtime.stateDb);
     const merged = [...prior];
     const addedQuestions: ProjectLocalCriticQuestion[] = [];
+    const inApp = paysInApp(discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns()).text || userTranscript, decisions);
     for (const q of parsed.questions) {
+      const aboutPaying = /\b(?:refunds?|chargebacks?|disputes?|webhooks?|checkout|card (?:payments?|details)|stripe|paypal|marked? (?:an? order )?paid)\b/i.test(`${q.title} ${q.question}`);
+      if (aboutPaying && !inApp) continue;
       if (
         merged.length >= limit ||
         merged.some((item) => item.criterion_id === q.criterion_id) ||

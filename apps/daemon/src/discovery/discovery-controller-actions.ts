@@ -45,7 +45,7 @@ import {
   extractNegativeConstraints,
 } from "./discovery-catalog.js";
 import { delegateTheRest } from "./discovery-controller-entailment.js";
-import { delegatesTheRest } from "./topic-signals.js";
+import { HOW_PAID, delegatesTheRest } from "./topic-signals.js";
 import { findCatalogQuestion } from "./discovery-readiness.js";
 import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
 import { englishOf } from "./owner-language.js";
@@ -241,9 +241,10 @@ export async function answer(
     });
     try {
       self.advanceOrCloseOpenBatch(runtime, decision.id);
-      const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
+      // How people pay decides which points follow, whether it was picked or typed.
+      const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText) || decision.fields.criterion === HOW_PAID;
       if (retriggerDiscovery) {
-        await englishOf(runtime.stateDb, self.modelGateway, freeText);
+        if (freeText.length > 0) await englishOf(runtime.stateDb, self.modelGateway, freeText);
         const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
         await self.activateCorpusAndSeamsAndCritic(
           runtime,

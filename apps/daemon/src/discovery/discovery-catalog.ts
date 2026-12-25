@@ -18,6 +18,8 @@ import {
 import { BUILTIN_CRITERIA } from "./discovery-readiness.js";
 import {
   API_RE,
+  HOW_PAID,
+  SELLS_RE,
   AUTH_RE,
   PERSONAL_DETAILS_RE,
   PRIVACY_RE,
@@ -333,7 +335,8 @@ export function resolveActivatedPackIds(
   const addDomain = (pack: string): void => {
     const p = pack.trim().toLowerCase();
     if (!p) return;
-    if (p === "payments" && negativeConstraints.includes("no_payments")) return;
+    // A model's guess never opens the points about paying: only the person's own words do (below).
+    if (p === "payments") return;
     if (p === "notifications" && (messaging === "denied" || negativeConstraints.includes("no_messaging"))) return;
     if (
       (p === "mobile" || p === "native_mobile") &&
@@ -375,15 +378,29 @@ export function resolveActivatedPackIds(
   if (API_RE.test(combined)) {
     packs.add("api");
   }
-  if (
-    /\b(?:payment(?:s| processing)?|buy now|purchase|stripe|billing|subscription|checkout|paid plan|credit card)\b/i.test(
-      combined,
-    ) &&
-    !negativeConstraints.includes("no_payments")
-  ) {
+  if (paysInApp(combined, decisions) && !negativeConstraints.includes("no_payments")) {
     packs.add("payments");
   }
   return [...packs];
+}
+
+/** True once the person said that people pay inside the app, in their own words or by answering "how do people pay". */
+export function paysInApp(said: string, decisions: readonly DecisionRecord[]): boolean {
+  const stance = onlinePaymentStance(said);
+  if (stance !== "none") return stance === "raised";
+  const answer = decisions.find((d) => d.fields.criterion === HOW_PAID && d.fields.status === "settled");
+  if (answer?.fields.basis !== "explicit") return false;
+  return /\b(?:online|in[- ](?:the )?app|website|both)\b/i.test(String(answer.fields.value ?? ""));
+}
+
+/**
+ * Whether to ask how people pay: the app sells or charges something and the person has not said how. In a language EF
+ * cannot read, the model's opening review is the only sign that money is involved.
+ */
+export function asksHowPaid(said: string, readable: boolean, modelSawMoney: boolean): boolean {
+  if (onlinePaymentStance(said) !== "none") return false;
+  if (/\b(?:free and local only|no payments?|no billing|without payment)\b/i.test(said)) return false;
+  return SELLS_RE.test(said) || (!readable && modelSawMoney);
 }
 
 const DOMAIN_RETRIGGER_KEYWORD_RE =
@@ -496,10 +513,7 @@ function corpusAppliesWhenMatches(
   combinedContext: string,
   denyPayments: boolean,
 ): boolean {
-  const billingActive =
-    !denyPayments &&
-    (activatedPacks.has("payments") ||
-      /\b(?:stripe|billing|subscription|checkout|buy now|payment|paid)\b/i.test(combinedContext));
+  const billingActive = !denyPayments && activatedPacks.has("payments");
   const isB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(combinedContext);
 
   for (const clause of question.applies_when) {
