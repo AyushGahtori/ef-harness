@@ -11,7 +11,7 @@ import { DESIGN_DOC_ROLE_PROMPT, DESIGN_DOC_STYLE_GUIDE } from "../design-docs/p
  * Change a text, bump its version, update `tests/prompts/prompt-hashes.json`.
  */
 export const PLANNER_PROMPTS: readonly PromptEntry[] = [
-  definePrompt({ id: "system-architect.schema-guide", version: "1.2.0", text: SYSTEM_ARCHITECT_SCHEMA_GUIDE }),
+  definePrompt({ id: "system-architect.schema-guide", version: "1.3.0", text: SYSTEM_ARCHITECT_SCHEMA_GUIDE }),
   definePrompt({ id: "task-author.role", version: "1.0.0", text: TASK_AUTHOR_ROLE_PROMPT }),
   definePrompt({ id: "task-author.schema-guide", version: "1.5.0", text: TASK_AUTHOR_SCHEMA_GUIDE }),
   definePrompt({ id: "task-author.stage-guide", version: "1.1.0", text: TASK_AUTHOR_STAGE_GUIDE }),
