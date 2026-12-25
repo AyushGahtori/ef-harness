@@ -6,28 +6,26 @@ check pipeline (`runner.ts`). No paid model is used.
 
 ## How to repeat this measurement (before every release)
 
-From the repository root, one group at a time (the runs start real apps and a real browser):
+From the repository root. The four `verify-proof-N` files each take every fourth case and run side by side (the runs
+start real apps and a real browser):
 
 ```bash
 npx tsc -b
-EF_BENCH_FILTER=base     EF_BENCH_OUT="$PWD/test-results/bench-base.json"     npx vitest run benchmarks/broken-apps --project system --maxWorkers=1
-BASE="$PWD/test-results/bench-base.json"
-for group in harmless dev held_back new; do
-  EF_BENCH_FILTER=$group EF_BENCH_BASE_JSON="$BASE" EF_BENCH_OUT="$PWD/test-results/bench-$group.json" \
-    npx vitest run benchmarks/broken-apps --project system --maxWorkers=1
-done
+npx vitest run benchmarks/broken-apps --project system
+node --import tsx benchmarks/broken-apps/report-cli.ts            # the report, in test-results/bench/results.json
+node --import tsx benchmarks/broken-apps/report-cli.ts --update   # after a whole run only: rewrites results-latest.json
 ```
 
-Run `base` first: the other groups subtract what the unbroken app already shows, so that only findings caused by the
-fault count ("fault-specific").
+The parts save their records in `test-results/bench/parts`. The rates of the faulty apps subtract what the unbroken
+app already shows ("fault-specific"), so the report needs the `base` cases among the records.
 
 | Variable | Meaning |
 | --- | --- |
 | `EF_BENCH_FILTER` | `base`, `harmless`, `dev`, `held_back`, `new`, `outcome` or `all`; commas join them |
 | `EF_BENCH_IDS` | comma-separated case ids, to rerun a few |
 | `EF_BENCH_JOURNEYS` | `planned` uses `planned-journeys.ts`: what the planner is now asked to write, not measured with a model |
-| `EF_BENCH_OUT` | where the result file goes |
-| `EF_BENCH_BASE_JSON` | the result file of the `base` run |
+| `EF_BENCH_OUT` | where the report goes, without `--update` |
+| `EF_BENCH_BASE_JSON` | the report of an earlier `base` run, when `base` was not run now |
 | `EF_BENCH_REVEAL_HELD_BACK` | `1` puts the held-back cases into the result file |
 
 ## Reading the result
