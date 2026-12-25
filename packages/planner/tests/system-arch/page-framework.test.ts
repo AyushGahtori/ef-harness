@@ -13,6 +13,15 @@ describe("an app with screens and no page framework", () => {
   });
 });
 
+describe("a stack that names only HTML beside an API", () => {
+  it("gets the starter's pages, and a plain page without an API stays plain", () => {
+    const stack = ["HTML and CSS", "Node.js", "SQLite"];
+    const withApi = { ...(skeleton(stack) as object), contracts: [{ route: "/api/orders" }] } as never;
+    expect(names(withPageFramework(withApi))).toEqual([...stack, "React", "Vite"]);
+    expect(names(withPageFramework(skeleton(["HTML and CSS"])))).toEqual(["HTML and CSS"]);
+  });
+});
+
 describe("a risk plan beside the product plan", () => {
   const design = {
     risks: [{ id: "risk:stale", mitigation: "The page reloads its list every 30 seconds" }, { id: "risk:twice", mitigation: "A unique key" }],

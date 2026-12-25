@@ -79,6 +79,12 @@ describe.each(["dev", "built"])("the %s server of a starter", (which) => {
     expect(leaked).toEqual([]);
   });
 
+  it("refuses the other names Windows opens a file by", async () => {
+    for (const item of ["/db/app.sqlite.", "/db/app.sqlite%20", "/db/app.sqlite::$DATA", "/db./app.sqlite", "/db%5Capp.sqlite", "/DB/APP~1.SQL", "/src/server.ts."]) {
+      expect([item, (await get(ports[which]!, item)).status]).toEqual([item, 403]);
+    }
+  });
+
   it("still answers /api", async () => {
     const { status, body } = await get(ports[which]!, "/api/nothing");
     expect([status, body.includes("NOT_FOUND")]).toEqual([404, true]);

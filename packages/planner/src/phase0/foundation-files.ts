@@ -36,7 +36,7 @@ const VITE_CONFIG = `import { createServer, defineConfig, type Connect, type Plu
 import react from "@vitejs/plugin-react";
 
 /** Data files and server code are never sent to a browser, however the address is written. */
-const PRIVATE = /(?:^|\\/)db(?:\\/|$)|\\.(?:sqlite3?|db)(?:-[a-z]+)?$|-(?:wal|shm|journal)$|(?:^|\\/)src\\/(?:server\\.ts$|db(?:\\/|$))|(?:^|\\/)\\.env/;
+const PRIVATE = /(?:^|\\/)db(?:\\/|$)|\\.(?:sqlite3?|db)(?:-[a-z]+)?$|-(?:wal|shm|journal)$|(?:^|\\/)src\\/(?:server\\.ts$|db(?:\\/|$))|(?:^|\\/)\\.env|~\\d+(?:[./]|$)/;
 
 function asked(url: string): string {
   let path = url.split(/[?#]/)[0] ?? "";
@@ -47,7 +47,8 @@ function asked(url: string): string {
       break;
     }
   }
-  return path.replace(/\\\\/g, "/").replace(/\\/+/g, "/").toLowerCase();
+  // Windows opens "app.sqlite.", "app.sqlite " and "app.sqlite::$DATA" as the file itself.
+  return path.replace(/\\\\/g, "/").replace(/\\/+/g, "/").toLowerCase().replace(/::\\$data/g, "").replace(/(?<=[^/. ])[. ]+(?=\\/|$)/g, "");
 }
 
 function privateFiles(): Plugin {
