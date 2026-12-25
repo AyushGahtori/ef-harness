@@ -1,6 +1,7 @@
 // covers: AREA-PLAN — a unit check that does not fit its function after the task author is changed by code, never left to fail
 import { afterEach, describe, expect, it } from "vitest";
 import { bindKnowledgeGraph, closeOpenProjectStateDbs } from "@ef-harness/db";
+import { repoProfile } from "@ef-harness/brownfield";
 import type { AuthorWorld, FeaturePlanDocument, TaskDetail } from "@ef-harness/planner";
 import { fitPlanChecks, fitStoredChecks } from "../../src/pipeline/check-fitting.js";
 import { readPlanReview, reviewNotes, saveCheckNotes } from "../../src/pipeline/plan-walk.js";
@@ -53,7 +54,7 @@ describe("checks fitted to their signatures", () => {
       summary: "an older plan",
       nodes: [
         ...CHECKS.map((check) => ({ op: "create" as const, id: check.id, kind: "check" as const, title: check.id, text: check.assertion, status: "active" as const, fields: { kind: "unit", entry_point: "src/a.ts", export: check.exportName, input: check.input, expected: check.expected, assertion: check.assertion } })),
-        { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", compiled_brief_text: "### visible-checks\nexpect(result).toEqual([])\nexpect(a).toBe(1)\n## END\n1. check-orders check-orders expect(result).toEqual([])\n", brief_packet: { must: [{ id: "check-orders", text: "expect(result).toEqual([])", v: 1 }, { text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
+        { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", write_scope: ["src/a.ts"], compiled_brief_text: "### visible-checks\nexpect(result).toEqual([])\nexpect(a).toBe(1)\n## END\n1. check-orders check-orders expect(result).toEqual([])\n", brief_packet: { must: [{ id: "check-orders", text: "expect(result).toEqual([])", v: 1 }, { text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
       ],
     });
     // A build writes its check results with its own numbers; a change after it must still get a free one.
@@ -65,6 +66,36 @@ describe("checks fitted to their signatures", () => {
     const task = stored("t1") as { compiled_brief_text: string; brief_packet: { must: { text: string }[] } };
     expect(task.compiled_brief_text).toBe("### visible-checks\nexpect(result.orders).toEqual([])\nexpect(a).toBe(1)\n## END\n1. check-orders check-orders expect(result.orders).toEqual([])\n");
     expect(task.brief_packet.must[0]).toEqual({ id: "check-orders", text: "expect(result.orders).toEqual([])", v: 1 });
+    expect(fitStoredChecks(stateDb)).toBe(0);
+  });
+
+  it("looks a signature up by name and file, and keeps the check when two differ", () => {
+    const { stateDb } = stateDbPool.open();
+    const checkNode = (id: string, entry: string) => ({ op: "create" as const, id, kind: "check" as const, title: id, text: id, status: "active" as const, fields: { kind: "unit", entry_point: entry, export: "load", input: "[]", expected: '"a"', assertion: "" } });
+    const taskNode = (id: string, file: string, returns: string) => ({ op: "create" as const, id, kind: "task" as const, title: id, text: id, status: "active" as const, fields: { feature: "F-1", write_scope: [file], compiled_brief_text: `- exports function load: load(): ${returns}\n` } });
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "test",
+      summary: "two files with one name",
+      nodes: [taskNode("t-a", "src/a.ts", "string"), taskNode("t-b", "src/b.ts", "number"), checkNode("check-a", "src/a.ts"), checkNode("check-b", "src/b.ts"), checkNode("check-nowhere", "GET /api/x")],
+    });
+    expect(fitStoredChecks(stateDb)).toBe(1);
+    const assertion = (id: string) => (JSON.parse((stateDb.writer.all("SELECT fields FROM nodes WHERE id = ?", [id])[0] as { fields: string }).fields) as { assertion: string }).assertion;
+    expect([assertion("check-a"), assertion("check-b"), assertion("check-nowhere")]).toEqual(["", "module_contract", ""]);
+  });
+
+  it("leaves the plan of an existing repository alone", () => {
+    const { stateDb } = stateDbPool.open();
+    repoProfile.writeRepoProfile(stateDb, { schema: repoProfile.REPO_PROFILE_SCHEMA, mode: "brownfield", observedSubsystems: [], observedNames: [] } as unknown as repoProfile.RepoProfile);
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "test",
+      summary: "a check of the existing app",
+      nodes: [
+        { op: "create" as const, id: "check-a", kind: "check" as const, title: "a", text: "a", status: "active" as const, fields: { kind: "unit", entry_point: "src/a.ts", export: "load", input: "[]", expected: '"a"', assertion: "" } },
+        { op: "create" as const, id: "t-a", kind: "task" as const, title: "a", text: "a", status: "active" as const, fields: { write_scope: ["src/a.ts"], compiled_brief_text: "- exports function load: load(): number\n" } },
+      ],
+    });
     expect(fitStoredChecks(stateDb)).toBe(0);
   });
 });

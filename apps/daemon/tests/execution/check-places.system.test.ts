@@ -26,6 +26,7 @@ export function listOwners(db: DatabaseSync, options: { limit: number; order?: (
   return db.prepare("SELECT * FROM owners LIMIT ?").all(options.limit);
 }
 export function age(born: number, now: () => number): boolean { return now() > born; }
+export function echo(db: DatabaseSync, text: string): string { return text; }
 export function add(left: number, right = 2): number { return left + right; }
 export function total(...parts: number[]): number { return parts.reduce((a, b) => a + b, 0); }
 export function shout(text: string): string { return String(text).toUpperCase(); }
@@ -59,5 +60,11 @@ describe("a check whose function takes more than the plan could write down", () 
   it("still fails when the answer is wrong", () => {
     expect(run("findOwner", '["missing"]', { id: "missing" }).status).toBe("fail");
     expect(run("signIn", '["owner@example.com","right"]', "throws AUTH_REQUIRED").status).toBe("fail");
+  });
+});
+
+describe("a database written into the input", () => {
+  it.each(['["db","Dune"]', '[null,"Dune"]', '[{},"Dune"]'])("%s is left out for the real one", (input) => {
+    expect(run("echo", input, "Dune")).toMatchObject({ status: "pass" });
   });
 });

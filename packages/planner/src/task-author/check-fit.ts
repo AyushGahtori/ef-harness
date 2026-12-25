@@ -128,7 +128,12 @@ const json = (text: string): { value: unknown } | null => {
   }
 };
 const DATABASE = (param: Signature["params"][number]): boolean => /^(db|database)$/i.test(param.name) || /\bDatabaseSync\b/.test(param.type);
-const PRESENT_TIME = /^(now|nowUtc|nowIso|nowMs|today)$/;
+// As the runner reads it: it hands over the present time itself.
+const PRESENT_TIME = /^(?:now|today)(?:Utc|Iso|Ms|Date|Text)?$/i;
+/** A route handler: the runner builds the request and the context from whatever the check names. */
+const HANDLER = (signature: Signature): boolean => /^(?:Next)?Request$/.test(signature.params[0]?.type ?? "");
+/** What a check writes where the database goes. */
+const STAND_IN = (value: unknown): boolean => value === null || typeof value === "object" || (typeof value === "string" && /^(?:db|database)$/i.test(value));
 const THROWS = /^(?:throws|rejects)\b/i;
 /** An assertion that looks at one part of the answer: the runner then judges that part. */
 const PART = /^expect\(\s*(?:Object\.keys\(\s*)?(?:result|res|value|output)\s*[.[]/;
@@ -146,12 +151,21 @@ export function callOf(check: FitCheck): string {
   return `${check.exportName ?? ""}(${args}) ${THROWS.test(check.expected) ? check.expected : `returns ${check.expected}`}`;
 }
 
-/** Why this check cannot pass against this signature; empty when it can, or when that is not certain. */
-export function misfits(check: FitCheck, signature: Signature): string[] {
-  if (check.kind !== "unit" || check.assertion === "module_contract") return [];
+/** The values left when a written stand-in for the database is taken out. */
+function withoutStandIn(values: unknown[], signature: Signature): unknown[] {
+  const database = signature.params.findIndex(DATABASE);
+  if (database >= 0) return values.length >= signature.params.length && STAND_IN(values[database]) ? values.filter((_, index) => index !== database) : values;
+  // A function that opens the database itself takes none, though the check may still write one.
+  return values.length === signature.params.length + 1 && STAND_IN(values[0]) ? values.slice(1) : values;
+}
+
+/** Why the values do not suit the parameters. The function may still answer as expected, so this never gives a check up. */
+function doubts(check: FitCheck, signature: Signature): string[] {
+  if (HANDLER(signature)) return [];
   const found: string[] = [];
   const throws = THROWS.test(check.expected.trim());
-  const values = valuesOf(check.input);
+  const written = valuesOf(check.input);
+  const values = written === null ? null : withoutStandIn(written, signature);
   const params = signature.params.filter((param) => !DATABASE(param));
   // A refusal of no input at all is what such a check is about.
   if (values !== null && !(throws && values.length === 0)) {
@@ -166,13 +180,25 @@ export function misfits(check: FitCheck, signature: Signature): string[] {
       }
     });
   }
-  const returns = shapes(signature.returns);
-  const expected = json(check.expected);
-  if (!throws && returns?.every((shape) => shape.is === "never") === true) found.push("expects an answer but it never returns one");
-  else if (!throws && expected !== null && !PART.test(check.assertion.trim()) && !fits(expected.value, returns)) {
-    found.push(`expects ${check.expected} but it returns ${signature.returns}`);
-  }
   return found;
+}
+
+/** Why this check can never pass: no answer of the signature's type equals the expected one. Any doubt: empty. */
+function impossible(check: FitCheck, signature: Signature): string[] {
+  if (THROWS.test(check.expected.trim())) return [];
+  const returns = shapes(signature.returns);
+  if (returns?.every((shape) => shape.is === "never") === true) return ["expects an answer but it never returns one"];
+  const expected = json(check.expected);
+  if (expected === null || PART.test(check.assertion.trim()) || check.expected.includes('"$type"') || fits(expected.value, returns)) return [];
+  // The runner also compares a number with the status of an answer that has one.
+  if (typeof expected.value === "number" && returns?.some((shape) => shape.is === "object" && shape.members.has("status")) === true) return [];
+  return [`expects ${check.expected} but it returns ${signature.returns}`];
+}
+
+/** What the task author is told about a check and a signature; empty when they suit each other or that is not certain. */
+export function misfits(check: FitCheck, signature: Signature): string[] {
+  if (check.kind !== "unit" || check.assertion === "module_contract") return [];
+  return [...doubts(check, signature), ...impossible(check, signature)];
 }
 
 /** The one sentence the task author is told. */
@@ -189,31 +215,38 @@ export interface FittedCheck {
 }
 
 /**
- * A check that does not fit, changed without a model call: extra values are dropped, and "[]" for an answer that holds
- * one list looks at that list. Anything else becomes the plain module check. Null when the check already fits.
+ * A check changed without a model call. Values the function does not take are dropped, and "[]" for an answer that holds
+ * one list looks at that list. Only a check that can still never pass becomes the plain module check. Null: leave it.
  */
 export function fitCheck(check: FitCheck, signature: Signature): FittedCheck | null {
-  const why = misfits(check, signature);
-  if (why.length === 0) return null;
-  const values = valuesOf(check.input);
-  const wanted = signature.params.filter((param) => !DATABASE(param)).length;
-  let fixed: FitCheck = values !== null && values.length > wanted ? { ...check, input: JSON.stringify(values.slice(0, wanted)) } : check;
+  if (check.kind !== "unit" || check.assertion === "module_contract") return null;
+  const written = valuesOf(check.input);
+  let fixed: FitCheck = check;
+  if (written !== null && !HANDLER(signature)) {
+    const values = withoutStandIn(written, signature);
+    const wanted = signature.params.filter((param) => !DATABASE(param)).length;
+    const extra = values.length > wanted && !signature.params.some((param) => param.rest);
+    // The runner leaves out the stand-in of a database parameter by itself, so that input stays as it is written.
+    const changes = extra || (values.length < written.length && !signature.params.some(DATABASE));
+    if (changes) fixed = { ...check, input: JSON.stringify(extra ? values.slice(0, wanted) : values) };
+  }
   const answer = shapes(signature.returns);
   const lists = answer?.length === 1 && answer[0]!.is === "object" ? [...answer[0]!.members].filter(([, type]) => shapes(type)?.every((shape) => shape.is === "array") === true) : [];
-  if (fixed.expected.trim() === "[]" && lists.length === 1) fixed = { ...fixed, assertion: `expect(result.${lists[0]![0]}).toEqual([])` };
-  if (misfits(fixed, signature).length === 0) return { input: fixed.input, expected: fixed.expected, assertion: fixed.assertion };
+  if (fixed.expected.trim() === "[]" && lists.length === 1 && impossible(fixed, signature).length > 0) fixed = { ...fixed, assertion: `expect(result.${lists[0]![0]}).toEqual([])` };
+  const never = impossible(fixed, signature);
+  if (never.length === 0) return fixed === check ? null : { input: fixed.input, expected: fixed.expected, assertion: fixed.assertion };
   return {
     input: "",
     expected: "true",
     assertion: "module_contract",
-    note: `The example ${callOf(check)} does not fit "${signature.text}" (the check ${why.join(" and ")}), so only the export is checked, not what it answers.`,
+    note: `The example ${callOf(check)} does not fit "${signature.text}" (the check ${never.join(" and ")}), so only the export is checked, not what it answers.`,
   };
 }
 
-/** The signature the detail gives for the function a check calls, if it can be read. */
+/** The signature the detail gives for the function a check calls, if it can be read and there is only one. */
 export function signatureFor(check: FitCheck, exports: readonly { readonly name: string; readonly signature: string }[]): Signature | null {
-  const given = exports.find((item) => item.name === check.exportName);
-  return given === undefined ? null : parseSignature(given.signature);
+  const given = [...new Set(exports.filter((item) => item.name === check.exportName).map((item) => item.signature))];
+  return given.length === 1 ? parseSignature(given[0]!) : null;
 }
 
 /** One sentence for each of a task's checks that cannot pass against its own signatures. */

@@ -860,7 +860,7 @@ const DRIVER_PREFIX = [
   '  const isNow = (p) => /^(?:now|today)(?:Utc|Iso|Ms|Date|Text)?$/i.test(p.name);',
   "  const given = args.slice(); const out = [];",
   "  for (const p of params) {",
-  '    if (isDb(p)) { if (given.length > 0 && given[0] !== null && typeof given[0] === "object" && args.length >= params.length) given.shift(); out.push(plannedDatabase()); }',
+  '    if (isDb(p)) { if (given.length > 0 && (given[0] === null || typeof given[0] === "object" || /^(?:db|database)$/i.test(String(given[0]))) && args.length >= params.length) given.shift(); out.push(plannedDatabase()); }',
   "    else if (given.length > 0) out.push(given.shift());",
   '    else if (isNow(p)) { const at = new Date(); out.push(p.type.includes("=>") ? () => (/Date\\b/.test(p.type) ? at : /number/.test(p.type) ? at.getTime() : at.toISOString()) : p.type === "Date" ? at : p.type === "number" ? at.getTime() : at.toISOString()); }',
   "    else out.push(undefined);",
