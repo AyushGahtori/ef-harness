@@ -258,3 +258,18 @@ export function addLaterItems(plan: ProductPlan, found: readonly { readonly prob
   );
   return settleIds({ ...plan, capabilities: [...plan.capabilities, ...capabilities] }, new Set());
 }
+
+/**
+ * Who manages, where it runs and which pages the owner wants open stay as they were when a later answer of the model says
+ * nothing of them. "removed" with the id "access" takes the open pages back.
+ */
+export function keepSettings(before: ProductPlan, plan: ProductPlan): ProductPlan {
+  const named = before.managed_by?.every((name) => plan.actors.some((actor) => sameName(actor.name, name))) === true;
+  const closed = (plan.removed ?? []).some((item) => sameName(item.id, "access"));
+  return {
+    ...plan,
+    ...(plan.managed_by === undefined && named ? { managed_by: before.managed_by, ...(before.nobody_manages ? { nobody_manages: before.nobody_manages } : {}) } : {}),
+    ...(plan.runs_on === undefined && before.runs_on !== undefined ? { runs_on: before.runs_on } : {}),
+    ...(plan.access === undefined && before.access !== undefined && !closed ? { access: before.access } : {}),
+  };
+}

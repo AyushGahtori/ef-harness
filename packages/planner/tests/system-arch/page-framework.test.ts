@@ -46,3 +46,14 @@ describe("what a design promises to do by itself", () => {
     expect(unaskedByItself(design, "The list is refreshed automatically.")).toEqual([]);
   });
 });
+
+describe("a word that only also names something that draws pages", () => {
+  const skeleton = (name: string) => ({ stack: [{ name: "TypeScript" }, { name }], screens: [{ route: "/" }], contracts: [{ route: "/api/x" }] }) as never;
+  const added = (name: string) => withPageFramework(skeleton(name)).stack.length > 2;
+  it("does not count in another sense", () => {
+    for (const name of ["Docker Compose", "SOLID layering", "Swing trade rules", "Qt-free core"]) expect(added(name), name).toBe(true);
+  });
+  it("counts as the product's whole name", () => {
+    for (const name of ["Jetpack Compose", "Compose Multiplatform", "SolidJS", "Solid", "Java Swing", "Qt 6", "PyQt"]) expect(added(name), name).toBe(false);
+  });
+});

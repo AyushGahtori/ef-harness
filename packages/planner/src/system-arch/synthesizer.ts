@@ -806,14 +806,17 @@ export function buildSynthesisInput(input: SynthesisInput): string {
 }
 
 /** Anything that already says what draws the pages or serves them. */
-const DRAWS_PAGES = /\b(?:flutter|swiftui|swift|uikit|streamlit|gradio|tkinter|tauri|pyqt|pyside|qt|gtk|jetpack|compose|kivy|winui|wpf|maui|avalonia|javafx|swing|textual|ratatui|react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular|solid|preact|astro|remix|html|vanilla|htmx|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php|electron|expo)\b/i;
+const DRAWS_PAGES = /\b(?:flutter|swiftui|swift|uikit|streamlit|gradio|tkinter|tauri|pyqt|pyside|gtk|kivy|winui|wpf|maui|avalonia|javafx|textual|ratatui|react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular|preact|astro|remix|html|vanilla|htmx|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php|electron|expo)\b/i;
+
+/** Words that also mean other things count only as the whole name of the product. */
+const WHOLE_NAME = /^\s*(?:jetpack compose|compose multiplatform|solid|solid[ .-]?js|(?:java )?swing|(?:py)?qt ?\d*)\s*$/i;
 
 /** A new app with screens whose stack names nothing to draw them would get no page at all: it gets the starter's own. */
 export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
   const stack = skeleton.stack ?? [];
   // "HTML and CSS" says what a page is made of: beside an API it names nothing that draws the pages or serves them.
   const api = (skeleton.contracts ?? []).some((item) => String((item as { readonly route?: unknown }).route ?? "").startsWith("/"));
-  const draws = stack.some((item) => DRAWS_PAGES.test(api ? item.name.replace(/\b(?:html|css|vanilla)\b/gi, "") : item.name));
+  const draws = stack.some((item) => WHOLE_NAME.test(item.name) || DRAWS_PAGES.test(api ? item.name.replace(/\b(?:html|css|vanilla)\b/gi, "") : item.name));
   if ((skeleton.screens ?? []).length === 0 || draws) return skeleton;
   return { ...skeleton, stack: [...stack, { name: "React", version: "18", boundary: "the pages, in the browser" }, { name: "Vite", version: "5", boundary: "serves the pages and builds them" }] };
 }

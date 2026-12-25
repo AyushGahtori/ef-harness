@@ -69,21 +69,28 @@ function sameMove(sentence: string, move: RepeatedMove): boolean {
   return mentions(move).test(rest) || words.every((word) => ANSWER_WORDS.has(word) || move.noun.toLowerCase().split(" ").includes(word));
 }
 
-/** One sentence or edge case that gives the other answer for the same move done again. */
-export function saysOtherwise(text: string, move: RepeatedMove): boolean {
-  return text.split(/(?<=[.;])\s+/).some((sentence) => {
-    if (!sameMove(sentence, move)) return false;
-    return move.status < 300
-      ? /\b(?:40\d|[A-Z]+_[A-Z_]+|[Rr]efus\w*|[Rr]eject\w*|fails?|error)\b|\bcannot be (?:marked|made|set)\b|\bnot allowed\b/.test(sentence)
-      : /\b20\d\b|\bstays\b|\bsucceed\w*|\bchanges nothing\b|\baccepted\b/i.test(sentence) && !/\b40\d\b/.test(sentence);
-  });
+/** Whether this sentence gives the other answer for the same move done again. */
+function sentenceSaysOtherwise(sentence: string, move: RepeatedMove): boolean {
+  if (!sameMove(sentence, move)) return false;
+  return move.status < 300
+    ? /\b(?:40\d|[A-Z]+_[A-Z_]+|[Rr]efus\w*|[Rr]eject\w*|fails?|error)\b|\bcannot be (?:marked|made|set)\b|\bnot allowed\b/.test(sentence)
+    : /\b20\d\b|\bstays\b|\bsucceed\w*|\bchanges nothing\b|\baccepted\b/i.test(sentence) && !/\b40\d\b/.test(sentence);
 }
 
-/** The line with the contract's status in place of its own. */
+/** Sentences and the gaps between them, in order. */
+const sentences = (text: string): string[] => text.split(/(?<=[.;])(\s+)/);
+
+/** One sentence or edge case that gives the other answer for the same move done again. */
+export function saysOtherwise(text: string, move: RepeatedMove): boolean {
+  return sentences(text).some((sentence) => sentenceSaysOtherwise(sentence, move));
+}
+
+/** The line with the contract's status in the sentence about the move; other sentences and statuses stay. */
 function putRight(line: string, move: RepeatedMove): string {
-  if (!saysOtherwise(line, move)) return line;
-  const wrong = move.status < 300 ? /\b4\d\d\b(?: [A-Z]+_[A-Z_]+)?/g : /\b2\d\d\b/g;
-  return line.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`);
+  const wrong = move.status < 300 ? /\b4\d\d\b(?: [A-Z]+_[A-Z_]+)?/ : /\b2\d\d\b/;
+  return sentences(line)
+    .map((sentence) => (sentenceSaysOtherwise(sentence, move) ? sentence.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`) : sentence))
+    .join("");
 }
 
 interface MoveTask {
