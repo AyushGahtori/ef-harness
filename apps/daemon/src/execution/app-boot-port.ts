@@ -10,7 +10,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { AppBootPort, BootedApp } from "@ef-harness/integrator";
-import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
+import { DEV_JOB_LIMITS, leaseLoopbackPort, lineForPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
 import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
 import { readProjectConfig } from "./project-setup.js";
 
@@ -22,6 +22,8 @@ export interface ProjectRunScripts {
   readonly start: string | null;
   readonly dev: string | null;
   readonly port: number;
+  /** package.json scripts, to start the server on the port EF picks. */
+  readonly scripts: Readonly<Record<string, string>>;
 }
 
 /** How the project says it runs: `.ef/project.yaml` first, else its package.json scripts. */
@@ -58,6 +60,7 @@ export function runScriptsOf(worktreePath: string): ProjectRunScripts {
     start,
     dev,
     port: config?.port ?? 3000,
+    scripts,
   };
 }
 
@@ -142,6 +145,7 @@ export function createProjectAppBootPort(input: {
     fs.mkdirSync(input.stateDir, { recursive: true });
     const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
     let spawnedJob: Awaited<ReturnType<PreviewJobSupervisor["spawn"]>> | null = null;
+    let releasePort = (): void => undefined;
     try {
       if (production && !built) {
         const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
@@ -154,8 +158,9 @@ export function createProjectAppBootPort(input: {
         input.onBuilt?.();
       }
       // The project's own port when it is free: many apps listen there whatever PORT says.
-      const port = await freeLoopbackPort(wantedPort ?? scripts.port);
-      const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
+      const { port, release } = await leaseLoopbackPort(wantedPort ?? scripts.port);
+      releasePort = release;
+      const job = await jobs.spawn({ ...shellLine(lineForPort(command, scripts.scripts, port)), cwd: input.worktreePath, env: serverEnv(port) });
       spawnedJob = job;
       const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
       // Verify the server stays alive briefly after its first answer (catches servers that start then die).
@@ -190,6 +195,7 @@ export function createProjectAppBootPort(input: {
           // `alive` is asked right after: give the exit a moment to be seen.
           await Promise.race([job.exited, wait(5_000)]);
           await jobs.close();
+          releasePort();
         },
       };
     } catch (error) {
@@ -198,6 +204,7 @@ export function createProjectAppBootPort(input: {
         await Promise.race([spawnedJob.exited, wait(5_000)]);
       }
       await jobs.close();
+      releasePort();
       // Another program took the port between the look and the start: that is not the app's fault, so once more elsewhere.
       if (wantedPort === undefined && /EADDRINUSE|address already in use|port \d+ is (?:already )?in use/i.test(String(error))) {
         return start(20_000 + Math.floor(Math.random() * 20_000));
