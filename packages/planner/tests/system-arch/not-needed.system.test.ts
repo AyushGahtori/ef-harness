@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeModelAdapter, SystemArchitectureSynthesizer, openArchitectureStore, type ArchitectureStore } from "../../src/system-arch/index.js";
 import { parseArchitectOutput } from "../../src/system-arch/architect-schema.js";
 import { buildSynthesisInput } from "../../src/system-arch/synthesizer.js";
-import { kitchenInput, kitchenJson } from "./kitchen-fixture.js";
+import { withoutEmptyFeatures } from "../../src/system-arch/not-needed.js";
+import { kitchenInput, kitchenJson, kitchenSkeleton } from "./kitchen-fixture.js";
 
 let store: ArchitectureStore | undefined;
 afterEach(() => {
@@ -65,5 +66,21 @@ describe("an app without a sign-in", () => {
     await new SystemArchitectureSynthesizer({ model: new FakeModelAdapter([kitchenJson()]), store, now: () => 1 }).synthesize(kitchenInput());
     expect(store.getNode("arch:auth")).toBeDefined();
     expect(store.getNode("contract:auth-session")).toBeDefined();
+  });
+});
+
+describe("a feature that goes", () => {
+  it("hands on what it depended on", () => {
+    const feature = (id: string, depends_on: string[], requirements: string[] = []) => ({ id, title: id, depends_on, requirements, owns: [] });
+    const made = withoutEmptyFeatures({
+      ...kitchenSkeleton(),
+      entities: [],
+      contracts: [],
+      screens: [],
+      routes: [],
+      events: [],
+      feature_map: [feature("F-Store", [], ["CAP-a"]), feature("F-Gone", ["F-Store"]), feature("F-Also", ["F-Gone"]), feature("F-Page", ["F-Also"], ["CAP-b"])],
+    });
+    expect(made.feature_map.map((item) => [item.id, item.depends_on])).toEqual([["F-Store", []], ["F-Page", ["F-Store"]]]);
   });
 });

@@ -29,8 +29,9 @@ export class Phase0RecipeGenerator {
     const nextWeb = !profile.brownfield && isNextStack(input.stack);
     const resolved = resolvePhase0Capabilities(input);
     // The shared access task holds sessions and the error shape. The starter has the shape already (src/http), so
-    // where a feature builds the sign-in, nothing is left of it.
-    const nothingLeft = !profile.brownfield && starterRoutes && !nextWeb && input.featureSignIn === true;
+    // where a feature builds the sign-in of an app with one space, nothing is left of it. Separate organisations keep the
+    // task: what keeps one's data from another's is no feature's.
+    const nothingLeft = !profile.brownfield && starterRoutes && !nextWeb && input.featureSignIn === true && input.oneSpace === true;
     const capabilities = nothingLeft ? { ...resolved, auth: false } : resolved;
     const ids = expectedPhase0Ids(profile, capabilities);
     const catalog = phase0Catalog(profile, {

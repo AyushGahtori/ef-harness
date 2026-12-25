@@ -54,13 +54,22 @@ export function withoutEmptyFeatures(skeleton: SystemSkeleton): SystemSkeleton {
   const gone = new Set(empty.map((feature) => feature.id));
   const left = empty.flatMap((feature) => feature.requirements);
   const stays = (id: string): boolean => !gone.has(id);
+  const dependsOn = new Map(skeleton.feature_map.map((feature) => [feature.id, feature.depends_on]));
+  // What depended on a removed feature now depends on what that one depended on.
+  const handedOn = (ids: readonly string[], seen: Set<string> = new Set()): string[] =>
+    ids.flatMap((id) => {
+      if (stays(id)) return [id];
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return handedOn(dependsOn.get(id) ?? [], seen);
+    });
   return {
     ...skeleton,
     feature_map: skeleton.feature_map
       .filter((feature) => stays(feature.id))
       .map((feature) => ({
         ...feature,
-        depends_on: feature.depends_on.filter(stays),
+        depends_on: [...new Set(handedOn(feature.depends_on))].filter((id) => id !== feature.id),
         requirements: feature.id === heir.id ? [...new Set([...feature.requirements, ...left])] : feature.requirements,
       })),
     contracts: skeleton.contracts.map((contract) => ({ ...contract, consumers: contract.consumers.filter(stays) })),
