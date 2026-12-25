@@ -9,7 +9,6 @@ import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
-  ownerSaid,
   protectManagers,
   withoutEmptyPromises,
   isUsableProductPlan,
@@ -185,10 +184,10 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     ...(research.length > 0 ? { web_research: research } : {}),
     ...(input.changes.length > 0 ? { changes_asked: input.changes.map((item) => item.text) } : {}),
   };
-  const facts = { decisions: asked, exclusions: input.exclusions, ownerWords: [input.ownerWords, ...sources.map((source) => source.text)].join("\n") };
+  const facts = { decisions: asked, exclusions: input.exclusions, ownerWords: [input.ownerWords, ...sources.map((source) => source.text), ...input.changes.map((item) => item.text)].join("\n") };
   // What is new or says something else since the plan before: only that explains a capability going away.
   const changed = new Set(stored ? decisions.filter((item) => stored.sources[item.id] !== item.value.slice(0, 160)).map((item) => short.get(item.id)!) : []);
-  const keptFacts = { ...facts, changed, ...(before ? { earlier: before } : {}) };
+  const keptFacts = { ...facts, changed };
   const taken = new Set(
     (input.stateDb.writer.all("SELECT id FROM nodes WHERE COALESCE(json_extract(fields, '$.record_type'), '') <> ?", [NODE_RECORD]) as readonly Record<string, unknown>[]).map((row) => String(row.id)),
   );
@@ -197,10 +196,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const permitted = [...(before?.permissions ?? [])];
   const seenRules = new Map((before?.rules ?? []).map((item) => [item.id.toLowerCase(), item]));
   const seenLives = new Map((before?.lifecycles ?? []).map((item) => [item.thing.toLowerCase(), item]));
+  const factsFor = (plan: ProductPlan) => ({ ...keptFacts, ...(plan.removed ? { removed: plan.removed } : {}) });
   const lost = (plan: ProductPlan) => ({
-    capabilities: lostCapabilities([...seen.values()], plan, keptFacts),
-    rules: lostRules([...seenRules.values()], plan, keptFacts),
-    lifecycles: lostLifecycles([...seenLives.values()], plan, keptFacts),
+    capabilities: lostCapabilities([...seen.values()], plan, factsFor(plan)),
+    rules: lostRules([...seenRules.values()], plan, factsFor(plan)),
+    lifecycles: lostLifecycles([...seenLives.values()], plan, factsFor(plan)),
   });
 
   // What any answer left out. Put back by code, or by the model because it was told to, the owner hears of it.
@@ -212,7 +212,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   };
 
   const reworded = (plan: ProductPlan): string[] =>
-    changedRules([...seenRules.values()], plan, keptFacts).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
+    changedRules([...seenRules.values()], plan, factsFor(plan)).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
 
   let best: { plan: ProductPlan; problems: string[] } | null = null;
   try {
@@ -293,9 +293,9 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const back = keepCapabilities(best.plan, gone.capabilities, permitted);
   const restored = gone.rules.length + gone.lifecycles.length === 0 ? back : { ...back, rules: [...back.rules, ...gone.rules], lifecycles: keepLifecycles(back.lifecycles, gone.lifecycles) };
   const complete = keepBuilt(restored, built);
-  const reviewed = before ? keepReviewLater(before, complete, keptFacts) : complete;
+  const reviewed = before ? keepReviewLater(before, complete, factsFor(best.plan)) : complete;
   // Told and told again: what the model still leaves open to strangers is closed by code.
-  const whole = withoutEmptyPromises(protectManagers(reviewed, ownerSaid(facts)));
+  const whole = withoutEmptyPromises(protectManagers(reviewed, [facts.ownerWords], decisions.map((item) => item.value)));
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   // Built features and what a review put off, added by code where the model left them out.
   const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));
@@ -304,7 +304,9 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const problems = open.map((item) => item.replace(/\bD\d+\b/g, (name) => decisions.find((one) => one.id === real.get(name))?.title ?? name));
   const record: StoredProductPlan = {
     inputHash,
-    plan: withRetentionAssumption(renameDecisions(whole, real), decisions.map((item) => item.value)),
+    screens,
+    // What a change took out is done with once the plan is made.
+    plan: withRetentionAssumption({ ...renameDecisions(whole, real), removed: undefined }, decisions.map((item) => item.value)),
     problems,
     ...(research.length > 0 ? { research } : {}),
     ...("noSource" in lookUp && lookUp.noSource ? { noSource: lookUp.noSource } : {}),

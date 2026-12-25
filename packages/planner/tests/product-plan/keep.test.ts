@@ -36,7 +36,7 @@ describe("a capability that disappears", () => {
   it("is named unless a settled change explains it", () => {
     expect(lostCapabilities(plan.capabilities, without, facts()).map((item) => item.id)).toEqual([first.id]);
     expect(lostCapabilities(plan.capabilities, without, facts("Show the opening hours", ["change-1"]))).toHaveLength(1);
-    expect(lostCapabilities(plan.capabilities, without, facts(`Remove "${first.title}"`, ["change-1"]))).toEqual([]);
+    expect(lostCapabilities(plan.capabilities, without, { ...facts(`Remove "${first.title}"`, ["change-1"]), removed: [{ id: first.id, by: "change-1" }] })).toEqual([]);
     const off = { ...plan, capabilities: plan.capabilities.map((item) => (item === first ? { ...item, priority: "no" as const, basis: ["change-1"] } : item)) };
     expect(lostCapabilities(plan.capabilities, off, facts("We do not want it", ["change-1"]))).toEqual([]);
     const silently = { ...plan, capabilities: plan.capabilities.map((item) => (item === first ? { ...item, priority: "later" as const, basis: ["proposed"] } : item)) };
@@ -97,65 +97,29 @@ describe("what is read from the plan", () => {
   });
 });
 
-describe("a change that asks to remove something", () => {
+describe("a change that takes something out", () => {
   const basis = ["D1"];
   const lifecycle = { thing: "order", states: ["placed", "ready", "cancelled"], moves: [{ from: "placed", to: "ready", actor: "owner" }, { from: "placed", to: "cancelled", actor: "owner" }], basis };
   const rule = { id: "RULE-cancel", text: "The owner can cancel a placed order.", basis };
   const phone = { id: "RULE-phone", text: "An order needs a phone number.", basis };
   const plan = read(bakeryPlan());
-  const before = { ...plan, lifecycles: [lifecycle], rules: [rule, phone] };
   const after = { ...plan, lifecycles: [{ ...lifecycle, states: ["placed", "ready"], moves: lifecycle.moves.slice(0, 1) }], rules: [] };
-  const facts = (value: string) => ({
+  const facts = (value: string, removed?: { id: string; by: string }[]) => ({
     decisions: [{ id: "D1", title: "t", value: "Customers order bread for pickup", basis: "explicit" }, { id: "C1", title: "Change", value, basis: "explicit" }],
     exclusions: [],
     changed: new Set(["C1"]),
-    earlier: before,
+    ...(removed ? { removed } : {}),
   });
 
-  it.each(["Please remove cancelling orders.", "Drop the cancel button, I never cancel.", "No cancellation of orders, remove it.", "Orders should not be cancellable."])("lets it go: %s", (change) => {
-    expect(lostLifecycles([lifecycle], after, facts(change))).toEqual([]);
-    // Naming the thing everything is about is not asking to lose every rule about it.
-    expect(lostRules([rule, phone], after, facts(change)).map((item) => item.id)).toEqual(["RULE-phone"]);
+  it("goes only where the plan names it and the change that does it", () => {
+    const named = facts("Please remove cancelling orders.", [{ id: "order", by: "C1" }, { id: "RULE-cancel", by: "C1" }]);
+    expect(lostLifecycles([lifecycle], after, named)).toEqual([]);
+    expect(lostRules([rule, phone], after, named).map((item) => item.id)).toEqual(["RULE-phone"]);
+    expect(lostLifecycles([lifecycle], { ...plan, lifecycles: [] }, facts("Remove orders completely.", [{ id: "order", by: "C1" }]))).toEqual([]);
   });
 
-  it("lets a whole thing go when the change names nothing else", () => {
-    expect(lostLifecycles([lifecycle], { ...plan, lifecycles: [] }, facts("Remove orders completely."))).toEqual([]);
-  });
-
-  it("does not read a wish to cancel as a wish to lose it", () => {
-    expect(lostLifecycles([lifecycle], after, facts("Customers can cancel their own order too."))).toHaveLength(1);
-  });
-});
-
-describe("a sentence that states a rule", () => {
-  it.each(["Guests should not see other guests' bookings", "The booking form must not accept a date in the past", "Guests can't book more than 8 people", "A guest cannot book twice"])("removes nothing: %s", (change) => {
-    const item = (id: string, title: string, story: string) => ({ id, title, actor: "Guest", story, priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] });
-    const capabilities = [item("CAP-book", "Book a table", "A guest books a table for an evening"), item("CAP-mine", "See my booking", "A guest sees their own booking")];
-    const earlier = { actors: [{ name: "Guest" }], lifecycles: [], capabilities, rules: [] } as never;
-    const facts = { decisions: [{ id: "D1", value: change }], exclusions: [], changed: new Set(["D1"]), earlier } as never;
-    expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
-  });
-});
-
-describe("a removal of something else that shares one common word", () => {
-  it("keeps what the word does not name by itself", () => {
-    const item = (id: string, title: string, story: string) => ({ id, title, actor: "Guest", story, priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] });
-    const capabilities = [item("CAP-book", "Book a table", "A guest books a table"), item("CAP-mine", "See my booking", "A guest sees their booking")];
-    const earlier = { actors: [{ name: "Guest" }], lifecycles: [], capabilities, rules: [] } as never;
-    const facts = { decisions: [{ id: "D1", value: "Remove the booking confirmation email" }], exclusions: [], changed: new Set(["D1"]), earlier } as never;
-    expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
-  });
-});
-
-describe("a change with a modal verb", () => {
-  const pay = { id: "CAP-pay", title: "Pay online", actor: "Customer", story: "A customer pays online by card", priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] };
-  const lost = (value: string) => lostCapabilities([pay], { capabilities: [], rules: [] } as never, { decisions: [{ id: "c", value }], exclusions: [], changed: new Set(["c"]), earlier: { actors: [], lifecycles: [], rules: [], capabilities: [pay] } } as never);
-
-  it.each(["Remove online payment", "Customers shouldn't be able to pay online", "Customers should not be able to pay online", "We won't need online payment", "Customers cannot pay online any more", "I changed my mind, we must not take online payment"])("asks to remove: %s", (change) => {
-    expect(lost(change)).toEqual([]);
-  });
-
-  it.each(["Customers can't pay online more than 500", "Customers cannot pay online without an email address", "Customers should not be able to pay online before 8", "Customers must not see how others pay online"])("states a limit: %s", (change) => {
-    expect(lost(change)).toHaveLength(1);
+  it.each(["Please remove cancelling orders.", "Guests should not see other guests' bookings", "Remove the booking confirmation email", "Customers cannot pay online any more"])("deletes nothing by its words: %s", (change) => {
+    expect(lostRules([rule, phone], after, facts(change))).toHaveLength(2);
+    expect(lostLifecycles([lifecycle], after, facts(change))).toHaveLength(1);
   });
 });
