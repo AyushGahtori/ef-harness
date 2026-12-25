@@ -54,6 +54,7 @@ import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coor
 import { classifyEntryPoint } from "./acceptance-checks.js";
 import { pagesNobodyFinds } from "./page-links.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
+import { exposureProblems, plannedExposure, type Exposure } from "./exposure-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { describeLocator, expectedWords, needsSteps, packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
@@ -116,6 +117,7 @@ export async function completionAudit(
           dataDir: projectDataDirOf(runtime),
           checks: plannedUiChecks(runtime.stateDb),
           journeys: readFeatureJourneys(runtime.stateDb),
+          exposure: plannedExposure(runtime.stateDb),
         });
     const layerCResult = await self.runLayerCAudit(
       runtime,
@@ -617,6 +619,8 @@ export interface LayerBContext {
   readonly checks: readonly UiCheckSpec[];
   /** How the features are used: they sign in, which a screen check cannot. */
   readonly journeys?: readonly { readonly steps: readonly unknown[] | null }[];
+  /** What a stranger must not get from the running app. */
+  readonly exposure?: Exposure;
 }
 
 export interface LayerBSummary {
@@ -702,6 +706,11 @@ export async function runLayerBAudit(
       });
       findings.push(...report.findings);
       findings.push(...(await screenCheckFindings(self, store, runId, app.baseUrl, context?.checks ?? [], context?.journeys ?? [])));
+      if (context?.exposure && app.baseUrl !== null) {
+        const open = (await exposureProblems(app.baseUrl, context.checkoutPath, context.exposure)).map((item) => layerBFinding(item.code, item.detail));
+        store.saveCheck(runId, { id: "B:exposure", passed: open.length === 0, llmTokens: 0, findings: open });
+        findings.push(...open);
+      }
     } finally {
       self.auditServerOutput = (app.output?.() ?? "").slice(-SERVER_OUTPUT_KEPT);
       await app.stop();
