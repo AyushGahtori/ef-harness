@@ -259,7 +259,7 @@ describe("offline pipeline live activity", () => {
       expect(path.isAbsolute(event.payload.filePath)).toBe(true);
       expect(event.payload.relativePath.includes("\\")).toBe(false);
       expect(event.payload.relativePath.length).toBeGreaterThan(0);
-      expect(fs.existsSync(event.payload.filePath)).toBe(true);
+      expect([event.payload.filePath, fs.existsSync(event.payload.filePath)]).toEqual([event.payload.filePath, true]);
     }
   });
 });
