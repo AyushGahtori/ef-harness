@@ -29,7 +29,7 @@ const SHAPES = [
   { name: "bakery", raw: bakeryPlan(), built: "CAP-see-products", builtTitle: "See breads and cakes", left: "Order for pickup" },
 ];
 
-function render(raw: unknown, delivers: readonly string[] | undefined): { index: string; task: string } {
+function render(raw: unknown, delivers: readonly string[] | undefined, reviewNote?: string): { index: string; task: string } {
   const row = (id: string, taskType: string, more: Record<string, unknown> = {}) => ({ id, goal: `Build ${id}`, level: "Mid", writeScope: [`src/${id}.ts`], dependsOn: [], taskType, checks: [], ...more });
   const input: GoldPlanInput = {
     nodes: [],
@@ -39,7 +39,7 @@ function render(raw: unknown, delivers: readonly string[] | undefined): { index:
     featurePlans: [
       {
         featureId: "F-App",
-        tasks: [row("first", "leaf", delivers ? { delivers } : {})],
+        tasks: [row("first", "leaf", { ...(delivers ? { delivers } : {}), ...(reviewNote ? { reviewNote } : {}) })],
         integration: row("app-integration", "feature_integration", { dependsOn: ["first"] }),
         ...(delivers ? { proves: [`${delivers[0]!}#1`] } : {}),
         journey: [{ do: "fill", target: "label=Title", value: "Milk" }, { do: "click", target: "role=button[name=Add]" }, { do: "expectText", text: "Milk" }],
@@ -52,6 +52,12 @@ function render(raw: unknown, delivers: readonly string[] | undefined): { index:
   const tasks = fs.readdirSync(path.join(dir, "tasks")).find((name) => name.includes("first"))!;
   return { index: fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8"), task: fs.readFileSync(path.join(dir, "tasks", tasks), "utf8") };
 }
+
+describe("a task whose check was given up", () => {
+  it("says so on its task file", () => {
+    expect(render(bakeryPlan(), undefined, "Only the export is checked.").task).toContain("- Review note: Only the export is checked.\n");
+  });
+});
 
 describe.each(SHAPES)("what no task builds: $name", (shape) => {
   const plan = parseProductPlan(shape.raw)!;

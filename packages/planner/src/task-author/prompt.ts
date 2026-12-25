@@ -49,6 +49,7 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   "Give signatures and type shapes. A fenced block or inline code longer than 5 lines is rejected: give the signature and shape, not the implementation.",
   "Name no package the context does not name: the worker cannot install one. Prefer what Node has, for example DatabaseSync from node:sqlite for SQLite.",
   "final_checks in the shared context, when present, are run on the finished app exactly as written. Where this task makes a text, name, address or status they expect, give those exact words; never write another wording for the same thing.",
+  'A check of the task with a "call" is run on your code exactly like that. A db: DatabaseSync parameter and a now parameter are passed for it and are not written in the call; with those left out, the signature of that export takes the values of the call and returns what it expects.',
   "acceptance is a behaviour a person can check by running a test. Do not accept the task because a file exists.",
   "",
   "Example (a different, generic app; copy the shape, not the words):",

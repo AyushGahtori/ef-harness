@@ -1,0 +1,47 @@
+// covers: AREA-PLAN — a unit check that does not fit its function after the task author is changed by code, never left to fail
+import { afterEach, describe, expect, it } from "vitest";
+import { bindKnowledgeGraph, closeOpenProjectStateDbs } from "@ef-harness/db";
+import type { AuthorWorld, FeaturePlanDocument, TaskDetail } from "@ef-harness/planner";
+import { fitPlanChecks } from "../../src/pipeline/check-fitting.js";
+import { readPlanReview, reviewNotes, saveCheckNotes } from "../../src/pipeline/plan-walk.js";
+import { installMigratedStateDbTemplate } from "./state-db-template.js";
+
+const stateDbPool = installMigratedStateDbTemplate("check-fitting");
+afterEach(() => closeOpenProjectStateDbs());
+
+const CHECKS = [
+  { id: "check-pickup", exportName: "validatePickupAt", input: '["2026-12-26T10:00"]', expected: "true", assertion: "expect(result).toBe(true)" },
+  { id: "check-orders", exportName: "listActiveOrders", input: "[]", expected: "[]", assertion: "expect(result).toEqual([])" },
+];
+const SIGNATURES = [
+  { name: "validatePickupAt", kind: "function", signature: "validatePickupAt(text: string): string" },
+  { name: "listActiveOrders", kind: "function", signature: "listActiveOrders(db: DatabaseSync): { orders: ActiveOrder[]; truncated: boolean }" },
+];
+
+describe("checks fitted to their signatures", () => {
+  it("changes the check where the runner reads it and in the plan, and notes what was given up", () => {
+    const { stateDb } = stateDbPool.open();
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "test",
+      summary: "checks",
+      nodes: CHECKS.map((check) => ({ op: "create" as const, id: check.id, kind: "check" as const, title: check.id, text: check.assertion, status: "active" as const, fields: { kind: "unit", entry_point: "src/a.ts", export: check.exportName, input: check.input, expected: check.expected, assertion: check.assertion } })),
+    });
+    const planned = CHECKS.map(({ id, exportName, input, expected, assertion }) => ({ id, kind: "unit", exportName, example: { input, expected, assertion } }));
+    const plan = { tasks: [{ id: "t1", checks: planned }], integration: { id: "fi", checks: [] } } as unknown as FeaturePlanDocument;
+    const world = { tasks: [{ id: "t1", checks: CHECKS.map((check) => ({ ...check, kind: "unit", entryPoint: "src/a.ts" })) }] } as unknown as AuthorWorld;
+
+    const notes = fitPlanChecks(stateDb, [plan], world, new Map([["t1", { detail: { exports: SIGNATURES } as unknown as TaskDetail }]]));
+
+    const stored = (id: string) => JSON.parse((stateDb.writer.all("SELECT fields FROM nodes WHERE id = ?", [id])[0] as { fields: string }).fields) as Record<string, unknown>;
+    expect(stored("check-pickup")).toMatchObject({ assertion: "module_contract", input: "", expected: "true", export: "validatePickupAt" });
+    expect(stored("check-orders")).toMatchObject({ assertion: "expect(result.orders).toEqual([])", expected: "[]" });
+    expect(planned[0]!.example.assertion).toBe("module_contract");
+    expect(notes).toEqual([expect.stringContaining("only the export is checked")]);
+    expect((plan.tasks[0] as { reviewNote?: string }).reviewNote).toBe(notes[0]);
+    saveCheckNotes(stateDb, notes);
+    expect(reviewNotes(readPlanReview(stateDb))).toEqual(notes);
+    // A second pass over the same plan finds nothing to change and keeps the note.
+    expect(fitPlanChecks(stateDb, [plan], { tasks: [] } as unknown as AuthorWorld, new Map())).toEqual(notes);
+  });
+});

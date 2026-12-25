@@ -36,6 +36,7 @@ Check:
 1. Every step of every case has a task that does it.
 2. Names, routes, methods, field names and status codes agree between the tasks and with the contracts.
 3. Each journey step can pass with the data the journey itself creates.
+4. Every lookup a step needs is exported by some task. A step that needs a loan's borrower, where the store can only find a borrower by name, is a finding for the store task.
 
 Example from a tool library. Task "loan-form" sends {"tool": id} to POST /api/loans, and task "loan-route" reads "toolId". Finding: case "lending a tool", step "send the loan", section "loan-form", problem "The form and the server call the tool by different names, so no loan is saved.", change "In loan-form send toolId, as the contract says.", severity "blocks".
 
@@ -43,4 +44,4 @@ Example from a tool library. Task "loan-form" sends {"tool": id} to POST /api/lo
 ${ANSWER}`;
 
 export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.2.0", text: ARCHITECTURE_WALK_TEXT });
-export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.0.0", text: TASK_WALK_TEXT });
+export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.1.0", text: TASK_WALK_TEXT });
