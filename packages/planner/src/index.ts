@@ -692,6 +692,7 @@ export {
   Phase0StateStore,
   createPhase0Stack,
   isCanonicalLockfile,
+  DATABASE_MODULE,
   plannedDatabaseFiles,
   stackPaths,
 } from "./phase0/index.js";

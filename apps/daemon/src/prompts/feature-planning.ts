@@ -46,7 +46,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.16.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.17.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

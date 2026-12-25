@@ -1,3 +1,4 @@
+import { DATABASE_MODULE } from "./worker.js";
 import { isUiProjectKind, normalizeProjectKind } from "@ef-harness/shared-contracts";
 
 import { filesForTask } from "./foundation-files.js";
@@ -87,7 +88,9 @@ function omissionReason(id: string, projectKind: ProjectKind, capabilities: Phas
 
 function recipeFor(id: string, projectKind: ProjectKind, stackOverview?: string): Phase0Recipe {
   const files = filesForTask(id, projectKind, stackOverview);
-  const writeScope = id === "P0.1" ? [...Object.keys(files), "pnpm-lock.yaml"] : Object.keys(files);
+  // The planned tables bring one more file (see worker.ts); a plan without tables has none.
+  const extra = id === "P0.1" ? ["pnpm-lock.yaml"] : id === "P0.2" ? [DATABASE_MODULE] : [];
+  const writeScope = [...Object.keys(files), ...extra];
   if (writeScope.length === 0) {
     throw new Phase0Error("phase0_order", `No foundation files for ${id}`);
   }
@@ -100,7 +103,7 @@ function recipeFor(id: string, projectKind: ProjectKind, stackOverview?: string)
     level: id === "P0.2" || id === "P0.3" || id === "P0.4" || id === "P0.7" || id === "P0.B1" ? "mid" : "junior",
     writeScope,
     steps: [`Execute ${id} inside its disjoint write scope.`, "Route dependency installs through the kernel installer."],
-    expectedOutputs: writeScope,
+    expectedOutputs: id === "P0.2" ? Object.keys(files) : writeScope,
     refs: refsFor(id),
   };
 }

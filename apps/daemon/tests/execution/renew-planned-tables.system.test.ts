@@ -70,8 +70,10 @@ describe("the tables of a changed plan", () => {
     expect(await renewPlannedTables(repo)).toBe(false);
   });
 
-  it("does nothing for the same plan", async () => {
+  it("bring the file that opens the database to an app set up without it, once", async () => {
     await newPlan(OLD);
+    expect(await renewPlannedTables(repo)).toBe(true);
+    expect(await branchFile("src/db/database.ts")).toContain("export function getDatabase()");
     expect(await renewPlannedTables(repo)).toBe(false);
   });
 });

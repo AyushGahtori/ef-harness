@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, type GitWorkspace } from "@ef-harness/planner";
+import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -400,7 +400,9 @@ export async function renewPlannedTables(repo: string): Promise<boolean> {
     return shown.status === 0 ? shown.stdout.replaceAll("\r\n", "\n").trimEnd() : null;
   };
   const current = await read("db/schema.sql");
-  if (current === null || current === planned["db/schema.sql"]!.trimEnd()) return false;
+  // An app set up by an earlier version also lacks the file that opens the database.
+  const same = current === planned["db/schema.sql"]!.trimEnd() && (await read(DATABASE_MODULE)) !== null;
+  if (current === null || same) return false;
   if (current !== (await read("db/migrations/0001_up.sql")) || (await featureWorkLanded(repo))) return false;
   await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
   return true;

@@ -5,6 +5,37 @@ import type { Phase0TaskWorker, TaskExecution, TaskExecutionContext } from "./po
 
 const PLANNED_TABLE = /^CREATE TABLE IF NOT EXISTS (\w+) \($/gm;
 
+/** Where every app with planned tables opens its database. Tasks are told this path; keep the texts and this in step. */
+export const DATABASE_MODULE = "src/db/database.ts";
+
+/** The one place that opens the database: without it each route has to guess where the shared database comes from. */
+const DATABASE_SOURCE = `import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+let shared: DatabaseSync | undefined;
+
+/** Opens a database file and makes the tables that are missing. Tests open ":memory:" to get an empty one. */
+export function openDatabase(file: string): DatabaseSync {
+  if (file !== ":memory:") mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const database = new DatabaseSync(file);
+  try {
+    database.exec("PRAGMA busy_timeout = 5000");
+    database.exec(readFileSync(path.resolve("db", "schema.sql"), "utf8"));
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  return database;
+}
+
+/** The app's one open database: db/app.sqlite, or the file that DATABASE_FILE names. */
+export function getDatabase(): DatabaseSync {
+  shared ??= openDatabase(process.env["DATABASE_FILE"] || path.join("db", "app.sqlite"));
+  return shared;
+}
+`;
+
 /**
  * The plan's own tables as the app's schema and first migration. Feature tasks may not write them (they are told that
  * this phase does), so a placeholder here means an app whose tables nobody ever makes. Null when the plan has no tables.
@@ -20,6 +51,7 @@ export function plannedDatabaseFiles(repoPath: string): Readonly<Record<string, 
   return {
     "db/schema.sql": sql,
     "db/migrations/0001_up.sql": sql,
+    [DATABASE_MODULE]: DATABASE_SOURCE,
     "db/migrations/0001_down.sql": `PRAGMA foreign_keys = OFF;\n${down.map((name) => `DROP TABLE IF EXISTS ${name};\n`).join("")}`,
   };
 }
