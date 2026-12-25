@@ -32,11 +32,12 @@ describe("how people get around", () => {
   });
 
   it("finds a page nobody can reach, a link from no page, and no way in or out", () => {
-    const broken = navPlan([screen("/"), screen("/orders/:id"), screen("/about", { reached_from: [{ from: "/nowhere", words: "About" }] }), screen("/owner/orders", { signed_in: true })], []);
+    const broken = navPlan([screen("/"), screen("/orders/:id"), screen("/about", { reached_from: [{ from: "/nowhere", words: "About" }] }), screen("/owner/orders", { signed_in: true })], [{ route: "POST /api/session", method: "POST", request_type: "{ password: string }", statuses: [{ code: 200 }, { code: 401 }] }]);
     expect(broken.problems.join(" ")).toContain("/orders/:id");
     expect(broken.problems.join(" ")).toContain("/nowhere");
-    expect(broken.problems.join(" ")).toContain("no sign-in page");
-    expect(broken.problems.join(" ")).toContain("no way to sign out");
+    expect(broken.problems.join(" ")).toContain("Add the sign-in page");
+    const open_ = navPlan([screen("/"), screen("/login"), screen("/owner", { signed_in: true })], []);
+    expect(open_.problems.join(" ")).toContain("no way to sign out");
   });
 
   it("writes the exact words for whoever draws the menu", () => {
@@ -64,7 +65,8 @@ describe("a journey that is signed in", () => {
 
   it("keeps typed addresses until it signs out", () => {
     const journey = [...signIn, { do: "goto", path: "/order" }] as const;
-    expect(linkedJourneys([journey], nav)[0]).toEqual(journey);
+    // Signed out, the link to the sign-in page is clicked; signed in, the public menu is not there.
+    expect(linkedJourneys([journey], nav)[0]!.at(-1)).toEqual({ do: "goto", path: "/order" });
     const after = [...signIn, { do: "click", target: "role=button[name=Sign out]" }, { do: "goto", path: "/order" }] as const;
     expect(linkedJourneys([after], nav)[0]!.at(-1)).toEqual({ do: "click", target: "role=link[name=Order]" });
   });
@@ -98,6 +100,6 @@ describe("pages known by what they do", () => {
 
   it("says nothing about a sign-in it cannot recognise", () => {
     const nav = navPlan([screen("/"), screen("/anmelden"), screen("/verwaltung", { signed_in: true })], []);
-    expect(nav.problems.join(" ")).not.toMatch(/sign-in|sign out/);
+    expect(nav.problems).toEqual([]);
   });
 });
