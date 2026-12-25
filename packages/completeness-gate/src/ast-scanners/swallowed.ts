@@ -94,7 +94,7 @@ function enclosingFunctionName(node: ts.Node): string | undefined {
 
 /**
  * `const body = await response.json().catch(() => null)`: an answer without readable JSON becomes null, and the code
- * after it decides what that means. Only a value that is looked at later counts.
+ * after it decides what that means. Only a later use that can meet the null counts.
  */
 function isUnreadableBodyHandled(node: ts.CallExpression): boolean {
   const target = ts.isPropertyAccessExpression(node.expression) ? unwrapExpression(node.expression.expression) : node;
@@ -108,11 +108,29 @@ function isUnreadableBodyHandled(node: ts.CallExpression): boolean {
   while (!ts.isBlock(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
   let used = false;
   const look = (child: ts.Node): void => {
-    if (ts.isIdentifier(child) && child !== own && child.text === own.text) used = true;
+    if (ts.isIdentifier(child) && child !== own && child.text === own.text && meetsNull(child)) used = true;
     if (!used) ts.forEachChild(child, look);
   };
   look(scope);
   return used;
+}
+
+/** A test for it, optional access, a fallback or a comparison: ways of looking that also work when it is null. */
+function meetsNull(use: ts.Expression): boolean {
+  let node: ts.Node = use;
+  while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
+  const parent = node.parent;
+  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) return parent.questionDotToken !== undefined;
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isTypeOfExpression(parent)) return true;
+  if (ts.isConditionalExpression(parent)) return parent.condition === node;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return parent.expression === node;
+  if (!ts.isBinaryExpression(parent)) return false;
+  const kind = parent.operatorToken.kind;
+  if (kind >= ts.SyntaxKind.LessThanToken && kind <= ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
+  if (kind === ts.SyntaxKind.InstanceOfKeyword) return true;
+  if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken) return true;
+  return false;
 }
 
 function isPromiseCatch(node: ts.CallExpression): boolean {

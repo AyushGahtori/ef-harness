@@ -52,3 +52,11 @@ describe("the test step of a task with a table", () => {
     expect(step.detail).toContain('openDatabase(":memory:")');
   });
 });
+
+describe("a repository with its own tests", () => {
+  it("keeps the step that writes tests beside the code", () => {
+    const steps = ["Add rounding", "Export it", "Use it", "Handle zero", "Handle negatives"].map((title) => ({ title, file: "src/lib/price.ts", detail: title }));
+    const detail = { scope_steps: [...steps, { title: "Write unit tests for rounding", file: "src/lib/price.test.ts", detail: "Cover rounding." }] } as unknown as TaskDetail;
+    expect(correctTestSteps(detail, ["src/lib/price.ts", "src/lib/price.test.ts"], false).scope_steps).toHaveLength(6);
+  });
+});
