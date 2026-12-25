@@ -117,6 +117,15 @@ can show the first one again until a reload.
 54. A wish that was removed came back through the kept rules, and a restore did not say that files of the built app stay in the folder. Both now said or fixed.
 55. Real default texts, dates and times got lost on the way to `schema.sql` (made by the fix for 49); length limits are now checked by the database.
 56. The first setup copied the plan's tables once. A plan made again before anything was built was built on the old tables. The build now renews them until the first feature lands; after that a task does it, so saved data is kept.
+57. Checks called functions without the database or the present time they ask for (7 of 8 in the bakery plan). The check driver now hands them over, the database in memory and with the plan's tables.
+58. Nothing told the workers how to open the database, so each file could open its own. One small module from the first setup does it.
+59. Checks were written before the exact signatures and never compared with them. Now they are, when planning and again at every build start, and the worker's brief quotes the repaired check. A check that cannot fit any more only tests that the function exists; the plan says so.
+60. "The answer is not readable, try again" was called a hidden error. It is allowed when the page goes on with it.
+61. Dates in journeys were fixed at planning time and lay in the past a few days later.
+62. A plan change after a build could fail, because parts of EF number their changes from two different counters.
+63. A project planned a second time could not land a feature: the shared branch kept the journeys of the old plan. They are now brought in line; a feature waits when one it needs was refused; and the app is not wired early.
+64. The plan described server routes in three shapes. One shape is decided once, with a small tested router in the starter.
+65. Code tasks had no test of their own. Tasks with logic now name one.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
