@@ -1,3 +1,4 @@
+import { holdsByAbsence } from "../../product-plan/requirements.js";
 import { NODE_NEEDED } from "@ef-harness/shared-contracts";
 import { withRouteUse } from "./route-use.js";
 import { draftWithNodes } from "./draft-from-nodes.js";
@@ -102,6 +103,8 @@ export interface AskedFor {
   readonly id: string;
   readonly title: string;
   readonly taskIds: readonly string[];
+  /** A rule kept by building nothing of the kind: no task is missing for it. */
+  readonly byAbsence?: boolean;
   /** Acceptance cases the journeys show, of how many. Absent for a rule. */
   readonly journey?: { readonly shown: number; readonly of: number };
 }
@@ -222,7 +225,7 @@ function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] 
       ...row(item.id, item.title),
       journey: { shown: item.acceptance.filter((_, index) => proven.has(`${item.id}#${String(index + 1)}`)).length, of: item.acceptance.length },
     })),
-    ...plan.rules.map((item) => row(item.id, item.text)),
+    ...plan.rules.map((item) => ({ ...row(item.id, item.text), ...(holdsByAbsence(item) ? { byAbsence: true } : {}) })),
   ];
 }
 

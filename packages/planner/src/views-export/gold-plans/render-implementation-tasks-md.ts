@@ -119,7 +119,8 @@ function askedSection(context: Context): string[] {
     "| What you asked for | Built by task | Cases the journey shows |",
     "| --- | --- | --- |",
     ...asked.map((item) => {
-      const built = item.taskIds.length === 0 ? "no task yet (open point)" : item.taskIds.map(link).join(", ");
+      const none = item.byAbsence === true ? "nothing to build: it holds because this is left out (no separate check)" : "no task yet (open point)";
+      const built = item.taskIds.length === 0 ? none : item.taskIds.map(link).join(", ");
       return `| ${cell(item.title)} | ${built} | ${item.journey ? `${String(item.journey.shown)} of ${String(item.journey.of)}` : ""} |`;
     }),
     "",

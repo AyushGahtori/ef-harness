@@ -95,3 +95,12 @@ describe.each(SHAPES)("what was asked for and which tasks build it: $name", (sha
     expect(index).not.toContain("What you asked for");
   });
 });
+
+describe("a rule that forbids something", () => {
+  it("is not listed as a point no task builds yet", () => {
+    const raw = { ...todoPlan, rules: [...todoPlan.rules, { id: "RULE-free", text: "Nothing is paid in the app.", holds_by: "leaving_out", basis: ["proposed"] }] };
+    const rows = render(raw, ["CAP-add-task"]).index.split("\n");
+    expect(rows.find((line) => line.startsWith("| Nothing is paid in the app. |"))).toContain("nothing to build: it holds because this is left out");
+    expect(rows.find((line) => line.startsWith("| A task needs a title |"))).toContain("no task yet (open point)");
+  });
+});
