@@ -1,5 +1,7 @@
 import type { ActivityDraft, ActivityItem } from "./packets/activity.js";
 
+import { connectionTrouble, connectionTroubleText } from "./connection-trouble.js";
+
 /** The words for a run, shared by the chat plugin and the EF Center page so both say the same thing. */
 
 type Payload = Record<string, unknown>;
@@ -31,6 +33,8 @@ export function failureHint(message: string): string {
   if (/quota_exhausted|plan allowance limit/i.test(message)) {
     return `${message} — Switch active subscription/API in EF Center → Connections, then press Retry.`;
   }
+  const trouble = connectionTrouble(message);
+  if (trouble !== null) return connectionTroubleText(trouble, "press Retry");
   return message;
 }
 

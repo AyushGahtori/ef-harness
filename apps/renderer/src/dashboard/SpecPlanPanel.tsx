@@ -2,7 +2,7 @@ import { PLAN_ONLY_TEXT, runStatus } from "../shell/run-status.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { planChecks } from "./plan-checks.js";
-import { PlanControls } from "./PlanControls.js";
+import { PlanControls, PlanWarnings } from "./PlanControls.js";
 import { EarlierVersions, PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -10,7 +10,8 @@ import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-re
 import { isOpenDecisionNode } from "../canvas/categories.js";
 
 import { ErrorCard } from "./ErrorCard.js";
-import { PlanNotes } from "./PlanNotes.js";
+import { OwnerNotes } from "./PlanNotes.js";
+import { Product, ReviewNotes } from "./PlanProduct.js";
 import type { CenterTabId } from "../shell/types.js";
 
 interface SpecPlanPanelProps {
@@ -75,8 +76,6 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
   const traceabilityPassed = plan?.traceabilityPassed ?? null;
   const projectTitle = view.projectInfo?.title ?? view.project.name ?? "Project";
 
-  const status = runStatus(view);
-
   // The price range comes with `plan.get`, not with the snapshot.
   const forecast = view.replies?.["plan.forecast"];
   const range = forecast && forecast.projectId === (view.projectInfo?.projectId ?? "") ? forecast.body : null;
@@ -88,31 +87,23 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
     if (needsForecast) onCommand("plan:forecast");
   }, [needsForecast, onCommand]);
 
+  const shown = preview?.available ? preview : undefined;
+  const budget = view.budget && view.budget.projectId === view.projectInfo?.projectId ? view.budget : null;
+  const money = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
+  const costLine = [
+    `Spent so far ${budget ? money(budget.spentMicroUsd) : "not known yet"}`,
+    `The build about ${costRange ?? preview?.plannedCostLabel?.replace(/^~/, "") ?? "not known yet"}`,
+    `Your limit ${budget && budget.capMicroUsd !== null && budget.capMicroUsd > 0 ? money(budget.capMicroUsd) : "none set"}`,
+  ].join("  ·  ");
+
   return (
     <div className="ef-dash-panel" data-panel="spec-plan">
       <div className="ef-sub-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <div className="ef-seg-group">
-            <button
-              type="button"
-              className={`ef-seg-btn ${subView === "overview" ? "active" : ""}`}
-              aria-pressed={subView === "overview"}
-              onClick={() => setSubView("overview")}
-            >
-              Plan Preview &amp; Cost
-            </button>
-            <button
-              type="button"
-              className={`ef-seg-btn ${subView === "diagnostics" ? "active" : ""}`}
-              aria-pressed={subView === "diagnostics"}
-              onClick={() => setSubView("diagnostics")}
-            >
-              Planning Diagnostics
-              {invalidChecks.length > 0 || planRejected ? ` (${String(Math.max(invalidChecks.length, 1))})` : ""}
-            </button>
-          </div>
-        </div>
-
+        {invalidChecks.length > 0 || planRejected || subView === "diagnostics" ? (
+          <button type="button" className="ef-btn" onClick={() => setSubView(subView === "diagnostics" ? "overview" : "diagnostics")}>
+            {subView === "diagnostics" ? "Back to the plan" : `Show the problems (${String(Math.max(invalidChecks.length, 1))})`}
+          </button>
+        ) : null}
         <StopPlanningButton view={view} onCommand={onCommand} />
         {planRejected ? (
           <ActionButton view={view} command="plan-retry" onCommand={onCommand} className="ef-btn amber">
@@ -150,8 +141,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 </>
               ) : preview?.available ? (
                 <>
-                  <strong style={{ color: "var(--efd-emerald)" }}>Ready to build:</strong>{" "}
-                  {preview.message || `${String(taskCount)} tasks planned for "${projectTitle}".`}
+                  <strong style={{ color: "var(--efd-emerald)" }}>Your plan is ready.</strong>{" "}
+                  {approved ? "You started the build." : "Nothing is built until you press Start build."}
                 </>
               ) : (
                 <>
@@ -161,16 +152,54 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
             </div>
           </div>
 
-          <PlanNotes view={view} onCommand={onCommand} />
+          {shown?.product ? (
+            <Product product={shown.product} />
+          ) : features.length > 0 ? (
+            <section className="ef-card ef-notes" aria-label="What version 1 does">
+              <h3 className="ef-section-title">What version 1 does</h3>
+              <ul>{features.map((feature) => <li key={feature.id}>{feature.title}</li>)}</ul>
+            </section>
+          ) : null}
 
+          {shown ? (
+            <p className="ef-card" data-plan-cost="true" style={{ marginBottom: 14, padding: "11px 15px", fontSize: 13, whiteSpace: "pre-wrap" }}>
+              {costLine}
+            </p>
+          ) : null}
+
+          {shown ? <ReviewNotes notes={shown.reviewNotes ?? []} /> : null}
+
+          <PlanWarnings view={view} onCommand={onCommand} />
+
+          <div className="ef-card" style={{ marginBottom: 14 }}>
+            {checks.state === "problems" ? (
+              <p data-plan-checks="problems" style={{ color: "var(--efd-amber)", fontSize: 12.5 }}>
+                The build is blocked: a check of the plan found problems.
+              </p>
+            ) : null}
+            {needsSandboxOptIn ? (
+              <div className="ef-card glow-amber" style={{ padding: "10px 12px", marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: "var(--efd-amber)", marginBottom: 8 }}>
+                  This computer has no safe separate space for the build. To start, allow the build to run directly on this computer. The programs it runs can then use your internet connection.
+                </div>
+                <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} className="ef-btn amber">
+                  Allow it on this computer
+                </ActionButton>
+              </div>
+            ) : null}
+            <StartBuildButtons
+              view={view}
+              onCommand={onCommand}
+              disabled={approved || needsSandboxOptIn || !preview?.available}
+              label={approved ? "✓ Plan approved" : "▶ Start build"}
+              style={{ width: "100%", padding: "11px 16px", fontSize: 13.5 }}
+            />
+          </div>
+
+          <details className="ef-plan-details" data-plan-details="true">
+            <summary>Details</summary>
           <div className="ef-grid-2">
-            {/* Left Card: Live Plan Preview & Cost */}
             <div className="ef-card">
-              <div className="ef-section-kicker">PLAN PREVIEW &amp; COST</div>
-              <h2 className="ef-section-title" style={{ fontSize: 17 }}>
-                {projectTitle} · {view.projectInfo?.workItemId ?? "Active Plan"}
-              </h2>
-
               <div className="ef-plan-kpis">
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val">{compiled ? taskCount : "—"}</div>
@@ -263,25 +292,6 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                       : "Checks run once every feature has been planned."}
                 </div>
               </div>
-
-              {needsSandboxOptIn ? (
-                <div className="ef-card glow-amber" style={{ padding: "10px 12px", marginBottom: 12 }}>
-                  <div style={{ fontSize: 12, color: "var(--efd-amber)", marginBottom: 8 }}>
-                    This computer has no isolated container for builds. To start, allow the build to run on this computer without isolation. Commands run during the build can then use your internet connection:
-                  </div>
-                  <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} className="ef-btn amber">
-                    Run on this computer without isolation
-                  </ActionButton>
-                </div>
-              ) : null}
-
-              <StartBuildButtons
-                view={view}
-                onCommand={onCommand}
-                disabled={approved || needsSandboxOptIn || !preview?.available}
-                label={approved ? "✓ Plan approved" : compiled ? `▶ START BUILD — Approve & Execute ${String(taskCount)} Tasks` : "▶ START BUILD"}
-                style={{ width: "100%", padding: "11px 16px", fontSize: 13.5 }}
-              />
 
               <div
                 style={{
@@ -389,7 +399,12 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
               ) : null}
             </div>
           </div>
+          <OwnerNotes view={view} onCommand={onCommand} />
           <PlanControls view={view} onCommand={onCommand} />
+          <button type="button" className="ef-btn" onClick={() => setSubView("diagnostics")}>
+            Planning checks
+          </button>
+          </details>
         </>
       ) : (
         <div className="ef-grid-2">

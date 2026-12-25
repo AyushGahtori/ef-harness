@@ -1,4 +1,5 @@
 
+import { connectionTroubleText, type ConnectionTrouble } from "@ef-harness/shared-contracts";
 import { newAnswerClash } from "./answer-clash.js";
 import {
   AcceptAllRecommendedAction,
@@ -344,6 +345,7 @@ export class DiscoveryController {
         startedAt,
       });
       this.connectionDown = false;
+      this.connectionTroubleFound = null;
       this.answersUnusable = false;
       const openingReview = await this.runOpeningStep(
         runtime,
@@ -438,8 +440,8 @@ export class DiscoveryController {
         state: readExistingCodeSnapshot(runtime).state,
       });
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
-      const offlineLine = this.connectionDown
-        ? "I could not reach your AI connection, so I have not reviewed this yet. Check your internet or the connection, then send it again."
+      const offlineLine = this.connectionTroubleFound !== null
+        ? `I have not reviewed your last message yet. ${connectionTroubleText(this.connectionTroubleFound)}`
         : this.answersUnusable && openingReview?.ok !== true
           ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model in Settings."
           : null;
@@ -678,6 +680,9 @@ export class DiscoveryController {
 
   /** The last message's first model call could not connect: its later steps are not tried either. */
   connectionDown = false;
+
+  /** What went wrong with the AI connection in this turn, for the sentence the person reads. */
+  connectionTroubleFound: ConnectionTrouble | null = null;
 
   /** The step that reads the last message for answers got nothing it could use from the model. */
   answersUnusable = false;

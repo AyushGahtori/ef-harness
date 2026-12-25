@@ -94,7 +94,9 @@ describe("the walk through the design", () => {
   it("keeps the design and says so when the reviewer cannot be read, and when the repair cannot be used", async () => {
     const unread = await reviewed([{ answer: "looks good" }]);
     expect(unread.result.status).toBe("accepted");
-    expect(unread.notes).toEqual(["The walk-through of the design did not run: the reviewer's answer could not be read."]);
+    // Asked once more before giving up.
+    expect(unread.asked).toHaveLength(2);
+    expect(unread.notes).toEqual(["Nobody checked the design for gaps: the second AI answer could not be read. A mistake there may only show while the app is built or when you try it."]);
 
     const unrepaired = await reviewed([{ findings: [FINDING] }], { nothing: true });
     expect(unrepaired.result).toMatchObject({ status: "accepted", revisionId: "arch-1" });

@@ -22,7 +22,7 @@ export interface PlanSummary {
   readonly raiseCapTo: number | undefined;
   /** No sandbox here can block the internet and the developer has not yet accepted that for this project. */
   readonly networkOpen: boolean;
-  /** Version 1, what comes later, what was assumed and what the review still sees. Empty without any of them. */
+  /** Version 1, what comes later, what was assumed and the weaker parts. Empty without any of them. */
   readonly details: string;
 }
 
@@ -38,7 +38,7 @@ function planDetails(preview: Record<string, unknown>): string {
     part("This comes later:", list(product.later).map((item) => `${String(rec(item).title ?? "")}: ${String(rec(item).reason ?? "")}`)),
     part("I assumed:", assumed),
     assumed.length === 0 ? "" : "\nTell me if one of these is wrong.",
-    part("What the review still sees:", [...notes.slice(0, 5), ...(notes.length > 5 ? [`${String(notes.length - 5)} more.`] : [])]),
+    part("Weaker parts of this plan:", [...notes.slice(0, 5), ...(notes.length > 5 ? [`${String(notes.length - 5)} more.`] : [])]),
   ].join("");
 }
 

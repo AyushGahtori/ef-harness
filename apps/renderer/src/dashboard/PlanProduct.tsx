@@ -1,4 +1,4 @@
-// What the first version does, what comes later and why, and what EF assumed without being told.
+// What the first version does, what comes later and why, what EF assumed without being told, and what is weaker.
 import type { DaemonView } from "../shell/types.js";
 
 export function PlanProduct({ view }: { readonly view: DaemonView }) {
@@ -13,11 +13,11 @@ export function PlanProduct({ view }: { readonly view: DaemonView }) {
 
 const SHOWN_NOTES = 5;
 
-function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
+export function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
   if (notes.length === 0) return null;
   return (
-    <section className="ef-card ef-notes" aria-label="What the review still sees" data-review-notes="true">
-      <h3 className="ef-section-title">What the review still sees</h3>
+    <section className="ef-card ef-notes" aria-label="Weaker parts of this plan" data-review-notes="true">
+      <h3 className="ef-section-title">Weaker parts of this plan</h3>
       <ul>
         {notes.slice(0, SHOWN_NOTES).map((note, index) => (
           <li key={`${String(index)}-${note}`}>{note}</li>
@@ -28,7 +28,7 @@ function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
   );
 }
 
-function Product({ product }: { readonly product: NonNullable<NonNullable<DaemonView["planPreview"]>["product"]> }) {
+export function Product({ product }: { readonly product: NonNullable<NonNullable<DaemonView["planPreview"]>["product"]> }) {
   return (
     <section className="ef-card ef-notes" aria-label="What version 1 does" data-plan-product="true">
       <h3 className="ef-section-title">What version 1 does</h3>

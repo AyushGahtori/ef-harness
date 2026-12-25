@@ -67,3 +67,10 @@ describe("run status", () => {
     expect(send("build.completed", { status: "failed" })).toBe("Build failed");
   });
 });
+
+describe("a failed change of a built app", () => {
+  it("does not keep saying the build is complete", () => {
+    expect(label({ projectInfo: project("complete"), work: { ...idle, lastChange: "failed" } })).toBe("Change failed");
+    expect(label({ projectInfo: project("complete"), work: { ...idle, lastChange: "failed", building: true } })).toBe("Building");
+  });
+});

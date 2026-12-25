@@ -1160,6 +1160,8 @@ export class SingleAppShell {
       if (preview) this.store.setPlanPreview(preview);
       if (record.forecast && typeof record.forecast === "object") {
         this.store.setReply("plan.forecast", this.store.view().projectInfo?.projectId ?? "", record.forecast as Record<string, unknown>);
+        // The plan screen puts the money spent and the limit next to this estimate.
+        this.requestPlanRpc("budget.status", {});
       }
       const runtime = parseRuntimeSection(record.runtime);
       if (runtime) this.store.setRuntime(runtime);

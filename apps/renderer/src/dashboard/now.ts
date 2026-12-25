@@ -111,6 +111,9 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
     case "complete":
       return "The build is complete. Open Preview to try it, or Ship to merge it.";
     case "failed":
+      if (view.work?.lastChange === "failed" && view.work.lastBuild !== "failed" && view.plan?.status !== "rejected") {
+        return "Your last change did not go through. The chat says why.";
+      }
       return view.plan?.status === "rejected" ? "Planning stopped with a problem. See what went wrong below." : "The build stopped with a problem. See what went wrong below.";
     case "paused":
       return "The build is paused. Resume it when you are ready.";
