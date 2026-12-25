@@ -1,6 +1,7 @@
 /** `.ef-harness/plans/PRODUCT.md`, the first file to read, and the link to it from the other plan files. */
 import fs from "node:fs";
 import path from "node:path";
+import { holdsByAbsence } from "./requirements.js";
 import { reachLine, runsAtHome } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import { permissionWords } from "./requirements.js";
@@ -119,7 +120,7 @@ export function unbuiltTitles(plan: ProductPlan, featurePlans: readonly unknown[
   const built = new Set<unknown>(delivers.flat());
   return [
     ...plan.capabilities.filter((item) => inVersionOne(item.priority) && !built.has(item.id)).map((item) => item.title),
-    ...plan.rules.filter((item) => !built.has(item.id)).map((item) => item.text),
+    ...plan.rules.filter((item) => !built.has(item.id) && !holdsByAbsence(item)).map((item) => item.text),
   ];
 }
 

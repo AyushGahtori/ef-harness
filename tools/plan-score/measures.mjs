@@ -188,6 +188,9 @@ export function emptyTasks(plan) {
     const said = [task.goal, ...(task.behaviors ?? [])].join(" ");
     if (/\bindex (file|re-?exports|exports)\b|^(Expose|Re-export)\b/i.test(said) && (task.behaviors ?? []).every((b) => /index|export|holds no logic/i.test(b))) return [at(`${task.file} ${task.id}`, `re-export: ${task.goal}`)];
     if (/\breturns? (the )?(settled|fixed|constant|static|hard[- ]?coded)|\bconstant (object|value)/i.test(task.goal)) return [at(`${task.file} ${task.id}`, `constants: ${task.goal}`)];
+    // Every check calls it with nothing, and the task says the answer never changes (or is a "contract" with nothing in it).
+    const calls = (task.checks ?? []).flatMap((check) => (check.example ? [String(check.example.input).trim()] : []));
+    if (calls.length > 0 && calls.every((input) => input === "[]" || input === "{}") && /\balways\b|\bconstant\b|\bloopback\b|\bimplement\b.*\bcontract\b/i.test(said)) return [at(`${task.file} ${task.id}`, `constants: ${task.goal}`)];
     return [];
   });
   return result("empty_tasks", title, offenders, { note: `of ${tasks.length} feature tasks` });

@@ -550,7 +550,9 @@ export function buildPlanningInputs(
     .filter((node) => node.kind === "contract" && node.status === "active")
     .map((node) =>
       planningContractFromNode(node, featureIdSet, defaultFeature.id, features, topologyDirs),
-    );
+    )
+    // "No session" is a decision, not something to build: a task given it writes a function that always says ok.
+    .filter((contract) => !nothingToBuild(contract));
 
   const entities: PlanningEntitySpec[] = arch.nodes
     .filter(
@@ -767,6 +769,12 @@ export function planningContractFromNode(
       ? { statuses: readContractStatuses(node.fields.statuses) }
       : {}),
   };
+}
+
+/** A contract with no route that takes nothing and answers nothing. */
+export function nothingToBuild(contract: { readonly route: string; readonly requestType?: string; readonly responseType?: string }): boolean {
+  const none = (value: string | undefined): boolean => /^(?:none)?$/i.test((value ?? "").trim());
+  return contract.route.trim() === "" && contract.requestType !== undefined && none(contract.requestType) && none(contract.responseType);
 }
 
 function readContractStatuses(

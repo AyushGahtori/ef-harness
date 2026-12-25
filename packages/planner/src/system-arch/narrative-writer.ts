@@ -361,9 +361,9 @@ function deriveSection(section: NarrativeSectionPlan, facts: NarrativeFacts, kno
       break;
     }
     case "api": {
-      for (const group of chunk(facts.contracts, 4)) {
+      for (const group of chunk(facts.contracts.filter((item) => item.route !== ""), 4)) {
         const text = group
-          .map((item) => `${`${item.method ?? ""} ${item.route}`.trim()} (${item.id}) is produced by ${item.producer}${item.responseType === undefined ? "" : ` and returns ${item.responseType}`}${item.statuses === undefined || item.statuses.length === 0 ? "" : `; it answers ${item.statuses.map((status) => String(status.code)).join(", ")}`}.`)
+          .map((item) => `${`${item.method ?? ""} ${item.route}`.trim()} (${item.id})${item.producer ? ` is produced by ${item.producer}` : ""}${item.responseType === undefined ? "" : ` and returns ${item.responseType}`}${item.statuses === undefined || item.statuses.length === 0 ? "" : `; it answers ${item.statuses.map((status) => String(status.code)).join(", ")}`}.`)
           .join(" ");
         add(text, group.map((item) => item.id));
       }

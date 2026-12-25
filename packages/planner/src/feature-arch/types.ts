@@ -218,6 +218,8 @@ export interface FeatureInput {
   writePaths: string[];
   schemaDeltas: SchemaDelta[];
   endpoints: EndpointSpec[];
+  /** The architect's contracts give this feature no endpoint to own or use: none is asked for. */
+  noInterface?: boolean;
   cliCommands: CliCommandSpec[];
   seams: SeamBindingInput[];
   transitions: TransitionSpec[];

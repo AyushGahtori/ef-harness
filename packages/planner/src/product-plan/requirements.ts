@@ -49,6 +49,14 @@ function quality(screens: boolean): readonly (readonly [string, string, string])
   return screens ? [...onScreen, ...always] : always;
 }
 
+const ABSENT = /\b(?:never|no|not|nothing|keine?)\b[^.]{0,40}?\b(?:payments?|e-?mails?|sms|messages?|notifications?|(?:other|outside|paid|external) services?|tracking|advertis\w*)\b|\bcosts? nothing\b|\bfree to (?:run|use)\b|\bworks on its own\b|\bruns? on [^.]*\bown computer\b/i;
+
+/**
+ * A rule about the whole app that holds by leaving something out, or by where the app runs. There is nothing to build
+ * for it: a task given one writes a function that always answers no.
+ */
+export const holdsByAbsence = (rule: { readonly text: string }): boolean => ABSENT.test(rule.text);
+
 /** One per capability of the first version, rule, lifecycle and actor, and the quality requirements, each once. */
 export function productRequirements(
   plan: ProductPlan,
@@ -77,7 +85,7 @@ export function productRequirements(
       `Verify ${item.acceptance.map((one) => one.then).join("; ") || item.title}.`,
     );
   }
-  for (const item of plan.rules) add(item.id, item.text, sentence(item.text), item.basis, `Verify: ${item.text}`);
+  for (const item of plan.rules.filter((one) => !holdsByAbsence(one))) add(item.id, item.text, sentence(item.text), item.basis, `Verify: ${item.text}`);
   plan.lifecycles.forEach((life) => {
     const moves = life.moves.map((move) => `${move.from} to ${move.to} (by ${move.actor})`).join("; ");
     add(
@@ -203,6 +211,7 @@ export function architectProductLines(plan: ProductPlan, options: { readonly scr
     ...list("people", plan.actors.map((item) => `${item.name} (${item.signs_in ? "signs in" : "no account, never signs in"}): ${item.wants}`)),
     ...list("later (no table, route, screen or feature now; the design must not block it)", waits("later")),
     ...list("will not do", waits("no")),
+    ...list("true of the whole app by what is left out (no feature, module, endpoint or task for it)", plan.rules.filter(holdsByAbsence).map((rule) => rule.text)),
     ...list(
       "what good apps of this kind do (general knowledge, not a source)",
       plan.patterns.map((item) => `${item.pattern} [${item.use}]: ${item.reason}${item.mistake === "" ? "" : ` Usual mistake: ${item.mistake}`}`),
@@ -235,7 +244,7 @@ export function featureProductView(plan: ProductPlan, requirementIds: ReadonlySe
   const actors = new Set(own.map((item) => item.actor.toLowerCase()));
   const objects = new Set(plan.permissions.filter((item) => actors.has(item.actor.toLowerCase())).map((item) => item.object.toLowerCase()));
   const linked = (item: ProductPermission): boolean => item.capability.some((id) => own.some((one) => one.id === id));
-  const required = new Set([...own.map((item) => item.id), ...plan.rules.map((item) => item.id)]);
+  const required = new Set([...own.map((item) => item.id), ...plan.rules.filter((item) => !holdsByAbsence(item)).map((item) => item.id)]);
   return {
     owner_brief: fitOwnerWords(ownerBrief).text,
     items: productRequirements(plan, [], { screens: true })

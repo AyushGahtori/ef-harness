@@ -200,7 +200,6 @@ describe("what planning reads from it", () => {
       "CAP-see-products",
       "CAP-place-order",
       "CAP-mark-ready",
-      "RULE-pay-in-shop",
       "LIFE-order",
       "ACTOR-customer",
       "ACTOR-owner",
@@ -219,6 +218,8 @@ describe("what planning reads from it", () => {
     expect(permissionLines(plan)).toContain("PERMISSION-3: The customer may not change products.");
     const architect = architectProductLines(plan).join("\n");
     expect(architect).toContain("- Pay in the app: They pay in the shop");
+    // A rule kept by leaving something out is told, not built.
+    expect(architect).toContain("(no feature, module, endpoint or task for it):\n- Orders are paid in the shop at pickup; there is no online payment.");
     const view = featureProductView(plan, new Set(["CAP-mark-ready"]), "my words");
     expect(view.capabilities.map((item) => item.id)).toEqual(["CAP-mark-ready"]);
     expect(view.permissions.map((item) => item.actor)).toEqual(["owner"]);

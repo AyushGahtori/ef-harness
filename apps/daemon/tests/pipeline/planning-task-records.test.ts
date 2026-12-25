@@ -123,8 +123,8 @@ describe("recordPlannedTasks", () => {
         ],
         edges: [{ op: "create", src: "F-Shell", type: "produces_contract", dst: "EP-shell-1" }],
       });
-      expect(recordPlannedTasks(state, records, [plan([task("shell-nav")], [])], []).replaced).toEqual(["EP-shell-1"]);
-      expect(rows(state, "SELECT id AS value FROM nodes WHERE kind = 'contract' AND status = 'active'")).toEqual(["EP-shell-2", "contract:place-order"]);
+      expect(recordPlannedTasks(state, records, [plan([task("shell-nav")], [])], []).replaced).toEqual(["EP-shell-1", "EP-shell-2"]);
+      expect(rows(state, "SELECT id AS value FROM nodes WHERE kind = 'contract' AND status = 'active'")).toEqual(["contract:place-order"]);
     } finally {
       state.close();
     }

@@ -122,6 +122,7 @@ export class SystemArchitectureSynthesizer {
       const mapped = withRealRequirements(parsed.skeleton, names, dropped);
       // The first draft is checked as written; a repaired one gets its diagram labels quoted first.
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
+      if (input.mode !== "brownfield") skeleton = withPageFramework(skeleton);
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
@@ -797,6 +798,16 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     );
   }
   return lines.join("\n");
+}
+
+/** Anything that already says what draws the pages or serves them. */
+const DRAWS_PAGES = /\b(?:react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular|solid|preact|astro|remix|html|vanilla|htmx|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php|electron|expo)\b/i;
+
+/** A new app with screens whose stack names nothing to draw them would get no page at all: it gets the starter's own. */
+export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
+  const stack = skeleton.stack ?? [];
+  if ((skeleton.screens ?? []).length === 0 || stack.some((item) => DRAWS_PAGES.test(item.name))) return skeleton;
+  return { ...skeleton, stack: [...stack, { name: "React", version: "18", boundary: "the pages, in the browser" }, { name: "Vite", version: "5", boundary: "serves the pages and builds them" }] };
 }
 
 /** The volatile repair turn: violations plus a request for a patch, never the draft itself. */
