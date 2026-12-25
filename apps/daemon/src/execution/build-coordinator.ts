@@ -392,6 +392,8 @@ export class BuildCoordinator {
   readonly retryFeedback = new Map<string, string>();
   /** Task id to the commit of its rejected work, put back for the first retry (S5), and the files it put back. */
   readonly retryCandidates = new Map<string, string>();
+  /** What a worker named when it was blocked and then got more files: later tries must not have to find it again. */
+  readonly foundWhenBlocked = new Map<string, string>();
   readonly carriedFiles = new Map<string, readonly string[]>();
   /** A retired or unlisted model id to the one used instead, for the rest of this run. */
   readonly modelSubstitutes = new Map<string, string>();

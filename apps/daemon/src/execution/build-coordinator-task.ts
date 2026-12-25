@@ -243,8 +243,9 @@ export async function runSingleTask(
       }
     }
 
-    // The first retry starts from the rejected work and fixes it (S5); a later one starts clean.
-    const rejected = tried === 2 ? self.retryCandidates.get(task.taskId) : undefined;
+    // The try after a rejection starts from the rejected work and fixes it (S5); when that one is rejected too, the next
+    // starts clean. A try that stopped as blocked left nothing to carry and does not count.
+    const rejected = !self.carriedFiles.has(task.taskId) ? self.retryCandidates.get(task.taskId) : undefined;
     self.retryCandidates.delete(task.taskId);
     self.carriedFiles.delete(task.taskId);
     if (rejected !== undefined) {
@@ -615,6 +616,7 @@ export async function runSingleTask(
       const more = again
         ? await widenScope({ db: runtime.stateDb, repo: runtime.workspaceDir, base: baseCommitSha, taskId: task.taskId, scope: task.writeScope, reason: blockedBecause })
         : [];
+      if (more.length > 0) self.foundWhenBlocked.set(task.taskId, blockedBecause);
       const said = `The last worker stopped and said it was blocked: ${blockedBecause}${more.length > 0 ? ` You may now write ${more.join(", ")} too.` : ""}`;
       self.recordInboxFinding(runtime.stateDb, task.taskId, "The worker says it is blocked", said);
       self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
@@ -1044,12 +1046,13 @@ export function buildHintLadderFeedback(
 
 const RETRY_FEEDBACK_CHARS = 3_000;
 
-function retryFeedbackSection(feedback: string | undefined, carried: readonly string[] | undefined): string {
+function retryFeedbackSection(feedback: string | undefined, carried: readonly string[] | undefined, found?: string): string {
   if (!feedback) return "";
+  const before = found === undefined || feedback.includes(found) ? "" : `\nAn earlier try found this, and it is still part of the work: ${found.slice(0, 1_000)}`;
   const next = carried
     ? `Your files from that attempt are still in the worktree: ${carried.join(", ")}. Read them, fix only what is reported, then submit.`
     : "The worktree has been reset, so write the complete change again.";
-  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. ${next}`;
+  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. ${next}${before}`;
 }
 
 /** Puts a rejected attempt's changes back, uncommitted. Empty when they no longer apply. */
@@ -1096,7 +1099,7 @@ export function compileNarrowBrief(
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
   // Seen before the first line of code: what will be done to the finished app, and what must show.
-  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
+  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId), self.foundWhenBlocked.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   let detail: unknown;
   let planned = "";

@@ -40,6 +40,7 @@ const self = {
   slicer: new KnowledgePacketSlicer(),
   retryFeedback: new Map(),
   carriedFiles: new Map(),
+  foundWhenBlocked: new Map(),
   opts: { pipelineOrchestrator: { readPlanSnapshot: () => ({ projectKind: "web_saas" }) } },
 };
 
@@ -59,4 +60,18 @@ it("tells the worker what to connect", () => {
   expect(brief).toContain("src/tasks/index.ts\n  - handleCreateTask(db: Database, body: unknown)");
   expect(brief).toContain("Feature F-a:");
   expect(brief).toContain("/F-b");
+});
+
+it("keeps what a blocked try found when a later try is rejected for something else", () => {
+  const task = { taskId: "FI-APP", title: "Full-application wiring", featureId: "phase0-foundation", writeScope: ["src/server.ts"], implementsRequirementIds: [], dependsOn: [], level: "Senior" };
+  const brief = (feedback: string) =>
+    compileNarrowBrief(
+      { ...self, retryFeedback: new Map([["FI-APP", feedback]]), foundWhenBlocked: new Map([["FI-APP", "The session lookup returns no e-mail."]]) } as never,
+      { stateDb: db, projectId: "p", title: "To-do" } as never,
+      task as never,
+      "att-2",
+      "0".repeat(40),
+    );
+  expect(brief("A type escape in e2e/a.ts.")).toContain("An earlier try found this, and it is still part of the work: The session lookup returns no e-mail.");
+  expect(brief("Blocked: The session lookup returns no e-mail.")).not.toContain("An earlier try found this");
 });
