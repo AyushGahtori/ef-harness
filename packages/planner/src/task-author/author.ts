@@ -308,7 +308,9 @@ async function authorOne(
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
-    const detail = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
+    const fixed = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
+    // A handoff to a task that does not exist or does not build on this one says nothing: dropped, not asked again.
+    const detail = { ...fixed, handoff_to: fixed.handoff_to.filter((item) => context.downstreamTaskIds.has(item.task)) };
     const problems = validateTaskDetail(detail, context);
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");

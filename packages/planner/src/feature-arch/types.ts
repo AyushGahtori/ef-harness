@@ -175,6 +175,8 @@ export interface EndpointSpec {
   errors: string[];
   /** The id is a contract of the system architecture: it is linked, and nothing is written over it. */
   declared?: true;
+  /** Another feature's contract: this one calls it and does not own it. */
+  consumed?: true;
 }
 
 export interface CliCommandSpec {

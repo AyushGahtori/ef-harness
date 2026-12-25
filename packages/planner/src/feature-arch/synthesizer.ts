@@ -406,6 +406,7 @@ export class JitFeatureArchitectureSynthesizer {
       }
       for (const endpoint of feature.endpoints) {
         linked.push(endpoint.id);
+        if (endpoint.consumed) continue;
         registered.push({ kind: "http_route", name: `${endpoint.method} ${endpoint.path}` });
       }
       for (const delta of feature.schemaDeltas) {
@@ -505,6 +506,7 @@ export class JitFeatureArchitectureSynthesizer {
         link(id, "belongs_to", feature.id);
       }
       for (const endpoint of feature.endpoints) {
+        if (endpoint.consumed) link(feature.id, "consumes_contract", endpoint.id);
         if (endpoint.declared) continue;
         add(
           makeNode({
