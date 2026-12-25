@@ -353,6 +353,21 @@ describe("retrying a rejected task (S5)", () => {
     expect(result, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
     expect(landed()).toContain("function alpha");
   });
+
+  it("keeps the rejected files also when the try before it was blocked", async () => {
+    const { coordinator, runtime, calls, events } = await localBuild(
+      inTurn(
+        tools(["harness_flag_blocked", { reason: "I do not know the name" }]),
+        tools(["write_new_file", { path: "src/alpha.ts", content: alpha("alpha").replace("function alpha", "function beta") }]),
+        submit(),
+        tools(["harness_flag_blocked", { reason: "enough" }]),
+      ),
+    );
+    await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 2 });
+    const third = calls[3]?.body ?? "";
+    expect(third, JSON.stringify(events.slice(-10))).toContain("still in the worktree");
+    expect(third).toContain("src/alpha.ts. Read them");
+  });
 });
 
 describe("the ways out of a task the build cannot finish (B10, S5)", () => {
