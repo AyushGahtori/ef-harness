@@ -95,6 +95,7 @@ import {
   shutdownReceiptPath,
   stateDatabasePath,
 } from "./paths.js";
+import { startupTrace } from "./startup-trace.js";
 import { generateSessionToken, timingSafeTokenEqual, writeSessionToken } from "./session-token.js";
 import { explainCockpit } from "../cockpit/explain.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
@@ -1428,6 +1429,8 @@ export class HarnessDaemon {
     try {
       // Timing: the synchronous part of a handler blocks the loop, so it is measured on its own (rpc.slow_sync).
       const startedAt = performance.now();
+      // Only with EF_STARTUP_TRACE: what came in and what was answered, for a start that stops answering.
+      startupTrace(this.opts.profileDir, `rpc in ${method} ${String(id)}`);
       const result = this.dispatch(conn, method, paramsWithOperation(record), id);
       this.noteRpcTiming(method, startedAt, "sync");
       if (isPromise(result)) {
@@ -1435,6 +1438,7 @@ export class HarnessDaemon {
           .then(
             (value) => {
               this.noteRpcTiming(method, startedAt, "total");
+              startupTrace(this.opts.profileDir, `rpc out ${method} ${String(id)}`);
               if (value === DEFERRED) return;
               try {
                 this.reply(conn, id, value);

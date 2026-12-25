@@ -42,6 +42,12 @@ async function start(profileDir: string, pipePath: string): Promise<{ child: Chi
 const exited = (child: ChildProcess): Promise<unknown> =>
   child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once("exit", resolve));
 
+/** The backend's child processes, on Windows. */
+function childrenOf(pid: number | undefined): string {
+  if (process.platform !== "win32") return "";
+  return spawnSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${String(pid)}" | ForEach-Object { "$($_.Name) since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" }`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).stdout;
+}
+
 describe("a backend that is killed", () => {
   it(
     "opens the same project every time, after 10 kills at random moments",
@@ -67,20 +73,25 @@ describe("a backend that is killed", () => {
 
         live = await start(profileDir, pipePath);
         const asked = Date.now();
+        // While an answer is late: every 3 s, what processes the backend has and how far its trace got.
+        const during: string[] = [];
+        const watch = setInterval(() => {
+          if (Date.now() - asked < 5_000) return;
+          const traceNow = path.join(profileDir, "logs", "startup-trace.log");
+          const last = fs.existsSync(traceNow) ? fs.readFileSync(traceNow, "utf8").trimEnd().split("\n").slice(-3).join(" | ") : "(no trace)";
+          during.push(`${new Date().toISOString()} ${childrenOf(live.child.pid)} :: ${last}`);
+        }, 3_000);
         const opened = (await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).catch(async (error: unknown) => {
           // Say where the backend was when it did not answer: its log is in a profile the run deletes.
           const log = path.join(profileDir, "logs", "harnessd.jsonl");
           const traceFile = path.join(profileDir, "logs", "startup-trace.log");
-          const trace = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, "utf8").split("\n").slice(-20).join("\n") : "(no trace)";
+          const trace = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, "utf8").split("\n").slice(-80).join("\n") : "(no trace)";
           const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-40).join("\n") : "(no log)";
           // What it is waiting on: its own child processes, and whether it answers when asked again.
-          const children =
-            process.platform === "win32"
-              ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "ParentProcessId=${String(live.child.pid)}" | ForEach-Object { "$($_.Name) since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" }`], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).stdout
-              : "";
+          const children = childrenOf(live.child.pid);
           const again = await live.channel.request("project.open", { workspaceDir: created.project.workspaceDir }).then(() => "answered", String);
-          throw new Error(`after kill ${String(round + 1)}: ${String(error)}; asked again: ${again} after ${String(Date.now() - asked)} ms; backend exit ${String(live.child.exitCode)}\nchildren at the stall:\n${children}\n${tail}\nsteps:\n${trace}`);
-        })) as { project: { projectId: string } };
+          throw new Error(`after kill ${String(round + 1)}: ${String(error)}; asked again: ${again} after ${String(Date.now() - asked)} ms; backend exit ${String(live.child.exitCode)}\nchildren at the stall:\n${children}\n${tail}\nsteps:\n${trace}\nwhile waiting:\n${during.join("\n")}`);
+        }).finally(() => clearInterval(watch))) as { project: { projectId: string } };
         expect(opened.project.projectId, `after kill ${String(round + 1)}`).toBe(created.project.projectId);
         await expect(live.channel.request("snapshot.get", {})).resolves.toMatchObject({ sections: expect.anything() });
       }

@@ -138,7 +138,7 @@ const SHARDS = {
     "tests/e2e/perf-scale/perf-scale-certification.release.test.ts",
     "tests/e2e/perf-scale/slo-300-entity-export.release.test.ts",
     "tests/e2e/perf-scale/slo-startup-ipc.release.test.ts",
-    "tests/e2e/perf-scale/slo-shipped-backend-start.release.test.ts",
+    "apps/daemon/tests/bootstrap/slo-shipped-backend-start.release.test.ts",
   ],
   // These hold a time limit that they miss only while other test processes share the four cores, so here they run one
   // at a time, with the same limits. The two whole tiers leave them out (vitest.config.ts reads EF_LEFT_OUT).

@@ -3,15 +3,14 @@
  * session.hello. Warm means the compiled code is kept from a start before, as in every start after the first one.
  * slo-startup-ipc measures the pipe server of packages/ipc, which the shipped backend does not use.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { RpcChannel, tempDir, uniquePipe } from "@ef-harness/test-kit";
-import { bundleDaemon } from "../../../apps/daemon/scripts/bundle-daemon.mjs";
 
-const daemon = fileURLToPath(new URL("../../../apps/daemon", import.meta.url));
+const daemon = fileURLToPath(new URL("../..", import.meta.url));
 const BUNDLE = path.join(daemon, "dist-bundle", "harnessd.mjs");
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -50,7 +49,7 @@ async function start(profile: string, cache: string, stayMs: number): Promise<nu
 describe("SLO 6 — start of the shipped backend bundle", () => {
   it("answers within 800 ms, warm, median of 7 starts", async () => {
     // Always made anew from the build at hand: a bundle left from before would be measured instead.
-    await bundleDaemon({ skipBuild: true });
+    execFileSync(process.execPath, [path.join(daemon, "scripts", "bundle-daemon.mjs"), "--skip-build"], { stdio: "ignore", windowsHide: true });
     const profile = tempDir("slo-start");
     const cache = tempDir("slo-start-cache");
     // Two starts first: one makes the profile, and both leave time for the compiled code to be written.
