@@ -81,7 +81,8 @@ function connect(pipe) {
         request: (method, params) =>
           new Promise((done, fail) => {
             next += 1;
-            waiting.set(next, [done, fail]);
+            const limit = setTimeout(() => fail(new Error(`no answer to ${method} within 30 s`)), 30_000);
+            waiting.set(next, [(value) => (clearTimeout(limit), done(value)), (error) => (clearTimeout(limit), fail(error))]);
             socket.write(FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: next, method, params }))));
           }),
         end: () => socket.destroy(),
@@ -135,7 +136,8 @@ async function backend(profile, label, extra = {}, quiet = false, stderr = "igno
     await channel.end();
   } finally {
     // Stopped the way Windows stops it, on every system, after what it does once it listens has had time to happen.
-    await sleep(1_500);
+    // Long enough for the databases to open and for the write a second after listening.
+    await sleep(4_000);
     stopping = child.exitCode === null;
     child.kill("SIGKILL");
     if (child.exitCode === null && child.signalCode === null) await new Promise((done) => child.once("exit", done));
