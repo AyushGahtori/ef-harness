@@ -913,8 +913,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       expect(welcome.gatePhase).toBe("REENTRY_AWAITING_RESUME");
       expect(welcome.interruptedTaskIds).toContain("task-auth");
 
-      // Zero dispatch on cold open (MUST 5): while the gate is closed, no attempt row is created and no task changes state,
-      // before, during or after a rejected build.start. The count is read through the daemon's own handle to the project DB.
+      // Zero dispatch on cold open (MUST 5): while the gate is closed, no attempt row is created and no task changes state. The count is read through the daemon's own handle to the project DB.
       const dispatchSnapshot = (): string => {
         const state = openProjectStateDb({ projectId: seededProjectId, rootDir: profileDir });
         const attempts = Number((state.writer.prepare("SELECT COUNT(*) AS n FROM attempts").get([]) as { n: number }).n);
@@ -924,11 +923,9 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       const beforeGate = dispatchSnapshot();
       expect(JSON.parse(beforeGate).attempts).toBe(1);
 
-      // build.start MUST be blocked while REENTRY_AWAITING_RESUME.
-      await expect(
-        client.request("build.start", { op_id: "blocked-by-reentry", wait: true }),
-      ).rejects.toThrow(/resume|REENTRY_AWAITING_RESUME/i);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Nothing starts by itself while the gate waits. The person's own Start build is their Resume
+      // (tests/durable/build-after-crash.system.test.ts), so it is not refused any more.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
       expect(dispatchSnapshot()).toBe(beforeGate);
 
       // Review changes first keeps gate blocked.
