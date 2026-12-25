@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 /**
  * How the last build ended, kept in the project until a chat has said it. The live turn may not be there to say it: the
- * window was closed, no chat was watching, or the build stopped before it wrote a line of code. Whoever takes it first
- * says it; nobody gets it a second time. No model is asked: the words come from these facts.
+ * window was closed, no chat was watching, or the build stopped before it wrote a line of code. Whoever claims it says
+ * it, and only the posted line settles it: a window closed in between leaves it for the next one. No model is asked: the words come from these facts.
  */
 const END = "build_end";
 const RUNNING = "build_running";
@@ -46,14 +48,32 @@ export function noteBuildEvent(db: MetaDb, event: { readonly type: string; reado
   if (type !== "build.completed" && type !== "build.failed" && type !== "recovery.unexpected_end") return;
   // A backend that died while nothing was being built ended no build.
   if (type === "recovery.unexpected_end" && !read(db, RUNNING, false)) return;
-  write(db, END, { type, payload, failures: read<Record<string, string>>(db, FAILURES, {}) } satisfies BuildEnd);
+  write(db, END, { id: randomUUID(), type, payload, failures: read<Record<string, string>>(db, FAILURES, {}) } satisfies BuildEnd & { id: string });
   write(db, RUNNING, false);
   write(db, FAILURES, {});
 }
 
-/** The end nobody has said yet, taken: the next caller gets null. */
-export function takeBuildEnd(db: MetaDb): BuildEnd | null {
-  const end = read<BuildEnd | null>(db, END, null);
-  if (end !== null) write(db, END, null);
+/** How long a claim holds: the line of a chat that is busy that long is offered again. */
+const CLAIM_MS = 60_000;
+
+/** The window that claimed: `dead` once its connection is gone. */
+export interface ClaimHolder {
+  readonly dead: boolean;
+}
+
+const claims = new WeakMap<MetaDb, { readonly id: string; readonly holder: ClaimHolder; readonly at: number }>();
+
+/** The end nobody has said yet, for this window to say; null while another claim holds. */
+export function claimBuildEnd(db: MetaDb, holder: ClaimHolder, nowMs: number): (BuildEnd & { readonly id: string }) | null {
+  const end = read<(BuildEnd & { readonly id: string }) | null>(db, END, null);
+  if (end === null) return null;
+  const claim = claims.get(db);
+  if (claim && claim.id === end.id && !claim.holder.dead && nowMs - claim.at < CLAIM_MS) return null;
+  claims.set(db, { id: end.id, holder, at: nowMs });
   return end;
+}
+
+/** The line was posted: the end is not offered again. A newer end than the posted one stays. */
+export function settleBuildEnd(db: MetaDb, id: string): void {
+  if (read<{ id?: string } | null>(db, END, null)?.id === id) write(db, END, null);
 }

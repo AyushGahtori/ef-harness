@@ -242,7 +242,7 @@ export class HarnessdBrainModel {
             turns.scripted.delete(sessionID);
             outcome = scripted.follow
               ? await scripted.follow.run((line) => thoughts.line(line), interrupted.signal).then((closing) =>
-                  closing.question ? { text: closing.text, question: closing.question } : { text: closing.text },
+                  ({ text: closing.text, ...(closing.question ? { question: closing.question } : {}), ...(closing.posted ? { posted: closing.posted } : {}) }),
                 )
               : scripted;
           } else if (input.kind === "text") {
@@ -293,7 +293,10 @@ export class HarnessdBrainModel {
         } else {
           send({ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: NO_USAGE });
         }
-        if (!cancelled) controller.close();
+        if (!cancelled) {
+          controller.close();
+          outcome.posted?.();
+        }
         } finally {
           turns.streamClosed();
         }

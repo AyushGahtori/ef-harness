@@ -79,7 +79,8 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
   const announcer = new BuildEndAnnouncer({
     take: async () => ((await client.call("build.takeEnd", {}, { timeoutMs: 15_000 })) as { end?: TakenEnd | null }).end ?? null,
     report: async (payload, failures) => deps.buildReport?.(payload, failures),
-    say: (sessionID, text) => deps.speak(sessionID, { text }),
+    say: (sessionID, text, shown) => deps.speak(sessionID, { text, posted: shown }),
+    posted: (id) => client.call("build.endPosted", { id }, { timeoutMs: 15_000 }),
     sessions: deps.sessions,
     busy: () => turns.busy,
     schedule: (run, delayMs) => void setTimeout(run, delayMs).unref?.(),
