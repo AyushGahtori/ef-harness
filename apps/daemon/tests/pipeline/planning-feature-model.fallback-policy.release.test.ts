@@ -151,7 +151,7 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     if (result.ok) return;
     expect(result.reason).toBe("provider_key_unavailable");
     expect(result.message).toMatch(/provider key/);
-    expect(result.message).toMatch(/Settings → EF Harness/);
+    expect(result.message).toMatch(/System, Connections/);
     expect(completed).toEqual([]);
     // A key error is not transient: it is not retried, so each feature is asked once.
     expect(callsFor("F-Profiles") + callsFor("F-Matches")).toBeLessThanOrEqual(2);
