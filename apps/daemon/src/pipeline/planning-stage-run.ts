@@ -1074,9 +1074,9 @@ export async function run(
   // normalized graph. Rejected or repair-pass runs spend zero task-author tokens.
   if (input.skipTaskAuthor !== true) {
     if (signal.aborted) return cancelled();
-    await startAuthorTaskDetailsForStage(self, () =>
+    await startAuthorTaskDetailsForStage(self, (connected) =>
       self.authorTaskDetails(featurePlans, masterPlan, {
-        useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
+        useModel: connected && input.featureModel === undefined && self.defaultFeatureModel === undefined,
         parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
         signal,
       }),

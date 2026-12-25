@@ -135,23 +135,30 @@ export async function startAuthorTaskDetails(input: {
   return { keyAttempts, started: true };
 }
 
-/** The stage's key probe, then `author` only when no feature was templated and the key read succeeded. */
+/**
+ * The stage's sign-in check, then `author`. The model writes only when no feature was templated and there is a model to
+ * call; otherwise the built-in texts are written. Either way every task of the plan exists, the last wiring task too.
+ */
 export async function startAuthorTaskDetailsForStage(
   self: PlanningStage,
-  author: () => Promise<void>,
+  author: (useModel: boolean) => Promise<void>,
 ): Promise<void> {
   const decision = await startAuthorTaskDetails({
     templated: self.featureFallbackIds.size > 0,
     readKey: async () => {
       await self.modelGateway?.probeSavedProviderKey();
     },
-    author,
+    author: () => author(true),
   });
   if (!decision.started) {
     self.onLog?.("info", "planning.task_author.skipped", {
       templated: self.featureFallbackIds.size,
       keyAttempts: decision.keyAttempts,
     });
+    if (self.featureFallbackIds.size === 0) {
+      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: "No model is connected, so each task has the short built-in text. Connect one and plan again for full texts." });
+    }
+    await author(false);
   }
 }
 

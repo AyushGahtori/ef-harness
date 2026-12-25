@@ -2,6 +2,7 @@
 // unchanged task
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { ModelGateway } from "../../src/models/model-gateway.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
@@ -73,11 +74,21 @@ function planFiles(run: GateRun, blocked: string): { sizes: Record<string, numbe
   };
 }
 
+/** The task nodes of the project: what a build takes its tasks from. */
+function taskNodes(run: GateRun): string[] {
+  const profile = path.join(path.dirname(run.workspaceDir), "profile", "projects");
+  const project = fs.readdirSync(profile).find((name) => name.startsWith("proj-"))!;
+  const db = new DatabaseSync(path.join(profile, project, "state.db"), { readOnly: true });
+  try {
+    return db.prepare("SELECT id FROM nodes WHERE kind = 'task' AND status = 'active'").all().map((row) => String(row["id"]));
+  } finally {
+    db.close();
+  }
+}
+
 describe("a plan made twice", () => {
   it("keeps the walk's repair, grows no brief and writes no unchanged task again", async () => {
     const { seen, answer } = host();
-    // Tasks are written only after a saved key is read; the scripted host has none.
-    const key = vi.spyOn(ModelGateway.prototype, "probeSavedProviderKey").mockResolvedValue();
     const run = await bootRun({ answer });
     // Every planning run that writes a plan: what it was asked, and the plan files as they were when it began.
     const real: { stage: PlanningStage; input: Parameters<PlanningStage["run"]>[0]; before: ReturnType<typeof planFiles> | null }[] = [];
@@ -113,6 +124,25 @@ describe("a plan made twice", () => {
       expect(planFiles(run, seen.blocked)).toEqual(second);
     } finally {
       runs.mockRestore();
+      await run.close();
+    }
+  });
+});
+
+describe("a plan with no model connected for the task texts", () => {
+  it("says so in one line and still has the last wiring task", async () => {
+    const key = vi.spyOn(ModelGateway.prototype, "probeSavedProviderKey").mockRejectedValue(new Error("No enabled provider key is configured."));
+    const { seen, answer } = host();
+    const run = await bootRun({ answer });
+    try {
+      await sendIdea(run);
+      await answerQuestions(run);
+      expect((await planEnd(run, 240_000)).available).toBe(true);
+      await settled(run);
+      expect(seen.written).toEqual([]);
+      expect(JSON.stringify(run.events)).toContain("No model is connected, so each task has the short built-in text.");
+      expect(taskNodes(run)).toContain("FI-APP");
+    } finally {
       key.mockRestore();
       await run.close();
     }
