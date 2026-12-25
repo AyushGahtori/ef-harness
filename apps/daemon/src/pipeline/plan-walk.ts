@@ -23,6 +23,8 @@ export interface WalkRecord {
   readonly open: readonly WalkFinding[];
   /** Would need something outside version 1: never repaired. */
   readonly later: readonly WalkFinding[];
+  /** Repairs that were not used, each with why. */
+  readonly refused?: readonly string[];
 }
 
 export type WalkAsk = (input: unknown, label: string) => Promise<WalkFinding[] | { readonly failed: string }>;
@@ -105,6 +107,7 @@ export function reviewNotes(record: PlanReviewRecord): string[] {
     if (!walk.ran) notes.push(`The walk-through of the ${name} did not run: ${walk.reason ?? "unknown reason"}.`);
     for (const item of walk.open) notes.push(`${item.problem} Suggested change: ${item.change}`);
     for (const item of walk.later) notes.push(`Left for after version 1: ${item.problem}`);
+    notes.push(...(walk.refused ?? []));
   }
   notes.push(...(record.checks ?? []));
   return notes.slice(0, 40).map((note) => note.slice(0, 500));

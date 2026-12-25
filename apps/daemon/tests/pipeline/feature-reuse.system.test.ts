@@ -127,6 +127,44 @@ describe("planning the same project again", () => {
   }, 120_000);
 });
 
+describe("a plan that is refused", () => {
+  it("is refused before any task text is written", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-refused-first-"));
+    dirs.push(rootDir);
+    const { stateDb, projectId } = stateDbPool.open();
+    const tooMuch = Array.from({ length: 4_000 }, (_, index) => `word${String(index)}`).join(" ");
+    const result = await new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace"), now: () => 1_700_000_000_000 }).run({
+      projectId,
+      projectKind: "mobile_web",
+      ...specs(tooMuch),
+      parallelism: { hardwareSlots: 1, providerSlots: 1 },
+      featureModel: {
+        complete: async (request) => (request.role === "feature-planner@1" ? deterministicFeaturePlan(request.input) : deterministicOracle(request.input)),
+      } as PlannerOracleModel,
+    });
+    expect(result.ok ? "planned" : result.reason).toBe("oversized_must_task");
+    expect(stateDb.writer.all("SELECT id FROM nodes WHERE kind = 'task' AND json_extract(fields, '$.detail') IS NOT NULL")).toEqual([]);
+  }, 120_000);
+
+  it("can be checked alone: nothing is written and no task text asked for", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-check-only-"));
+    dirs.push(rootDir);
+    const { stateDb, projectId } = stateDbPool.open();
+    const result = await new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace"), now: () => 1_700_000_000_000 }).run({
+      projectId,
+      projectKind: "mobile_web",
+      ...specs("the match"),
+      parallelism: { hardwareSlots: 1, providerSlots: 1 },
+      featureModel: {
+        complete: async (request) => (request.role === "feature-planner@1" ? deterministicFeaturePlan(request.input) : deterministicOracle(request.input)),
+      } as PlannerOracleModel,
+      checkOnly: true,
+    });
+    expect(result.ok ? "planned" : result.reason).toBe("checks_passed");
+    expect(stateDb.writer.all("SELECT id FROM nodes WHERE kind = 'task' AND json_extract(fields, '$.detail') IS NOT NULL")).toEqual([]);
+  }, 120_000);
+});
+
 describe("what decides whether a saved feature plan is used again", () => {
   const inputs = (brief: string, story: string) => ({ feature: { id: "F-Menu" }, product: { owner_brief: brief, capabilities: [{ story }] } });
 

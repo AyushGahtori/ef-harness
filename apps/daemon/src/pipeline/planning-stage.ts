@@ -261,6 +261,8 @@ export interface PlanningStageInput {
   readonly planningDeadlineMs?: number;
   /** Test seam: skip the optional task-author pass (deterministic briefs still compile). */
   readonly skipTaskAuthor?: boolean;
+  /** Run every check that needs no task text and stop there: no text is written and no model is asked. */
+  readonly checkOnly?: boolean;
   /** Repair run only: the completeness messages per feature, given to that feature's re-plan as its hint. */
   readonly gateRepairNotes?: Readonly<Record<string, readonly string[]>>;
   /** Repair run only: non-final attempts ask every requirement to have a leaf task (validateFeaturePlan). */
@@ -388,6 +390,8 @@ export interface PlanningStageFailure {
     | "provider_key_unavailable"
     | "spending_cap_reached"
     | "plan_incomplete"
+    /** `checkOnly` was asked and nothing is wrong. */
+    | "checks_passed"
     | "cancelled";
   readonly message: string;
   readonly masterPlan: MasterPlan | null;

@@ -1,7 +1,7 @@
 /**
  * The walk through each feature's tasks (PRODUCT-PLAN-STAGE.md, section 5). What blocks a case is patched by the
- * existing task repair once, the plan is checked and compiled again, and only those cases are walked again.
- * A repair that does not pass every check is thrown away. It never stops planning.
+ * existing task repair, the plan is checked and compiled again, and only those cases are walked again.
+ * Each feature's repair stands or falls on its own, and one that is not used is said. It never stops planning.
  */
 import type { FeaturePlanDocument, PlannedTask } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -27,6 +27,9 @@ export interface TaskReviewInput {
   readonly keep: (featureId: string, feature: DevCompletedFeature) => void;
   /** Runs planning again from the saved plans: gates, records, task details and briefs. */
   readonly rerun: () => Promise<PlanningStageResult>;
+  /** Every check of the saved plans that needs no task text, at no model call: why they are refused, or null. */
+  readonly check: () => Promise<string | null>;
+  readonly log?: (event: string, data: Record<string, unknown>) => void;
   readonly signal?: AbortSignal;
   readonly say?: (text: string) => void;
 }
@@ -82,18 +85,19 @@ async function inBatches<T, R>(items: readonly T[], run: (item: T) => Promise<R>
   return out;
 }
 
-/** The existing task repair for one feature: one patch call, refused unless it is a well-formed patch. */
+/** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
   input: TaskReviewInput,
   current: DevCompletedFeature,
   blocks: readonly WalkFinding[],
   knownTaskIds: ReadonlySet<string>,
-): Promise<DevCompletedFeature | null> {
+  refused?: string,
+): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string }> {
   const plan = current.featurePlan;
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
       systemPrompt: REPAIR_PATCH_GUIDE,
-      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration }) }],
+      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
       stage: "planning",
       feature: plan.featureId,
       activityLabel: `${plan.featureId} · walk repair`,
@@ -101,7 +105,7 @@ async function patchFeature(
       ...(input.signal ? { signal: input.signal } : {}),
     });
     const patched = applyValidatedPatch(plan, reply.parsed, [], knownTaskIds);
-    if (typeof patched === "string") return null;
+    if (typeof patched === "string") return { why: patched };
     // A patch rewrites what a task does, not where the app reaches it.
     const before = new Map(tasksOf(plan).map((task) => [task.id, task] as const));
     const keep = (task: PlannedTask): PlannedTask => {
@@ -110,13 +114,15 @@ async function patchFeature(
     };
     const stale = new Set(patched.changedIds);
     return {
-      ...current,
-      featurePlan: { ...patched.plan, tasks: patched.plan.tasks.map(keep), integration: keep(patched.plan.integration) },
-      workerBriefs: current.workerBriefs.filter(([taskId]) => !stale.has(taskId)),
+      next: {
+        ...current,
+        featurePlan: { ...patched.plan, tasks: patched.plan.tasks.map(keep), integration: keep(patched.plan.integration) },
+        workerBriefs: current.workerBriefs.filter(([taskId]) => !stale.has(taskId)),
+      },
     };
   } catch (error) {
     if (input.signal?.aborted) throw error;
-    return null;
+    return { why: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -143,6 +149,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   let open = now.map(({ item }) => item);
   let repaired = 0;
   let result = input.result;
+  const refused: string[] = [];
   const save = (): void =>
     savePlanReview(input.stateDb, "tasks", {
       ran: failed.length === 0,
@@ -150,7 +157,19 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       repaired,
       open,
       later,
+      ...(refused.length > 0 ? { refused } : {}),
     });
+  const notUsed = (featureId: string, why: string): void => {
+    const line = `The repair of the ${featureId} tasks was not used: ${why.slice(0, 300)}`;
+    refused.push(line);
+    input.log?.("planning.walk_repair.refused", { featureId, why });
+    input.say?.(line);
+  };
+  /** Saved at once: planning writes a reused plan nowhere, and a stop now must not lose it. */
+  const use = (featureId: string, feature: DevCompletedFeature): void => {
+    input.completedFeatures[featureId] = feature;
+    input.keep(featureId, feature);
+  };
 
   const blocked = new Map<string, WalkFinding[]>();
   for (const { featureId, item } of now) {
@@ -160,25 +179,54 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     input.say?.("Repairing the tasks that stop a case");
     const known = new Set(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => task.id)));
     const originals = new Map<string, DevCompletedFeature>();
+    const patches = new Map<string, DevCompletedFeature>();
     for (const [featureId, blocks] of blocked) {
       const current = input.completedFeatures[featureId]!;
-      const next = await patchFeature(input, current, blocks, known);
-      if (next === null) continue;
+      let patch = await patchFeature(input, current, blocks, known);
+      if ("why" in patch) patch = await patchFeature(input, current, blocks, known, patch.why);
+      if ("why" in patch) {
+        notUsed(featureId, patch.why);
+        continue;
+      }
       originals.set(featureId, current);
-      input.completedFeatures[featureId] = next;
-      // Saved at once: planning writes a reused plan nowhere, and a stop now must not lose the repair.
-      input.keep(featureId, next);
+      patches.set(featureId, patch.next);
+      use(featureId, patch.next);
+    }
+    if (patches.size > 0 && (await input.check()) !== null) {
+      // One of them is wrong: each is tried on its own beside those already accepted. Checking costs no model call.
+      for (const [featureId, original] of originals) use(featureId, original);
+      for (const [featureId, next] of patches) {
+        const original = originals.get(featureId)!;
+        use(featureId, next);
+        let why = await input.check();
+        if (why !== null) {
+          use(featureId, original);
+          const second = await patchFeature(input, original, blocked.get(featureId)!, known, why);
+          if ("why" in second) why = second.why;
+          else {
+            use(featureId, second.next);
+            why = await input.check();
+            if (why !== null) use(featureId, original);
+          }
+        }
+        if (why !== null) {
+          originals.delete(featureId);
+          notUsed(featureId, why);
+        }
+      }
+      // What the checks recorded matches the plans that are kept again.
+      if (originals.size === 0) await input.check();
     }
     if (originals.size > 0) {
       const again = await input.rerun();
       if (!again.ok) {
-        // The repaired plan fails a check: go back, which costs no model call because everything is saved.
         for (const [featureId, feature] of originals) {
-          input.completedFeatures[featureId] = feature;
-          input.keep(featureId, feature);
+          use(featureId, feature);
+          notUsed(featureId, `${again.reason}: ${again.message}`);
         }
         const back = await input.rerun();
         if (back.ok) result = back;
+        else input.log?.("planning.walk_repair.went_back_failed", { why: `${back.reason}: ${back.message}` });
       } else {
         result = again;
         const after = detailsOf(input.stateDb);

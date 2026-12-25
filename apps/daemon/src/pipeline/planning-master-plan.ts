@@ -502,6 +502,15 @@ export function withGoal(
   return { nodes: base.nodes.map((node) => (node.id === taskId ? { ...node, text: goal } : node)), edges: base.edges };
 }
 
+/** The same task without the text written for it. */
+export function withoutDetail(
+  base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
+  taskId: string,
+): { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] } {
+  const bare = (node: SliceNode): SliceNode => ({ ...node, fields: Object.fromEntries(Object.entries(node.fields).filter(([key]) => key !== "detail")) });
+  return { nodes: base.nodes.map((node) => (node.id === taskId ? bare(node) : node)), edges: base.edges };
+}
+
 export async function compileBriefSafe(
   self: PlanningStage,
   base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
