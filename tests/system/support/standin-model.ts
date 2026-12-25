@@ -44,6 +44,8 @@ export function startStandInModel(): Promise<StandIn> {
         : text.includes("Reply with only the title")
           ? "Daily standup notes"
           : goodAnswer({ role, text, turns }).text;
+      // What each coding task was given and got: a task the stand-in cannot do shows here why.
+      if (role === "worker") console.log(`stand-in coder: ${/^write scope .*$/m.exec(text)?.[0] ?? "no write scope"} -> ${reply.slice(0, 120).replaceAll("\n", " ")}`);
       const base = { id: "standin", created: 0, model: "scripted" };
       const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
       if (parsed.stream === true) {
