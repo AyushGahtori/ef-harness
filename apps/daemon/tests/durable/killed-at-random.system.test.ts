@@ -33,7 +33,12 @@ async function start(profileDir: string, pipePath: string): Promise<{ child: Chi
       await channel.request("session.hello", { token, protocol: "1.1", client: { name: "kill-test", version: "0" } });
       return { child, channel };
     } catch (error) {
-      if (Date.now() > deadline) throw error;
+      if (Date.now() > deadline) {
+        // The backend never opened its pipe: say whether it is still running, and why it stopped.
+        const log = path.join(profileDir, "logs", "harnessd.jsonl");
+        const tail = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(-12).join("\n") : "(no log)";
+        throw new Error(`${String(error)}; backend pid ${String(child.pid)} exit ${String(child.exitCode)}\n${tail}`);
+      }
       await sleep(100);
     }
   }

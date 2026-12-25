@@ -21,11 +21,23 @@ export function daemonLockHeld(file: string): boolean {
   if (!record) return false;
   if (record.pid === process.pid) return false;
   if (!pidAlive(record.pid)) return false;
-  // An unverified token has no OS value to compare with yet. Treat the lock as held while the pid is alive.
-  if (isUnverifiedStartToken(record.processStartTime)) return true;
+  // An unverified token has no OS value to compare with yet. Treat the lock as held while the pid is alive, unless the
+  // process with that pid started after the lock was written: then Windows gave a dead backend's pid to another program.
+  if (isUnverifiedStartToken(record.processStartTime)) return !startedAfterLock(file, record.pid);
   const observed = readProcessStartTime(record.pid);
   if (observed === null) return true;
   return observed === record.processStartTime;
+}
+
+/** Only Windows answers with a clock time (epoch milliseconds). Any other answer proves nothing, so the lock stays held. */
+function startedAfterLock(file: string, pid: number): boolean {
+  const started = readProcessStartTime(pid);
+  if (started === null || !/^\d{13}$/.test(started)) return false;
+  try {
+    return Number(started) > fs.statSync(file).mtimeMs;
+  } catch {
+    return false;
+  }
 }
 
 /**

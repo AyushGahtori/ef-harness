@@ -74,6 +74,17 @@ describe("daemon lock identity", () => {
     expect(daemonLockHeld(lockFile)).toBe(true);
   });
 
+  it("a pending lock is not held by a program that started after it was written: the dead backend's pid was reused", () => {
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: otherLivePid(), processStartTime: `pending:${otherLivePid()}` }));
+    const written = fs.statSync(lockFile).mtimeMs;
+    setProcessStartTimeReaderForTests(() => String(Math.ceil(written) + 1));
+    expect(daemonLockHeld(lockFile)).toBe(false);
+    setProcessStartTimeReaderForTests(() => String(Math.floor(written) - 500));
+    expect(daemonLockHeld(lockFile)).toBe(true);
+    setProcessStartTimeReaderForTests(() => null);
+    expect(daemonLockHeld(lockFile)).toBe(true);
+  });
+
   it("holds a lock whose pid still has the recorded start token", () => {
     setProcessStartTimeReaderForTests(() => "1796813782408");
     fs.writeFileSync(lockFile, JSON.stringify({ pid: otherLivePid(), processStartTime: "1796813782408" }));
