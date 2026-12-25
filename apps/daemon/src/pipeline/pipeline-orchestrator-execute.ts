@@ -1042,6 +1042,8 @@ export async function executePipeline(
     }
   }
   if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
+  await planningStage.writeDesignDocuments(walking.signal);
+  if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
 
   const walked = readPlanReview(stateDb);
   addReviewLaterItems(stateDb, [...(walked.architecture?.later ?? []), ...(walked.tasks?.later ?? [])], path.join(runtime.workspaceDir, ".ef-harness", "plans"));

@@ -583,7 +583,10 @@ async function setupPlugin(ctx: PluginSetupContext) {
     });
     client.on("event", (event: HarnessdEvent) => {
       if (ours(event)) coexistence.onDaemonEvent(event);
-      if (ours(event) && changesStatus(event)) pushStatus();
+      if (ours(event) && changesStatus(event)) {
+        handlers.projectMoved();
+        pushStatus();
+      }
       // A new decision card: Autopilot, if it is on, answers what it can (one pass at a time, stops at must-ask).
       if (ours(event) && event.type === "discovery.card") {
         void discovery.continueAutopilot().catch((error: unknown) => log("autopilot.failed", { error: String(error) }));

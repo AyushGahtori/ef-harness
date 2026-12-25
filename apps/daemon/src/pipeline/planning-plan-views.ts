@@ -225,26 +225,13 @@ export async function exportPlanViews(
   for (const filePath of written) self.emitCreatedFile(filePath);
   emitPlanFileActivity(self, written, args.plansExportDir);
 
-  // The structured plan is already written. The model turns it into the design documents; on any miss the
-  // deterministic files above stay in place. Off by default for direct stage callers; the pipeline enables it.
+  // The structured plan is already written. The model turns it into the design documents, once, when the plan is
+  // final (writeDesignDocuments): a plan that is walked and repaired after this is not paid for twice.
   if (self.authorDesignDocs && !needsAuthoredDocuments(savedPlans.length, args.compiledTasks.length)) {
     self.onLog?.("info", "planning.docs.skipped", { reason: "small app: the documents rendered from the plan are kept" });
+    self.designDocsDue = null;
   } else if (self.authorDesignDocs) {
-    const projectTitle = self.stateDb.getMeta("project_title");
-    await authorDesignDocuments({
-      stateDb: self.stateDb,
-      modelGateway: self.modelGateway,
-      now: self.now,
-      plansDir: args.plansExportDir,
-      input: goldInput,
-      revision: args.masterPlan.planId,
-      projectTitle: projectTitle ?? undefined,
-      signal: self.planningAbort?.signal,
-      onLog: self.onLog,
-      onPipelineActivity: self.onPipelineActivity,
-    });
-    // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
-    linkProductDoc(args.plansExportDir);
+    self.designDocsDue = { plansDir: args.plansExportDir, input: goldInput, revision: args.masterPlan.planId };
   }
 
   const markdownFiles: string[] = [];
@@ -271,6 +258,44 @@ export async function exportPlanViews(
     mermaid: uniqueMmd,
     all: [...uniqueMd, ...uniqueMmd],
   };
+}
+
+/** What code draws from the plan itself: tables and lists a retelling loses. */
+const DRAWN = ["Screens", "How people get around", "Browser and server", "Shared building blocks", "Quality targets"];
+
+/** The model's ARCHITECTURE.md with the drawn sections it does not have, before its closing sections. */
+export function withDrawnSections(written: string, drawn: string): string {
+  const sections = (text: string): string[] => text.replaceAll("\r\n", "\n").split(/^(?=## )/m);
+  const titleOf = (section: string): string => /^## (.+)/.exec(section)?.[1]?.trim() ?? "";
+  const out = sections(written);
+  const has = new Set(out.map(titleOf));
+  const missing = sections(drawn).filter((section) => DRAWN.includes(titleOf(section)) && !has.has(titleOf(section)));
+  if (missing.length === 0) return written;
+  const end = out.findIndex((section) => /^(?:Open questions|Where to go next)/.test(titleOf(section)));
+  out.splice(end < 0 ? out.length : end, 0, ...missing);
+  return `${out.map((section) => section.trim()).join("\n\n")}\n`;
+}
+
+/** The design documents of the last plan written, by the model. Nothing to do when none is due. */
+export async function writeDesignDocuments(self: PlanningStage, signal?: AbortSignal): Promise<void> {
+  const due = self.designDocsDue;
+  if (!due) return;
+  self.designDocsDue = null;
+  const file = path.join(due.plansDir, "ARCHITECTURE.md");
+  const drawn = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  await authorDesignDocuments({
+    stateDb: self.stateDb,
+    modelGateway: self.modelGateway,
+    now: self.now,
+    ...due,
+    projectTitle: self.stateDb.getMeta("project_title") ?? undefined,
+    signal,
+    onLog: self.onLog,
+    onPipelineActivity: self.onPipelineActivity,
+  });
+  if (drawn !== "") fs.writeFileSync(file, withDrawnSections(fs.readFileSync(file, "utf8"), drawn), "utf8");
+  // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
+  linkProductDoc(due.plansDir);
 }
 
 /**

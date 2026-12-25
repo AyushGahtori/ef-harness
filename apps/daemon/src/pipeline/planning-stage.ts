@@ -3,6 +3,7 @@ import path from "node:path";
 import { type ProjectStateDb } from "@ef-harness/db";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { PipelineActivitySink } from "./pipeline-activity.js";
+import type { AuthorDesignDocumentsInput } from "./planning-doc-author.js";
 import {
   FeaturePlanDatabase,
   FeaturePlanningSession,
@@ -74,6 +75,7 @@ import {
   buildPlanPreview,
   emitCreatedFile,
   exportPlanViews,
+  writeDesignDocuments,
   rehydrateHiddenChecks,
   writeFeaturePlanFile,
 } from "./planning-plan-views.js";
@@ -206,7 +208,7 @@ export interface PlanningStageOptions {
   /**
    * After the rich plan pack is written, have the model author the human design documents (architecture,
    * each feature, the plan) from the same facts. Off by default so direct stage callers and tests keep the
-   * deterministic pack; the pipeline turns it on for real runs.
+   * deterministic pack; the pipeline turns it on for real runs and calls writeDesignDocuments once the plan is final.
    */
   readonly authorDesignDocs?: boolean;
 }
@@ -448,6 +450,8 @@ export class PlanningStage {
   readonly secondModelReview: boolean;
   /** Write the architecture, feature and plan documents from the accepted plan with the model. */
   readonly authorDesignDocs: boolean;
+  /** What writeDesignDocuments has to write: set by the last plan that reached its files. */
+  designDocsDue: Pick<AuthorDesignDocumentsInput, "plansDir" | "input" | "revision"> | null = null;
   /** Features of the current run whose plan is a deterministic stand-in (only with the flag). Never checkpointed. */
   readonly featureFallbackIds = new Set<string>();
   /** Set per run from the input: the completeness messages each feature must fix. */
@@ -686,6 +690,10 @@ export class PlanningStage {
     args: { readonly masterPlan: MasterPlan; readonly compiledTasks: readonly CompiledTaskSummary[]; readonly dependencyGraph: DependencyGraphSummary; readonly traceability: TraceabilityVerificationSummary; readonly planPreview: PlanPreviewSummary; readonly leafPlan: LeafTaskPlanSummary; readonly plansExportDir: string; },
   ): Promise<ExportedPlanFiles> {
     return exportPlanViews(this, args);
+  }
+
+  writeDesignDocuments(signal?: AbortSignal): Promise<void> {
+    return writeDesignDocuments(this, signal);
   }
 
   rehydrateHiddenChecks(

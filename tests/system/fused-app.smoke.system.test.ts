@@ -232,6 +232,29 @@ const projectFiles = (): string[] =>
     ? readdirSync(fused.projectDir, { recursive: true }).map((file) => String(file).split(path.sep).join("/")).filter((file) => !file.split("/").includes(".git"))
     : [];
 
+/** Picks the team's model, describes the app and answers until there is a plan. Says what was seen. */
+async function describeAndPlan(): Promise<string> {
+  const roles = await chooseTeamModel();
+  await composer().click({ timeout: 20_000 });
+  await fused.window.keyboard.type(IDEA);
+  await fused.window.keyboard.press("Enter");
+  const deadline = Date.now() + PLAN_MS;
+  let answered = 0;
+  while (!/Plan ready: \d+ tasks?/.test(await screen())) {
+    const stopped = /Planning stopped[^\n]*|There is no model[^\n]*/.exec(await screen());
+    if (stopped) throw new Error(stopped[0]);
+    if (Date.now() > deadline) throw new Error(`no plan after ${String(answered)} answers`);
+    if (/\(Recommended\)/.test(await cardText())) {
+      await answer(/\(Recommended\)/);
+      answered += 1;
+    }
+    await pause(2_000);
+  }
+  if (answered === 0) throw new Error("a plan appeared without any question being asked");
+  if (model.seen.length === 0) throw new Error("the model on this computer was never called");
+  return `${String(roles)} team models chosen; ${String(answered)} questions answered; ${/Plan ready: [^.]*/.exec(await screen())?.[0] ?? ""}`;
+}
+
 describe("fused app smoke journey", () => {
   it("1. the window opens with the project folder", async () => {
     await step(1, [], "Open project button or Prompt composer", async () => {
@@ -268,25 +291,7 @@ describe("fused app smoke journey", () => {
   it("3. describe an app and answer the questions until there is a plan", async () => {
     // Needs the window, not the key: the model on this computer needs none.
     await step(3, [1], "Model per role, the composer, question cards, Plan ready", async () => {
-      const roles = await chooseTeamModel();
-      await composer().click({ timeout: 20_000 });
-      await fused.window.keyboard.type(IDEA);
-      await fused.window.keyboard.press("Enter");
-      const deadline = Date.now() + PLAN_MS;
-      let answered = 0;
-      while (!/Plan ready: \d+ tasks?/.test(await screen())) {
-        const stopped = /Planning stopped[^\n]*|There is no model[^\n]*/.exec(await screen());
-        if (stopped) throw new Error(stopped[0]);
-        if (Date.now() > deadline) throw new Error(`no plan after ${String(answered)} answers`);
-        if (/\(Recommended\)/.test(await cardText())) {
-          await answer(/\(Recommended\)/);
-          answered += 1;
-        }
-        await pause(2_000);
-      }
-      if (answered === 0) throw new Error("a plan appeared without any question being asked");
-      if (model.seen.length === 0) throw new Error("the model on this computer was never called");
-      return `${String(roles)} team models chosen; ${String(answered)} questions answered; ${/Plan ready: [^.]*/.exec(await screen())?.[0] ?? ""}`;
+      return describeAndPlan();
     });
   }, PLAN_MS + 120_000);
 
@@ -388,5 +393,143 @@ describe("fused app smoke journey", () => {
       if (missing.length > 0) throw new Error(`files gone after reopening: ${missing.slice(0, 5).join(", ")}`);
       return `the chat from the description to the build start, "${header}" and ${String(before.length)} files; ready ${fused.readyMs}ms`;
     });
+  }, 200_000);
+});
+
+/** Runs a script in the EF Center page, which the app shows beside the chat in its own web view. */
+const inCenter = (script: string): Promise<string> =>
+  fused.app.evaluate(async ({ webContents }, code) => {
+    const page = webContents.getAllWebContents().find((contents) => contents.getURL().includes("embed=1"));
+    return page ? String(await page.executeJavaScript(code)) : "no EF Center page";
+  }, script);
+
+/** Waits until a script in EF Center answers "ok"; otherwise says what it answered. */
+async function doInCenter(what: string, script: string): Promise<void> {
+  let said = "";
+  for (const until = Date.now() + 30_000; said !== "ok"; await pause(1_000)) {
+    said = await inCenter(script);
+    if (said !== "ok" && Date.now() > until) throw new Error(`EF Center: ${what}: ${said}`);
+  }
+}
+
+const press = (label: string): string =>
+  `(() => { const button = [...document.querySelectorAll("button, a, [role=tab]")].find((item) => item.textContent.trim() === ${JSON.stringify(label)} && !item.disabled); if (!button) return "no button ${label}"; button.click(); return "ok"; })()`;
+
+/** Types a Project limit on the Models & Budget page and saves it, as a person does; a raise is confirmed. */
+async function setProjectLimit(dollars: number): Promise<void> {
+  // With the side panel closed, the parked notice has the button that opens it.
+  if ((await inCenter('"open"')) === "no EF Center page") {
+    await fused.window.getByRole("button", { name: "Open EF Center" }).first().click({ timeout: 20_000 });
+    for (const until = Date.now() + 30_000; (await inCenter('"open"')) !== "open"; await pause(1_000)) {
+      if (Date.now() > until) throw new Error("Open EF Center opened no EF Center page");
+    }
+    await pause(3_000);
+  }
+  if ((await inCenter(press("Models & Budget"))) !== "ok") {
+    await doInCenter("show every page", press("See all"));
+    await doInCenter("open System", press("System"));
+    await doInCenter("open Models & Budget", press("Models & Budget"));
+  }
+  await doInCenter(
+    "type the limit",
+    `(() => { const label = [...document.querySelectorAll("label")].find((item) => item.textContent.includes("Project limit")); if (!label) return "no Project limit box: " + document.body.innerText.slice(0, 600); const input = label.querySelector("input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "${String(dollars)}"); input.dispatchEvent(new Event("input", { bubbles: true })); label.parentElement.querySelector("button").setAttribute("data-smoke", "save"); return "ok"; })()`,
+  );
+  await pause(500);
+  await doInCenter("press Save", `(() => { document.querySelector('[data-smoke="save"]').click(); return "ok"; })()`);
+  await pause(1_000);
+  await inCenter(press("Raise it"));
+  await doInCenter("see the new limit", `document.body.innerText.includes("Project limit: $${dollars.toFixed(2)}") ? "ok" : document.body.innerText.slice(0, 600)`);
+}
+
+/** Sends a slash command from the composer. */
+async function command(text: string): Promise<void> {
+  await composer().click({ timeout: 20_000 });
+  await fused.window.keyboard.type(text);
+  await fused.window.keyboard.press("Enter");
+  await pause(800);
+  // The first Enter can only pick the command from the list.
+  if (((await composer().textContent()) ?? "").includes(text.slice(1))) await fused.window.keyboard.press("Enter");
+}
+
+async function headerSays(wanted: RegExp, ms: number): Promise<string> {
+  let header = "";
+  for (const until = Date.now() + ms; !wanted.test(header); await pause(1_000)) {
+    header = (await fused.window.locator("[data-ef-status]").first().getAttribute("title", { timeout: 2_000 }).catch(() => "")) ?? "";
+    if (!wanted.test(header) && Date.now() > until) throw new Error(`the header never said ${String(wanted)} (${header || "no header"})`);
+  }
+  return header;
+}
+
+/** Closes and opens the app: the closing line is in the chat once, the header says the same, and no model is asked. */
+async function reopened(line: RegExp, header: RegExp): Promise<string> {
+  await pause(5_000);
+  const asked = model.seen.length;
+  await fused.close({ keepProfile: true });
+  fused = await fusedApp();
+  const shown = await headerSays(header, 60_000);
+  await waitForScreen(line, 30_000);
+  await pause(10_000);
+  const times = (await screen()).match(new RegExp(line.source, "g"))?.length ?? 0;
+  if (times !== 1) throw new Error(`the closing line is in the chat ${String(times)} times`);
+  if (model.seen.length !== asked) throw new Error(`reopening asked the model ${String(model.seen.length - asked)} time(s) with nobody typing`);
+  return `line once; ${shown}`;
+}
+
+/**
+ * A person with a priced model: a low Project limit typed in EF Center parks the build, a raise carries it on, and
+ * /stop ends it. After each the app is closed and opened again, and the chat and the header still say how it stands.
+ */
+describe("fused app: how a build ends stays on screen", () => {
+  beforeAll(async () => {
+    await closeFusedApp();
+    // Twenty-five thousand dollars a million tokens, one token each way: five cents a call, and nobody is billed.
+    useStandInModel(model.url, 25_000);
+    fused = await fusedApp();
+  }, 55_000);
+
+  it("8. plan the app again, with a priced model", async () => {
+    await step(8, [], "Plan ready and the start card", async () => {
+      await waitForScreen(/EF Brain/, 60_000);
+      const planned = await describeAndPlan();
+      await waitForScreen(/Estimated build/, 30_000);
+      return planned;
+    });
+  }, PLAN_MS + 180_000);
+
+  it("9. a build over the Project limit parks, and says where the limit is raised", async () => {
+    await step(9, [8], "Models & Budget, Project limit, spending cap reached, header Paused", async () => {
+      await setProjectLimit(0.5);
+      await answer("Start without installing");
+      const said = await waitForScreen(/spending cap reached[^\n]*Models & Budget[^\n]*\/resume/, 120_000);
+      const header = await headerSays(/Paused|Parked/, 60_000);
+      return `${said.slice(0, 120)} | ${header}`;
+    });
+  }, 300_000);
+
+  it("10. opened again, the parked build is still said, once, and nothing is asked", async () => {
+    await step(10, [9], "the cap line in the chat once, header Paused, no model call", async () => reopened(/spending cap reached/, /Paused|Parked/));
+  }, 200_000);
+
+  it("11. raised and resumed, then stopped by the person", async () => {
+    await step(11, [10], "Raise it, /resume, /stop, header", async () => {
+      await setProjectLimit(500);
+      model.holdWorkers = true;
+      const before = model.seen.length;
+      // Reopened, the chat first asks: its Resume is what /resume does.
+      if ((await cardText()).includes("Resume the stopped build work")) await answer("Resume the stopped build work");
+      else await command("/resume");
+      for (const until = Date.now() + 120_000; model.seen.length === before; await pause(1_000)) {
+        if (Date.now() > until) throw new Error("the resumed build never asked its coder");
+      }
+      await pause(3_000);
+      await command("/stop");
+      const said = await waitForScreen(/(Build stopped|You stopped)[^\n]*\/resume/, 90_000);
+      const header = await headerSays(/Build stopped/, 60_000);
+      return `${said.slice(0, 120)} | ${header}`;
+    });
+  }, 300_000);
+
+  it("12. opened again, the stopped build is still said, and nothing is asked", async () => {
+    await step(12, [11], "the stop line in the chat, header Build stopped, no model call", async () => reopened(/(Build stopped|You stopped)[^\n]*\/resume/, /Build stopped/));
   }, 200_000);
 });
