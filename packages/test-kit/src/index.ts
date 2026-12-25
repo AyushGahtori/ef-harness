@@ -26,7 +26,7 @@ export {
 } from "./daemon.js";
 export { gitRepo, buildGitTemplate, runGit, GIT_SHAPES, type GitRepo, type GitShape } from "./git.js";
 export { newPage, type TestPage } from "./browser.js";
-export { closeFusedApp, fusedApp, type FusedApp } from "./fused-app.js";
+export { closeFusedApp, fusedApp, useStandInModel, type FusedApp } from "./fused-app.js";
 export { FastTierViolation, GUARDED_SPAWN_FUNCTIONS } from "./violation.js";
 export {
   BUDGET_LIMITS,
