@@ -25,8 +25,9 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
   "When the input has a product section, it is the agreed first version. Design that version and nothing more: what is listed as later gets no table, route, screen or feature, but the design must not block it.",
   "Every feature serves at least one capability requirement, and the permissions in the requirements are the only authority on who may do what.",
-  "A question that a contract, table or task depends on is decided, with its reason in an adr, and not left in open_questions.",
+  "A question that a contract, table, task or anything a person sees on a screen depends on is decided, with its reason in an adr, and not left in open_questions.",
+  "What a person sees is what they pay and get: an action that saves a value shown earlier sends the value they saw and is refused when it has changed, and a request with an idempotency key says what happens when the key comes again with other content.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.7.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.8.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

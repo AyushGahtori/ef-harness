@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — one form for route handlers and one signature for each export
 import { describe, expect, it } from "vitest";
-import { buildingBlocks, handlerMisfits, isRequestHandler, usesStarterRoutes } from "../../src/phase0/handlers.js";
+import { buildingBlocks, handlerMisfits, unnamedHandlers, isRequestHandler, usesStarterRoutes } from "../../src/phase0/handlers.js";
 import { linkMisfits } from "../../src/system-arch/nav.js";
 import { MAX_TASK_AUTHOR_REPAIRS, authorTasks, settleSignatures, type AuthorWorld, type TaskAuthorNode, type TaskDetail } from "../../src/task-author/index.js";
 
@@ -90,6 +90,21 @@ describe("a handler in another shape", () => {
     expect(told).toHaveLength(MAX_TASK_AUTHOR_REPAIRS);
     expect(told[0]).toContain("a route handler is GET(request: Request");
     expect(out.get("route")!.detail.exports[0]!.signature).toBe("GET(request: Request, context: { params: Record<string, string> }): Promise<Response>");
+  });
+});
+
+describe("a handler file without a handler", () => {
+  const contracts = [{ id: "contract:create-order", producer: "F-Orders", method: "POST", route: "/api/orders" }];
+  const own = { featureId: "F-Orders", writeScope: ["src/features/orders/handlers/create-order.ts"], contractIds: ["contract:create-order"] };
+  const other = [{ name: "postOrder", signature: "postOrder(db: DatabaseSync, input: OrderInput): HandlerResult" }];
+
+  it("is one message that names the export to make", () => {
+    expect(unnamedHandlers(own, contracts, other)).toEqual([expect.stringMatching(/serves POST \/api\/orders.*export POST\(request: Request/)]);
+  });
+  it("is quiet with a handler, for a store, and for a feature that only calls the address", () => {
+    expect(unnamedHandlers(own, contracts, [...other, { name: "POST", signature: "POST(request: Request): Promise<Response>" }])).toEqual([]);
+    expect(unnamedHandlers({ ...own, writeScope: ["src/features/orders/order-store.ts"] }, contracts, other)).toEqual([]);
+    expect(unnamedHandlers({ ...own, featureId: "F-Menu" }, contracts, other)).toEqual([]);
   });
 });
 

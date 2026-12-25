@@ -297,8 +297,20 @@ function stackSection(plan: AssembledPlan): string[] {
     "",
     plan.errorEnvelope.length > 0 ? "```ts\n" + plan.errorEnvelope + "\n```" : "",
     "",
-    ...(plan.adrs.length > 0 ? ["### Architecture decisions", "", ...plan.adrs.flatMap((adr) => [`#### ${adr.title}`, "", adr.choice, ""])] : []),
+    ...(plan.adrs.length > 0 ? ["### Architecture decisions", "", ...plan.adrs.flatMap(decisionBlock)] : []),
   ];
+}
+
+const sentence = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+/** One decision: the choice, what else was possible, what it costs, when to look again. Old plans have the choice only. */
+function decisionBlock(adr: AssembledPlan["adrs"][number]): string[] {
+  const record = [
+    ...(adr.otherOptions ?? []).map((one) => `- Also possible: ${sentence(one.option)} Not taken: ${sentence(one.whyNot)}`),
+    ...(adr.worse ? [`- What gets worse: ${sentence(adr.worse)}`] : []),
+    ...(adr.rethinkWhen ? [`- Think again when: ${sentence(adr.rethinkWhen)}`] : []),
+  ];
+  return [`#### ${adr.title}`, "", adr.choice, "", ...(record.length > 0 ? [...record, ""] : [])];
 }
 
 function environmentSection(plan: AssembledPlan): string[] {

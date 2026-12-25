@@ -1,3 +1,5 @@
+import { unweighedDecisions } from "./decision-records.js";
+import { coverPlanOf, missingRisks } from "./risk-cover.js";
 import {
   TOUCHES_TAGS,
   countSkeletonWords,
@@ -141,6 +143,8 @@ export class SystemArchitectureSynthesizer {
         // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
         const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
         blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
+        // Asked of new plans only: a draft made before the product plan existed is left as it is.
+        if (input.product) blocking = [...blocking, ...unweighedDecisions(skeleton.adrs), ...missingRisks(coverPlanOf(skeleton))];
         if (split.size > 0) {
           const said = [...split].map(([part, home]) => `make ${part} part of ${home}`).join(", ");
           blocking = [...blocking, violation("feature_too_small", `A feature is an area with its own data or pages. These own no table and work only on another's data: ${said} (move their requirements, contracts, screens and seams there and remove them).`, [...split.keys()])];
@@ -595,14 +599,14 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   '  "rules": [{ "id": "rule:id", "text": "text", "scope_predicate": { "any": ["interactive_ui"], "all": [] }, "check_kind": "contract" }],',
   '  "conventions": ["non-blank convention string"],',
   '  "env_manifest": [{ "name": "ENV_VAR_NAME", "required": true, "description": "text" }],',
-  '  "risks": [{ "id": "risk:id", "text": "text", "impact": "text", "mitigation": "text", "owner_feature": "F-Feature" }],',
+  '  "risks": [{ "id": "risk:id", "text": "text", "impact": "text", "mitigation": "text", "owner_feature": "F-Feature", "covers": ["contract:name"] }],',
   '  "topology": { "directories": ["src/core"], "packages": [{ "name": "app-web", "path": ".", "runtime": "browser" }] },',
   '  "stack": [{ "name": "TypeScript", "version": "5", "boundary": "text" }],',
   '  "auth": { "model": "text", "tenant": "text", "session": "text", "contract_id": "contract:auth-session" },',
   '  "feature_map": [{ "id": "F-Feature", "title": "text", "depends_on": [], "requirements": ["R1", "R7"], "owns": ["entity:Name"] }],',
   '  "seams": [{ "id": "seam:a-b", "from": "F-A", "to": "F-B", "contract_id": "contract:name" }],',
   '  "diagrams": [{ "id": "diagram:context", "kind": "context", "source": "flowchart LR\\n  A[User] --> B[App]" }],',
-  '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"] }],',
+  '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"], "other_options": [{ "option": "text", "why_not": "text" }], "worse": "text", "rethink_when": "text" }],',
   '  "events": [{ "id": "event:name", "name": "event.name", "owner": "F-Feature" }],',
   '  "routes": [{ "kind": "page_route", "value": "/", "owner": "F-Feature" }],',
   '  "error_envelope": "text",',
@@ -629,6 +633,8 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "- Each entity has exactly one owner (entity.owner == the single feature in feature_map listing it in owns, or omit owns). component.name must not duplicate entity.table.",
   "- Every entity.owner, contract.producer (or 'phase0-foundation'), contract.consumers[], seam.from, seam.to, event.owner, route.owner must resolve to a feature in feature_map (or 'phase0-foundation').",
   "- Every adr.justified_by must be non-empty and cite supplied decision or research IDs.",
+  "- risks: look at every address a stranger can write to (made-up or endless requests), every stored detail about a person, passwords and phone numbers on a Wi-Fi without https, a lost data file, and two people saving at once. One risk for each open write address and each table about people, with their ids in covers. A mitigation is something a contract or screen does, or starts with \"Accepted:\" or \"The owner\". Never promise a test, a backup or a check that no screen or contract does.",
+  "- Every adr weighs its choice in plain words: other_options names a real alternative and why it lost here, worse what this app pays for the choice, rethink_when the event that makes it wrong. None of them says the choice again.",
 ].join("\n");
 
 /**

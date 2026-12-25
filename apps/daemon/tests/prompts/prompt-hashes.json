@@ -28,8 +28,8 @@
     "sha256": "bd5cc55f7e12655a090d9100e9730a96849d63c4cf18ea266c7f47ab4bdab0d4"
   },
   "product-plan.role": {
-    "version": "1.12.0",
-    "sha256": "e4b5ec733860af5bc1c3b6bda9150107915bea576e88719abd71e71b59ea2a22"
+    "version": "1.13.0",
+    "sha256": "76411476c39ea18e4f42009d499e4fb9c6c5f242383ac6ece326b419a62ff43b"
   },
   "product-research.role": {
     "version": "1.2.0",
@@ -68,8 +68,8 @@
     "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
   },
   "system-architect.role": {
-    "version": "1.7.0",
-    "sha256": "100854fa16281d6840f49472ee364061ac111cf107dd22d275dda29f652ba7ce"
+    "version": "1.8.0",
+    "sha256": "5ca77351f7ad1fc166cfadba61e609523bcca89713e6a3000cbc30229de4f1a7"
   },
   "system-architect.zone2": {
     "version": "1.0.0",

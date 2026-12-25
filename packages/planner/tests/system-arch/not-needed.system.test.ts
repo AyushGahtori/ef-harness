@@ -29,6 +29,10 @@ function draft(): string {
   for (const contract of value.contracts) if (contract.id === "contract:auth-session") contract.producer = "F-Foundation";
   const signIn = (value.contracts as { id: string; route?: string }[]).find((contract) => contract.id === "contract:auth-session")!;
   signIn.route = "/api/session";
+  // Weighed decisions and covered risks, so that no repair is asked for them here.
+  const more = value as unknown as { adrs: Record<string, unknown>[]; risks: Record<string, unknown>[]; contracts: { id: string }[]; entities: { id: string }[] };
+  for (const adr of more.adrs) Object.assign(adr, { other_options: [{ option: "A hosted database", why_not: "Somebody would pay and run it" }], worse: "One machine holds all of it", rethink_when: "A second kitchen joins" });
+  more.risks.push({ id: "risk:open", text: "Strangers send made-up data", mitigation: "Accepted: nothing stops it", covers: [...more.contracts, ...more.entities].map((one) => one.id).filter((id) => id !== "contract:auth-session") });
   (value as unknown as { routes: unknown[] }).routes.push({ kind: "http_route", value: "/api/session", owner: "F-Foundation" });
   return JSON.stringify(value);
 }

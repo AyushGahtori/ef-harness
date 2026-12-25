@@ -20,16 +20,16 @@
     "sha256": "a62262e8666cefe08543103dc010bef9cd2e5183297ae632181833e5b1bd87be"
   },
   "system-architect.schema-guide": {
-    "version": "1.1.0",
-    "sha256": "8c0dd5f5b6904b722824b12b5533473ecd2247dd1fbb1d25b773985b30cba3be"
+    "version": "1.2.0",
+    "sha256": "c68e2433d4f79ed6ca774d20b912d74bef836f337b2cca1889616ea4558ee421"
   },
   "task-author.role": {
     "version": "1.0.0",
     "sha256": "747fa78269f7dbd022b9a8454f13cfe7375506fa756246a7de7f5c25b5b76843"
   },
   "task-author.schema-guide": {
-    "version": "1.4.0",
-    "sha256": "830e3dc23b955770751595a512367da79d7fcef32ff1b83bad5feaa9e36209c1"
+    "version": "1.5.0",
+    "sha256": "ca574ce5bba35bb49f6a652e7f75c4e18036098f41fe0e3b4ef9157f464fc61a"
   },
   "task-author.stage-guide": {
     "version": "1.1.0",

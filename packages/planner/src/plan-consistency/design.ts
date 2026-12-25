@@ -24,7 +24,7 @@ export function consistencyPlanOfDesign(draft: unknown): ConsistencyPlan {
       statuses: list(contract.statuses).map((status) => ({ code: Number(status.code), when: text(status.when) })),
     })),
     screens: list(design.screens).map((screen) => ({ route: text(screen.route), owner: text(screen.owner), signedIn: screen.signed_in === true, calls: texts(screen.calls) })),
-    entities: [],
+    entities: list(design.entities).map((entity) => ({ table: text(entity.table), columns: list(entity.fields).map((field) => text(field.name)) })),
     risks: [],
     flows: [],
     stack: [],

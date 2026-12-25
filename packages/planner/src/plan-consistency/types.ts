@@ -74,10 +74,12 @@ export interface ConsistencyPlan {
   readonly decisions: readonly { readonly id: string; readonly title: string; readonly value: string }[];
   /** How the app is run and reached, in the design's words. */
   readonly operations: string;
+  /** The design's open questions, each with what is done until the owner answers. */
+  readonly openQuestions?: readonly { readonly question: string; readonly default: string }[];
   readonly documents: readonly { readonly name: string; readonly text: string }[];
 }
 
-export type CheckLetter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m";
+export type CheckLetter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o";
 
 /** Where the fault has to be put right. Only `feature` and `design` have a model that can repair them. */
 export type Part =

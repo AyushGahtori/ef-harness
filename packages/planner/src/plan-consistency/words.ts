@@ -1,8 +1,9 @@
 /** f) Every risk is met; k) no inner names; l) personal data; m) the product plan and the design agree on a case. */
+import { personColumns } from "../system-arch/risk-cover.js";
 import { contentWords, quote, taskText } from "./shared.js";
 import type { ConsistencyPlan, Finding } from "./types.js";
 
-const OWNERS_STEP = /\b(?:the owner|the person|you)\b|\bby hand\b/i;
+const OWNERS_STEP = /\b(?:the owner|the person|you|accepted)\b|\bby hand\b/i;
 const PROMISED = /\b(?:is|are|gets?) (?:tested|checked|verified|reviewed|rehearsed)\b/i;
 const WEAK_WORDS = new Set(["test", "tested", "check", "checked", "verifi", "verified", "once", "launch", "first", "every", "server", "app"]);
 
@@ -67,20 +68,17 @@ function innerNames(plan: ConsistencyPlan): Finding[] {
       sides: [`A title reads ${quote(item.title.slice(-60))}`, "it was cut off in the middle of the sentence"],
       change: "Give it a short whole title.",
       plain: "A point under Comes later is cut off in the middle of a sentence.",
-      part: { kind: "product" },
+      part: { kind: "ef" },
     });
   }
   return found;
 }
 
-const PERSON = /^(?:customer|user|guest|member|client|patient|student|visitor|contact)_(?:name|first_name|last_name)$|(?:^|_)(?:phone|email|e_mail|birth(?:day|_date)?|street|home_address|postal_address)(?:_|$)/;
-const PEOPLE_TABLE = /^(?:customers|users|members|clients|guests|patients|students|contacts|people)$/;
-
 function personal(plan: ConsistencyPlan): Finding[] {
   const none = plan.decisions.find((item) => item.value.trim() === "no_personal_data");
   if (none === undefined) return [];
   const stored = plan.entities.flatMap((entity) =>
-    entity.columns.filter((column) => PERSON.test(column) || (PEOPLE_TABLE.test(entity.table) && /name$/.test(column))).map((column) => `${entity.table}.${column}`),
+    personColumns(entity.table, entity.columns).map((column) => `${entity.table}.${column}`),
   );
   if (stored.length === 0) return [];
   return [
@@ -91,7 +89,7 @@ function personal(plan: ConsistencyPlan): Finding[] {
       sides: ['A decision says the app keeps "no personal data"', `it stores ${stored.join(", ")}`],
       change: "The decision has to say which details about people are kept.",
       plain: `The decisions say no details about people are kept, but the app stores ${stored.map((one) => one.slice(one.indexOf(".") + 1).replace(/_/g, " ")).join(", ")}.`,
-      part: { kind: "product" },
+      part: { kind: "ef" },
     },
   ];
 }
