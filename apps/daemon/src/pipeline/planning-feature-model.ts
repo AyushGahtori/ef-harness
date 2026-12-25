@@ -45,6 +45,7 @@ import {
 } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
 import { askAgainForUnrunnable, unrunnableChecks, unrunnableNote } from "./unrunnable-checks.js";
+import { readProductPlan } from "./product-plan-stage.js";
 import { plannerPromptInput } from "./planner-prompt-input.js";
 import {
   assertOracleCandidate,
@@ -744,6 +745,7 @@ export async function authorTaskDetails(
       status: String(row.status),
       fields: parseJsonRecord(row.fields),
     }));
+    const product = readProductPlan(self.stateDb);
     const planned = planAuthorWorld({
       nodes,
       draft: readCheckpointDraft(path.dirname(self.stateDb.databasePath), (event, error) =>
@@ -753,6 +755,8 @@ export async function authorTaskDetails(
       tasks: [],
       masterPlan,
       ...ownTestCommand(self.stateDb, self.workspaceDir),
+      // Without it FI-APP's text does not know that others use the app, and keeps its start to one computer.
+      ...(product ? { product } : {}),
     });
     // FI-APP is written from the plan, so no patch reaches it: what the walk left for it is something its text must do.
     const fixes = readWalkFixes(self.stateDb)["FI-APP"];

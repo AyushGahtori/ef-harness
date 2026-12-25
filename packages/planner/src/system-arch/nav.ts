@@ -91,13 +91,19 @@ function nameOf(route: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/**
+ * "Set the password (only before one exists)": the bracket is the architect's note, not what the link says, and no
+ * click finds it. A note is three words or more; "Prices (EUR)" stays.
+ */
+const linkWords = (words: string): string => words.replace(/\s*[([](?:[^()[\]\s]+\s+){2,}[^()[\]]*[)\]]\s*$/, "").trim();
+
 export function navPlan(screens: readonly NavScreen[], contracts: readonly NavContract[]): NavPlan {
   const routes = new Set(screens.map((item) => item.route));
   const { signIn, signUp, setup } = entrancesOf(screens, contracts);
   const entry = (route: string): boolean => route === signIn || route === setup || route === signUp;
   const signedIn = (item: NavScreen): boolean => !entry(item.route) && (item.signed_in ?? PRIVATE.test(item.route));
   const titles = new Map(screens.map((item) => [item.route, item.title ?? nameOf(item.route)] as const));
-  const named = screens.flatMap((item) => (item.reached_from ?? []).filter((link) => routes.has(link.from) && link.words.trim() !== "").map((link) => ({ ...link, to: item.route })));
+  const named = screens.flatMap((item) => (item.reached_from ?? []).filter((link) => routes.has(link.from) && link.words.trim() !== "").map((link) => ({ ...link, words: linkWords(link.words), to: item.route })));
   // A new account is made from the sign-in page.
   const links = signIn !== undefined && signUp !== undefined && !named.some((link) => link.to === signUp) ? [...named, { from: signIn, words: titles.get(signUp)!, to: signUp }] : named;
   const signed = screens.filter(signedIn).map((item) => item.route);
@@ -197,7 +203,8 @@ export function linkedJourneys<T extends readonly JourneyStep[] | undefined>(jou
   return journeys.map((journey) => {
     let inside = false;
     let at = "";
-    return journey?.flatMap((step): JourneyStep[] => {
+    return journey?.flatMap((written): JourneyStep[] => {
+      const step = written.do === "click" ? { ...written, target: written.target.replace(/^(role=link\[name=)(.*)\]$/, (_all, start: string, name: string) => `${start}${linkWords(name)}]`) } : written;
       const link = step.do === "goto" && !inside ? left.find((item) => item.to === step.path && !used.has(item.to)) : undefined;
       if (step.do === "goto") at = step.path;
       inside = signedAfter(inside, step, at, nav.entrances);
