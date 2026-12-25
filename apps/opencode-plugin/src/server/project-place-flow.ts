@@ -222,9 +222,7 @@ export class ProjectPlaceFlow {
     this.talked.set(sessionID, [...earlier, { role: "user" as const, text }, { role: "assistant" as const, text: reply }].slice(-MAX_TALK));
     if (!open) return { text: reply };
     await this.closeCard(sessionID, open);
-    const line = (open.texts[0] ?? "").replace(/\s+/g, " ").trim();
-    const request = line.length > 80 ? `${line.slice(0, 79)}…` : line;
-    return { text: `${reply}\n\nI still have your request: “${request}”. Tell me to go ahead when you want it.` };
+    return { text: `${reply}\n\nI still have your request: “${shortened(open.texts[0] ?? "")}”. Tell me to go ahead when you want it.` };
   }
 
   /** Request or talk. When nothing can say, the message counts as a request, so it is never silently dropped. */
@@ -532,11 +530,11 @@ export class ProjectPlaceFlow {
     }
 
     if (isOffline) {
-      this.takeRequest(sessionID);
-      await this.host.post(sessionID, {
-        text: continueMsg || "No internet connection detected for the active cloud model. Reconnect or switch to a local model in Connections.",
-        transient: true,
-      });
+      // Nothing ran, so the request is kept: the person's next go-ahead shows the card again.
+      const open = this.waiting.get(sessionID);
+      if (open) open.formID = undefined;
+      const offline = continueMsg || "No internet connection detected for the active cloud model. Reconnect or switch to a local model in Connections.";
+      await this.host.post(sessionID, { ...(await this.talk(sessionID, CONTINUE_PROJECT, offline, open)), transient: true });
       return;
     }
 
@@ -546,7 +544,10 @@ export class ProjectPlaceFlow {
     if (startedLoop || (continueMsg.length > 0 && isGreetingOnly)) {
       await this.host.storage.set(choiceKey(sessionID), "here" as never);
       this.takeRequest(sessionID);
-      await this.host.post(sessionID, { text: continueMsg || "Loaded project context and continuing from where it left off." });
+      const said = continueMsg || "Loaded project context and continuing from where it left off.";
+      // The run that just started does not read these words, so say so instead of dropping them.
+      const unsent = isGreetingOnly ? "" : `\n\nI have not acted on “${shortened(pendingText)}” yet. Send it again when this run has finished.`;
+      await this.host.post(sessionID, { text: `${said}${unsent}` });
       // Ensure live Updates stream attaches even if the first pipeline.stage event fired slightly after project.continue returned.
       if (startedLoop && this.host.onContinueStarted) {
         await Promise.resolve(this.host.onContinueStarted(sessionID)).catch(() => undefined);
@@ -587,6 +588,12 @@ interface Option {
   readonly value: string;
   readonly label: string;
   readonly description: string;
+}
+
+/** A request on one line, short enough to quote back. */
+function shortened(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
 const held = (question: string): TurnOutcome => ({ text: `${question} Answer the card below. Nothing has been sent yet.` });

@@ -28,6 +28,8 @@ describe("a second idea in the same folder, in a real OpenCode", () => {
     // No provider key, so the reply says so; the message itself is now the project's history.
     await until("the first chat's reply", async () => /provider key/i.test(await messages(first)), 120_000, 1000);
 
+    // A folder with no files of its own is never asked about: the project's first file is what makes this a question.
+    fs.writeFileSync(path.join(live.projectDir, "notes.txt"), "notes of the first project\n");
     const second = await newChat();
     await live.api("POST", `/api/session/${second}/prompt`, { text: IDEA });
     const form = await until(
@@ -60,7 +62,8 @@ describe("a second idea in the same folder, in a real OpenCode", () => {
     await live.api("POST", `/api/session/${third}/prompt`, { text: "Add a wishlist to it" });
     const form = await until("the project question", async () => ((await live.api("GET", `/api/session/${third}/form`)).json?.data ?? [])[0], 90_000, 1000);
     expect((await live.api("POST", `/api/session/${third}/form/${form.id}/reply`, { answer: { decision: "here" } })).status).toBe(204);
-    await until("the held message's reply", async () => /provider key/i.test(await messages(third)), 120_000, 1000);
+    // "here" continues the project. Without a way to reach a cloud model the plugin says so and keeps the request.
+    await until("the held message's reply", async () => /provider key|I still have your request/i.test(await messages(third)), 120_000, 1000);
     const location = String((await live.api("GET", `/api/session/${third}`)).json?.data?.location?.directory ?? "");
     expect(location.toLowerCase()).toBe(live.projectDir.toLowerCase());
   }, 420_000);

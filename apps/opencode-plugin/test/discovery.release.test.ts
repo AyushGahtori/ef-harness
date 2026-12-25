@@ -12,7 +12,10 @@ import { sleep, startLive, until, type Live } from "./support/live.js";
  * step pending instead of retrying.
  */
 
-describe("EF discovery in stock OpenCode v2.4.5 with the real model (no EF UI, native forms only)", () => {
+const LIVE_MODEL = process.env.EF_LIVE_MODEL === "1";
+const SUITE = "EF discovery in stock OpenCode v2.4.5 with the real model (no EF UI, native forms only)";
+
+describe.skipIf(!LIVE_MODEL)(LIVE_MODEL ? SUITE : `${SUITE} [skipped: needs EF_LIVE_MODEL=1 and a real model]`, () => {
   let live: Live;
   let sessionID: string;
   beforeAll(async () => {

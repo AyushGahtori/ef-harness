@@ -269,7 +269,9 @@ describe("the answer", () => {
     await t.answer(CONTINUE_PROJECT);
     expect(t.paramsOf("project.continue")).toEqual({ execute: true });
     expect(t.sent).toEqual([]);
-    expect(t.steps).toEqual(["post:Continuing project from partial architecture (80% done — completing missing 20%)."]);
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0]).toContain("post:Continuing project from partial architecture (80% done — completing missing 20%).");
+    expect(t.steps[0]).toContain("I have not acted on “Build a tiny notes tool");
   });
 
   it("Continue this project reports offline cloud error cleanly without marking the session as permanently placed", async () => {
@@ -282,10 +284,15 @@ describe("the answer", () => {
         message: "Offline detected: your active cloud model (copilot) cannot be reached.",
       },
     });
-    await t.flow.gate("ses-1", "hi");
+    await t.flow.gate("ses-1", IDEA);
     await t.answer(CONTINUE_PROJECT);
     expect(t.sent).toEqual([]);
-    expect(t.steps).toEqual(["post:Offline detected: your active cloud model (copilot) cannot be reached."]);
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0]).toContain("post:Offline detected: your active cloud model (copilot) cannot be reached.");
+    expect(t.steps[0]).toContain("I still have your request: “Build a tiny notes tool");
+    // The request is still there: going ahead shows the card again.
+    expect(await t.flow.gate("ses-1", "here")).not.toBeNull();
+    expect(t.cards).toHaveLength(2);
   });
 
   it("a folder that cannot be used, or an answer it cannot read, asks again and says why", async () => {
