@@ -1,0 +1,699 @@
+{
+ "product": {
+  "problem": "Orders get lost.",
+  "success": "Each order is seen.",
+  "nothing_left_out": "",
+  "actors": [],
+  "patterns": [],
+  "permissions": [],
+  "lifecycles": [],
+  "rules": [],
+  "assumptions": [],
+  "capabilities": [
+   {
+    "id": "CAP-add-product",
+    "title": "Add a bread",
+    "actor": "owner",
+    "story": "Add a bread.",
+    "priority": "must",
+    "reason": "needed",
+    "basis": [
+     "D-1"
+    ],
+    "acceptance": [
+     {
+      "given": "no bread yet",
+      "when": "the owner adds Rye",
+      "then": "Rye is on the menu"
+     }
+    ],
+    "failure_cases": [
+     {
+      "goes_wrong": "the price has letters",
+      "sees": "'price must be a number'"
+     }
+    ]
+   },
+   {
+    "id": "CAP-place-order",
+    "title": "Place an order",
+    "actor": "owner",
+    "story": "Place an order.",
+    "priority": "must",
+    "reason": "needed",
+    "basis": [
+     "D-1"
+    ],
+    "acceptance": [
+     {
+      "given": "a bread in the basket",
+      "when": "the customer orders",
+      "then": "the order is confirmed"
+     }
+    ],
+    "failure_cases": [
+     {
+      "goes_wrong": "the customer taps the button twice",
+      "sees": "the owner sees one order"
+     }
+    ]
+   }
+  ]
+ },
+ "features": [
+  {
+   "id": "F-Menu",
+   "proves": [
+    "CAP-add-product#1"
+   ],
+   "journey": [
+    {
+     "do": "goto",
+     "path": "/owner"
+    },
+    {
+     "do": "fill",
+     "target": "label=Name",
+     "value": "Rye"
+    },
+    {
+     "do": "click",
+     "target": "role=button[name=Add product]"
+    },
+    {
+     "do": "expectText",
+     "text": "Rye"
+    },
+    {
+     "do": "reload"
+    },
+    {
+     "do": "expectText",
+     "text": "Rye"
+    }
+   ]
+  },
+  {
+   "id": "F-Orders",
+   "proves": [
+    "CAP-place-order#1"
+   ],
+   "journey": [
+    {
+     "do": "goto",
+     "path": "/"
+    },
+    {
+     "do": "click",
+     "target": "role=button[name=Order]"
+    },
+    {
+     "do": "expectText",
+     "text": "Order placed"
+    },
+    {
+     "do": "request",
+     "method": "POST",
+     "path": "/api/orders",
+     "body": "{\"key\":\"k2\",\"customerName\":\"Ana\",\"items\":[]}"
+    },
+    {
+     "do": "expectStatus",
+     "status": 201
+    }
+   ]
+  }
+ ],
+ "tasks": [
+  {
+   "id": "P0.1",
+   "type": "phase0",
+   "featureId": "phase0-foundation",
+   "wave": 0,
+   "goal": "Set up the project and its test runner",
+   "dependsOn": [],
+   "writeScope": [
+    "package.json"
+   ],
+   "contractIds": [],
+   "exports": [],
+   "consumes": [],
+   "delivers": [],
+   "behaviors": [
+    "Set up the project and its test runner"
+   ],
+   "checks": [],
+   "detail": {
+    "steps": [
+     {
+      "file": "package.json",
+      "title": "Set up",
+      "detail": "Set up the project; tests run with node:test."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "the folder already holds a package.json",
+      "handling": "It is kept and only the missing scripts are added."
+     }
+    ],
+    "invariants": [],
+    "exports": [],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "product-store",
+   "type": "leaf",
+   "featureId": "F-Menu",
+   "wave": 1,
+   "goal": "Keep products in the database",
+   "dependsOn": [],
+   "writeScope": [
+    "src/features/menu/store.ts"
+   ],
+   "contractIds": [],
+   "exports": [
+    "productStore"
+   ],
+   "consumes": [],
+   "delivers": [],
+   "behaviors": [
+    "Keep products in the database"
+   ],
+   "checks": [],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/menu/store.ts",
+      "title": "Store",
+      "detail": "listProducts(db: DatabaseSync): Product[] reads every product."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "the table is empty",
+      "handling": "An empty list."
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "productStore",
+      "signature": "productStore: { list(db: DatabaseSync): Product[] }"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "products-handler",
+   "type": "leaf",
+   "featureId": "F-Menu",
+   "wave": 1,
+   "goal": "Answer GET and POST /api/products",
+   "dependsOn": [
+    "product-store"
+   ],
+   "writeScope": [
+    "src/features/menu/handlers/products.ts",
+    "tests/menu/products.test.ts"
+   ],
+   "contractIds": [
+    "contract:list-products",
+    "contract:create-product"
+   ],
+   "exports": [
+    "GET",
+    "POST"
+   ],
+   "consumes": [
+    {
+     "feature": "F-Menu",
+     "export": "productStore"
+    }
+   ],
+   "delivers": [
+    "CAP-add-product"
+   ],
+   "behaviors": [
+    "Answer GET and POST /api/products"
+   ],
+   "checks": [
+    {
+     "id": "check-create",
+     "kind": "api",
+     "entryPoint": "POST /api/products",
+     "input": "{\"name\":\"Rye\",\"priceMinor\":400}",
+     "expected": "201",
+     "assertion": "expect(res.status).toBe(201); expect(body.name).toBe('Rye')"
+    }
+   ],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/menu/handlers/products.ts",
+      "title": "Handlers",
+      "detail": "The POST handler answers 201 with the new product."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "a name of 81 characters",
+      "handling": "400 with the message 'name is too long'; nothing is written."
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "GET",
+      "signature": "GET(request: Request, context: { params: Record<string, string> }): Promise<Response>"
+     },
+     {
+      "name": "POST",
+      "signature": "POST(request: Request, context: { params: Record<string, string> }): Promise<Response>"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "menu-page",
+   "type": "leaf",
+   "featureId": "F-Menu",
+   "wave": 1,
+   "goal": "Show the menu and the form to add a product",
+   "dependsOn": [
+    "products-handler"
+   ],
+   "writeScope": [
+    "src/features/menu/ui/menu-page.tsx"
+   ],
+   "contractIds": [
+    "contract:list-products",
+    "contract:create-product"
+   ],
+   "exports": [],
+   "consumes": [],
+   "delivers": [
+    "CAP-add-product"
+   ],
+   "behaviors": [
+    "Show the menu and the form to add a product"
+   ],
+   "checks": [
+    {
+     "id": "check-menu-empty",
+     "kind": "ui",
+     "entryPoint": "/ role=heading[name=Menu]",
+     "input": "",
+     "expected": "\"Nothing yet\"",
+     "assertion": "expect(getByRole('status')).toHaveText('Nothing yet')"
+    },
+    {
+     "id": "check-add",
+     "kind": "ui",
+     "entryPoint": "/owner role=button[name=Add product]",
+     "input": "\"Rye\"",
+     "expected": "\"Rye\"",
+     "assertion": "expect(getByRole('listitem', { name: 'Rye' })).toBeVisible()"
+    }
+   ],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/menu/ui/menu-page.tsx",
+      "title": "Page",
+      "detail": "MenuPage lists the products and adds one with the form."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "the list cannot be read",
+      "handling": "The alert reads 'The menu could not be read.'"
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "MenuPage",
+      "signature": "MenuPage(): JSX.Element"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "order-store",
+   "type": "leaf",
+   "featureId": "F-Orders",
+   "wave": 1,
+   "goal": "Keep orders, newest first, at most 200 rows",
+   "dependsOn": [],
+   "writeScope": [
+    "src/features/orders/store.ts"
+   ],
+   "contractIds": [],
+   "exports": [
+    "orderStore"
+   ],
+   "consumes": [],
+   "delivers": [],
+   "behaviors": [
+    "Keep orders, newest first, at most 200 rows"
+   ],
+   "checks": [],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/orders/store.ts",
+      "title": "Store",
+      "detail": "Orders are read newest first, at most 200 rows. A repeated order key keeps one order; a restore test copies the database file back."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "two orders at the same moment",
+      "handling": "The later one is first."
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "orderStore",
+      "signature": "orderStore: { add(db: DatabaseSync, order: NewOrder): Order }"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "order-handler",
+   "type": "leaf",
+   "featureId": "F-Orders",
+   "wave": 1,
+   "goal": "Answer POST /api/orders and GET /api/orders",
+   "dependsOn": [
+    "order-store"
+   ],
+   "writeScope": [
+    "src/features/orders/handlers/orders.ts"
+   ],
+   "contractIds": [
+    "contract:create-order",
+    "contract:list-orders"
+   ],
+   "exports": [],
+   "consumes": [
+    {
+     "feature": "F-Orders",
+     "export": "orderStore"
+    }
+   ],
+   "delivers": [
+    "CAP-place-order"
+   ],
+   "behaviors": [
+    "Answer POST /api/orders and GET /api/orders"
+   ],
+   "checks": [
+    {
+     "id": "check-order",
+     "kind": "api",
+     "entryPoint": "POST /api/orders",
+     "input": "{\"key\":\"k1\",\"customerName\":\"Ana\",\"items\":[]}",
+     "expected": "201",
+     "assertion": "expect(res.status).toBe(201); expect(body.status).toBe('new')"
+    },
+    {
+     "id": "check-orders-401",
+     "kind": "api",
+     "entryPoint": "GET /api/orders",
+     "input": "",
+     "expected": "401",
+     "assertion": "expect(res.status).toBe(401)"
+    }
+   ],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/orders/handlers/orders.ts",
+      "title": "Handlers",
+      "detail": "A sold-out check and the write share one transaction; a repeated key returns the first order."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "the same key is sent twice",
+      "handling": "200 with the first order."
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "POST",
+      "signature": "POST(request: Request, context: { params: Record<string, string> }): Promise<Response>"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  },
+  {
+   "id": "orders-page",
+   "type": "leaf",
+   "featureId": "F-Orders",
+   "wave": 1,
+   "goal": "Show the orders to the owner",
+   "dependsOn": [
+    "order-handler"
+   ],
+   "writeScope": [
+    "src/features/orders/ui/orders-page.tsx"
+   ],
+   "contractIds": [
+    "contract:list-orders"
+   ],
+   "exports": [],
+   "consumes": [],
+   "delivers": [],
+   "behaviors": [
+    "Show the orders to the owner"
+   ],
+   "checks": [],
+   "detail": {
+    "steps": [
+     {
+      "file": "src/features/orders/ui/orders-page.tsx",
+      "title": "Page",
+      "detail": "OrdersPage shows each order."
+     }
+    ],
+    "edgeCases": [
+     {
+      "case": "no order yet",
+      "handling": "The status reads 'No orders yet.'"
+     }
+    ],
+    "invariants": [],
+    "exports": [
+     {
+      "name": "OrdersPage",
+      "signature": "OrdersPage(): JSX.Element"
+     }
+    ],
+    "acceptance": "Running the tests shows the listed cases."
+   }
+  }
+ ],
+ "contracts": [
+  {
+   "id": "contract:list-products",
+   "producer": "F-Menu",
+   "consumers": [
+    "F-Menu"
+   ],
+   "method": "GET",
+   "route": "/api/products",
+   "text": "lists the products; anyone may read it",
+   "requestType": "void",
+   "responseType": "{ products: Product[] }",
+   "statuses": [
+    {
+     "code": 200,
+     "when": "listed"
+    }
+   ]
+  },
+  {
+   "id": "contract:create-product",
+   "producer": "F-Menu",
+   "consumers": [
+    "F-Menu"
+   ],
+   "method": "POST",
+   "route": "/api/products",
+   "text": "adds a product; owner session required",
+   "requestType": "{ name: string /* 1-80 chars, trimmed */; priceMinor: number /* integer >= 0 */ }",
+   "responseType": "{ id: string; name: string }",
+   "statuses": [
+    {
+     "code": 201,
+     "when": "added"
+    },
+    {
+     "code": 400,
+     "when": "refused"
+    },
+    {
+     "code": 401,
+     "when": "no session"
+    }
+   ]
+  },
+  {
+   "id": "contract:create-order",
+   "producer": "F-Orders",
+   "consumers": [],
+   "method": "POST",
+   "route": "/api/orders",
+   "text": "places an order; no sign-in; a repeated key returns the first order",
+   "requestType": "{ key: string /* max 64 */; customerName: string; items: Item[]; note?: string }",
+   "responseType": "{ id: string; status: 'new' }",
+   "statuses": [
+    {
+     "code": 201,
+     "when": "placed"
+    },
+    {
+     "code": 200,
+     "when": "same key, the first order"
+    }
+   ]
+  },
+  {
+   "id": "contract:list-orders",
+   "producer": "F-Orders",
+   "consumers": [
+    "F-Orders"
+   ],
+   "method": "GET",
+   "route": "/api/orders",
+   "text": "lists orders newest first, at most 200 rows; owner session required",
+   "requestType": "void",
+   "responseType": "{ orders: Order[] }",
+   "statuses": [
+    {
+     "code": 200,
+     "when": "listed"
+    },
+    {
+     "code": 401,
+     "when": "no session"
+    }
+   ]
+  }
+ ],
+ "screens": [
+  {
+   "route": "/",
+   "owner": "F-Menu",
+   "signedIn": false,
+   "calls": [
+    "contract:list-products"
+   ]
+  },
+  {
+   "route": "/owner",
+   "owner": "F-Menu",
+   "signedIn": true,
+   "calls": [
+    "contract:list-products",
+    "contract:create-product"
+   ]
+  },
+  {
+   "route": "/order",
+   "owner": "F-Orders",
+   "signedIn": false,
+   "calls": [
+    "contract:create-order"
+   ]
+  },
+  {
+   "route": "/owner/orders",
+   "owner": "F-Orders",
+   "signedIn": true,
+   "calls": [
+    "contract:list-orders"
+   ]
+  }
+ ],
+ "entities": [
+  {
+   "table": "products",
+   "columns": [
+    "id",
+    "name",
+    "price_minor"
+   ]
+  },
+  {
+   "table": "orders",
+   "columns": [
+    "id",
+    "customer_name",
+    "status"
+   ]
+  }
+ ],
+ "risks": [
+  {
+   "id": "risk:double-order",
+   "text": "A double tap places two orders.",
+   "mitigation": "A repeated key returns the first order.",
+   "owner": "F-Orders"
+  },
+  {
+   "id": "risk:data-loss",
+   "text": "The file is lost.",
+   "mitigation": "The owner copies the database file by hand; a restore is tested before launch.",
+   "owner": "F-Orders"
+  }
+ ],
+ "flows": [
+  {
+   "title": "Place an order",
+   "failureModes": [
+    "The button is pressed twice: one order is created."
+   ]
+  }
+ ],
+ "stack": [
+  "Node.js",
+  "React",
+  "SQLite",
+  "TypeScript",
+  "Vite"
+ ],
+ "sharedRules": [
+  "Router (src/http/router.ts): every route handler is one export per method, METHOD(request: Request, context: { params: Record<string, string> }): Promise<Response>."
+ ],
+ "decisions": [
+  {
+   "id": "D-corpus-privacy-class",
+   "title": "privacy.class",
+   "value": "contact details"
+  }
+ ],
+ "operations": "The start command serves the pages on the local network.",
+ "documents": [
+  {
+   "name": "ARCHITECTURE.md",
+   "text": "# System\n\nOrders are kept in `orders.customer_name`.\n\n| Method | Route | Called by | Auth |\n| --- | --- | --- | --- |\n| GET | /api/products | F-Menu | open |\n"
+  },
+  {
+   "name": "PRODUCT.md",
+   "text": "# What we build\n\nCustomers order bread; the owner sees each order.\n"
+  }
+ ]
+}

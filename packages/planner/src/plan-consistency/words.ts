@@ -29,7 +29,7 @@ function risks(plan: ConsistencyPlan): Finding[] {
   return found;
 }
 
-const SNAKE = /(?<![\w./-])[a-z]+(?:_[a-z0-9]+)+(?![\w/.(-])/g;
+const SNAKE = /(?<![\w./-])[a-z]+(?:_[a-z0-9]+)+(?![\w/(-]|\.\w)/g;
 const INNER_ID = /(?<![\w/])(?:contract|entity|rule|risk|flow|adr|arch|screen|quality|seam):[\w:.-]+|\b(?:CAP|RULE|LIFE|ACTOR)-[a-z][\w-]+|\bD-(?:corpus|proj|product)-[\w-]+/g;
 
 function innerNames(plan: ConsistencyPlan): Finding[] {
