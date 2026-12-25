@@ -225,8 +225,10 @@ export class ReadyLandFlow {
   }
 
   /** The same words as the card, for the chat, where they are still there after the app is closed and opened again. */
-  async report(payload: unknown): Promise<string | undefined> {
+  async report(payload: unknown, failures: Record<string, string> = {}): Promise<string | undefined> {
     if (rec(payload).readyToLand !== true) return undefined;
+    // After a restart nothing was heard live: the kept end brings why each task failed.
+    for (const [taskId, reason] of Object.entries(failures)) if (!this.failures.has(taskId)) this.failures.set(taskId, reason);
     const summary = await this.summarise(rec(payload));
     const again = summary.failed.length > 0 || summary.notIncluded.length > 0 ? " Say /build to try the unfinished work again." : "";
     return `${headline(summary)}. ${readyText(summary, path.basename(this.host.directory))}${again}`;

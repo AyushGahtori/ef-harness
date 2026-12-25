@@ -42,7 +42,7 @@ import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, type BehaviourReport } from "./journey-check.js";
-import { mergeRefusedMessage } from "./build-outcome.js";
+import { capReachedMessage, mergeRefusedMessage } from "./build-outcome.js";
 import { closeSolvedNotes, markSetupTasksDone } from "./build-coordinator-records.js";
 
 /** A build with no event for this long is reported as slow, and again each time it passes. */
@@ -629,7 +629,6 @@ async function runClaimedBuild(
   }
 
   const cap = self.checkProjectSpendCap(runtime);
-  const dollars = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
   const capReached = finalPhaseStatus === "paused" && !cap.allowed;
 
   const summary: BuildRunResult = {
@@ -646,7 +645,7 @@ async function runClaimedBuild(
     behaviour,
     message:
       capReached
-        ? `Build paused: spending cap reached (${dollars(cap.spentMicroUsd)} of ${dollars(cap.capMicroUsd)} used). Raise the cap, then resume.`
+        ? capReachedMessage(cap.spentMicroUsd, cap.capMicroUsd)
         : finalPhaseStatus === "paused" && self.modelNote !== null
         ? `Build paused: ${self.modelNote}`
         : finalPhaseStatus === "completed"

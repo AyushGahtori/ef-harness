@@ -273,7 +273,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       offerPlanForm: (sessionID) => forms.offer(sessionID),
       offerRetryForm: (sessionID, seq, text) => forms.offerRetry(sessionID, seq, text),
       offerTryForm: (sessionID, seq) => forms.offerTry(sessionID, seq),
-      buildReport: (payload) => ready.report(payload),
+      buildReport: (payload, failures) => ready.report(payload, failures),
     });
     attachLiveUpdates = (sessionID) => live.attach(sessionID);
 
@@ -442,6 +442,8 @@ async function setupPlugin(ctx: PluginSetupContext) {
     );
     const openFolder = async (sessionID: string): Promise<void> => {
       await openHook.run(sessionID);
+      // Not once like the hook above: a build can end while no chat is open, at any time.
+      if (client.connected) await live.opened(sessionID);
     };
 
     // An EF turn or command names this folder's project for the first time: the opening hook runs for that session.

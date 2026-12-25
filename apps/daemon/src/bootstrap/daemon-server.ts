@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { backupWithCode } from "../durable/code-record.js";
+import { noteBuildEvent, takeBuildEnd } from "../execution/build-end-record.js";
 import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../execution/held-tasks.js";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
@@ -466,7 +467,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.takeEnd", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
@@ -1722,6 +1723,7 @@ export class HarnessDaemon {
       if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
     }
     if (method === "build.resume") return this.buildResumeRpc(record);
+    if (method === "build.takeEnd") return { end: takeBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb) };
     if (method === "build.waiting" || method === "build.retryTask" || method === "build.leaveOutTask") return this.heldTaskRpc(method, record);
     if (method === "budget.raiseAndResume") return this.raiseCapAndResumeRpc(record);
     if (method === "build.permissionAnswer") return this.buildPermissionAnswerRpc(record);
@@ -1844,6 +1846,8 @@ export class HarnessDaemon {
         return { started: true, state: this.task.view(this.windowCount()).state };
       }
       const runtime = await this.requireDiscoveryController().ensureProject();
+      // Start build and /build are the person's Resume: a reopened project does not ask for a second one.
+      if (!this.requireBuildCoordinator().isRunning) await this.requireSteeringHandler().resumeBuild(runtime, { action: "Resume" }, async () => undefined);
       this.requireSteeringHandler().assertCanStartBuild(runtime);
       const gate = new ApprovalGateStore(runtime.stateDb);
       const decision = gate.canStartBuild();
@@ -4348,6 +4352,9 @@ export class HarnessDaemon {
         projectId,
       });
     }
+    // The end of a build is kept until a chat has said it.
+    const building = this.projectRuntime?.activeProject();
+    if (building) for (const item of events) noteBuildEvent(building.stateDb, item);
     // Build and pipeline events change task state, so mirror the board projection in the same batch:
     // the cockpit only re-renders when it receives a board.snapshot event.
     if (events.some((item) => item.type.startsWith("build.") || item.type.startsWith("pipeline."))) {

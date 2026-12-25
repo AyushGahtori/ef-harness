@@ -33,7 +33,7 @@ import {
   navScreens,
   sidesOf,
 } from "@ef-harness/planner";
-import { deliveredSlice } from "./planning-master-plan.js";
+import { deliveredSlice, withGoal } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
 import type {
   CompiledTaskSummary,
@@ -1057,7 +1057,7 @@ export async function run(
     if (!expandBrief) fallbackBriefCount += 1;
     const sliceBrief = expandBrief
       ? await self.compileBriefSafe(
-          sliceGraphBase,
+          withGoal(sliceGraphBase, recipe.id, recipe.title),
           projectPrefix,
           recipe.id,
           recipe.level,
@@ -1085,6 +1085,7 @@ export async function run(
     self.persistCompiledTaskBrief(recipe.id, {
       band: "phase0",
       step: recipe.id,
+      goal: recipe.title,
       level: recipe.level,
       writeScope: recipe.writeScope,
       briefText,
@@ -1119,7 +1120,7 @@ export async function run(
       const expandBrief = allowBriefExpansion();
       if (!expandBrief) fallbackBriefCount += 1;
       const sliceBrief = expandBrief
-        ? await self.compileBriefSafe(deliveredSlice(sliceGraphBase, task.id, task.delivers), projectPrefix, task.id, task.level, task.writeScope)
+        ? await self.compileBriefSafe(deliveredSlice(withGoal(sliceGraphBase, task.id, task.goal), task.id, task.delivers), projectPrefix, task.id, task.level, task.writeScope)
         : null;
       if (isOversizeRefusal(sliceBrief)) {
         return {
@@ -1144,6 +1145,7 @@ export async function run(
         band: "wave1",
         waveIndex,
         step: null,
+        goal: task.goal,
         level: task.level,
         writeScope: task.writeScope,
         briefText,

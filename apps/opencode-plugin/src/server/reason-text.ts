@@ -19,7 +19,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_failed: "The code did not pass its check. Try again, or choose a stronger model.",
   check_blocked_by_sandbox: "Its check could not run because the safety limits on this PC blocked it, so the feature was not added. Build again.",
   no_ai_connection: "There is no AI connection that can write code. Add one in Connections, then resume.",
-  spending_cap_reached: "The spending cap is reached. Raise it, then resume.",
+  spending_cap_reached: "The spending cap is reached. Raise it in EF Center, under Models & Budget, then resume.",
   global_daily_spend_cap_exceeded: "Today's spending limit is reached. Raise it, or resume tomorrow.",
   queued_for_agent_slot: "It is waiting for a free worker. Nothing to do.",
   broker_grant_exhausted: "It used up its allowed tool actions. Resume the build.",

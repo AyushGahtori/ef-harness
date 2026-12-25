@@ -1,0 +1,49 @@
+/** However a build ends, the backend keeps the end, and the chat can take it once. */
+import { describe, expect, it } from "vitest";
+import { noteBuildEvent, takeBuildEnd } from "../../src/execution/build-end-record.js";
+
+function fakeDb() {
+  const meta = new Map<string, string>();
+  return { getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) };
+}
+
+const ev = (type: string, payload: Record<string, unknown> = {}) => ({ type, payload });
+const started = ev("pipeline.stage", { stage: "coding", status: "started" });
+
+describe("the kept end of a build", () => {
+  it("is given once, with why each task failed", () => {
+    const db = fakeDb();
+    expect(takeBuildEnd(db)).toBeNull();
+    noteBuildEvent(db, started);
+    noteBuildEvent(db, ev("build.task_failed", { taskId: "T-1", reason: "empty_candidate_diff" }));
+    noteBuildEvent(db, ev("build.completed", { status: "failed" }));
+    expect(takeBuildEnd(db)).toEqual({ type: "build.completed", payload: { status: "failed" }, failures: { "T-1": "empty_candidate_diff" } });
+    expect(takeBuildEnd(db)).toBeNull();
+  });
+
+  it("is kept for a build that stopped before it wrote code", () => {
+    const db = fakeDb();
+    noteBuildEvent(db, ev("build.failed", { step: "checks", message: "The build stopped before any code was written." }));
+    expect(takeBuildEnd(db)?.type).toBe("build.failed");
+  });
+
+  it("is kept for a build the backend died in the middle of, and not for an idle backend", () => {
+    const idle = fakeDb();
+    noteBuildEvent(idle, ev("recovery.unexpected_end", { message: "The last session ended unexpectedly." }));
+    expect(takeBuildEnd(idle)).toBeNull();
+    const building = fakeDb();
+    noteBuildEvent(building, started);
+    noteBuildEvent(building, ev("recovery.unexpected_end", { message: "The last session ended unexpectedly." }));
+    expect(takeBuildEnd(building)?.type).toBe("recovery.unexpected_end");
+  });
+
+  it("forgets an older end once a new build runs, and starts its failures afresh", () => {
+    const db = fakeDb();
+    noteBuildEvent(db, ev("build.task_failed", { taskId: "old", reason: "refusal" }));
+    noteBuildEvent(db, ev("build.completed", { status: "failed" }));
+    noteBuildEvent(db, started);
+    expect(takeBuildEnd(db)).toBeNull();
+    noteBuildEvent(db, ev("build.completed", { status: "completed" }));
+    expect(takeBuildEnd(db)?.failures).toEqual({});
+  });
+});

@@ -127,7 +127,7 @@ import type { KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import { AttemptBranchLedger } from "./attempt-branch-ledger.js";
 import type { PermissionRelay } from "./permission-relay.js";
 import { projectSpendSince } from "./daily-spend.js";
-import { releasePauseHolds, settleBuild, settleBuildFailure, type BuildStep } from "./build-outcome.js";
+import { freeOrphanedTasks, releasePauseHolds, settleBuild, settleBuildFailure, type BuildStep } from "./build-outcome.js";
 import type { PreflightPorts } from "./build-preflight.js";
 
 export interface BuildCoordinatorEvent {
@@ -698,6 +698,7 @@ export class BuildCoordinator {
     this.stopped = false;
     this.persistControlMeta(runtime.stateDb, { paused: false, stopped: false });
     releasePauseHolds(runtime.stateDb);
+    freeOrphanedTasks(runtime.stateDb);
     this.step = "checks";
     this.stopReason = null;
 

@@ -119,6 +119,20 @@ export class AllowancePacingController {
     this.flush(effects);
   }
 
+  /**
+   * Frees what a process that died was holding: its slots, its grants and the allowance it had set aside. Only for a
+   * process that has not asked for anything yet, on a record that only one backend at a time uses.
+   */
+  async releaseAbandoned(connectionId: string): Promise<void> {
+    await this.repo.withTransaction((tx) => {
+      const state = tx.get(connectionId);
+      if (!state) return;
+      state.slots = { backgroundInFlight: 0, interactiveInFlight: 0 };
+      state.grants = {};
+      for (const window of state.windows) window.reservedInFlightPpm = 0;
+    });
+  }
+
   async telemetry(connectionId: string): Promise<PacingTelemetry> {
     return this.repo.withTransaction((tx) => {
       const state = tx.require(connectionId);

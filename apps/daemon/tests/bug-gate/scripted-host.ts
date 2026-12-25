@@ -1,5 +1,6 @@
 // Test helper: the backend from source, in this process, driven over its named pipe the way the plugin drives it, with a
 // scripted stand-in registered as the model host. No network and no paid call: every model request arrives here.
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,7 +27,37 @@ export interface BusEvent {
   readonly payload: any;
 }
 
-export async function bootRun(options: { answer?: Answer } = {}) {
+export interface RunOptions {
+  answer?: Answer;
+  /** The backend as its own process, from this built file, so that a test can kill it. */
+  processFrom?: string;
+}
+
+/** Starts the backend process and waits for its pipe. Only ever stopped through the handle returned here. */
+async function startProcess(main: string, profileDir: string, pipePath: string): Promise<{ child: ChildProcess; channel: RpcChannel }> {
+  const child = spawn(process.execPath, [main], {
+    env: { ...process.env, EF_HARNESS_PROFILE: profileDir, EF_HARNESS_PIPE: pipePath, EF_HARNESS_IDLE_MS: "3600000", EF_HARNESS_PROBE_ON_STARTUP: "0" },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      return { child, channel: await RpcChannel.connect(pipePath) };
+    } catch (error) {
+      if (Date.now() > deadline) {
+        child.kill("SIGKILL");
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
+const exited = (child: ChildProcess): Promise<unknown> =>
+  child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once("exit", resolve));
+
+export async function bootRun(options: RunOptions = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gate-"));
   const profileDir = path.join(root, "profile");
   const workspaceDir = path.join(root, "workspace");
@@ -35,24 +66,31 @@ export async function bootRun(options: { answer?: Answer } = {}) {
   return connect(root, options);
 }
 
-async function connect(root: string, options: { answer?: Answer }) {
+async function connect(root: string, options: RunOptions) {
   const profileDir = path.join(root, "profile");
   const workspaceDir = path.join(root, "workspace");
   const pipePath = uniquePipe("ef-gate");
-  const daemon = createHarnessDaemon({
-    profileDir,
-    pipePath,
-    daemonVersion: "0.0.0",
-    idleMs: 3_600_000,
-    handshakeMs: 2_000,
-    simTask: false,
-    simStepMs: 0,
-    diffNote: "unused",
-    largeDiffBytes: 0,
-    probeOnStartup: false,
-  });
-  await daemon.start();
-  const channel = await RpcChannel.connect(pipePath);
+  let daemon: ReturnType<typeof createHarnessDaemon> | undefined;
+  let child: ChildProcess | undefined;
+  let channel: RpcChannel;
+  if (options.processFrom !== undefined) {
+    ({ child, channel } = await startProcess(options.processFrom, profileDir, pipePath));
+  } else {
+    daemon = createHarnessDaemon({
+      profileDir,
+      pipePath,
+      daemonVersion: "0.0.0",
+      idleMs: 3_600_000,
+      handshakeMs: 2_000,
+      simTask: false,
+      simStepMs: 0,
+      diffNote: "unused",
+      largeDiffBytes: 0,
+      probeOnStartup: false,
+    });
+    await daemon.start();
+    channel = await RpcChannel.connect(pipePath);
+  }
   const call = (method: string, params: Record<string, unknown> = {}, opId?: string) => channel.request(method, params, opId);
   await call("session.hello", {
     token: readSessionToken(path.join(profileDir, "session.token")),
@@ -84,8 +122,12 @@ async function connect(root: string, options: { answer?: Answer }) {
   await call("models.roles.set", { roles: Object.fromEntries(GATEWAY_ROLES.map((role) => [role, "opencode:test/scripted"])) });
 
   const stop = async (): Promise<void> => {
-    await daemon.shutdown("test");
-    await channel.end();
+    await daemon?.shutdown("test");
+    await channel.end().catch(() => undefined);
+    if (child) {
+      child.kill("SIGKILL");
+      await exited(child);
+    }
   };
   return {
     workspaceDir,
@@ -100,6 +142,14 @@ async function connect(root: string, options: { answer?: Answer }) {
     /** Closes the backend and starts it again on the same folders. */
     reopen: async () => {
       await stop();
+      return connect(root, options);
+    },
+    /** Kills the backend process this run started, with no shutdown code, and starts it again on the same folders. */
+    crash: async () => {
+      if (!child) throw new Error("only a backend in its own process can be killed");
+      child.kill("SIGKILL");
+      await exited(child);
+      await channel.end().catch(() => undefined);
       return connect(root, options);
     },
     close: async (): Promise<void> => {

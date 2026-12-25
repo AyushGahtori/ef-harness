@@ -24,8 +24,8 @@ export interface FollowDeps {
   readonly accepts: (event: HarnessdEvent) => boolean;
   /** This folder's project. An event that names another project is never shown here (B10). Null when not known yet. */
   readonly projectId?: () => string | null;
-  /** The finished report of a build that left something to put in the folder, else undefined. */
-  readonly buildReport?: (payload: unknown) => Promise<string | undefined>;
+  /** Takes the build's closing words; null when they were already said. */
+  readonly buildWords?: () => Promise<string | null>;
   /** Offers the retry card a failed run ends with (B3.1). Without it the follow says how to retry in text only. */
   readonly retryOffer?: (failure: string, failureKey: string) => Promise<TurnOutcome>;
   /** The repair-stop card: Retry (`plan.retry`) and Accept with warnings (`plan.acceptWarnings`). */
@@ -320,7 +320,7 @@ export class PlanningFollower {
       end?.kind === "question"
         ? this.questionOutcome(end.text, end.card)
         : end?.kind === "built"
-          ? this.buildOutcome(end.text, end.payload)
+          ? this.buildOutcome(run, end.text)
           : end?.kind === "failed"
           ? this.failedOutcome(`${end.text}\nSay /retry to run it again from where it stopped. (Ran ${took}.)`, run.failedBy, run.progress.repairBlock)
           : end?.kind === "done"
@@ -341,12 +341,14 @@ export class PlanningFollower {
     }
   }
 
-  /** How the build ended, kept in the chat: the report when there is one, else the build's words. */
-  private async buildOutcome(text: string, payload: unknown): Promise<Outcome> {
+  /** How the build ended, kept in the chat. Only a turn that is still there takes the words: otherwise they stay kept. */
+  private async buildOutcome(run: ActiveRun, text: string): Promise<Outcome> {
+    if (run.attachments.size === 0) return { text };
     try {
-      return { text: (await this.deps.buildReport?.(payload)) ?? text };
+      const words = await this.deps.buildWords?.();
+      return { text: words === undefined ? text : (words ?? "") };
     } catch (error) {
-      this.deps.log("planning_follow.build_report_failed", { error: String(error) });
+      this.deps.log("planning_follow.build_words_failed", { error: String(error) });
       return { text };
     }
   }

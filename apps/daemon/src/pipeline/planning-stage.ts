@@ -658,7 +658,7 @@ export class PlanningStage {
 
   persistCompiledTaskBrief(
     taskId: string,
-    info: { readonly band: "phase0" | "wave1"; readonly waveIndex?: number; readonly step: string | null; readonly level: WorkerTier; readonly writeScope: readonly string[]; readonly briefText: string; readonly sliceSha256: string; readonly compiledAt: string; readonly planEpoch: number; readonly packet: unknown; readonly durationMinutes: number; readonly juniorCostMicroUsd: number; readonly criticalPath: boolean; },
+    info: { readonly band: "phase0" | "wave1"; readonly waveIndex?: number; readonly step: string | null; readonly goal: string; readonly level: WorkerTier; readonly writeScope: readonly string[]; readonly briefText: string; readonly sliceSha256: string; readonly compiledAt: string; readonly planEpoch: number; readonly packet: unknown; readonly durationMinutes: number; readonly juniorCostMicroUsd: number; readonly criticalPath: boolean; },
   ): void {
     return persistCompiledTaskBrief(this, taskId, info);
   }
