@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyEntryPoint, deriveStubPath, materializeContractStubs, type AcceptanceCheckSpec } from "../../src/execution/acceptance-checks.js";
 import { needsSteps, routeOf, uiLocators } from "../../src/execution/browser-check.js";
-import { unseenAfterSteps } from "../../src/execution/build-coordinator-final-audit.js";
+import { stepsSignedInOn, unseenAfterSteps } from "../../src/execution/build-coordinator-final-audit.js";
 
 const spec = (entryPoint: string, assertion = ""): AcceptanceCheckSpec => ({
   checkId: "chk-books",
@@ -60,5 +60,24 @@ describe("UI checks have no stub file", () => {
     const journeys = [{ featureId: "F-Web", steps: [{ do: "expectText", text: "Enter a task title" }, { do: "expect", target: "role=checkbox[name=Buy milk]" }] }];
     expect(unseenAfterSteps([row, blank, loading, empty], journeys, [{ featureId: "F-Web", status: "passed" }])).toEqual(['that "Loading..." is shown (hold the task list response for one second and open the page)']);
     expect(unseenAfterSteps([row], journeys, [{ featureId: "F-Web", status: "failed" }])).toHaveLength(1);
+  });
+
+  it("does not expect an order, a product or a refusal on the page of a fresh app", () => {
+    const ready = { entryPoint: "/owner/orders role=button[name=Mark ready for Ann]", input: "one placed order for Ann at 10:00", expected: '"Mark ready for Ann"', assertion: "expect(page.getByRole('button', { name: 'Mark ready for Ann' })).toBeVisible()" };
+    const collected = { entryPoint: "/owner/orders role=button[name=Mark collected for Ben]", input: "one placed order for Ben", expected: '"The order is not ready yet"', assertion: "expect(page.getByText('The order is not ready yet')).toBeVisible()" };
+    const refused = { entryPoint: "/owner/products role=button[name=Add product]", input: "empty name", expected: '"The name is required"', assertion: "expect(page.getByText('The name is required')).toBeVisible()" };
+    expect(uiLocators(ready)).toEqual([]);
+    expect(uiLocators(collected)).toEqual([]);
+    expect(uiLocators(refused)).toEqual([{ by: "role", value: "button", name: "Add product" }]);
+    for (const input of ["no products", "nothing saved yet", "empty list", "the visitor opens the page", "first visit"]) expect(needsSteps({ input }), input).toBe(false);
+    const journeys = [{ featureId: "F-Board", steps: [{ do: "expect", target: "role=button[name=Mark ready for Ann]" }] }];
+    expect(unseenAfterSteps([ready, collected], journeys, [{ featureId: "F-Board", status: "passed" }])).toEqual(['that "The order is not ready yet" is shown (one placed order for Ben)']);
+  });
+
+  it("knows which pages a journey opens signed in", () => {
+    const journeys = [{ steps: [{ do: "goto", path: "/open" }, { do: "fill", target: "label=Password", value: "x" }, { do: "goto", path: "/owner/products" }, { do: "click", target: "role=button[name=Add product]" }] }];
+    expect(stepsSignedInOn("/owner/products", journeys)).toContain("add product");
+    expect(stepsSignedInOn("/open", journeys)).toBe("");
+    expect(stepsSignedInOn("/other", journeys)).toBe("");
   });
 });

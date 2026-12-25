@@ -52,7 +52,7 @@ import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coor
 import { classifyEntryPoint } from "./acceptance-checks.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
-import { needsSteps, packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
+import { describeLocator, expectedWords, needsSteps, packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
 
 /** Enough of what the app printed for the last few errors with their traces. */
@@ -112,6 +112,7 @@ export async function completionAudit(
           checkoutPath: slotPath,
           dataDir: projectDataDirOf(runtime),
           checks: plannedUiChecks(runtime.stateDb),
+          journeys: readFeatureJourneys(runtime.stateDb),
         });
     const layerCResult = await self.runLayerCAudit(
       runtime,
@@ -601,6 +602,8 @@ export interface LayerBContext {
   readonly dataDir: string;
   /** The planned screen checks, run again on the finished app. */
   readonly checks: readonly UiCheckSpec[];
+  /** How the features are used: they sign in, which a screen check cannot. */
+  readonly journeys?: readonly { readonly steps: readonly unknown[] | null }[];
 }
 
 export interface LayerBSummary {
@@ -685,7 +688,7 @@ export async function runLayerBAudit(
         onCheck: (check) => store.saveCheck(runId, check),
       });
       findings.push(...report.findings);
-      findings.push(...(await screenCheckFindings(store, runId, app.baseUrl, context?.checks ?? [])));
+      findings.push(...(await screenCheckFindings(self, store, runId, app.baseUrl, context?.checks ?? [], context?.journeys ?? [])));
     } finally {
       self.auditServerOutput = (app.output?.() ?? "").slice(-SERVER_OUTPUT_KEPT);
       await app.stop();
@@ -714,17 +717,29 @@ export async function runLayerBAudit(
 
 /** Looks on the running app for what each planned screen check names. */
 async function screenCheckFindings(
+  self: BuildCoordinator,
   store: FinalAuditStore,
   runId: string,
   baseUrl: string | null,
   checks: readonly UiCheckSpec[],
+  journeys: readonly { readonly steps: readonly unknown[] | null }[],
 ): Promise<ConfirmedFinding[]> {
   if (checks.length === 0 || baseUrl === null) return [];
   const browser = await launchAuditBrowser();
   const findings: ConfirmedFinding[] = [];
   try {
     for (const check of checks.slice(0, 30)) {
-      const problems = await problemsOnPage(browser, baseUrl, routeOf(check.entryPoint), uiLocators(check));
+      const route = routeOf(check.entryPoint);
+      const locators = uiLocators(check);
+      const signedIn = stepsSignedInOn(route, journeys);
+      const problems = await problemsOnPage(browser, baseUrl, route, locators, {
+        behindSignIn: () => {
+          if (signedIn === "") return false;
+          const unseen = locators.filter((locator) => !signedIn.includes((locator.name ?? locator.value).toLowerCase()));
+          self.auditNotChecked.push(...unseen.map((locator) => `${describeLocator(locator)} on ${route}, which needs a sign-in`));
+          return true;
+        },
+      });
       const own = problems.length === 0 ? [] : [layerBFinding("screen-check", `${check.entryPoint}: ${problems.join("; ")}`)];
       store.saveCheck(runId, { id: `B:screen:${check.entryPoint}`, passed: own.length === 0, llmTokens: 0, findings: own });
       findings.push(...own);
@@ -733,6 +748,18 @@ async function screenCheckFindings(
     await browser.close().catch(() => undefined);
   }
   return findings;
+}
+
+/** What the journeys do that sign in and then go to `route`, in lower case; "" when none does. */
+export function stepsSignedInOn(route: string, journeys: readonly { readonly steps: readonly unknown[] | null }[]): string {
+  return journeys
+    .filter((journey) => {
+      const steps = (journey.steps ?? []) as readonly { readonly do?: string; readonly path?: string; readonly target?: string }[];
+      const password = steps.findIndex((step) => step.do === "fill" && /pass(?:word|code|phrase)|\bpin\b/i.test(step.target ?? ""));
+      return password >= 0 && steps.slice(password).some((step) => step.do === "goto" && (step.path ?? "").replace(/[?].*$/, "") === route);
+    })
+    .map((journey) => JSON.stringify(journey.steps).toLowerCase())
+    .join(" ");
 }
 
 /** The pages the plan's UI checks name and the pages the code has, always with the front page. */
@@ -782,8 +809,8 @@ export function unseenAfterSteps(
   const passed = new Set(results.filter((result) => result.status === "passed").map((result) => result.featureId));
   const looked = journeys.filter((journey) => passed.has(journey.featureId)).map((journey) => JSON.stringify(journey.steps).toLowerCase()).join(" ");
   const unseen = checks.flatMap((check) => {
-    if (!needsSteps(check) || typeof check.expected !== "string" || check.expected.trim() === "") return [];
-    const words = check.expected.trim();
+    const words = expectedWords(check);
+    if (!needsSteps(check) || words === "") return [];
     return looked.includes(JSON.stringify(words).slice(1, -1).toLowerCase()) ? [] : [`that "${words}" is shown (${String(check.input)})`];
   });
   return [...new Set(unseen)];
