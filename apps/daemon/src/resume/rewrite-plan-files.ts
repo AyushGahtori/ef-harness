@@ -2,6 +2,7 @@
  * N7: a missing plan file is a missing export, not missing work. The files are written again from the
  * database with no model call. Files that still exist are left exactly as they are.
  */
+import { ownTestCommand } from "../pipeline/own-test-command.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -61,6 +62,7 @@ export function rewritePlanFiles(args: {
       dependsOn: [...task.dependsOn],
     })),
     traceabilityPassed: plan.traceabilityPassed === true,
+    ...ownTestCommand(args.stateDb, args.workspaceDir),
   };
 
   // Rendered somewhere else first, so an existing file is never overwritten.

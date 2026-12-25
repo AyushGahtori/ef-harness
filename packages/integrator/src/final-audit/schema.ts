@@ -7,6 +7,10 @@ export interface LocatedFinding {
   readonly detail: string;
 }
 
+export interface EdgeCaseFinding extends LocatedFinding {
+  readonly effect?: "lost_or_wrong" | "blocked" | "minor" | undefined;
+}
+
 export interface WeakCheckFinding {
   readonly check: string;
   readonly requirement: string;
@@ -16,7 +20,7 @@ export interface WeakCheckFinding {
 export interface FinalProjectAuditorSuccess {
   readonly missing: readonly LocatedFinding[];
   readonly stubbed: readonly LocatedFinding[];
-  readonly unhandled_edge_cases: readonly LocatedFinding[];
+  readonly unhandled_edge_cases: readonly EdgeCaseFinding[];
   readonly weak_checks: readonly WeakCheckFinding[];
   readonly verdict: "complete" | "incomplete";
 }

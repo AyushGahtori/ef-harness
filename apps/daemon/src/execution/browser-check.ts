@@ -29,13 +29,26 @@ export interface UiCheckSpec {
 
 const STEP_WORDS = /\b(?:add|adds|type|types|enter|press|click|tap|submit|fill|tick|untick|toggle|select|choose|upload|drag|save|edit|change|delete|remove|hold|delay|slow|fail|fails|failing|offline|stop|block|after|when|then)\b/i;
 const SAVED_FIRST = /\bwith (?!no\b|nothing\b|an empty\b).*\b(?:saved|stored|added|existing)\b/i;
+const ONLY_OPENED = /^\s*(?:$|[[{/#]|(?:a |the )?(?:person |user |visitor |guest )?(?:opens?|visits?|loads?|views?|looks?|goes to|go to|first visit|page|screen)\b|(?:no|none|nothing|without)\b|empty (?:list|page|database|store|table|input)\b)/i;
 
 /**
- * Whether what the check looks for shows only after somebody did something ("type Buy milk and press Add"). The check
- * only opens the page, so it cannot see that: the feature's journey does the typing and clicking.
+ * Whether what the check looks for shows only after somebody did something: "type Buy milk and press Add", or
+ * "one placed order for Ann". The check only opens the page of a fresh app, so it can see neither: the feature's
+ * journey does the typing, clicking and signing in.
  */
 export function needsSteps(spec: Pick<UiCheckSpec, "input">): boolean {
-  return typeof spec.input === "string" && (STEP_WORDS.test(spec.input) || SAVED_FIRST.test(spec.input));
+  return typeof spec.input === "string" && (STEP_WORDS.test(spec.input) || SAVED_FIRST.test(spec.input) || !ONLY_OPENED.test(spec.input));
+}
+
+/** Plans write the expected words with or without quotes around them. */
+export const expectedWords = (spec: Pick<UiCheckSpec, "expected">): string =>
+  typeof spec.expected === "string" ? spec.expected.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").trim() : "";
+
+/** "Mark ready for Ann" is there only once Ann's order is: a name the check's own input brings in. Steps ("press Add task") name the controls. */
+function namesGivenData(locator: UiLocator, input: unknown): boolean {
+  const given = typeof input === "string" && !STEP_WORDS.test(input) ? [...input.matchAll(/(?<=[\s"'(])\p{Lu}[\p{L}\d]+/gu)].map((match) => match[0]) : [];
+  const words = new Set((locator.name ?? locator.value).split(/[^\p{L}\d]+/u));
+  return given.some((word) => words.has(word));
 }
 
 const unquote = (value: string): string => value.trim().replace(/^(["'`/])([\s\S]*)\1[a-z]*$/, "$2");
@@ -81,12 +94,12 @@ export function uiLocators(spec: UiCheckSpec): UiLocator[] {
   };
   const entry = spec.entryPoint.trim();
   const stepped = needsSteps(spec);
-  const result = typeof spec.expected === "string" ? spec.expected.trim().toLowerCase() : null;
+  const result = expectedWords(spec).toLowerCase();
   for (const locator of locatorsIn(entry)) {
     // The main area of a page has no name of its own: older plans put the feature's short name there.
     if (locator.by === "role" && locator.value === "main") keep({ by: "role", value: "main" });
     // "checkbox Buy milk" is the thing the steps make, not a part of the opened page.
-    else if (!stepped || (locator.name ?? locator.value).toLowerCase() !== result) keep(locator);
+    else if (!stepped || ((locator.name ?? locator.value).toLowerCase() !== result && !namesGivenData(locator, spec.input))) keep(locator);
   }
   const css = /^(?:css=)?([#.][A-Za-z][\w-]*)$/.exec(entry);
   if (css) keep({ by: "css", value: css[1]! });
@@ -95,8 +108,8 @@ export function uiLocators(spec: UiCheckSpec): UiLocator[] {
     for (const locator of locatorsIn(statement)) keep(absent ? { ...locator, absent: true } : locator);
   }
   // With nothing to look for, the expected words must be on the page: a page that only renders proves nothing.
-  if (!stepped && found.size === 0 && routeOf(entry) === "/" && typeof spec.expected === "string" && spec.expected.trim().length > 0) {
-    keep({ by: "text", value: spec.expected.trim() });
+  if (!stepped && found.size === 0 && routeOf(entry) === "/" && expectedWords(spec) !== "") {
+    keep({ by: "text", value: expectedWords(spec) });
   }
   return [...found.values()];
 }
@@ -146,6 +159,12 @@ export const BLANK_PAGE_CHECK_SCRIPT = `(() => {
   });
 })()`;
 
+/** Whether the page asks for a password, and where the browser ended up. */
+const SIGN_IN_SCRIPT = `(() => ({
+  password: [...document.querySelectorAll('input[type="password"]')].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }),
+  at: location.pathname + location.hash,
+}))()`;
+
 export function findOnPage(page: CheckPage, locator: UiLocator): CheckLocator {
   if (locator.by === "role") return page.getByRole(locator.value, locator.name === undefined ? undefined : { name: new RegExp(escapeForName(locator.name), "i") });
   if (locator.by === "label") return page.getByLabel(locator.value);
@@ -166,7 +185,11 @@ export async function problemsOnPage(
   route: string,
   locators: readonly UiLocator[],
   /** Off for one task's check: the parts its page calls may belong to a task that is not built yet. */
-  { requests = true }: { readonly requests?: boolean } = {},
+  { requests = true, behindSignIn }: {
+    readonly requests?: boolean;
+    /** Asked when something is missing and the page wants a password. True: a signed-out visitor cannot judge this page. */
+    readonly behindSignIn?: (sentElsewhere: boolean) => boolean;
+  } = {},
 ): Promise<string[]> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
@@ -195,13 +218,19 @@ export async function problemsOnPage(
       const isBlank = await page.evaluate<boolean>(BLANK_PAGE_CHECK_SCRIPT).catch(() => false);
       if (isBlank) problems.push(`${route} rendered a blank page (no visible text or controls)`);
     }
+    const missing: string[] = [];
     for (const locator of locators) {
       const target = findOnPage(page, locator).first();
       await target.waitFor({ state: locator.absent ? "hidden" : "visible", timeout: 5_000 }).catch(() => {
-        problems.push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
+        missing.push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
       });
     }
-    return problems;
+    if (missing.length > 0 && behindSignIn !== undefined && typeof page.evaluate === "function") {
+      const seen = await page.evaluate<{ password?: boolean; at?: string } | null>(SIGN_IN_SCRIPT).catch(() => null);
+      const place = (address: string): string => address.replace(/[?].*$/, "").replace(/\/+$/, "");
+      if (seen?.password === true && behindSignIn(place(seen.at ?? "") !== place(route))) return problems;
+    }
+    return [...problems, ...missing];
   } finally {
     await context.close();
   }
@@ -247,8 +276,11 @@ export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promi
       return { pass: false, blocked: false, detail: `The app did not start: ${error instanceof Error ? error.message : String(error)}` };
     }
     try {
-      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec), { requests: false });
-      return { pass: problems.length === 0, blocked: false, detail: problems.join("; ") };
+      const route = routeOf(spec.entryPoint);
+      let sentToSignIn = false;
+      // Sent to the sign-in page is what the app should do with a visitor: the finished app is used signed in.
+      const problems = await problemsOnPage(browser, app.baseUrl!, route, uiLocators(spec), { requests: false, behindSignIn: (elsewhere) => (sentToSignIn = elsewhere) });
+      return { pass: problems.length === 0, blocked: false, detail: problems.length === 0 && sentToSignIn ? `${route} sends a visitor to the sign-in page; what it shows after signing in was not looked at here` : problems.join("; ") };
     } finally {
       await app.stop();
     }
