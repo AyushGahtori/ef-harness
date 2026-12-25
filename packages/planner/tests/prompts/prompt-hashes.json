@@ -20,8 +20,8 @@
     "sha256": "a62262e8666cefe08543103dc010bef9cd2e5183297ae632181833e5b1bd87be"
   },
   "system-architect.schema-guide": {
-    "version": "1.2.0",
-    "sha256": "c68e2433d4f79ed6ca774d20b912d74bef836f337b2cca1889616ea4558ee421"
+    "version": "1.3.0",
+    "sha256": "b5ef55ec95e17171ab60982be1c32bb6e2b4d4b48fa9402f879a6c5175c506f8"
   },
   "task-author.role": {
     "version": "1.0.0",
