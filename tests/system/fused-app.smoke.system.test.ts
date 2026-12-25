@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeFusedApp, fusedApp, useStandInModel, type FusedApp } from "@ef-harness/test-kit";
-import { processesOf } from "../../packages/test-kit/src/fused-app.ts";
+import { forkDesktopDir, processesOf } from "../../packages/test-kit/src/fused-app.ts";
 import { startStandInModel, type StandIn } from "./support/standin-model.js";
 
 const FAKE_KEY = "fused-test-not-a-real-key";
@@ -25,6 +25,10 @@ const SHOTS = path.resolve("test-results", "desktop-smoke");
 /** Survives profile deletion so a BLOCKED step still has a dump path after the run. */
 const EVIDENCE_KEEP = path.join(os.tmpdir(), "efh-l1-evidence");
 
+// Without the built desktop app (the fork beside the repository) there is nothing to drive.
+const built = ["out/main/index.js", `node_modules/electron/dist/${process.platform === "win32" ? "electron.exe" : "electron"}`].every((file) =>
+  existsSync(path.join(forkDesktopDir(), file)),
+);
 let fused: FusedApp;
 let model: StandIn;
 const lines: string[] = [];
@@ -255,7 +259,7 @@ async function describeAndPlan(): Promise<string> {
   return `${String(roles)} team models chosen; ${String(answered)} questions answered; ${/Plan ready: [^.]*/.exec(await screen())?.[0] ?? ""}`;
 }
 
-describe("fused app smoke journey", () => {
+describe.skipIf(!built)("fused app smoke journey", () => {
   it("1. the window opens with the project folder", async () => {
     await step(1, [], "Open project button or Prompt composer", async () => {
       const title = await fused.window.title();
@@ -479,7 +483,7 @@ async function reopened(line: RegExp, header: RegExp): Promise<string> {
  * A person with a priced model: a low Project limit typed in EF Center parks the build, a raise carries it on, and
  * /stop ends it. After each the app is closed and opened again, and the chat and the header still say how it stands.
  */
-describe("fused app: how a build ends stays on screen", () => {
+describe.skipIf(!built)("fused app: how a build ends stays on screen", () => {
   beforeAll(async () => {
     await closeFusedApp();
     // Twenty-five thousand dollars a million tokens, one token each way: five cents a call, and nobody is billed.
