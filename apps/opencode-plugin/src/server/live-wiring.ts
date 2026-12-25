@@ -2,6 +2,7 @@ import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { CanvasAutoOpen } from "./canvas-auto-open.js";
 import { type Milestone, ProgressFeed, type SyntheticPoster } from "./progress.js";
+import { BuildEndAnnouncer, type TakenEnd } from "./build-end.js";
 import { PlanningFollower } from "./planning-follow.js";
 import { featuresFromResumeStatus } from "./catch-up.js";
 import { failureKeyOf, offerNativeRetryUnlessShown } from "./retry-dedupe.js";
@@ -30,14 +31,16 @@ export interface LiveSurfaceDeps {
   readonly offerPlanForm: (sessionID: string) => Promise<unknown>;
   readonly offerRetryForm: (sessionID: string, seq: number, text: string) => Promise<unknown>;
   /** A build ended without the app's packages: the card that offers to install them and try the app. */
-  /** The finished report of a build, for the live turn to close with. */
-  readonly buildReport?: (payload: unknown) => Promise<string | undefined>;
+  /** The finished report of a build that left something to put in the folder, else undefined. */
+  readonly buildReport?: (payload: unknown, failures: Record<string, string>) => Promise<string | undefined>;
   readonly offerTryForm?: (sessionID: string, seq: number) => Promise<unknown>;
 }
 
 export interface LiveSurfaces {
   stop(): void;
   /** A chat of this project shows up (opened, sent to): it joins the project's live planning view (B10). */
+  /** A chat of this folder was opened: it gets the end of a build nobody has said yet. */
+  readonly opened: (sessionID: string) => Promise<void>;
   attach(sessionID: string): void;
   /** True while a live planning follow run is open. */
   busy(): boolean;
@@ -72,6 +75,21 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
   );
   feed.start();
 
+  // The end of every build, said once: by the live turn above, else here.
+  const announcer = new BuildEndAnnouncer({
+    take: async () => ((await client.call("build.takeEnd", {}, { timeoutMs: 15_000 })) as { end?: TakenEnd | null }).end ?? null,
+    report: async (payload, failures) => deps.buildReport?.(payload, failures),
+    say: (sessionID, text) => deps.speak(sessionID, { text }),
+    sessions: deps.sessions,
+    busy: () => turns.busy,
+    schedule: (run, delayMs) => void setTimeout(run, delayMs).unref?.(),
+    log,
+  });
+  const onBuildEnd = (event: HarnessdEvent): void => {
+    if (deps.accepts(event)) announcer.onEvent(event, client.catchingUp);
+  };
+  client.on("event", onBuildEnd);
+
   // A planning run that no chat turn is waiting on (the approval, a retry from outside, a restart) gets its own live Updates turn.
   const follower = new PlanningFollower({
     client,
@@ -87,7 +105,7 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     // The catch-up reads the daemon's feature counts (read only); a failed read leaves the line without them.
     features: () => client.call("resume.status", {}, { timeoutMs: 3_000 }).then(featuresFromResumeStatus, () => null),
     costUsd: deps.costUsd,
-    ...(deps.buildReport ? { buildReport: deps.buildReport } : {}),
+    buildWords: () => announcer.words(),
     log,
   });
   follower.start();
@@ -107,9 +125,11 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     stop(): void {
       feed.stop();
       follower.stop();
+      client.off("event", onBuildEnd);
       client.off("event", onCanvasEvent);
     },
     attach: (sessionID) => follower.attach(sessionID),
+    opened: (sessionID) => announcer.opened(sessionID),
     busy: () => follower.active,
     questionOfferedAt: () => follower.questionOfferedAt,
   };
