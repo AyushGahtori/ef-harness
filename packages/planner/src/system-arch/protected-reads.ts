@@ -5,9 +5,9 @@
 import { navPlan } from "./nav.js";
 import type { ContractSpec, SystemSkeleton } from "./types.js";
 
-export function openReads(skeleton: Pick<SystemSkeleton, "screens" | "contracts">): ContractSpec[] {
+export function openReads(skeleton: Pick<SystemSkeleton, "screens" | "contracts"> & Partial<Pick<SystemSkeleton, "auth">>): ContractSpec[] {
   const screens = skeleton.screens ?? [];
-  if (screens.length === 0) return [];
+  if (screens.length === 0 || skeleton.auth?.model === "none") return [];
   const signed = new Set(navPlan(screens, skeleton.contracts).pages.filter((page) => page.signedIn).map((page) => page.route));
   return skeleton.contracts.filter((contract) => {
     if (String(contract.method).toUpperCase() !== "GET") return false;

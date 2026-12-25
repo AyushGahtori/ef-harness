@@ -220,5 +220,5 @@ function limitViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
 
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "feature_too_small" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }

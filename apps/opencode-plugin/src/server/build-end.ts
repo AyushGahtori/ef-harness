@@ -29,6 +29,8 @@ export interface BuildEndHost {
   report(payload: unknown, failures: Record<string, string>): Promise<string | undefined>;
   /** Posts a line into the chat without asking any model; `shown` is called once the chat holds it. */
   say(sessionID: string, text: string, shown: () => void): Promise<void>;
+  /** The claim is still being worked on: the backend offers the end to nobody else. */
+  hold(id: string): Promise<unknown>;
   /** The line is in the chat: the backend stops offering this end. */
   posted(id: string): Promise<unknown>;
   sessions(): readonly string[];
@@ -42,20 +44,29 @@ const ENDS = new Set(["build.completed", "build.failed", "recovery.unexpected_en
 /** Long enough for the live turn of the build, if there is one, to take the end first. */
 const AFTER_MS = 2_000;
 const BUSY_TRIES = 150;
+/** Well inside the 60 s a claim holds. */
+const HOLD_EVERY_MS = 20_000;
 
 export class BuildEndAnnouncer {
+  private readonly waiting = new Set<string>();
+
   constructor(private readonly host: BuildEndHost) {}
 
   /** The words of the end nobody has said yet, else null. `shown` says they are in the chat. */
   async words(): Promise<{ readonly text: string; readonly shown: () => void } | null> {
     const end = await this.host.take();
     if (end === null) return null;
+    if (end.id !== undefined) {
+      this.waiting.add(end.id);
+      this.keep(end.id);
+    }
     const text =
       end.type === "recovery.unexpected_end"
         ? buildEndText({ ...end.payload, status: "paused" })
         : ((await this.host.report(end.payload, end.failures).catch(() => undefined)) ?? buildEndText(end.payload));
     const shown = (): void => {
       if (end.id === undefined) return;
+      this.waiting.delete(end.id);
       void Promise.resolve(this.host.posted(end.id)).catch((error: unknown) => this.host.log("build_end.posted_failed", { error: String(error) }));
     };
     return { text, shown };
@@ -65,7 +76,11 @@ export class BuildEndAnnouncer {
   async opened(sessionID: string): Promise<void> {
     try {
       const words = await this.words();
-      if (words !== null) await this.host.say(sessionID, words.text, words.shown);
+      if (words === null) return;
+      await this.host.say(sessionID, words.text, words.shown).catch((error: unknown) => {
+        this.waiting.clear();
+        throw error;
+      });
     } catch (error) {
       this.host.log("build_end.say_failed", { error: String(error) });
     }
@@ -74,6 +89,15 @@ export class BuildEndAnnouncer {
   onEvent(event: { readonly seq: number; readonly type: string; readonly payload: unknown }, replayed: boolean): void {
     if (replayed || !ENDS.has(event.type)) return;
     this.later(0);
+  }
+
+  /** Renews the claim while this window's chat is busy and the line is not yet in it. */
+  private keep(id: string): void {
+    this.host.schedule(() => {
+      if (!this.waiting.has(id) || !this.host.busy()) return;
+      void Promise.resolve(this.host.hold(id)).catch((error: unknown) => this.host.log("build_end.hold_failed", { error: String(error) }));
+      this.keep(id);
+    }, HOLD_EVERY_MS);
   }
 
   private later(tries: number): void {

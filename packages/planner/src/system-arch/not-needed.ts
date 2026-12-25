@@ -32,10 +32,15 @@ function withoutContracts(skeleton: SystemSkeleton, gone: ReadonlySet<string>): 
   };
 }
 
+/** Nobody signs in: no page is behind a sign-in, whatever its address or the draft says. */
+export function openScreens(skeleton: SystemSkeleton): SystemSkeleton {
+  return skeleton.screens ? { ...skeleton, screens: skeleton.screens.map((screen) => ({ ...screen, signed_in: false })) } : skeleton;
+}
+
 export function withoutSignIn(skeleton: SystemSkeleton): SystemSkeleton {
   const reason = skeleton.auth.model === "none" ? skeleton.auth.session : "No actor of the product plan signs in.";
   const gone = new Set([AUTH_CONTRACT, skeleton.auth.contract_id].filter((id) => id !== ""));
-  return { ...withoutContracts(skeleton, gone), auth: { model: "none", tenant: "none", session: reason, contract_id: "" } };
+  return { ...openScreens(withoutContracts(skeleton, gone)), auth: { model: "none", tenant: "none", session: reason, contract_id: "" } };
 }
 
 /** Its requirements (rules and qualities) go to a feature that serves a capability; the setup is there for the rest. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { backupWithCode } from "../durable/code-record.js";
-import { noteBuildEvent, claimBuildEnd, settleBuildEnd } from "../execution/build-end-record.js";
+import { noteBuildEvent, claimBuildEnd, holdBuildEnd, settleBuildEnd } from "../execution/build-end-record.js";
 import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../execution/held-tasks.js";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
@@ -468,7 +468,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.takeEnd", "build.endPosted", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.takeEnd", "build.holdEnd", "build.endPosted", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
@@ -1737,6 +1737,10 @@ export class HarnessDaemon {
     }
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "build.takeEnd") return { end: claimBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb, conn, Date.now()) };
+    if (method === "build.holdEnd") {
+      holdBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb, conn, String(record.id), Date.now());
+      return {};
+    }
     if (method === "build.endPosted") {
       settleBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb, String(record.id));
       return { ok: true };

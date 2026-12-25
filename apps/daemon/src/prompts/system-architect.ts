@@ -14,6 +14,7 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Define concrete typed contracts (request/response shapes, auth guarantees, error semantics) across every feature boundary and seams connecting producers to consumers.",
   "Define realistic routes (both http_route and page_route), domain events, env_manifest entries, operational risks, enforceable cross-cutting rules, and grounded adrs citing real decision/research IDs.",
   "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
+  "A feature is an area with its own data or its own pages, together with the rules, routes and pages that work on that data. What a person does with the same thing (add, tick, untick, delete a task) is one feature, not one each. People building different features at the same time must not wait for each other. A private app with one table has one or two features; a shop has about four to six.",
   "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
   "Required top-level keys: product, quality_targets, screens, operations, open_questions, components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites (plus optional flows).",
   "An env_manifest entry is required only when the owner alone can give its value, such as a key of another service; paths, ports and lifetimes are optional and their description names the default used.",
@@ -27,5 +28,5 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "A question that a contract, table or task depends on is decided, with its reason in an adr, and not left in open_questions.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.6.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.7.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

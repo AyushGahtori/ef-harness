@@ -42,6 +42,7 @@ export const VIOLATION_CODES = [
   "idempotency_not_stored",
   "field_limit_missing",
   "walk_blocked",
+  "feature_too_small",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
@@ -86,6 +87,7 @@ export const REPAIRABLE_CODES = [
   "route_status_disagrees",
   "idempotency_not_stored",
   "field_limit_missing",
+  "feature_too_small",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];

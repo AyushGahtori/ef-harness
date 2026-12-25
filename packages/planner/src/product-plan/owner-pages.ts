@@ -98,9 +98,27 @@ export function hosted(plan: ProductPlan, said: readonly string[]): boolean {
   return options.some((value) => value === "managed_host" || value === "own_servers");
 }
 
-/** A password rule `protectManagers` wrote; the shape is for plans stored before rules carried the mark. */
-export const isPasswordRule = (rule: { readonly id: string; readonly basis: readonly string[]; readonly by_code?: boolean }): boolean =>
-  rule.by_code === true || (/^RULE-.*-(?:password|first-password|setup-code)$/.test(rule.id) && rule.basis.join() === "proposed");
+const passwordRule = (name: string): string => `The pages of the ${name} ask for a password first: without it nothing on them is shown or changed. The ${name} chooses it when the app is first set up.`;
+const setupCodeRule = (name: string): string => `The first password of the ${name} is accepted only together with the setup code the server prints in its log when it starts; the server makes and checks that code, and the setup page asks for it and says to look in the server's log.`;
+const firstPasswordRule = (name: string): string => `The first password of the ${name} is accepted from the computer the app runs on and from nowhere else (checked with fromThisComputer); the page says so and tells them to open it there.`;
+
+/** Every wording EF ever stored, for plans written before rules carried the mark. */
+const storedWordings = (name: string): string[] => [
+  passwordRule(name),
+  setupCodeRule(name),
+  firstPasswordRule(name),
+  `The first password of the ${name} is accepted only together with the setup code the server prints in its log when it first starts; the setup page asks for it and says where to find it.`,
+  `The first password of the ${name} is accepted only together with the setup code the server prints in its log, checked with isSetupCode (src/http/router.ts); the setup page asks for it and says to look in the server's log.`,
+];
+
+/** A stored plan with the mark on the rules that are word for word EF's. The id alone never says so. */
+export function markCodeRules(plan: ProductPlan): ProductPlan {
+  const written = new Set((plan.actors ?? []).flatMap((actor) => storedWordings(actor.name)));
+  return { ...plan, rules: (plan.rules ?? []).map((rule) => (rule.by_code !== true && written.has(rule.text) ? { ...rule, by_code: true } : rule)) };
+}
+
+/** A password rule `protectManagers` wrote. */
+export const isPasswordRule = (rule: { readonly by_code?: boolean }): boolean => rule.by_code === true;
 
 /** The plan without anything EF wrote into it. */
 export const withoutCodeWritten = (plan: ProductPlan): ProductPlan => ({
@@ -128,18 +146,21 @@ export function protectManagers(plan: ProductPlan, said: readonly string[], answ
   }
   for (const { actor } of locked) {
     const add = (id: string, text: string): void => {
-      if (!next.rules.some((rule) => same(rule.id, id))) next = { ...next, rules: [...next.rules, { id, text, basis: ["proposed"], by_code: true }] };
+      if (next.rules.some((rule) => isPasswordRule(rule) && rule.text === text)) return;
+      // A rule of the owner's with this id stays; EF's gets one of its own.
+      const own = next.rules.some((rule) => same(rule.id, id)) ? `${id}-by-ef` : id;
+      next = { ...next, rules: [...next.rules, { id: own, text, basis: ["proposed"], by_code: true }] };
     };
     // A rule of an earlier round stands for as long as the pages are locked, whoever set signs_in since.
-    const mine = plan.rules.some((rule) => isPasswordRule(rule) && same(rule.id, `RULE-${slugOf(actor.name)}-password`));
+    const mine = plan.rules.some((rule) => isPasswordRule(rule) && rule.text === passwordRule(actor.name));
     if (!actor.signs_in || mine) {
       next = { ...next, actors: next.actors.map((item) => (item.name === actor.name ? { ...item, signs_in: true } : item)) };
-      add(`RULE-${slugOf(actor.name)}-password`, `The pages of the ${actor.name} ask for a password first: without it nothing on them is shown or changed. The ${actor.name} chooses it when the app is first set up.`);
+      add(`RULE-${slugOf(actor.name)}-password`, passwordRule(actor.name));
     }
     // Where the network reaches the app, the first visitor could otherwise choose the password before the owner does.
     if (usedByOthers(next)) {
-      if (hosted(next, answers)) add(`RULE-${slugOf(actor.name)}-setup-code`, `The first password of the ${actor.name} is accepted only together with the setup code the server prints in its log when it starts; the server makes and checks that code, and the setup page asks for it and says to look in the server's log.`);
-      else add(`RULE-${slugOf(actor.name)}-first-password`, `The first password of the ${actor.name} is accepted from the computer the app runs on and from nowhere else (checked with fromThisComputer); the page says so and tells them to open it there.`);
+      if (hosted(next, answers)) add(`RULE-${slugOf(actor.name)}-setup-code`, setupCodeRule(actor.name));
+      else add(`RULE-${slugOf(actor.name)}-first-password`, firstPasswordRule(actor.name));
     }
     const refused = entriesFor(next, actor.name, words)[0];
     next = { ...next, assumptions: next.assumptions.filter((item) => !SAYS_OPEN.test(item.text) || !item.text.toLowerCase().includes(actor.name.toLowerCase())) };
