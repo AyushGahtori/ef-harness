@@ -265,6 +265,14 @@ describe("static audit checks 6-11", () => {
     expect(report.receipt.allowedEscapes[0]?.noteId).toBe("T07-note-2");
   });
 
+  it("does not read EF's own plan files as app code, and still refuses a worker that edits them", () => {
+    const plan = JSON.stringify({ input: "owner@example.com", assertion: "body as any" }, null, 2);
+    const run = (file: string, writeScope: string[]) => ruleIds(auditLeaf({ writeScope, files: [added(file, plan)], entryPoints: [file] }));
+    expect(run("src/data/owner.json", ["src/**"])).toContain("check6.fake-data");
+    expect(run(".ef-harness/plans/features/F-Catalog.json", [".ef-harness/**"])).toEqual([]);
+    expect(run(".ef-harness/plans/features/F-Catalog.json", ["src/**"])).toEqual(["check11.out-of-scope"]);
+  });
+
   it("lets a test use a loose type, and still not switch the compiler off", () => {
     const run = (file: string, text: string) => ruleIds(auditLeaf({ writeScope: ["e2e/**", "src/**"], files: [added(file, text)], entryPoints: [file] }));
     const loose = "export const body = JSON.parse('{}') as any;\n";

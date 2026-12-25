@@ -30,7 +30,7 @@ function soundPlan() {
     contracts: [{ id: "list", method: "GET", route: "/api/teas", producer: "F-Teas", statuses: [{ code: 200 }, { code: 500 }], request_type: "void", response_type: "{ items: { id: string; name: string }[] }" }],
     pages: [{ kind: "route", path: "/", featureId: "F-Teas", files: ["src/teas.tsx"] }],
     docs: [
-      { id: "P0.1", wave: 0, goal: "Project scaffold" },
+      { id: "P0.1", wave: 0, goal: "Project scaffold", writes: ["src/features/teas/index.ts"], exports: ["- Exports `teaName` (function): teaName(db: DatabaseSync, id: string): string"] },
       { id: "teas-route", wave: 1, goal: "Answer GET /api/teas.", exports: ["- Exports `teaName` (function): teaName(db: DatabaseSync, id: string): string", "- Exports `GET` (function): GET(request: Request): Promise<Response>"] },
       { id: "teas-page", wave: 1, goal: "Show the teas from GET /api/teas.", depends: ["teas-route"] },
     ],
@@ -102,6 +102,7 @@ const FAULTS = [
   }],
   ["unfit_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.expected = "true")],
   ["handler_shapes", (p) => void p.docs.push({ id: "orders-route", wave: 1, goal: "Orders.", exports: ["- Exports `POST` (function): POST(req: { body: string }): { status: number }", "- Exports `GET` (function): GET(request: Request): Promise<Response>", "- Exports `PUT` (function): PUT(request: Request): Promise<Response>"] })],
+  ["pages_behind_index", (p) => void p.docs.push({ id: "teas-index", wave: 1, goal: "Index.", writes: ["src/features/teas/index.ts"], exports: ["- Exports `listTeas` (function): listTeas(): Tea[]", "- Exports `TeaPage` (component): TeaPage(): JSX.Element"] })],
   ["setup_tasks", (p) => {
     p.docs[0].goal = "Auth and tenant middleware";
     p.decisions.push("| Who | single_space | explicit |");

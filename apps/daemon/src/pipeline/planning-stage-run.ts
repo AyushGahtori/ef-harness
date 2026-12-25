@@ -26,6 +26,7 @@ import {
   ROUTER_MODULE,
   buildingBlocks,
   usesStarterRoutes,
+  sidesOf,
 } from "@ef-harness/planner";
 import { deliveredSlice } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
@@ -402,7 +403,8 @@ export async function run(
     !existing &&
     usesStarterRoutes(projectKind, architectureFacts.stack.map((item) => item.name).join(", ")) &&
     (!databaseExists || fs.existsSync(path.join(self.workspaceDir, ROUTER_MODULE)));
-  const blocks = buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes });
+  const sides = existing ? null : sidesOf(projectKind, architectureFacts.stack.map((item) => item.name).join(", "));
+  const blocks = buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides });
   const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };
   const screensByFeature = readScreensByFeature(self.stateDb);
   const productViewOf = (requirements: readonly { readonly id: string }[]) =>

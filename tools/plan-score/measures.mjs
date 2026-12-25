@@ -385,6 +385,18 @@ export function handlerShapes(plan) {
   return result("handler_shapes", title, offenders, { note: `of ${handlers.length} exported handlers` });
 }
 
+/** A feature's index that hands out its pages next to server code: whoever imports it for one gets the other. */
+export function pagesBehindIndex(plan) {
+  const title = "Pages that would pull server code into the browser";
+  const doors = plan.taskDocs.filter((doc) => /^- Owned Write Scope:.*src\/features\/[^/`]+\/index\.ts`/m.test(doc.text));
+  if (doors.length === 0) return skipped("pages_behind_index", title, "no task file writes a feature's index.ts");
+  const offenders = doors.flatMap((doc) => {
+    const exports = [...doc.text.matchAll(/^- Exports `([^`]+)` \((\w+)\)/gm)];
+    return exports.some((m) => m[2] !== "component" && m[2] !== "type") ? exports.filter((m) => m[2] === "component").map((m) => at(doc.id, `index.ts exports the page ${m[1]} next to server code`)) : [];
+  });
+  return result("pages_behind_index", title, offenders, { note: `of ${doors.length} index files` });
+}
+
 export function missingDependencies(plan) {
   const title = "Tasks naming another feature's route without depending on it";
   const owned = plan.contracts.filter((c) => !c.stub && c.feature);
@@ -574,6 +586,7 @@ export function scorePlan(plan) {
     journeySteps(plan),
     unfitChecks(plan),
     handlerShapes(plan),
+    pagesBehindIndex(plan),
     missingDependencies(plan),
     setupTasks(plan),
     requirementsWithoutTask(plan),

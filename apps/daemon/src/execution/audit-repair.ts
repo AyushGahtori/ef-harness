@@ -182,6 +182,7 @@ async function repairOne(
     const brief = [
       "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
       finding.detail,
+      ...(finding.filePath === null || finding.detail.includes(finding.filePath) ? [] : [`It is in ${finding.filePath}.`]),
       ...(/\b(?:HTTP|answer was) 5\d\d\b/.test(finding.detail) ? [serverSaid(self.auditServerOutput)] : []),
       `You may edit: ${scope.join(", ")}`,
       ...(finding.detail.startsWith("Using ") ? ["What was checked is what the owner agreed to. When a text or rule in the code or in an older note says otherwise, the check above is right: change the code to match it."] : []),

@@ -702,6 +702,7 @@ export {
   handlerSignature,
   isRequestHandler,
   usesStarterRoutes,
+  sidesOf,
   stackPaths,
 } from "./phase0/index.js";
 export {
