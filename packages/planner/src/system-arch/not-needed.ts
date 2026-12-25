@@ -9,9 +9,12 @@ const AUTH_CONTRACT = "contract:auth-session";
 
 function withoutContracts(skeleton: SystemSkeleton, gone: ReadonlySet<string>): SystemSkeleton {
   const keep = (id: string): boolean => !gone.has(id);
+  // Its route goes too: a route listed for a feature would keep that feature alive.
+  const paths = new Set(skeleton.contracts.filter((contract) => !keep(contract.id)).map((contract) => contract.route));
   return {
     ...skeleton,
     contracts: skeleton.contracts.filter((contract) => keep(contract.id)),
+    routes: skeleton.routes.filter((route) => route.kind !== "http_route" || !paths.has(route.value)),
     seams: skeleton.seams.filter((seam) => keep(seam.contract_id)),
     ...(skeleton.screens ? { screens: skeleton.screens.map((screen) => ({ ...screen, calls: screen.calls.filter(keep) })) } : {}),
     ...(skeleton.flows

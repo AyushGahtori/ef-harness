@@ -26,6 +26,9 @@ function draft(): string {
   value.feature_map.push({ id: "F-Foundation", title: "Foundation", depends_on: [], requirements: ["RULE-saved"], owns: [] });
   value.feature_map[0]!.depends_on.push("F-Foundation");
   for (const contract of value.contracts) if (contract.id === "contract:auth-session") contract.producer = "F-Foundation";
+  const signIn = (value.contracts as { id: string; route?: string }[]).find((contract) => contract.id === "contract:auth-session")!;
+  signIn.route = "/api/session";
+  (value as unknown as { routes: unknown[] }).routes.push({ kind: "http_route", value: "/api/session", owner: "F-Foundation" });
   return JSON.stringify(value);
 }
 
