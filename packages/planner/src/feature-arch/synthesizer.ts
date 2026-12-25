@@ -778,13 +778,13 @@ export class JitFeatureArchitectureSynthesizer {
     if (!feature.sequenceMermaid.trim() || !feature.stateMermaid.trim()) {
       issues.push(issue("incomplete_feature", `Feature ${feature.id} needs sequence and state diagrams.`, { featureId: feature.id }));
     }
-    if ((feature.surface === "web" || feature.surface === "api") && feature.endpoints.length === 0) {
+    if ((feature.surface === "web" || feature.surface === "api") && feature.endpoints.length === 0 && !feature.noInterface) {
       issues.push(issue("missing_endpoint", `Feature ${feature.id} needs request, response, and error schemas.`, { featureId: feature.id }));
     }
     if (feature.surface === "cli" && feature.cliCommands.length === 0) {
       issues.push(issue("missing_cli", `Feature ${feature.id} needs a CLI command spec.`, { featureId: feature.id }));
     }
-    if (feature.surface === "headless" && feature.endpoints.length === 0 && feature.cliCommands.length === 0) {
+    if (feature.surface === "headless" && feature.endpoints.length === 0 && feature.cliCommands.length === 0 && !feature.noInterface) {
       issues.push(
         issue("missing_interface", `Feature ${feature.id} needs a CLI command or an API endpoint spec.`, {
           featureId: feature.id,

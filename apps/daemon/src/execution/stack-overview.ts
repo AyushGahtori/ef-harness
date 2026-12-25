@@ -1,4 +1,6 @@
 import type { ProjectStateDb } from "@ef-harness/db";
+import { USED_BY_OTHERS, usedByOthers } from "@ef-harness/planner";
+import { readProductPlan } from "../pipeline/product-plan-stage.js";
 
 /** What the initialise step is told about the stack: the architecture's decisions, not only the project's title. */
 export function stackOverviewOf(stateDb: ProjectStateDb, title: string, projectKind: string): string {
@@ -15,5 +17,7 @@ export function stackOverviewOf(stateDb: ProjectStateDb, title: string, projectK
       ORDER BY id`,
     [],
   ) as Array<{ title: string | null; version: string | null }>;
-  return [title, projectKind, ...stack.map((item) => `${item.title ?? ""} ${item.version ?? ""}`), ...adrs.map((adr) => `${adr.title ?? ""}: ${adr.text ?? ""}`)].join("\n").trim().slice(0, 8000);
+  const plan = readProductPlan(stateDb)?.plan;
+  const others = plan !== undefined && usedByOthers(plan) ? [USED_BY_OTHERS] : [];
+  return [title, projectKind, ...others, ...stack.map((item) => `${item.title ?? ""} ${item.version ?? ""}`), ...adrs.map((adr) => `${adr.title ?? ""}: ${adr.text ?? ""}`)].join("\n").trim().slice(0, 8000);
 }

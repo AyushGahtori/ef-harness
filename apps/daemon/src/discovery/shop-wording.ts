@@ -165,7 +165,7 @@ export const SHOP_WORDING: Readonly<Record<string, ShopWording>> = {
     "Where it runs",
     "Where should the app run?",
     "Decides whether it is only on your computer or reachable from elsewhere.",
-    { local_machine: "On your own computer", managed_host: "On the internet, through a hosting company", own_servers: "On your own server" },
+    { local_machine: "On your own computer (others who use it must be on your Wi-Fi)", managed_host: "On the internet, through a hosting company", own_servers: "On your own server" },
   ),
   "auth.needed": wording(
     "Signing in",

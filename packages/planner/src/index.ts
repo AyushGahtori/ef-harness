@@ -696,6 +696,7 @@ export {
   DATABASE_MODULE,
   plannedDatabaseFiles,
   renewedStarterFiles,
+  USED_BY_OTHERS,
   ENVELOPE_MODULE,
   ROUTER_MODULE,
   buildingBlocks,

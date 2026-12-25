@@ -1,4 +1,5 @@
 /** The checks of section 3. Every message says what to change and where, so one repair round can do it. */
+import { managers, ownerWantsNoPassword, shutsOthersOut, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPlan } from "./types.js";
 
@@ -6,6 +7,8 @@ export interface ProductPlanFacts {
   readonly decisions: readonly ProductDecision[];
   /** `no_payments`, `no_messaging`, `no_paid_services`: what the owner ruled out. */
   readonly exclusions: readonly string[];
+  /** The owner's own words; only they can leave the managing pages open. */
+  readonly ownerWords?: string;
 }
 
 const MATRIX_TEXT = /\bALL |\bM\d\d\b|\bea\//;
@@ -34,6 +37,12 @@ export function validateProductPlan(plan: ProductPlan, facts: ProductPlanFacts):
   checkBasis(plan, facts, say);
   checkCapabilities(plan, facts, say);
   checkPeople(plan, say);
+  checkOpenPages(plan, facts, say);
+  if (usedByOthers(plan)) {
+    for (const line of [...plan.rules.map((rule) => [`rule ${rule.id}`, rule.text]), ...plan.assumptions.map((item, i) => [`assumptions[${String(i)}]`, item.text])]) {
+      if (shutsOthersOut(line[1]!)) say(`${line[0]!}: "${line[1]!.slice(0, 100)}" shuts out the others who use the app. Where it runs is not who reaches it: they open it from their own devices on the same network. Change or remove it.`);
+    }
+  }
   checkLifecycles(plan, say);
   checkNames(plan, say);
   const leftOut = plan.capabilities.filter((item) => item.priority === "later" || item.priority === "no");
@@ -180,6 +189,17 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
         say(`rule ${rule.id}: ${never} no rule may ask them to sign in.`);
       }
     }
+  }
+}
+
+/** What the owner's explicit answers and messages say, for the rule about open managing pages. */
+export const ownerSaid = (facts: ProductPlanFacts): string[] => [facts.ownerWords ?? "", ...facts.decisions.filter((item) => item.basis === "explicit").map((item) => item.value)];
+
+/** Strangers and a manager in one app: the manager's pages are not left open unless the owner said so. */
+function checkOpenPages(plan: ProductPlan, facts: ProductPlanFacts, say: (message: string) => void): void {
+  if (ownerWantsNoPassword(ownerSaid(facts))) return;
+  for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in)) {
+    say(`actors: the ${actor.name} manages things (${does.slice(0, 3).join(", ")}) that the ${other} may not, in the same app, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password opens that page and sees the sign-in instead, and add to "assumptions" that the pages are protected by a password and the owner can switch it off.`);
   }
 }
 

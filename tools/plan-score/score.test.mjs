@@ -88,6 +88,8 @@ const FAULTS = [
   ["machine_text_requirements", (p) => void p.answers.push(["SI-1", "spec_item", "no_input_to_reject"])],
   ["idle_features", (p) => void (p.features["F-Export"] = { tasks: [{ id: "export-route", goal: "Answer the export.", requirementIds: ["REQ-1"] }] })],
   ["empty_tasks", (p) => void p.features["F-Teas"].tasks.push({ id: "settings", goal: "Return the settled choices.", requirementIds: ["x"] })],
+  ["empty_tasks", (p) => void p.features["F-Teas"].tasks.push({ id: "no-pay", goal: "Answer whether a payment may be taken, always no.", requirementIds: ["x"], checks: [{ example: { input: "[]", expected: "false" } }] })],
+  ["empty_tasks", (p) => void p.features["F-Teas"].tasks.push({ id: "session", goal: "Implement auth session contract for teas", requirementIds: ["x"], checks: [{ example: { input: "{}", expected: "ok" } }] })],
   ["open_questions", (p) => void (p.architecture = p.architecture.replace("Which green is the header?", "Where is the session token kept?"))],
   ["missing_data", (p) => void (p.schema = p.schema.replace(/CREATE TABLE sessions[\s\S]*/, ""))],
   ["missing_data", (p) => void (p.contracts[0].request_type = "{ reason?: string }")],

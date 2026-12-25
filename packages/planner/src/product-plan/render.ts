@@ -1,6 +1,8 @@
 /** `.ef-harness/plans/PRODUCT.md`, the first file to read, and the link to it from the other plan files. */
 import fs from "node:fs";
 import path from "node:path";
+import { holdsByAbsence } from "./requirements.js";
+import { reachLine, runsAtHome } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import { permissionWords } from "./requirements.js";
 import type { NoSourceReason, ProductPlan, ProductPlanRecord } from "./types.js";
@@ -72,6 +74,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
     "",
     ...section("Still open in this plan", open.map((problem) => `- ${problem}`)),
     ...section("The problem", [plan.problem, "", `Version 1 is good when: ${plan.success}`]),
+    ...(runsAtHome([...Object.values(record.sources), ...plan.rules.map((rule) => rule.text)]) ? section("Who can reach it", [reachLine(plan)]) : []),
     ...section("Who it is for", plan.actors.map((item) => `- **${item.name}** (${item.signs_in ? "signs in" : "no account"}): ${item.wants}`)),
     ...section("Version 1", plan.capabilities.filter((item) => inVersionOne(item.priority)).flatMap(capability)),
     ...section("Comes later", waits("later")),
@@ -117,7 +120,7 @@ export function unbuiltTitles(plan: ProductPlan, featurePlans: readonly unknown[
   const built = new Set<unknown>(delivers.flat());
   return [
     ...plan.capabilities.filter((item) => inVersionOne(item.priority) && !built.has(item.id)).map((item) => item.title),
-    ...plan.rules.filter((item) => !built.has(item.id)).map((item) => item.text),
+    ...plan.rules.filter((item) => !built.has(item.id) && !holdsByAbsence(item)).map((item) => item.text),
   ];
 }
 

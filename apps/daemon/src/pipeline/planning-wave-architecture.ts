@@ -113,36 +113,14 @@ export async function synthesizeSingleWaveArchitecture(
       seenReqIds.add(req.id);
       return true;
     });
-    // Only contracts with a real HTTP route become endpoints. A route-less contract (for example the
-    // synthesized contract:auth-session) has no path, and screen-spec rejects an empty path.
-    const httpContracts = contracts.filter((c) => {
-      if (c.featureId !== feature.id) return false;
-      const route = c.route.trim();
-      return route.length > 0 && route.startsWith("/");
-    });
     const surface = feature.surface ?? "web";
-    const endpoints: FeatureArchFeatureInput["endpoints"] =
-      feature.endpoints && feature.endpoints.length > 0
-        ? feature.endpoints.map((endpoint) => {
-            const contract = httpContracts.find((c) => c.route.trim() === endpoint.path && toEndpointMethod(c.method) === endpoint.method);
-            return contract ? declaredEndpoint(contract, savedIds.has(contract.id)) : endpoint;
-          })
-        : httpContracts.length > 0
-          ? httpContracts.map((contract) => declaredEndpoint(contract, savedIds.has(contract.id)))
-          : [
-              {
-                id: `EP-${slug}`,
-                method: "GET" as const,
-                path: `/api/${slug}`,
-                request: "{ }",
-                response: `{ ${slug}: unknown }`,
-                errors: ["400", "500"],
-              },
-            ];
+    const { endpoints, noOwnEndpoint } = featureEndpoints(feature, slug, contracts, savedIds);
     const seams: FeatureArchFeatureInput["seams"] =
       feature.seams && feature.seams.length > 0
         ? [...feature.seams]
-        : [
+        : endpoints.length === 0
+          ? []
+          : [
             {
               templateId: "S-02",
               sharedName: `${endpoints[0]?.method ?? "GET"} ${endpoints[0]?.path ?? `/api/${slug}`}`,
@@ -162,7 +140,7 @@ export async function synthesizeSingleWaveArchitecture(
     const screens: readonly unknown[] =
       feature.screens && feature.screens.length > 0
         ? [...feature.screens]
-        : surface === "web"
+        : surface === "web" && endpoints.length > 0
           ? [
               {
                 slug: `${slug}-view`,
@@ -219,6 +197,7 @@ export async function synthesizeSingleWaveArchitecture(
       writePaths: [...(feature.writePaths ?? [`src/${slug}/index.ts`])],
       schemaDeltas: [...(feature.schemaDeltas ?? [])],
       endpoints,
+      ...(noOwnEndpoint && endpoints.length === 0 ? { noInterface: true as const } : {}),
       cliCommands: [...(feature.cliCommands ?? [])],
       seams,
       transitions: [...(feature.transitions ?? [{ from: "idle", to: "active", event: "submit" }])],
@@ -297,6 +276,43 @@ export async function synthesizeSingleWaveArchitecture(
 type EndpointMethod = FeatureArchFeatureInput["endpoints"][number]["method"];
 
 /** The architect's own contract as an endpoint. One that is already saved is only linked, so a thinner copy never replaces it. */
+/**
+ * What a feature's endpoints are. Once the architect has written contracts, only a contract is an endpoint: the
+ * feature's own, else the ones it uses. A feature with neither has none. A path is guessed only before that.
+ */
+export function featureEndpoints(
+  feature: PlanningFeatureSpec,
+  slug: string,
+  contracts: readonly PlanningContractSpec[],
+  savedIds: ReadonlySet<string>,
+): { readonly endpoints: FeatureArchFeatureInput["endpoints"]; readonly noOwnEndpoint: boolean } {
+  // Only contracts with a real HTTP route become endpoints. A route-less contract (for example the
+  // synthesized contract:auth-session) has no path, and screen-spec rejects an empty path.
+  const http = contracts.filter((c) => c.route.trim().startsWith("/"));
+  const own = http.filter((c) => c.featureId === feature.id);
+  const guessed = (feature.endpoints ?? []).map((endpoint) => ({
+    endpoint,
+    contract: http.find((c) => c.route.trim() === endpoint.path && toEndpointMethod(c.method) === endpoint.method),
+  }));
+  if (http.length === 0) {
+    return {
+      endpoints:
+        guessed.length > 0
+          ? guessed.map((item) => item.endpoint)
+          : [{ id: `EP-${slug}`, method: "GET" as const, path: `/api/${slug}`, request: "{ }", response: `{ ${slug}: unknown }`, errors: ["400", "500"] }],
+      noOwnEndpoint: false,
+    };
+  }
+  const named = guessed.flatMap((item) => (item.contract ? [item.contract] : []));
+  const mine = [...new Set([...named.filter((c) => c.featureId === feature.id), ...own])];
+  const used = http.filter((c) => c.featureId !== feature.id && savedIds.has(c.id) && (named.includes(c) || (c.consumers ?? []).includes(feature.id)));
+  return {
+    // Another feature's contract is read, never made again.
+    endpoints: [...mine.map((c) => declaredEndpoint(c, savedIds.has(c.id))), ...used.map((c) => declaredEndpoint(c, true))],
+    noOwnEndpoint: mine.length === 0,
+  };
+}
+
 function declaredEndpoint(contract: PlanningContractSpec, saved: boolean): FeatureArchFeatureInput["endpoints"][number] {
   const errors = (contract.statuses ?? []).filter((status) => status.code >= 400).map((status) => String(status.code));
   return {

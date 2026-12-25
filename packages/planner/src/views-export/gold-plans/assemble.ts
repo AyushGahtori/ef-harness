@@ -3,6 +3,7 @@ import { fileSides } from "../../task-author/sides.js";
 import { ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
+import { usedByOthers } from "../../product-plan/owner-pages.js";
 import { inVersionOne } from "../../product-plan/parse.js";
 import {
   authorAllDeterministic,
@@ -269,6 +270,10 @@ function assembleTasks(
   const stackNames = isRecord(input.draft) ? arrayOf(input.draft.stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`) : [];
   // The starter's vite.config.ts already hands /api to this file (see phase0/foundation-files.ts).
   const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
+  const others =
+    input.product?.plan !== undefined && usedByOthers(input.product.plan)
+      ? " Other people use the app from their own devices, so the server listens on 0.0.0.0 port 3000, and at start it prints the address to open for each network address of this computer (os.networkInterfaces())."
+      : " It listens on 127.0.0.1 only.";
   const completion: GoldTask = {
     id: "FI-APP",
     title: "Full-application wiring, seed verification, and end-to-end journey",
@@ -277,7 +282,7 @@ function assembleTasks(
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
     goal: starterRoutes
-      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : "Start a server that hands every /api request to handleApi."}`
+      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}`}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,

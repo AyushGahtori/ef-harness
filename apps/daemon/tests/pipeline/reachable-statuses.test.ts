@@ -76,7 +76,8 @@ describe("the rules that reach the planner and the workers", () => {
     expect(lines).toContain("PERMISSION-2: The customer may place an order.");
     expect(lines.join("\n")).not.toContain("ALL ea|");
     const list = buildArchitectureRequirements(spec as never, ["no_payments"]);
-    expect(list.map((item) => item.id)).toContain("RULE-pay-in-shop");
+    expect(list.map((item) => item.id)).not.toContain("RULE-pay-in-shop");
+    expect(lines.join("\n")).toContain("RULE-pay-in-shop: ");
     expect(list.map((item) => item.text).join("\n")).not.toContain("ALL ");
   });
 });

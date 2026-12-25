@@ -11,6 +11,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   'Task ids, goals and file paths are descriptive names. Never use the token "LEAFGROUP", a requirement id, or an internal slice label as a task id or file name. A requirement id belongs only in requirements/requirement_ids.',
   'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
   'level is "Junior" | "Mid" | "Senior".',
+  "Something the app does not do (no payment, no sign-in, no other service) is never a task or a module: no function that answers the same for every input.",
   "behaviors is an array of 1 to 6 short, individually verifiable behaviors. A task that covers several related behaviors lists each one.",
   "exports lists the names this task makes public to later tasks (for example a function or type name). consumes is [{ \"feature\": \"F-Other\", \"export\": \"name\" }] and may only cite upstream exports supplied in input.architectureContext.upstreamExports.",
   'wiring_needs is optional: [{"kind": "route" | "nav" | "export" | "provider", "path": string, "symbol": string}]. Declare it when a page must appear in the app\'s shared menu or route list, or a provider must wrap the app: path is the page address ("/books") for route and nav, or the module for export and provider. Never list the shared layout, nav or routes file in files; it is connected for you after the features are merged.',
@@ -46,7 +47,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.17.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.18.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [
