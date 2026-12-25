@@ -443,7 +443,7 @@ export class DiscoveryController {
       const offlineLine = this.connectionTroubleFound !== null
         ? `I have not reviewed your last message yet. ${connectionTroubleText(this.connectionTroubleFound)}`
         : this.answersUnusable && openingReview?.ok !== true
-          ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model in Settings."
+          ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model under System, Connections."
           : null;
       const reply = [offlineLine, folderAnswer.line, textLine(read, snapshot.takenFromText ?? []), planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)

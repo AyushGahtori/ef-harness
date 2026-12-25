@@ -630,7 +630,7 @@ export async function run(
         status: "rejected",
         projectId,
         reason: "provider_key_unavailable",
-        message: `${cause}. Add or repair your provider key in Settings → EF Harness, then press Retry.`,
+        message: `${cause}. Add or repair your provider key under System, Connections, then press Retry.`,
         masterPlan,
         phase0Recipes,
         featureArchitectures: wave1ArchResult,

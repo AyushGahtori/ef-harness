@@ -24,7 +24,7 @@ describe("plainFailure", () => {
 });
 
 describe("unsentText with no AI connected", () => {
-  it.each(["No enabled provider key is configured in Settings under EF Harness.", "Add a provider key in Settings under EF Harness to get a reply."])(
+  it.each(["No enabled provider key is configured under System, Connections.", "Add a provider key under System, Connections to get a reply."])(
     "asks for a key instead of a resend that cannot work: %s",
     (reason) => expect(unsentText(reason)).toMatch(/^There is no model key yet\./),
   );

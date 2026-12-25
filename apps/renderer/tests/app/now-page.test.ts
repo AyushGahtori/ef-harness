@@ -58,14 +58,14 @@ describe("Now page", () => {
       work: { planning: false, building: false, lastBuild: "paused" },
       budget: { projectId: "p1", spentMicroUsd: 0, capMicroUsd: 10_000_000, dailySpentMicroUsd: 3_000_000, dailyCapMicroUsd: 2_000_000 },
     });
-    expect(headline(paused)).toBe("Today's spending limit is reached. Raise it on the System tab, or resume tomorrow.");
+    expect(headline(paused)).toBe("Today's spending limit is reached. Raise it under System, Models & Budget, or resume tomorrow.");
     expect(stageBar(paused).map((stage) => stage.state)).toEqual(["done", "done", "done", "done", "done", "current", "waiting", "waiting"]);
   });
 
   it("says there is no AI connection before it suggests building", () => {
     const models = { configured: false } as NonNullable<DaemonSnapshot["models"]>;
     expect(headline(view({ projectInfo: projectInfo("discovering"), models, work: { planning: false, building: false, lastBuild: null } }))).toBe(
-      "No AI connection yet. Add one on the System tab first.",
+      "No AI connection yet. Add one under System, Connections first.",
     );
   });
 

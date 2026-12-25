@@ -165,7 +165,7 @@ describe("budget park form", () => {
     expect(calls.map((call) => call.method)).toEqual(["models.roles.get"]);
     expect(opened()).toBe(1);
     expect(says.at(-1)?.text).toContain("Current team: worker deepseek-v4-flash, planner deepseek-v4-pro.");
-    expect(says.at(-1)?.text).toContain("EF Harness settings");
+    expect(says.at(-1)?.text).toContain("under System, Models & Budget");
   });
 
   it("Switch model says so when no role has a model yet", async () => {
