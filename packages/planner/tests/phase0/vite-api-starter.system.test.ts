@@ -65,7 +65,7 @@ describe("the React starter", () => {
     const base = await start(...args);
     const missing = await fetch(`${base}/api/tasks?x=1`, { method: "POST" });
     expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: { code: "NOT_FOUND", message: "Nothing answers POST /api/tasks?x=1" } });
+    expect(await missing.json()).toEqual({ ok: false, error: { code: "NOT_FOUND", message: "Nothing answers POST /api/tasks" } });
     const page = await fetch(`${base}/`);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("<title>");
