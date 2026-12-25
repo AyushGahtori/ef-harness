@@ -2,7 +2,7 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
 import { saveConnectionKey } from "../../src/connections/usage-and-keys.js";
 import { tempDir } from "@ef-harness/test-kit";
@@ -11,6 +11,7 @@ const closers: Array<() => void> = [];
 const dirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const close of closers.splice(0)) close();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -53,6 +54,8 @@ describe("connections IPC", () => {
       expect(saved).toMatchObject({ outcome: "saved", provider: "anthropic" });
       expect(JSON.stringify(saved)).not.toContain(params.rawKey);
     } else {
+      // The plaintext store the test tiers switch on is not the product: without it a key is refused here.
+      vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", "");
       await expect(saveConnectionKey(context, params)).rejects.toThrow(/Windows DPAPI/);
     }
   });
