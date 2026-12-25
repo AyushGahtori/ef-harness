@@ -19,6 +19,16 @@ export interface StandIn {
   close(): Promise<void>;
 }
 
+/**
+ * The last task connects the app in files the starter already has, and the scripted model can only create files. Its
+ * write scope also takes the journey file the plan asks for, so for that task it creates that one.
+ */
+function forFinalWiring(prompt: string, reply: string): string {
+  if (!/^write scope .*e2e\/\*\*/m.test(prompt) || !reply.includes('"write_new_file"')) return reply;
+  const content = 'export const journey = "a person completes the main journey of the app";\n';
+  return JSON.stringify({ say: "ok", tool_calls: [{ name: "write_new_file", arguments: { path: "e2e/journey.spec.ts", content } }] });
+}
+
 export function startStandInModel(): Promise<StandIn> {
   const seen: (readonly Message[])[] = [];
   const server = http.createServer((request, response) => {
@@ -43,7 +53,7 @@ export function startStandInModel(): Promise<StandIn> {
         ? JSON.stringify({ kind: "build", reply: "" })
         : text.includes("Reply with only the title")
           ? "Daily standup notes"
-          : goodAnswer({ role, text, turns }).text;
+          : forFinalWiring(text, goodAnswer({ role, text, turns }).text);
       // What each coding task was given and got: a task the stand-in cannot do shows here why.
       if (role === "worker") console.log(`stand-in coder: ${/^write scope .*$/m.exec(text)?.[0] ?? "no write scope"} -> ${reply.slice(0, 120).replaceAll("\n", " ")}`);
       const base = { id: "standin", created: 0, model: "scripted" };
