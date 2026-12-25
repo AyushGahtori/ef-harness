@@ -68,7 +68,7 @@ export function productSummary({ plan, problems }: ProductPlanRecord): PlanProdu
 /** What the chat says about the product plan and the review when the plan is ready. Empty without either. */
 export function productText(record: ProductPlanRecord | null, reviewNotes: readonly string[] = []): string {
   const list = (title: string, lines: readonly string[]): string => (lines.length === 0 ? "" : `\n\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}`);
-  const notes = list("What the review still sees:", [
+  const notes = list("Weaker parts of this plan:", [
     ...reviewNotes.slice(0, 3).map((note) => note.slice(0, 200)),
     ...(reviewNotes.length > 3 ? [`${String(reviewNotes.length - 3)} more in the plan preview.`] : []),
   ]);

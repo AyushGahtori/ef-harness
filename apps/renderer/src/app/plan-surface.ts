@@ -99,7 +99,7 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
 function reviewNotesHtml(notes: readonly string[]): string {
   if (notes.length === 0) return "";
   const more = notes.length > 5 ? `<p>And ${String(notes.length - 5)} more.</p>` : "";
-  return `<h3>What the review still sees</h3><ul>${notes.slice(0, 5).map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>${more}`;
+  return `<h3>Weaker parts of this plan</h3><ul>${notes.slice(0, 5).map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>${more}`;
 }
 
 function productSummaryHtml({ product }: PlanPreviewSnapshotSection): string {
