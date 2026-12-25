@@ -20,7 +20,9 @@ export function isSecretFile(filePath: string): boolean {
   const segments = normalized.split("/");
   if (segments.some((segment) => segment.toLowerCase() === ".git")) return true;
   const base = path.basename(normalized).toLowerCase();
-  if (base === ".env" || base.startsWith(".env")) return true;
+  // The example lists names without values, and is in git for everybody to read.
+  if (/^\.env\.(?:example|sample|template)$/.test(base)) return false;
+  if (base.startsWith(".env")) return true;
   if (base.endsWith(".pem") || base.endsWith(".key")) return true;
   return false;
 }

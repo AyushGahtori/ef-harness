@@ -5,7 +5,7 @@ import type { ConfirmedFinding, RepoFile, RepoSnapshot, SecretScannerPort, Stati
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
 
 function isProductFile(path: string): boolean {
-  if (path.includes("/tests/") || path.startsWith("tests/") || path.includes(".test.")) return false;
+  if (/(?:^|\/)(?:tests|e2e)\/|\.(?:test|spec)\./.test(path)) return false;
   return /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
 }
 
