@@ -123,6 +123,7 @@ export class SystemArchitectureSynthesizer {
       // The first draft is checked as written; a repaired one gets its diagram labels quoted first.
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
       if (input.mode !== "brownfield") skeleton = withPageFramework(skeleton);
+      if (input.product) skeleton = dropUnplanned(skeleton, [...input.product, ...input.requirements.map((item) => item.text)].join("\n"));
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
@@ -808,6 +809,25 @@ export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
   const stack = skeleton.stack ?? [];
   if ((skeleton.screens ?? []).length === 0 || stack.some((item) => DRAWS_PAGES.test(item.name))) return skeleton;
   return { ...skeleton, stack: [...stack, { name: "React", version: "18", boundary: "the pages, in the browser" }, { name: "Vite", version: "5", boundary: "serves the pages and builds them" }] };
+}
+
+/** Something that happens by itself or on a clock: it needs a task, and only the product plan asks for one. */
+const BY_ITSELF = /\b(?:every|within) \d+\s*(?:seconds?|minutes?|hours?)\b|\bauto(?:matic(?:ally)?)?[ -]?(?:refresh|reload|updat|back|sav|send)\w*|\bautomatically\b|\bpoll(?:s|ing)?\b|\b(?:at|on) (?:each|every) start(?:-?up)?\b|\b(?:nightly|daily|hourly|weekly)\b|\bon a (?:timer|schedule)\b|\bscheduled\b/i;
+
+/**
+ * The product plan says what the app does. A risk plan or quality target that promises something done by itself,
+ * which the plan never mentions, has no task and would only contradict it: it is dropped.
+ */
+export function dropUnplanned(skeleton: SystemSkeleton, planned: string): SystemSkeleton {
+  if (BY_ITSELF.test(planned)) return skeleton;
+  const free = (value: unknown): boolean => !BY_ITSELF.test(JSON.stringify(value));
+  const operations = skeleton.operations;
+  return {
+    ...skeleton,
+    ...(skeleton.risks ? { risks: skeleton.risks.filter(free) } : {}),
+    ...(skeleton.quality_targets ? { quality_targets: skeleton.quality_targets.filter(free) } : {}),
+    ...(operations && !free(operations.backup) ? { operations: { ...operations, backup: "By hand: copy the database file to a safe place now and then." } } : {}),
+  };
 }
 
 /** The volatile repair turn: violations plus a request for a patch, never the draft itself. */
