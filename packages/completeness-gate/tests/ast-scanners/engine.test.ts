@@ -65,7 +65,11 @@ describe("ast-scanners", () => {
   ${after}
 }
 ` }]);
-    for (const bad of ["console.log(body);\n  return 1;", "return body;", "return body.id;", "send(body);\n  return 1;"]) expect(ruleIds(await page(bad)), bad).toContain("swallowed-error");
+    for (const bad of ["return body.id;", "return body[0];", "const { id } = body;\n  return id;", "send(body);\n  return body.id;", "return 1;"]) expect(ruleIds(await page(bad)), bad).toContain("swallowed-error");
+    // Handing the value on is not a crash: whoever gets it sees the null.
+    for (const passed of ["console.log(body);\n  return 1;", "return body;", "send(body);\n  return 1;", "return { ok: response.ok, body };", "setData(body);\n  return 1;", "const kept = body;\n  return kept;"]) {
+      expect(ruleIds(await page(passed)), passed).not.toContain("swallowed-error");
+    }
     for (const good of ["return body?.id;", "return body ?? {};", "if (!body) return 0;\n  return 1;", "return body ? 1 : 0;", "return body && body.id;", "return body === null;", "return typeof body === 'object';", "if (body) return 1;\n  return 0;", "return body?.[0];"]) {
       expect(ruleIds(await page(good)), good).not.toContain("swallowed-error");
     }

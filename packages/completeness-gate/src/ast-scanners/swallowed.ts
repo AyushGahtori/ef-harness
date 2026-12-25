@@ -106,13 +106,26 @@ function isUnreadableBodyHandled(node: ts.CallExpression): boolean {
   const own = holder.name;
   let scope: ts.Node = holder;
   while (!ts.isBlock(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
-  let used = false;
+  const uses: ts.Identifier[] = [];
   const look = (child: ts.Node): void => {
-    if (ts.isIdentifier(child) && child !== own && child.text === own.text && meetsNull(child)) used = true;
-    if (!used) ts.forEachChild(child, look);
+    if (ts.isIdentifier(child) && child !== own && child.text === own.text && !isMemberName(child)) uses.push(child);
+    ts.forEachChild(child, look);
   };
   look(scope);
-  return used;
+  // Unused, nothing ever looks. A test of the value covers the rest; without one only reading into the null breaks.
+  return uses.length > 0 && (uses.some(meetsNull) || !uses.some(readsInto));
+}
+
+const isMemberName = (name: ts.Identifier): boolean =>
+  (ts.isPropertyAccessExpression(name.parent) || ts.isPropertyAssignment(name.parent)) && name.parent.name === name;
+
+/** `body.x`, `body[x]` or `const { x } = body`: each throws on null. */
+function readsInto(use: ts.Expression): boolean {
+  let node: ts.Node = use;
+  while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
+  const parent = node.parent;
+  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) return true;
+  return ts.isVariableDeclaration(parent) && parent.initializer === node && !ts.isIdentifier(parent.name);
 }
 
 /** A test for it, optional access, a fallback or a comparison: ways of looking that also work when it is null. */
