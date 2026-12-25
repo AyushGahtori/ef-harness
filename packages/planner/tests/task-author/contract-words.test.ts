@@ -16,6 +16,24 @@ describe("task text beside the contract", () => {
     expect(found("handleStatus(request: {body: {to: string}}): {status: number; body: object}")).toEqual([]);
   });
 
+  it("does not read the body of an answer as the body that is sent", () => {
+    for (const text of [
+      "ownerSignOut(db: DatabaseSync): {status: 200; body: {signedIn: false}; clearCookie: true}",
+      "listOrders(db: DatabaseSync): {status: 200; body: {orders: Order[]}} | {status: 503; body: {error: {code: string}}}",
+      "read(): Promise<{body: {orders: Order[]}}>",
+      "On success answer {status: 200; body: {orders: OwnerOrder[]}}.",
+      "The response body: {orders} is sorted.",
+      "PUT /api/owner/orders/{id}/status answers 200 with {changed: true}.",
+    ]) expect(found(text), text).toEqual([]);
+    expect(found("The request body: {state: 'ready'} is sent.")).toEqual(["PUT /api/owner/orders/{id}/status takes { to }"]);
+  });
+
+  it("quotes the text at fault and says why", () => {
+    const [misfit] = contractWords(['Send PUT /api/owner/orders/{id}/status with {status: "ready"}.'], [status], [status]);
+    expect(misfit?.said).toContain('with {status: "ready"}');
+    expect(misfit?.why).toBe("it sends status, which the contract does not take");
+  });
+
   it("pairs an error code with another number", () => {
     expect(found("A second move answers 400 INVALID_STATE_MOVE.")).toEqual(["INVALID_STATE_MOVE answers 409"]);
     expect(found("A second move answers 409 INVALID_STATE_MOVE, a bad body 400 INVALID_INPUT.")).toEqual([]);

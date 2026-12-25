@@ -87,6 +87,32 @@ describe("DECISIONS.md", () => {
     expect(md).toContain("POST /api/swipes: records a swipe and enforces the budget.");
   });
 
+  it("says every stored choice in words and never says nothing about people when the app stores phone numbers", () => {
+    const people = {
+      id: "entity:Order",
+      kind: "entity",
+      title: "Order",
+      text: "",
+      status: "active",
+      fields: { arch_role: "entity", table: "orders", owner: "F-Orders", columns: [{ name: "customer_phone", type: "text", nullable: false }] },
+    };
+    const md = render([
+      decision("D-corpus-privacy-class", "Details about people", "no_personal_data", "delegated"),
+      decision("D-corpus-data-concurrency", "Two people at once", "last_save_wins", "delegated"),
+      decision("D-data-entities", "Saved items and sample data", "sample_plus_add", "delegated"),
+      decision("D-corpus-time-jobs-and-zones", "Set times", "no_clock_rules", "delegated"),
+      decision("D-proj-new", "Something new", "a_value_nobody_listed", "delegated"),
+      decision("D-constraints-negative_scope", "Excluded features", "STRICTLY EXCLUDED because the user said so: no_payments.", "explicit"),
+      people as never,
+    ]);
+    expect(md).toContain("Names, phone numbers or e-mail addresses, because the app stores them");
+    expect(md).toContain("| The last save wins | EF chose it for you |");
+    expect(md).toContain("People add and change entries");
+    expect(md).toContain("A value nobody listed");
+    expect(md).toContain("Left out because you said so: no payments.");
+    expect(md).not.toMatch(/[a-z]+_[a-z]+|\| (?:explicit|delegated|defaulted|derived) \|/);
+  });
+
   it("keeps every answer whole and escapes table characters", () => {
     const md = render();
     expect(md).toContain(longAnswer);

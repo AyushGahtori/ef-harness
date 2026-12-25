@@ -1,5 +1,5 @@
 /**
- * The ways out of a task the build cannot finish (B9, B10, S5): try it again with a stronger model, or leave it out.
+ * The ways out of a task the build cannot finish (B9, B10, S5): try it again (with a stronger model when one is set up), or leave it out.
  * Also what a screen needs to draw them: which tasks wait and why, when a rate limit ends, and whether the cap is hit.
  */
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -109,17 +109,20 @@ function strongerModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, ta
   return senior !== undefined && senior !== used ? senior : null;
 }
 
-/**
- * Puts a held, failed or left-out task back in line, on the given model or the senior level's one. Returns null when
- * neither exists: the screen then asks which model.
- */
-export function retryTask(self: BuildCoordinator, runtime: ActiveProjectRuntime, taskId: string, model?: string): string | null {
+export interface Retried {
+  readonly model: string;
+  /** Said to the person when no stronger model is set up and the same one tries again. */
+  readonly note?: string;
+}
+
+/** Puts a held, failed or left-out task back in line, on the given model, the senior level's one, or the same again. */
+export function retryTask(self: BuildCoordinator, runtime: ActiveProjectRuntime, taskId: string, model?: string): Retried {
   const tasks = allTasks(self, runtime.stateDb);
   const task = findTask(tasks, taskId);
   if (DONE.has(task.state)) throw new Error(`"${task.title}" is already built.`);
   const asked = model ?? strongerModel(self, runtime, task);
-  // A task the person left out never failed, so bringing it back needs no other model.
-  if (asked === null && !readLeftOut(runtime.stateDb).has(taskId)) return null;
+  // A task the person left out never failed, so there is nothing to say about its model.
+  const same = asked === null && !readLeftOut(runtime.stateDb).has(taskId);
   const chosen = asked ?? modelUsed(self, runtime, task) ?? "the same model";
   if (asked !== null) runtime.stateDb.setMeta(TASK_MODELS, JSON.stringify({ ...readJson<Record<string, string>>(runtime.stateDb, TASK_MODELS, {}), [taskId]: asked }));
   // Bringing a task back also brings back what it needs.
@@ -132,7 +135,7 @@ export function retryTask(self: BuildCoordinator, runtime: ActiveProjectRuntime,
     back.push(...(tasks.find((row) => row.taskId === next)?.dependsOn.filter((dep) => out.has(dep)) ?? []));
   }
   runtime.stateDb.setMeta(LEFT_OUT, JSON.stringify([...out]));
-  return chosen;
+  return { model: chosen, ...(same ? { note: "No stronger model is set up, so this task is tried again with the same model." } : {}) };
 }
 
 export interface WaitingState {

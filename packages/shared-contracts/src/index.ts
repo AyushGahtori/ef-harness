@@ -847,3 +847,4 @@ export {
   OPENCODE_BUILD_MIN_VERSION,
   OPENCODE_CHAT_MIN_VERSION,
 } from "./opencode-versions.js";
+export { SHOP_WORDING, type ShopWording } from "./vocabularies/shop-wording.js";

@@ -35,7 +35,7 @@ const clockLeft = (ms: number): string => {
   return seconds < 60 ? `${String(seconds)} s` : `${String(Math.floor(seconds / 60))} min ${String(seconds % 60)} s`;
 };
 
-/** Why a build is standing still, with the ways out: a higher cap, a stronger model, leaving a task out, or waiting. */
+/** Why a build is standing still, with the ways out: a higher cap, another try, leaving a task out, or waiting. */
 export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps) {
   const projectId = view.projectInfo?.projectId ?? "";
   const offline = view.link?.offline === true;
@@ -55,7 +55,6 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
   }, [retryAt]);
 
   const [dollars, setDollars] = useState("");
-  const [model, setModel] = useState("");
   const [leaving, setLeaving] = useState<string | null>(null);
   useEffect(() => {
     setLeaving(null);
@@ -68,7 +67,6 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
   const leftOut = state.leftOut ?? [];
   if (!cap && retryAt === null && stuck.length === 0 && leftOut.length === 0) return null;
 
-  const needsModel = replyOf(view, "build.retryTask")?.needsModel === true;
   const preview = replyOf(view, "build.leaveOutTask");
   const wanted = preview && preview.applied === false ? (preview.leftOut as readonly Task[]) : [];
   const amount = Number(dollars);
@@ -103,14 +101,6 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
           </div>
         </div>
       ) : null}
-      {needsModel && stuck.length > 0 ? (
-        <div className="ef-setting">
-          <label>
-            <span>No stronger model is set up. Which model should try?</span>
-            <input className="ef-input" value={model} placeholder="Model name" onChange={(event) => setModel(event.target.value)} />
-          </label>
-        </div>
-      ) : null}
       {stuck.map((task) => (
         <div key={task.taskId} className="ef-need">
           <p>{task.title}</p>
@@ -118,11 +108,11 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
           <div className="ef-row">
             <ActionButton
               view={view}
-              command={control("build.retryTask", { taskId: task.taskId, ...(needsModel && model.trim() ? { model: model.trim() } : {}) })}
+              command={control("build.retryTask", { taskId: task.taskId })}
               onCommand={onCommand}
               className="ef-btn primary"
             >
-              {needsModel && model.trim() ? `Try with ${model.trim()}` : "Try a stronger model"}
+              Try again
             </ActionButton>
             <ActionButton
               view={view}

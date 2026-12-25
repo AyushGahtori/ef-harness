@@ -1,3 +1,4 @@
+import { basisWords, decisionWords } from "./decision-words.js";
 import fs from "node:fs";
 import path from "node:path";
 import { PRODUCT_DOC, linkProductDoc, renderProductMd } from "../../product-plan/render.js";
@@ -55,7 +56,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
   write(path.join(dir, "IMPLEMENTATION_TASKS.md"), taskDocs.index);
   for (const file of taskDocs.files) write(path.join(dir, ...file.path.split("/")), file.body);
   removeStaleTaskFiles(path.join(dir, "tasks"), new Set(taskDocs.files.map((file) => path.basename(file.path))));
-  write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions));
+  write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions, plan.entities));
   write(path.join(dir, "master-plan.md"), renderMasterPlanMd(plan, input.masterPlan));
   const diagramFiles = new Map(plan.diagrams.map((diagram) => [diagram.slug, diagram.source]));
   write(
@@ -116,13 +117,16 @@ function questionOf(title: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function renderDecisions(decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[]): string {
+function renderDecisions(
+  decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[],
+  tables: ReturnType<typeof assembleGoldPlan>["entities"],
+): string {
   const cell = (value: string): string => value.trim().replaceAll("|", "\\|").replace(/\r?\n/g, "<br>");
   const lines = ["# Settled decisions", ""];
   const table = (heading: string, rows: typeof decisions): void => {
     if (rows.length === 0) return;
-    lines.push(`## ${heading}`, "", "| Question | Answer | Basis |", "| --- | --- | --- |");
-    for (const decision of rows) lines.push(`| ${cell(questionOf(decision.title))} | ${cell(decision.text)} | ${cell(decision.basis)} |`);
+    lines.push(`## ${heading}`, "", "| Question | Answer | Where it comes from |", "| --- | --- | --- |");
+    for (const decision of rows) lines.push(`| ${cell(questionOf(decision.title))} | ${cell(decisionWords(decision, tables))} | ${cell(basisWords(decision.basis))} |`);
     lines.push("");
   };
   // Questions that do not fit this app are not listed. The owner's own answers come first; a design record is its own group.
