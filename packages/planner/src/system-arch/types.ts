@@ -43,6 +43,8 @@ export const VIOLATION_CODES = [
   "field_limit_missing",
   "walk_blocked",
   "feature_too_small",
+  "decision_unweighed",
+  "risk_missing",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
@@ -88,6 +90,8 @@ export const REPAIRABLE_CODES = [
   "idempotency_not_stored",
   "field_limit_missing",
   "feature_too_small",
+  "decision_unweighed",
+  "risk_missing",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];
@@ -341,6 +345,10 @@ export interface AdrSpec {
   readonly title: string;
   readonly choice: string;
   readonly justified_by: readonly string[];
+  /** The decision record (see decision-records.ts). Optional, so that plans saved before it still open. */
+  readonly other_options?: readonly { readonly option: string; readonly why_not: string }[];
+  readonly worse?: string;
+  readonly rethink_when?: string;
 }
 
 export interface EventSpec {

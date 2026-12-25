@@ -59,7 +59,7 @@ const ROOT: Shape = {
     feature_map: leaf("id", "title", "depends_on", "requirements", "owns"),
     seams: leaf("id", "from", "to", "contract_id"),
     diagrams: leaf("id", "kind", "source"),
-    adrs: leaf("id", "title", "choice", "justified_by"),
+    adrs: { keys: ["id", "title", "choice", "justified_by", "other_options", "worse", "rethink_when"], children: { other_options: leaf("option", "why_not") } },
     events: leaf("id", "name", "owner"),
     routes: leaf("kind", "value", "owner"),
     flows: { keys: ["id", "title", "steps", "failure_modes"], children: { steps: leaf("actor", "action", "contract", "entity") } },

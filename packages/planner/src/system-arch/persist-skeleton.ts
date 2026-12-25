@@ -275,6 +275,9 @@ export function skeletonDraft(
         arch_role: "adr",
         adr: true,
         justified_by: adr.justified_by,
+        ...(adr.other_options ? { other_options: adr.other_options } : {}),
+        ...(adr.worse ? { worse: adr.worse } : {}),
+        ...(adr.rethink_when ? { rethink_when: adr.rethink_when } : {}),
         ...(missing.length > 0 ? { unresolved_refs: missing } : {}),
       }),
     );

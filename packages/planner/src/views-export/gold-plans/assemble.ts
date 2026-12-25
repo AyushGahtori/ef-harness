@@ -30,12 +30,33 @@ export interface GoldFeature {
   readonly journey: GoldCheck | null;
 }
 
+export interface GoldAdr {
+  readonly id: string;
+  readonly title: string;
+  readonly choice: string;
+  readonly otherOptions?: readonly { readonly option: string; readonly whyNot: string }[];
+  readonly worse?: string;
+  readonly rethinkWhen?: string;
+}
+
+/** The decision record as it was stored, by the architect's own key names. */
+function recordOf(fields: Record<string, unknown>): Pick<GoldAdr, "otherOptions" | "worse" | "rethinkWhen"> {
+  const options = arrayOf(fields.other_options).flatMap((item) =>
+    isRecord(item) && typeof item.option === "string" && typeof item.why_not === "string" ? [{ option: item.option, whyNot: item.why_not }] : [],
+  );
+  return {
+    ...(options.length > 0 ? { otherOptions: options } : {}),
+    ...(typeof fields.worse === "string" ? { worse: fields.worse } : {}),
+    ...(typeof fields.rethink_when === "string" ? { rethinkWhen: fields.rethink_when } : {}),
+  };
+}
+
 export interface AssembledPlan {
   /** See GoldPlanInput.testCommand. */
   readonly testCommand?: string | null;
   readonly entities: readonly GoldEntity[];
   readonly contracts: readonly GoldContract[];
-  readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
+  readonly adrs: readonly GoldAdr[];
   readonly env: readonly { readonly name: string; readonly required: boolean; readonly description: string }[];
   readonly risks: readonly {
     readonly id: string;
@@ -644,11 +665,12 @@ function mergeAdrs(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["
     id: node.id,
     title: node.title,
     choice: node.text,
+    ...recordOf(node.fields),
   }));
   if (fromNodes.length > 0) return fromNodes;
   return arrayOf(raw).flatMap((item) => {
     if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, title: typeof item.title === "string" ? item.title : item.id, choice: typeof item.choice === "string" ? item.choice : "" }];
+    return [{ id: item.id, title: typeof item.title === "string" ? item.title : item.id, choice: typeof item.choice === "string" ? item.choice : "", ...recordOf(item) }];
   });
 }
 
