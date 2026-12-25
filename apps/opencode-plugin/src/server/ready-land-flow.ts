@@ -4,6 +4,7 @@
  * click here or the `/land` command. A build event replayed after a reconnect is history: it opens no card.
  */
 import path from "node:path";
+import { appTrial } from "@ef-harness/shared-contracts";
 import type { ActionForms, FormOptionSpec, FormReply } from "./action-forms.js";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
@@ -69,12 +70,10 @@ export function readBuildSummary(
   const body = rec(payload);
   const audit = rec(body.finalAudit);
   const blocking = typeof audit.blockingFindingCount === "number" ? audit.blockingFindingCount : 0;
-  const layer = rec(audit.layerB);
-  const uninstalled = body.needsInstall === true || (layer.skipped === true && layer.reason !== "non-UI project");
   const report = rec(body.behaviour);
   const listed = (value: unknown) => (Array.isArray(value) ? value.map(rec) : []);
   const untried = listed(report.notTested).map((row) => String(row.title));
-  const noFeatureTried = !uninstalled && untried.length > 0 && listed(report.tested).length + listed(report.failed).length === 0;
+  const { uninstalled, noFeatureTried } = appTrial(payload);
   const notTried = uninstalled || noFeatureTried;
   const contractOnly = Number(report.contractOnlyTasks) || 0;
   // "Passed" is said only when there is nothing to add to it.

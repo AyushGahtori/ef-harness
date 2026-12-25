@@ -1,9 +1,9 @@
 import { HEARTBEAT_KEYS, sameViewExcept } from "../shell/view-state.js";
-import { memo, useState } from "react";
+import { memo } from "react";
 import type { GatewayRole } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
 import { ActionButton } from "./ActionButton.js";
-import { codingToolStatus } from "./runtime-status.js";
 import { LandingCard } from "./LandingCard.js";
+import { ReadyCard } from "./ReadyCard.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 
@@ -20,16 +20,12 @@ const MODEL_ROLES: readonly { readonly role: GatewayRole; readonly label: string
 interface ShipPanelProps {
   readonly view: DaemonView;
   readonly onCommand: (command: DashboardCommand) => void;
+  readonly onOpenApp?: () => void;
 }
 
-export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelProps) {
-  const [subView, setSubView] = useState<"runtime" | "models">("runtime");
-  const runtime = view.runtime ?? null;
-  const probe = runtime?.probe ?? null;
-  const auth = runtime?.auth ?? null;
-  const sessions = runtime?.activeSessions ?? [];
+export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = () => {} }: ShipPanelProps) {
+  const auth = view.runtime?.auth ?? null;
   const models = view.models;
-  const tool = codingToolStatus(runtime);
   const git = view.git ?? null;
   const money = (microUsd: number): string => `$${(microUsd / 1_000_000).toFixed(2)}`;
   const modelFor = (role: GatewayRole): string => {
@@ -40,111 +36,11 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
 
   return (
     <div className="ef-dash-panel" data-panel="ship">
-      <div className="ef-sub-bar">
-        <div className="ef-seg-group">
-          <button type="button" className={`ef-seg-btn ${subView === "runtime" ? "active" : ""}`} onClick={() => setSubView("runtime")}>
-            Runtime &amp; Operations
-          </button>
-          <button type="button" className={`ef-seg-btn ${subView === "models" ? "active" : ""}`} onClick={() => setSubView("models")}>
-            Model Settings &amp; Spend
-          </button>
-        </div>
-
-        <ActionButton view={view} command="runtime-probe" onCommand={onCommand} className="ef-btn primary-cyan">
-          Check coding tool
-        </ActionButton>
-      </div>
-
-      {subView === "runtime" ? (
-        <>
+      <ReadyCard view={view} onCommand={onCommand} onOpenApp={onOpenApp} />
+      <details className="ef-plan-details" data-advanced="true">
+        <summary>Advanced: publishing with Git, connections and models</summary>
           <LandingCard view={view} onCommand={onCommand} />
-          <div
-            className={`ef-card ${tool.tone === "emerald" ? "glow-emerald" : tool.tone === "grey" ? "" : "glow-amber"}`}
-            data-coding-tool={tool.tone}
-            style={{ marginBottom: 14, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
-          >
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>{tool.headline}</div>
-              <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3, overflowWrap: "anywhere" }}>{tool.detail}</div>
-            </div>
-            <span className={`ef-pill-badge ${tool.tone === "grey" ? "" : tool.tone}`}>{tool.badge}</span>
-          </div>
-
-          <div className="ef-grid-2">
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div className="ef-card">
-                <div className="ef-section-kicker">RUNTIME PROBE RECEIPT</div>
-                <h3 className="ef-section-title">Coding Engine Environment</h3>
-                {probe ? (
-                  <table className="ef-table">
-                    <tbody>
-                      <tr>
-                        <td style={{ color: "var(--efd-text-muted)" }}>Installed</td>
-                        <td>
-                          <span className={`ef-pill-badge ${probe.installed ? "emerald" : "rose"}`}>
-                            {probe.installed ? "YES" : "NO"}
-                          </span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style={{ color: "var(--efd-text-muted)" }}>Version</td>
-                        <td style={{ fontFamily: "var(--efd-mono)" }}>{probe.version ?? "unknown"}</td>
-                      </tr>
-                      <tr>
-                        <td style={{ color: "var(--efd-text-muted)" }}>ACP Protocol</td>
-                        <td>{probe.supportsAcp ? "Supported" : "Missing"}</td>
-                      </tr>
-                      <tr>
-                        <td style={{ color: "var(--efd-text-muted)" }}>Trust Rating</td>
-                        <td><span className={`ef-pill-badge ${probe.trust === "conformance_verified" ? "emerald" : "rose"}`}>{probe.trust === "conformance_verified" ? "Passed checks" : "Did not pass checks"}</span></td>
-                      </tr>
-                      <tr>
-                        <td style={{ color: "var(--efd-text-muted)" }}>Status / Gate</td>
-                        <td>{probe.status} · {probe.gateReason}</td>
-                      </tr>
-                      {runtime?.binaryPath ? (
-                        <tr>
-                          <td style={{ color: "var(--efd-text-muted)" }}>Binary Path</td>
-                          <td style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{runtime.binaryPath}</td>
-                        </tr>
-                      ) : null}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
-                    Not checked yet. Press <strong>Check coding tool</strong> above.
-                  </p>
-                )}
-              </div>
-
-              <div className="ef-card">
-                <div className="ef-section-kicker">ACTIVE CODING SESSIONS ({sessions.length})</div>
-                {sessions.length === 0 ? (
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: "6px 0 0" }}>
-                    No active coding worker sessions running right now.
-                  </p>
-                ) : (
-                  sessions.map((s) => (
-                    <div
-                      key={s.sessionId}
-                      style={{
-                        padding: "9px 11px",
-                        borderRadius: 8,
-                        background: "var(--efd-bg-inset)",
-                        border: "1px solid var(--efd-border)",
-                        marginTop: 8,
-                      }}
-                    >
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{s.taskId} · {s.status}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
-                        {s.sessionId} · {s.mode} · pid {s.pid}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginBottom: 14 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div className="ef-card">
                 <div className="ef-section-kicker">PROVIDER &amp; MODEL CONNECTIONS</div>
@@ -199,8 +95,6 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
               </div>
             </div>
           </div>
-        </>
-      ) : (
         <div className="ef-grid-2">
           <div className="ef-card">
             <div className="ef-section-kicker">AI TEAM ROLES &amp; MODEL CONFIGURATION</div>
@@ -243,7 +137,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
             ) : null}
           </div>
         </div>
-      )}
+      </details>
     </div>
   );
 }, sameViewExcept(HEARTBEAT_KEYS));

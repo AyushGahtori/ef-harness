@@ -13,6 +13,30 @@ interface LandingCardProps {
 
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
+/** The person's own unsaved edits and the build changed the same files: nothing is merged, a new branch is offered. */
+export function OverlapNotice({ view, onCommand }: LandingCardProps) {
+  const status = replyOf(view, "landing.status");
+  const check = replyOf(view, "landing.preflight");
+  const waiting = typeof status?.unlandedCommits === "number" ? status.unlandedCommits : null;
+  if (check === null || check.unlandedCommits !== waiting || check.harnessIntegrationSha !== status?.integrationSha || check.path !== "C") return null;
+  const branch = typeof status?.targetBranch === "string" ? status.targetBranch : "your branch";
+  return (
+    <div className="ef-fix-line" role="alert">
+      <p>Your own unsaved edits overlap the build, so nothing has been merged: {list(check.overlappingPaths).join(", ")}</p>
+      <p>Commit or move those files and check again, or keep your branch as it is:</p>
+      <ConfirmButton
+        view={view}
+        command={control("landing.execute", { overlapChoice: "land_separate_branch" })}
+        onCommand={onCommand}
+        question={`Create a new branch holding the build? ${branch} and your unsaved edits are left exactly as they are.`}
+        confirmLabel="Create the branch"
+      >
+        Put it on a new branch
+      </ConfirmButton>
+    </div>
+  );
+}
+
 /** Whether the branch can ship, and the one way the finished build gets into it. */
 export function LandingCard({ view, onCommand }: LandingCardProps) {
   const projectId = view.projectInfo?.projectId ?? "";
@@ -33,7 +57,6 @@ export function LandingCard({ view, onCommand }: LandingCardProps) {
   // A check is only good for the build it looked at.
   const current = check !== null && check.unlandedCommits === waiting && check.harnessIntegrationSha === status?.integrationSha;
   const overlaps = current && check.path === "C";
-  const edited = current ? list(check.overlappingPaths) : [];
   const files = current && typeof check.changedFileCount === "number" ? check.changedFileCount : null;
 
   // Nothing was built, on purpose: a list of what stops shipping would only be noise.
@@ -75,21 +98,7 @@ export function LandingCard({ view, onCommand }: LandingCardProps) {
               </ConfirmButton>
             ) : null}
           </div>
-          {overlaps ? (
-            <div className="ef-fix-line" role="alert">
-              <p>Your own unsaved edits overlap the build, so nothing has been merged: {edited.join(", ")}</p>
-              <p>Commit or move those files and check again, or keep your branch as it is:</p>
-              <ConfirmButton
-                view={view}
-                command={control("landing.execute", { overlapChoice: "land_separate_branch" })}
-                onCommand={onCommand}
-                question={`Create a new branch holding the build? ${branch} and your unsaved edits are left exactly as they are.`}
-                confirmLabel="Create the branch"
-              >
-                Put it on a new branch
-              </ConfirmButton>
-            </div>
-          ) : null}
+          <OverlapNotice view={view} onCommand={onCommand} />
         </>
       )}
       {status?.lastReceipt && status.canUndo !== false ? (

@@ -1294,7 +1294,7 @@ function workAfterEvent(
 ): WorkSnapshotSection | null {
   const work = current ?? { planning: false, building: false, lastBuild: null };
   const next = nextWork(work, type, payload);
-  const same = next.planning === work.planning && next.building === work.building && next.lastBuild === work.lastBuild && next.lastChange === work.lastChange;
+  const same = next.planning === work.planning && next.building === work.building && next.lastBuild === work.lastBuild && next.lastChange === work.lastChange && next.app === work.app;
   return same ? (current ?? null) : next;
 }
 
