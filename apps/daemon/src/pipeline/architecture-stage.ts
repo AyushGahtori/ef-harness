@@ -813,6 +813,7 @@ export class ArchitectureStage {
       decisions,
       requirements,
       ...(input.product ? { product: input.product } : {}),
+      ...(input.projectKind === "cli_tool" || input.projectKind === "api_service" ? { web: false } : {}),
       researchFacts,
       crossCuttingRules,
       ...(input.observedSubsystems ? { observedSubsystems: input.observedSubsystems } : {}),
