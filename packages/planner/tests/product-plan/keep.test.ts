@@ -126,3 +126,13 @@ describe("a change that asks to remove something", () => {
     expect(lostLifecycles([lifecycle], after, facts("Customers can cancel their own order too."))).toHaveLength(1);
   });
 });
+
+describe("a sentence that states a rule", () => {
+  it.each(["Guests should not see other guests' bookings", "The booking form must not accept a date in the past", "Guests can't book more than 8 people", "A guest cannot book twice"])("removes nothing: %s", (change) => {
+    const item = (id: string, title: string, story: string) => ({ id, title, actor: "Guest", story, priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] });
+    const capabilities = [item("CAP-book", "Book a table", "A guest books a table for an evening"), item("CAP-mine", "See my booking", "A guest sees their own booking")];
+    const earlier = { actors: [{ name: "Guest" }], lifecycles: [], capabilities, rules: [] } as never;
+    const facts = { decisions: [{ id: "D1", value: change }], exclusions: [], changed: new Set(["D1"]), earlier } as never;
+    expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
+  });
+});
