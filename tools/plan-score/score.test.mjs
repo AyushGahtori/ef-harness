@@ -49,7 +49,9 @@ function write(plan) {
   for (const [id, feature] of Object.entries(plan.features)) put(`features/${id}.json`, JSON.stringify({ featureId: id, ...feature }, null, 2));
   plan.docs.forEach((doc, i) => {
     const depends = (doc.depends ?? []).map((id) => `Task 001 (${id})`).join(", ") || "none";
-    put(`tasks/${String(i)}.md`, `## Task ${String(i)}\n\n- Task ID & Wave: Task ${String(i)} / wave ${String(doc.wave)} (${doc.id})\n- Depends On: ${depends}\n\n#### Goal\n\n${doc.goal}\n`);
+    const writes = (doc.writes ?? []).map((file) => `\`${file}\``).join(", ");
+    const steps = (doc.steps ?? []).map((file) => `- [ ] Do it (\`${file}\`)`).join("\n");
+    put(`tasks/${String(i)}.md`, `## Task ${String(i)}\n\n- Task ID & Wave: Task ${String(i)} / wave ${String(doc.wave)} (${doc.id})\n- Depends On: ${depends}\n- Owned Write Scope: ${writes}\n\n#### Goal\n\n${doc.goal}\n\n#### Scope And Implementation Requirements\n\n${steps}\n`);
   });
   const dbPath = path.join(root, "state.db");
   const db = new DatabaseSync(dbPath);
@@ -99,6 +101,8 @@ const FAULTS = [
     p.docs[0].goal = "Auth and tenant middleware";
     p.decisions.push("| Who | single_space | explicit |");
   }],
+  ["code_tasks_without_test", (p) => void p.docs.push({ id: "teas-route", wave: 1, goal: "Rules.", writes: ["src/features/teas/rules.ts"] })],
+  ["steps_outside_files", (p) => void p.docs.push({ id: "teas-page", wave: 1, goal: "Page.", writes: ["src/teas.tsx", "tests/teas/teas-page.test.ts"], steps: ["src/other.ts"] })],
   ["requirements_without_task", (p) => void p.answers.push(["LEAFGROUP-009", "spec_item", "Teas have prices."])],
   ["tasks_without_requirement", (p) => void p.features["F-Teas"].tasks.push({ id: "loose", goal: "Do something." })],
 ];

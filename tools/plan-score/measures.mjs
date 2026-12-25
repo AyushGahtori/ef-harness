@@ -499,6 +499,21 @@ export function size(plan) {
   ];
 }
 
+const TEST_FILE = /^tests\/.+\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const LOGIC_FILE = /^src\/(?:.*\/)?(?!index\.|types?\.|main\.)[^/]+\.[cm]?[jt]sx?$/i;
+
+export function codeTasksWithoutTest(plan) {
+  const code = plan.taskDocs.filter((doc) => doc.wave > 0 && doc.writes.some((file) => LOGIC_FILE.test(file) && !/\.d\.ts$/.test(file)));
+  const offenders = code.filter((doc) => !doc.writes.some((file) => TEST_FILE.test(file))).map((doc) => at(doc.file, `${doc.id} writes code and no test file`));
+  return result("code_tasks_without_test", "Code tasks without a test of their own", offenders, { note: `of ${code.length} code tasks` });
+}
+
+export function stepsOutsideFiles(plan) {
+  const inside = (file, writes) => writes.length === 0 || writes.some((entry) => (entry.includes("*") ? file.startsWith(entry.replace(/\*.*$/, "")) : entry === file));
+  const offenders = plan.taskDocs.flatMap((doc) => [...new Set(doc.steps)].filter((file) => !inside(file, doc.writes)).map((file) => at(doc.file, `a step points at ${file}, which the task may not write`)));
+  return result("steps_outside_files", "Steps pointing outside the task's files", offenders);
+}
+
 export function scorePlan(plan) {
   return [
     contradictions(plan),
@@ -506,6 +521,8 @@ export function scorePlan(plan) {
     machineText(plan),
     idleFeatures(plan),
     emptyTasks(plan),
+    codeTasksWithoutTest(plan),
+    stepsOutsideFiles(plan),
     openQuestions(plan),
     missingData(plan),
     routeConflicts(plan),
