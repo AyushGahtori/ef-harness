@@ -13,6 +13,7 @@ Yes, for both test apps. A Claude model (small, low or medium effort) played the
 | "Change the button text to Save" | Kept after your yes | Works | 4 | in the total | in the total |
 | "Add due dates to the tasks" | Yes | Works, tasks from before are kept | in the total | in the total | in the total |
 | **Total for the to-do project** | | | **383** | **1,700,243 / 99,773** | **$10.63** |
+| A to-do list again, new project, on the newest planning code | Yes, after three repairs of its own | 18 of 18 checks, and tasks survive a restart | 145 | 862,806 / 65,813 | $6.45 |
 | An app for my shop (a bakery), last plan and build | Yes, after EF repaired the app itself | 26 of 26 checks, all features | 357 | 2,429,844 / 189,013 | see below |
 | **Total for the bakery project**, with two older plans that were thrown away | | | **827** | **6,453,549 / 795,218** | **$88.47** |
 
@@ -30,9 +31,14 @@ What you should know about these numbers:
 - One check of the to-do app was rewritten once by a script, because "Save" was kept before EF could do that itself.
 - No real provider bill was seen. The estimate is EF's own.
 - **No paid account has been used from start to finish yet.** Only you can do that.
-- Known small fault in the to-do app: deleting two tasks very quickly can show the first again until a reload.
+- In the second to-do run EF's final check found two real faults by itself: ticking a task failed, and the page crashed.
+  It then sent the AI after the same crash again for every page and screen width: about 25 wasted calls. Fixed since.
+  One task failed first because the test model answered in the wrong form, and I pressed "Start build" again.
+  Nobody edited the app's files. The app shows its menu twice (at the top, and again on the page).
+- Known small fault in the first to-do app: deleting two tasks very quickly can show the first again until a reload.
 
-- **OPEN: both apps were built before the large planning changes of 25 December.** One more app is built on the final code.
+- **Which app proves which code:** the first to-do app and the bakery were built before the large planning
+  changes of 25 December. The second to-do list was built after them, and only it proves the newest planning code in a build.
 
 ## Tests
 
