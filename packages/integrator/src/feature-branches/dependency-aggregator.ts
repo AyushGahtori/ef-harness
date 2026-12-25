@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { packageManagerEnv } from "@ef-harness/sandbox";
 import fs from "node:fs";
 import path from "node:path";
 import { KernelPackageInstaller, type DependencyIntent as KernelDependencyIntent } from "@ef-harness/sandbox";
@@ -353,11 +354,10 @@ function runPnpm(cwd: string, args: readonly string[]): { status: number; stdout
 }
 
 function pnpmEnv(): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
+  return packageManagerEnv({
     CI: "true",
     npm_config_fund: "false",
     npm_config_audit: "false",
     GIT_TERMINAL_PROMPT: "0",
-  };
+  });
 }

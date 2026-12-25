@@ -6,6 +6,7 @@
  * there itself, after the developer allows it once for the project (the Start card, the card after a build, or
  * `/build install`), and again when a package.json changes. With TypeScript installed, a task's own type errors then fail its verification.
  */
+import { packageManagerEnv } from "@ef-harness/sandbox";
 import { spawn, spawnSync } from "node:child_process";
 import { execGit } from "./git-exec.js";
 import { createHash } from "node:crypto";
@@ -335,7 +336,7 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
       cwd: stage,
       shell: windows,
       windowsHide: true,
-      env: { ...process.env, CI: "1" },
+      env: packageManagerEnv({ CI: "1" }),
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 10 * 60_000,
     });

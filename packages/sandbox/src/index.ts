@@ -487,6 +487,7 @@ export {
   isWorkerPackageManagerInstall,
   markNodeModulesReadOnly,
   packageInstallCommand,
+  packageManagerEnv,
   packageResolveCommand,
   readLockfilePackages,
   reconcileDependencyIntents,

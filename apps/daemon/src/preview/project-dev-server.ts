@@ -6,6 +6,7 @@
  * "Run it" never changes the developer's folder. Packages are installed first when the folder has none, with install
  * scripts off. The whole process tree sits in a job that dies with the daemon.
  */
+import { packageManagerEnv } from "@ef-harness/sandbox";
 import { deleteOwnedFolder } from "@ef-harness/db";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import { spawnSync } from "node:child_process";
@@ -180,7 +181,7 @@ export class ProjectDevServer {
       if (this.target.install !== null) await this.install(this.target.install);
       this.port = await freeLoopbackPort(this.target.port);
       this.set("starting");
-      this.job = await this.spawn(this.target.command, this.port);
+      this.job = await this.spawn(this.target.command, serverEnv(this.port));
       this.origin = await waitForServer(this.job, this.port, this.target.command, this.readyTimeoutMs);
       this.port = Number(new URL(this.origin).port);
       this.set("running");
@@ -199,18 +200,18 @@ export class ProjectDevServer {
     this.onChange(this.snapshot());
   }
 
-  private spawn(line: string, port: number): Promise<SupervisedProcess> {
+  private spawn(line: string, env: Readonly<Record<string, string>>): Promise<SupervisedProcess> {
     if (this.quit) throw new Error("Preview was closed");
     if (!this.jobs) {
       fs.mkdirSync(this.stateDir, { recursive: true });
       this.jobs = new PreviewJobSupervisor(path.join(this.stateDir, "dev-server-jobs.sqlite"), DEV_JOB_LIMITS);
     }
-    return this.jobs.spawn({ ...shellLine(line), cwd: this.target.dir, env: serverEnv(port) });
+    return this.jobs.spawn({ ...shellLine(line), cwd: this.target.dir, env });
   }
 
   private async install(line: string): Promise<void> {
     this.set("installing");
-    const job = await this.spawn(line, this.target.port);
+    const job = await this.spawn(line, packageManagerEnv({ CI: "1", FORCE_COLOR: "0" }));
     const done = await Promise.race([job.exited, wait(INSTALL_TIMEOUT_MS).then(() => null)]);
     const output = outputTail(job);
     await this.jobs?.terminate(job.jobId);

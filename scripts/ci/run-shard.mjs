@@ -29,6 +29,7 @@ const SHARDS = {
     "packages/sandbox/tests/harness-run/engine.system.test.ts",
     "packages/sandbox/tests/attempt-folder/checkout.system.test.ts",
     "packages/planner/tests/sequential-runner/dependency-live.system.test.ts",
+    "packages/planner/tests/sequential-runner/install-env.system.test.ts",
     "apps/daemon/tests/quick/quick-change.system.test.ts",
     "apps/daemon/tests/project/isolation-contract.system.test.ts",
   ],
