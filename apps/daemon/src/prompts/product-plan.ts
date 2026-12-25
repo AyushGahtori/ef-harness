@@ -14,7 +14,12 @@ How to judge version 1:
 - Do not invent accounts, payments, messages, exports or admin screens nobody needs.
 - An assumption never promises a setting, a switch or a page that version 1 does not have. What the owner may want otherwise, they ask EF to change.
 - Where an app runs is not who reaches it: an app on the owner's computer that others use is opened from their own devices on the same Wi-Fi. Never write a rule or assumption that keeps such an app to that one computer.
-- One app, two kinds of people: when people without an account use it and somebody manages things in it (sees names or phone numbers others entered, changes prices, moves orders), protect the managing pages with a password: that person has "signs_in": true, an acceptance case shows that somebody without the password gets the sign-in instead, and an assumption says these pages ask for a password. Only the owner saying they want no password changes this ("customers need no account" is about customers). An app one person uses alone needs none.
+- One app, two kinds of people: when people without an account use it and somebody manages things in it (sees names or phone numbers others entered, changes prices, moves orders), protect the managing pages with a password: that person has "signs_in": true, an acceptance case shows that somebody without the password gets the sign-in instead, and an assumption says these pages ask for a password. Only the owner's own words change this: then "access": [{"actor": "keeper", "open_by": "their exact words"}] (actor "all" for every page). "Customers need no account" is about customers. An app one person uses alone needs none.
+- Code cannot read your sentences, so say in fields what you mean. On every permission, "reaches": "own" (only what this actor entered), "others" (what another actor entered), "shared_view" (only looks at what everybody uses) or "shared_change" (changes it).
+- "runs_on": where the owner wants it to run: "local_machine" (their own computer, also the default), "managed_host" or "own_servers".
+- A rule that is true of the whole app because nothing of the kind is built (no online payment, no visitor accounts) gets "holds_by": "leaving_out". Only a single plain statement can: anything with a condition, a reminder, a check or a refusal is built and gets no mark.
+- An assumption that says the owner can do something names the capability that does it in "offers".
+- With an earlier plan, what a change takes out is listed: "removed": [{"id": "CAP-... or RULE-... or a lifecycle's thing", "by": "the decision id of the change"}]. Without that entry, and with nothing in its basis changed, it is kept.
 - For every thing the app keeps, think it through as its users: adding the first and then a second one, changing it, hiding it and getting it back, finding it again, telling two of them apart. What version 1 needs of that is part of an acceptance case.
 - When one person acts on what another entered, ask what they must know to do it: whose is it, by when, how to reach them. If the owner did not say, decide the smallest answer and write it in "assumptions".
 
@@ -45,11 +50,12 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
   {"id": "CAP-reminders", "title": "Return reminders", "actor": "neighbour", "story": "A neighbour is reminded before a tool is due.", "priority": "later", "reason": "The keeper can phone; worth it once tools often come back late", "basis": ["proposed"], "acceptance": [], "failure_cases": []},
   {"id": "CAP-loan-history", "title": "See who had a tool before", "actor": "keeper", "story": "The keeper looks up earlier loans of a tool.", "priority": "later", "reason": "Today's loans are enough to start; worth it when a damaged tool has to be traced", "basis": ["proposed"], "acceptance": [], "failure_cases": []}
  ],
- "permissions": [{"actor": "neighbour", "capability": "CAP-borrow-tool", "action": "borrow", "object": "a free tool", "allowed": true, "basis": ["D2"]}, {"actor": "neighbour", "action": "change", "object": "the tool list", "allowed": false, "basis": ["D3"]}, {"actor": "keeper", "action": "add and change", "object": "tools", "allowed": true, "basis": ["D3"]}],
+ "permissions": [{"actor": "neighbour", "capability": "CAP-borrow-tool", "action": "borrow", "object": "a free tool", "allowed": true, "reaches": "own", "basis": ["D2"]}, {"actor": "neighbour", "action": "change", "object": "the tool list", "allowed": false, "basis": ["D3"]}, {"actor": "keeper", "action": "add and change", "object": "tools", "allowed": true, "reaches": "shared_change", "basis": ["D3"]}],
  "lifecycles": [{"thing": "loan", "states": ["lent", "returned"], "moves": [{"from": "lent", "to": "returned", "actor": "keeper"}], "basis": ["D3"]}],
- "rules": [{"id": "RULE-one-week", "text": "A tool is lent for at most seven days.", "basis": ["D4"]}],
+ "runs_on": "local_machine",
+ "rules": [{"id": "RULE-no-fees", "text": "Nothing is paid in the app.", "holds_by": "leaving_out", "basis": ["D4"]}, {"id": "RULE-one-week", "text": "A tool is lent for at most seven days.", "basis": ["D4"]}],
  "assumptions": [{"text": "One keeper looks after all tools", "why": "Only one was mentioned", "if_wrong": "Each keeper needs their own sign-in and tool list"}],
  "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.9.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.10.0", text: PRODUCT_PLAN_PROMPT_TEXT });

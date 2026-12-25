@@ -62,10 +62,10 @@ export function bakeryPlan(cited: readonly string[] = ["D1"]) {
       { id: "CAP-pay-online", title: "Pay in the app", actor: "customer", story: "A customer pays when ordering.", priority: "no", reason: "They pay in the shop", basis, acceptance: [], failure_cases: [] },
     ],
     permissions: [
-      { actor: "customer", capability: "CAP-see-products", action: "see", object: "products and prices", allowed: true, basis },
-      { actor: "customer", capability: "CAP-place-order", action: "place", object: "an order", allowed: true, basis },
+      { actor: "customer", capability: "CAP-see-products", action: "see", object: "products and prices", allowed: true, reaches: "shared_view", basis },
+      { actor: "customer", capability: "CAP-place-order", action: "place", object: "an order", allowed: true, reaches: "own", basis },
       { actor: "customer", action: "change", object: "products", allowed: false, basis: ["proposed"] },
-      { actor: "owner", capability: "CAP-mark-ready", action: "see and mark", object: "orders", allowed: true, basis },
+      { actor: "owner", capability: "CAP-mark-ready", action: "see and mark", object: "orders", allowed: true, reaches: "others", basis },
     ],
     lifecycles: [
       {
@@ -78,7 +78,7 @@ export function bakeryPlan(cited: readonly string[] = ["D1"]) {
         basis,
       },
     ],
-    rules: [{ id: "RULE-pay-in-shop", text: "Orders are paid in the shop at pickup; there is no online payment.", basis }],
+    rules: [{ id: "RULE-pay-in-shop", text: "There is no online payment in the app.", holds_by: "leaving_out", basis }],
     assumptions: [{ text: "Any pickup time in opening hours is possible", why: "No limit was named", if_wrong: "Times need slots with a maximum" }],
     settled_conflicts: [],
   };

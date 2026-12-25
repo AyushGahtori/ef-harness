@@ -122,14 +122,18 @@ export class SystemArchitectureSynthesizer {
       const mapped = withRealRequirements(parsed.skeleton, names, dropped);
       // The first draft is checked as written; a repaired one gets its diagram labels quoted first.
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
-      if (input.mode !== "brownfield") skeleton = withPageFramework(skeleton);
-      if (input.product) skeleton = dropUnplanned(skeleton, [...input.product, ...input.requirements.map((item) => item.text)].join("\n"));
+      if (input.mode !== "brownfield" && input.web !== false) skeleton = withPageFramework(skeleton);
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
         // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
         const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
         blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
+        // Asked about once; what the architect then keeps stays. Code cannot tell in every language what was asked for.
+        const unasked = first && input.product ? unaskedByItself(skeleton, [...input.product, ...input.requirements.map((item) => item.text)].join("\n")) : [];
+        if (unasked.length > 0) {
+          blocking = [...blocking, violation("unasked_by_itself", `These promise something done by itself: ${unasked.join("; ")}. Keep one only if a line of the product plan asks for it, in whatever language it is written; otherwise take it out.`)];
+        }
         return;
       }
       blocking = fatal;
@@ -802,7 +806,7 @@ export function buildSynthesisInput(input: SynthesisInput): string {
 }
 
 /** Anything that already says what draws the pages or serves them. */
-const DRAWS_PAGES = /\b(?:react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular|solid|preact|astro|remix|html|vanilla|htmx|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php|electron|expo)\b/i;
+const DRAWS_PAGES = /\b(?:flutter|swiftui|swift|uikit|streamlit|gradio|tkinter|tauri|pyqt|pyside|qt|gtk|jetpack|compose|kivy|winui|wpf|maui|avalonia|javafx|swing|textual|ratatui|react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular|solid|preact|astro|remix|html|vanilla|htmx|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php|electron|expo)\b/i;
 
 /** A new app with screens whose stack names nothing to draw them would get no page at all: it gets the starter's own. */
 export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
@@ -821,20 +825,13 @@ const BY_ITSELF = /\bevery \d+\s*(?:seconds?|minutes?|hours?)\b|\bauto(?:matic(?
 const FRESH_WITHIN = /^(?=.*\b(?:fresh\w*|stale\w*|up[- ]to[- ]date|appears?|new (?:orders?|entries|items?|data))\b).*\bwithin \d+\s*(?:seconds?|minutes?|hours?)\b/is;
 const byItself = (text: string): boolean => BY_ITSELF.test(text) || FRESH_WITHIN.test(text);
 
-/**
- * The product plan says what the app does. A risk plan or quality target that promises something done by itself,
- * which the plan never mentions, has no task and would only contradict it: it is dropped.
- */
-export function dropUnplanned(skeleton: SystemSkeleton, planned: string): SystemSkeleton {
-  if (byItself(planned)) return skeleton;
-  const free = (value: unknown): boolean => !byItself(JSON.stringify(value));
-  const operations = skeleton.operations;
-  return {
-    ...skeleton,
-    ...(skeleton.risks ? { risks: skeleton.risks.filter(free) } : {}),
-    ...(skeleton.quality_targets ? { quality_targets: skeleton.quality_targets.filter(free) } : {}),
-    ...(operations && !free(operations.backup) ? { operations: { ...operations, backup: "By hand: copy the database file to a safe place now and then." } } : {}),
-  };
+/** The risk plans, quality targets and backup lines that promise something done by itself, when no planned line does. */
+export function unaskedByItself(skeleton: SystemSkeleton, planned: string): string[] {
+  if (byItself(planned)) return [];
+  return [...(skeleton.risks ?? []), ...(skeleton.quality_targets ?? []), ...(skeleton.operations ? [skeleton.operations.backup] : [])]
+    .map((item) => JSON.stringify(item))
+    .filter(byItself)
+    .map((item) => item.slice(0, 200));
 }
 
 /** The volatile repair turn: violations plus a request for a patch, never the draft itself. */

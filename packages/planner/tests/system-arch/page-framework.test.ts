@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — screens without anything to draw them would leave the app without a page
 import { describe, expect, it } from "vitest";
-import { dropUnplanned, withPageFramework } from "../../src/system-arch/synthesizer.js";
+import { unaskedByItself, withPageFramework } from "../../src/system-arch/synthesizer.js";
 
 const skeleton = (names: string[], screens: unknown[] = [{ route: "/" }]) => ({ screens, stack: names.map((name) => ({ name, version: "1", boundary: "x" })) }) as never;
 const names = (value: { stack: readonly { name: string }[] }) => value.stack.map((item) => item.name);
@@ -22,28 +22,27 @@ describe("a stack that names only HTML beside an API", () => {
   });
 });
 
-describe("a risk plan beside the product plan", () => {
-  const design = {
-    risks: [{ id: "risk:stale", mitigation: "The page reloads its list every 30 seconds" }, { id: "risk:twice", mitigation: "A unique key" }],
-    quality_targets: [{ name: "Owner list freshness", value: "within 30 seconds" }],
-    operations: { backup: "Copy the database file to a backup folder at each start", deploy: "one command" },
-  } as never;
-
-  it("loses what happens by itself and the plan never asked for", () => {
-    const out = dropUnplanned(design, "The new order appears after the owner reloads the page.") as never as { risks: { id: string }[]; quality_targets: unknown[]; operations: { backup: string } };
-    expect(out.risks.map((item) => item.id)).toEqual(["risk:twice"]);
-    expect(out.quality_targets).toEqual([]);
-    expect(out.operations.backup).toContain("By hand");
-  });
-
-  it("keeps it where the plan asks for it", () => {
-    expect(dropUnplanned(design, "The list is refreshed automatically.")).toBe(design);
+describe("a screen toolkit that is not a web one", () => {
+  it.each(["Flutter", "Swift", "SwiftUI", "Streamlit", "Tkinter", "Tauri"])("stays as it is: %s", (name) => {
+    expect(names(withPageFramework(skeleton(["Python", name])))).toEqual(["Python", name]);
   });
 });
 
-it("keeps a goal for how fast the app answers", () => {
-  const skeleton = { quality_targets: [{ target: "Every page shows within 2 seconds" }], risks: [{ risk: "Old list", mitigation: "The list reloads every 30 seconds" }] } as unknown as Parameters<typeof dropUnplanned>[0];
-  const kept = dropUnplanned(skeleton, "A customer places an order.");
-  expect(kept.quality_targets).toHaveLength(1);
-  expect(kept.risks).toHaveLength(0);
+describe("what a design promises to do by itself", () => {
+  const design = {
+    risks: [{ risk: "A nightly copy can fail unnoticed" }, { id: "risk:twice", mitigation: "A unique key" }],
+    quality_targets: [{ target: "Every page shows within 2 seconds" }],
+    operations: { backup: "A nightly copy of the database file, the last 14 kept.", deploy: "one command" },
+  } as never;
+
+  it.each(["The app keeps a copy of the data every night.", "Back up the bookings each day.", "Die App sichert die Daten jede Nacht automatisch.", "A customer places an order."])("is never taken out: %s", (planned) => {
+    const before = JSON.stringify(design);
+    unaskedByItself(design, planned);
+    expect(JSON.stringify(design)).toBe(before);
+  });
+
+  it("is asked about where no planned line says it, and not where one does", () => {
+    expect(unaskedByItself(design, "A customer places an order.")).toHaveLength(2);
+    expect(unaskedByItself(design, "The list is refreshed automatically.")).toEqual([]);
+  });
 });

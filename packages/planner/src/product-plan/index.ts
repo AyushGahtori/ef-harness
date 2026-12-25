@@ -1,7 +1,7 @@
 export * from "./types.js";
 export { inVersionOne, isUsableProductPlan, parseProductPlan } from "./parse.js";
 export { ownerSaid, validateProductPlan, withoutEmptyPromises, type ProductPlanFacts } from "./validate.js";
-export { managers, ownerWantsNoPassword, protectManagers, runsAtHome, usedByOthers } from "./owner-pages.js";
+export { hosted, leftOpen, managers, protectManagers, usedByOthers } from "./owner-pages.js";
 export {
   architectProductLines,
   featureProductView,
@@ -11,6 +11,7 @@ export {
   workerQualityLines,
   withRetentionAssumption,
   permissionWords,
+  holdsByAbsence,
   type FeatureProductView,
   type ProductRequirement,
 } from "./requirements.js";

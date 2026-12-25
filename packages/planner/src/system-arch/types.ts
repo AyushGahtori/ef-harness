@@ -33,6 +33,7 @@ export const VIOLATION_CODES = [
   "screen_call_unresolved",
   "account_never_created",
   "pages_unreachable",
+  "unasked_by_itself",
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
@@ -76,6 +77,7 @@ export const REPAIRABLE_CODES = [
   "screen_call_unresolved",
   "account_never_created",
   "pages_unreachable",
+  "unasked_by_itself",
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
@@ -154,6 +156,8 @@ export interface SynthesisInput {
   readonly requirements: readonly SettledRequirement[];
   /** The agreed first version (product-plan@1), as lines of the `product:` section. */
   readonly product?: readonly string[];
+  /** False for a command line tool or an API: the starter's pages are never added. */
+  readonly web?: boolean;
   readonly researchFacts: readonly ResearchFactInput[];
   readonly crossCuttingRules: readonly CrossCuttingRuleInput[];
   readonly observedSubsystems?: readonly ObservedSubsystem[];

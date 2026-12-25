@@ -1,5 +1,5 @@
 /** The checks of section 3. Every message says what to change and where, so one repair round can do it. */
-import { managers, ownerWantsNoPassword, shutsOthersOut, usedByOthers } from "./owner-pages.js";
+import { leftOpen, managers, shutsOthersOut, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPlan } from "./types.js";
 
@@ -196,39 +196,32 @@ function checkPeople(plan: ProductPlan, say: (message: string) => void): void {
 /** What the owner's explicit answers and messages say, for the rule about open managing pages. */
 export const ownerSaid = (facts: ProductPlanFacts): string[] => [facts.ownerWords ?? "", ...facts.decisions.filter((item) => item.basis === "explicit").map((item) => item.value)];
 
-/** Strangers and a manager in one app: the manager's pages are not left open unless the owner said so. */
+/** A manager beside others in one app: their pages are not left open unless the owner's own words say so. */
 function checkOpenPages(plan: ProductPlan, facts: ProductPlanFacts, say: (message: string) => void): void {
-  if (ownerWantsNoPassword(ownerSaid(facts))) return;
-  for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in)) {
-    say(`actors: the ${actor.name} manages things (${does.slice(0, 3).join(", ")}) that the ${other} may not, in the same app, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password opens that page and sees the sign-in instead, and add to "assumptions" that the pages are protected by a password and do not promise a switch for it.`);
+  if (usedByOthers(plan)) {
+    plan.permissions.forEach((item, i) => {
+      if (item.allowed && item.reaches === undefined) say(`permissions[${String(i)}]: add "reaches": "own" (only what this actor entered), "others" (what another actor entered), "shared_view" (only looks at what everybody uses) or "shared_change" (changes it).`);
+    });
+  }
+  for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in && !leftOpen(plan, item.actor.name, [facts.ownerWords ?? ""]))) {
+    say(`actors: the ${actor.name} may ${does.slice(0, 3).join(", ")}, in the same app as the ${other}, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password sees the sign-in instead, and add to "assumptions" that the pages are protected by a password. Only the owner's own words leave them open: "access": [{"actor": "${actor.name}", "open_by": "their exact words"}].`);
   }
 }
 
-const PROMISE = /\b(?:can|may|could|able to)\b[^.!?]*?(?:\b(?:switch|turn|toggle)\w*\b[^.!?]*?\b(?:off|on)\b|\b(?:in|on|from|under|through) (?:the |a |their |your |its )?(?:[\w'-]+ ){0,2}(?:settings?|preferences|options)\b)/i;
-const SETTABLE = /\b(?:settings?|preferences|switch\w*|toggle\w*|turns? (?:it )?(?:on|off))\b/i;
-
-/** Whether this text offers a switch or a settings page that version 1 does not have. */
-function promisesMore(plan: ProductPlan, text: string): boolean {
-  if (!PROMISE.test(text)) return false;
-  return !plan.capabilities.some((item) => inVersionOne(item.priority) && SETTABLE.test(`${item.title} ${item.story} ${item.acceptance.map((one) => `${one.when} ${one.then}`).join(" ")}`));
-}
+/** An assumption may offer the owner only what version 1 has. */
+const offersMissing = (plan: ProductPlan, item: ProductPlan["assumptions"][number]): boolean =>
+  item.offers !== undefined && !plan.capabilities.some((one) => inVersionOne(one.priority) && sameName(one.id, item.offers!));
 
 function checkPromises(plan: ProductPlan, say: (message: string) => void): void {
   plan.assumptions.forEach((item, i) => {
-    for (const line of [item.text, item.why, item.if_wrong].filter((value) => promisesMore(plan, value))) {
-      say(`assumptions[${String(i)}]: "${line.slice(0, 120)}" promises something version 1 does not have. Say only what happens (the owner can ask EF to change it), or add the capability.`);
-    }
+    if (offersMissing(plan, item)) say(`assumptions[${String(i)}]: "offers" names "${item.offers!}", which version 1 does not have. Say only what happens (the owner can ask EF to change it), or add the capability.`);
   });
 }
 
-/** For a model that will not take such a promise back: the owner is never told of something that is not there. */
+/** For a model that will not take such an offer back: the owner is told to ask EF instead. Nothing is taken out. */
 export function withoutEmptyPromises(plan: ProductPlan): ProductPlan {
-  const assumptions = plan.assumptions.flatMap((item) =>
-    promisesMore(plan, item.text)
-      ? []
-      : [{ ...item, why: promisesMore(plan, item.why) ? "Chosen for you" : item.why, if_wrong: promisesMore(plan, item.if_wrong) ? "Ask EF to change it" : item.if_wrong }],
-  );
-  return JSON.stringify(assumptions) === JSON.stringify(plan.assumptions) ? plan : { ...plan, assumptions };
+  if (!plan.assumptions.some((item) => offersMissing(plan, item))) return plan;
+  return { ...plan, assumptions: plan.assumptions.map((item) => (offersMissing(plan, item) ? { text: item.text, why: item.why, if_wrong: "Ask EF to change it" } : item)) };
 }
 
 /**

@@ -29,8 +29,9 @@ describe("rules and lifecycles of an earlier plan", () => {
     const life = { ...earlier.lifecycles[0]!, thing: "order", basis: ["proposed"] };
     expect(lostRules([rule], bare, facts(["D1"], [decision("D1", "pay online")]))).toEqual([]);
     const asked = facts(["D9"], [decision("D9", "No orders at all, remove them and paying in the shop")]);
-    expect(lostRules([{ ...rule, basis: ["proposed"] }], bare, asked)).toEqual([]);
-    expect(lostLifecycles([life], bare, asked)).toEqual([]);
+    const named = { ...asked, removed: [{ id: "RULE-pay", by: "D9" }, { id: "order", by: "D9" }] };
+    expect(lostRules([{ ...rule, basis: ["proposed"] }], bare, named)).toEqual([]);
+    expect(lostLifecycles([life], bare, named)).toEqual([]);
   });
 });
 
@@ -63,7 +64,7 @@ describe("part of a lifecycle, and a rule that says something else", () => {
 
   it("lets it go when an answer changed or the owner asked", () => {
     expect(lostLifecycles([life], plan([short]), facts(["D1"], [decision("D1", "new answer")]))).toEqual([]);
-    expect(lostLifecycles([life], plan([short]), facts(["D9"], [decision("D1", "as before"), decision("D9", "Nobody can cancel: remove cancelled")]))).toEqual([]);
+    expect(lostLifecycles([life], plan([short]), { ...facts(["D9"], [decision("D1", "as before"), decision("D9", "Nobody can cancel: remove cancelled")]), removed: [{ id: "order", by: "D9" }] })).toEqual([]);
     // A removal that is about something else explains nothing, also for a state with a short name.
     expect(lostLifecycles([life], plan([{ ...life, states: ["ready", "paid", "cancelled"] }]), facts(["D9"], [decision("D1", "as before"), decision("D9", "Remove the photos")]))).toHaveLength(1);
   });

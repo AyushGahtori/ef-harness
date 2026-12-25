@@ -2,7 +2,8 @@
  * "Mark ready" pressed twice must get one answer. The state machine calls it no move, a contract often answers 200 and
  * a task may say 409, so each part is built to another answer. The contract decides; task text is made to say the same.
  * Found only where a route is named after the move (`/orders/:id/ready`, `/cancel` for cancelled), and in text that
- * says "already ready" or "a ready order" beside a refusal or a success. Other wordings pass unseen.
+ * speaks of doing it again ("already", "again", "twice", "a second") beside a refusal or a success. No line is ever
+ * deleted: only the wrong status in it is put right.
  */
 export interface MoveContract {
   readonly id: string;
@@ -16,6 +17,8 @@ export interface RepeatedMove {
   readonly table: string;
   readonly noun: string;
   readonly state: string;
+  /** The word of the route: "cancel" for cancelled. */
+  readonly verb: string;
   /** What asking again answers. */
   readonly status: number;
   readonly errorCode?: string;
@@ -39,7 +42,7 @@ export function repeatedMoves(machines: readonly { readonly table: string; reado
       );
       const success = contract.statuses?.find((status) => status.code < 300);
       if (!refusal && !success) return [];
-      return [{ contractId: contract.id, table, noun: singular(machine.table), state, status: refusal?.code ?? success!.code, ...(refusal?.errorCode ? { errorCode: refusal.errorCode } : {}) }];
+      return [{ contractId: contract.id, table, noun: singular(machine.table), state, verb: word.toLowerCase().replace(/e$/, ""), status: refusal?.code ?? success!.code, ...(refusal?.errorCode ? { errorCode: refusal.errorCode } : {}) }];
     }
     return [];
   });
@@ -50,16 +53,28 @@ export const moveLine = (move: RepeatedMove): string =>
     ? `asking again to make a ${move.state} ${move.noun} ${move.state} is not a move: it answers ${String(move.status)} and changes nothing`
     : `asking again to make a ${move.state} ${move.noun} ${move.state} is refused with ${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`;
 
-/** One sentence or edge case that gives the other answer for a thing that already has the state. */
+const mentions = (move: RepeatedMove): RegExp => new RegExp(`\\b(?:${move.state.toLowerCase()}|${move.verb})`, "i");
+
+/** One sentence or edge case that gives the other answer for the same move done again. */
 export function saysOtherwise(text: string, move: RepeatedMove): boolean {
-  const state = move.state.toLowerCase();
-  const again = new RegExp(`\\balready (?:been )?(?:marked (?:as )?)?${state}\\b|\\b(?:a|an|the) ${state} ${move.noun}\\b|\\b${state} (?:again|twice)\\b`, "i");
   return text.split(/(?<=[.;])\s+/).some((sentence) => {
-    if (!again.test(sentence)) return false;
+    if (!/\b(?:already|again|twice|a second|second time)\b/i.test(sentence) || !mentions(move).test(sentence)) return false;
     return move.status < 300
-      ? /\b(?:40\d|[A-Z]+_[A-Z_]+|refus\w*|reject\w*|fails?|error)\b|\bcannot be (?:marked|made|set)\b|\bnot allowed\b/i.test(sentence)
+      ? /\b(?:40\d|[A-Z]+_[A-Z_]+|[Rr]efus\w*|[Rr]eject\w*|fails?|error)\b|\bcannot be (?:marked|made|set)\b|\bnot allowed\b/.test(sentence)
       : /\b20\d\b|\bstays\b|\bsucceed\w*|\bchanges nothing\b|\baccepted\b/i.test(sentence) && !/\b40\d\b/.test(sentence);
   });
+}
+
+/**
+ * The line with the contract's status in place of its own, when it is surely the move itself that is done again: "an
+ * already cancelled booking cannot be paid" is about paying, and keeps its words.
+ */
+function putRight(line: string, move: RepeatedMove): string {
+  if (!saysOtherwise(line, move)) return line;
+  const phrase = new RegExp(`\\balready (?:been )?(?:marked (?:as )?)?${move.state}\\b`, "gi");
+  if (!/\b(?:again|twice|a second|second time)\b/i.test(line) && !mentions(move).test(line.replace(phrase, ""))) return line;
+  const wrong = move.status < 300 ? /\b4\d\d\b(?: [A-Z]+_[A-Z_]+)?/g : /\b2\d\d\b/g;
+  return line.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`);
 }
 
 interface MoveTask {
@@ -70,7 +85,7 @@ interface MoveTask {
 }
 
 /**
- * Drops behaviour lines that give the other answer, and writes the one answer into every task that stores the thing or
+ * Puts the wrong status of a behaviour line right, and writes the one answer into every task that stores the thing or
  * answers for the move. A page only shows buttons, so it is left alone.
  */
 export function settleRepeatedMoves<T extends MoveTask>(tasks: readonly T[], moves: readonly RepeatedMove[], entityOf: (table: string) => string | undefined): { readonly tasks: T[]; readonly changed: string[] } {
@@ -80,10 +95,10 @@ export function settleRepeatedMoves<T extends MoveTask>(tasks: readonly T[], mov
     for (const move of moves) {
       if (!(task.contractIds ?? []).includes(move.contractId)) continue;
       const wrong = lines.filter((line) => saysOtherwise(line, move));
+      lines = lines.map((line) => putRight(line, move));
       const stores = (task.entityIds ?? []).includes(entityOf(move.table) ?? "");
       const serves = lines.some((line) => /\b[2-5]\d\d\b|refus|not allowed/i.test(line));
       if (wrong.length === 0 && !stores && !serves) continue;
-      lines = lines.filter((line) => !wrong.includes(line));
       if (!lines.includes(moveLine(move))) lines.push(moveLine(move));
     }
     if (JSON.stringify(lines) === JSON.stringify(task.behaviors ?? [])) return task;
