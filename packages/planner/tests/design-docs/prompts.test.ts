@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 
 describe("design document prompt", () => {
   it("keeps the voice and section templates fixed and versioned", () => {
-    expect(DESIGN_DOC_PROMPT_VERSION).toBe("design-doc@1");
+    expect(DESIGN_DOC_PROMPT_VERSION).toBe("design-doc@2");
     expect(DESIGN_DOC_ROLE_PROMPT).toContain("one complete Markdown file");
     expect(DESIGN_DOC_ROLE_PROMPT).toContain("one level-one heading");
     expect(DESIGN_DOC_MINIMUM_WORDS.architecture).toBeGreaterThanOrEqual(900);
@@ -117,7 +117,7 @@ describe("design document prompt", () => {
     );
     const architectureInstruction = designDocumentInstruction(architecture);
     expect(architectureInstruction).toContain("<document_facts>");
-    expect(architectureInstruction).toContain("shared project brief");
+    expect(architectureInstruction).toContain("<project_snapshot>");
     expect(architectureInstruction).toContain('"features"');
 
     const auth = bundle.documents.find((document) => document.id === "feature:F-Auth")!;

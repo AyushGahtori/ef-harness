@@ -13,6 +13,8 @@ export interface DesignDocumentSpec {
   readonly title: string;
   readonly featureId?: string;
   readonly facts: Record<string, unknown>;
+  /** The product's own screens, addresses and tables: an architecture document that hardly names them is sent back. */
+  readonly names?: readonly string[];
 }
 
 /** The common project brief and the documents that a planning run should write. */

@@ -1,3 +1,4 @@
+import { inVersionOne } from "../product-plan/parse.js";
 import { draftWithNodes } from "../views-export/gold-plans/draft-from-nodes.js";
 import {
   assembleGoldPlan,
@@ -470,6 +471,37 @@ function featurePaths(
   };
 }
 
+/** As much of the design as fits beside the instruction, so the architecture document never has to guess at it. */
+const ARCHITECTURE_FACT_CHARS = 9000;
+
+function designFacts(plan: AssembledPlan, input: GoldPlanInput, titles: ReadonlyMap<string, string>): Record<string, unknown> {
+  const product = input.product?.plan;
+  const line = (value: string): string => value.replace(/\s+/g, " ").slice(0, 200);
+  const parts: [string, unknown][] = [
+    ["versionOneDoes", product?.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => line(`${item.title}: ${item.story}`)) ?? []],
+    ["users", product?.actors.map((item) => line(`${item.name}: ${item.wants}`)) ?? []],
+    ["features", plan.features.map((feature) => line(`${titles.get(feature.id) ?? feature.id}: ${plan.tasks.filter((task) => task.featureId === feature.id).map((task) => task.title).join("; ")}`))],
+    ["screens", plan.architect.screens.map((screen) => line(`${screen.route}: ${screen.purpose}`))],
+    ["addresses", plan.contracts.filter((contract) => contract.route !== undefined).map((contract) => line(`${contract.method ?? ""} ${contract.route ?? ""}`.trim()))],
+    ["tables", plan.entities.map((entity) => entity.table)],
+    ["decisions", plan.decisions.filter((decision) => !isBoilerplateDecision(decision)).map((decision) => line(`${decision.title}: ${decision.text}`))],
+  ];
+  const facts: Record<string, unknown> = {};
+  let size = 0;
+  for (const [key, value] of parts) {
+    if (Array.isArray(value) && value.length === 0) continue;
+    size += JSON.stringify(value).length;
+    if (size > ARCHITECTURE_FACT_CHARS) break;
+    facts[key] = value;
+  }
+  return facts;
+}
+
+function ownNames(plan: AssembledPlan): string[] {
+  const routes = [...plan.architect.screens.map((screen) => screen.route), ...plan.contracts.map((contract) => contract.route ?? "")];
+  return [...new Set([...routes.filter((route) => route.length > 1), ...plan.entities.map((entity) => entity.table)])];
+}
+
 /**
  * Build the common brief and one document spec per architecture, feature and plan file.
  * The plan is the same assembled plan the rich renderer writes, so the prose and the task links agree.
@@ -575,7 +607,8 @@ export function buildDesignDocumentBundle(
     kind: "architecture",
     path: "ARCHITECTURE.md",
     title: `${shortTitle} architecture`,
-    facts: { paths: archRootPaths },
+    facts: { paths: archRootPaths, ...designFacts(plan, input, featureTitles) },
+    names: ownNames(plan),
   });
 
   for (const feature of plan.features) {

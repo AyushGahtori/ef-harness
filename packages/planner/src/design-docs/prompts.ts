@@ -6,7 +6,7 @@ import {
 } from "./reference-samples.js";
 
 /** Bump when the role text, style guide or section templates change. */
-export const DESIGN_DOC_PROMPT_VERSION = "design-doc@1";
+export const DESIGN_DOC_PROMPT_VERSION = "design-doc@2";
 
 export const DESIGN_DOC_ROLE_PROMPT = [
   "You are a design-document author.",
@@ -155,7 +155,8 @@ export function designDocumentInstruction(spec: {
         ? `feature document for ${spec.featureId ?? "this feature"}`
         : "implementation plan";
   return [
-    `Write the ${label} titled "${spec.title}" for the project described in the shared project brief.`,
+    `Write the ${label} titled "${spec.title}" for the project described in <project_snapshot>.`,
+    "<project_snapshot> is the block of that name after the system text. It holds the product and its stack (project), the features with their tasks, and the screens, flows, entities, contracts, decisions, adrs, risks and qualityTargets. Those are supplied facts, as much as the ones below.",
     `The file path will be ${spec.path}.`,
     "",
     "Use the required section headings and the voice described in the style guide. Return only the complete Markdown file.",

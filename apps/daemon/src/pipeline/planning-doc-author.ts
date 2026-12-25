@@ -281,7 +281,7 @@ export async function authorDesignDocuments(
     }
 
     const knownPaths = collectKnownPaths(spec.facts.paths);
-    const validateOpts = knownPaths.size > 0 ? { knownPaths } : undefined;
+    const validateOpts = { knownPaths, ...(spec.names ? { names: spec.names } : {}) };
     try {
       const first = await askDocument(child, spec, designDocumentInstruction(spec), args, false, position);
       let validation = validateDesignDocument(spec.kind, first, validateOpts);

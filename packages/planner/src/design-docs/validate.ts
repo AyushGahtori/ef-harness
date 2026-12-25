@@ -129,6 +129,8 @@ export interface ValidateDesignDocumentOptions {
    * so hallucinated links are caught and repaired before saving.
    */
   readonly knownPaths?: ReadonlySet<string>;
+  /** The product's own screens, addresses and tables; an architecture document names a fair share of them. */
+  readonly names?: readonly string[];
 }
 
 /** Collect every string path inside a document spec's `facts.paths` object into a normalized set. */
@@ -230,6 +232,21 @@ export function validateDesignDocument(
       problems.push(
         `contains links to files that do not exist in facts.paths: ${[...broken].slice(0, 5).join(", ")}`,
       );
+    }
+  }
+
+  // Judged by what it names, not by how it excuses itself: a text that knows the design speaks of its parts.
+  const names = kind === "architecture" ? (options?.names ?? []) : [];
+  if (names.length >= 3) {
+    const prose = markdown.replace(/\]\([^)]*\)/g, "]()").toLowerCase();
+    // "/api/orders/:id" is named by "/api/orders"; a table by its name as a word.
+    const named = names.filter((name) => {
+      const plain = name.toLowerCase().replace(/\/[:{].*$/, "");
+      return plain.startsWith("/") ? prose.includes(plain) : new RegExp(`\\b${plain.replace(/[^a-z0-9_]/g, "")}\\b`).test(prose);
+    });
+    const wanted = Math.ceil(names.length / 3);
+    if (named.length < wanted) {
+      problems.push(`the document names ${String(named.length)} of the product's ${String(names.length)} screens, addresses and tables; it needs at least ${String(wanted)}. They are in <project_snapshot> and in the facts, for example ${names.filter((name) => !named.includes(name)).slice(0, 6).join(", ")}.`);
     }
   }
 
