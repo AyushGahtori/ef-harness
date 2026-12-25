@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $shim)) {
   throw "ef.cmd was not found next to this script ($shim). Run this file from the ef-harness repository."
 }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Warning 'node was not found on PATH. ef needs Node.js 22 or newer; install it, then run ef.'
+  Write-Warning 'node was not found on PATH. ef needs Node.js 22.15 or newer; install it, then run ef.'
 }
 
 function Get-NormalizedPath([string]$p) { return $p.Trim().TrimEnd('\').ToLowerInvariant() }
