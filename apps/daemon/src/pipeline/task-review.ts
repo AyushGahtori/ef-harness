@@ -12,7 +12,7 @@ import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
 import type { PlanningContractSpec, PlanningRequirementSpec, PlanningStageResult, PlanningStageSuccess } from "./planning-stage.js";
 import { readUnsettledMoves } from "./plan-moves.js";
-import { saveConsistency, saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
+import { saveConsistency, saveWalkFixes, putOff, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 const AT_ONCE = 3;
 const MAX_ROUNDS = 3;
@@ -221,10 +221,11 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
 
   const failed = walks.flatMap((walk) => (Array.isArray(walk.found) ? [] : [{ featureId: walk.featureId, why: walk.found.failed }]));
   const found = walks.flatMap((walk) => (Array.isArray(walk.found) ? walk.found.map((item) => ({ featureId: walk.featureId, item })) : []));
-  const later = found.filter(({ item }) => item.needsNewFeature).map(({ item }) => item);
+  const versionOne = new Set(["journey", ...input.requirements.map((item) => item.id)]);
+  const later = found.filter(({ item }) => putOff(item, versionOne)).map(({ item }) => item);
   const ownerOf = new Map(features.flatMap(([id, feature]) => tasksOf(feature.featurePlan).map((task) => [task.id, id] as const)));
   const place = (walked: string, item: WalkFinding): Found => ({ walked, owner: ownerOf.get(item.section) ?? walked, item });
-  const now = found.filter(({ item }) => !item.needsNewFeature).map(({ featureId, item }) => place(featureId, item));
+  const now = found.filter(({ item }) => !putOff(item, versionOne)).map(({ featureId, item }) => place(featureId, item));
   let open = now.map(({ item }) => item);
   let repaired = 0;
   let handed = 0;
@@ -374,7 +375,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       if (!Array.isArray(found2)) return mine;
       const weakCases = new Set(mine.filter(({ item }) => item.severity === "weak").map(({ item }) => item.case));
       return found2
-        .filter((item) => !item.needsNewFeature && named.has(item.case) && (item.severity === "blocks" || weakCases.has(item.case)))
+        .filter((item) => !putOff(item, versionOne) && named.has(item.case) && (item.severity === "blocks" || weakCases.has(item.case)))
         .map((item) => place(walked, item));
     });
     remaining = rechecked.flat();
