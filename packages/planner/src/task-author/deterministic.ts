@@ -1,3 +1,4 @@
+import { TASK_TEST_FILE, testFileOf } from "../feature-plan/task-tests.js";
 import type { AuthorContract, AuthorEntity, TaskContextPacket } from "./context-packet.js";
 import {
   TASK_DETAIL_LIMITS,
@@ -30,7 +31,8 @@ function route(contract: AuthorContract): string {
 }
 
 function ownedFiles(packet: TaskContextPacket["task"]): string[] {
-  const own = [...packet.task.files, ...packet.task.writeScope].filter(isConcrete);
+  // The test file is not code to build from: it has its own step.
+  const own = [...packet.task.files, ...packet.task.writeScope].filter((file) => isConcrete(file) && !TASK_TEST_FILE.test(file));
   const unique = [...new Set(own)];
   if (unique.length > 0) return unique;
   return [`${packet.featureRoot}/${slug(packet.task.id)}.ts`];
@@ -73,6 +75,8 @@ function steps(packet: TaskContextPacket): ScopeStep[] {
     const behavior = task.behaviors[index] ?? task.goal;
     add(`Write ${base(file)}`, file, `Implement ${behavior}. Keep everything this file exports inside ${packet.task.featureRoot}.`);
   }
+  const tests = testFileOf(task.writeScope);
+  if (tests !== null) add(`Test ${task.id}`, tests, `One test for each edge case below, all in ${tests}.`);
   for (const behavior of task.behaviors.slice(files.slice(0, 4).length)) {
     add(`Cover behavior: ${behavior.slice(0, 60)}`, files[0] ?? "", `Make this behavior hold in ${files[0] ?? "the owned file"}: ${behavior}`);
   }

@@ -46,7 +46,7 @@ export {
   type ScopeStep,
   type TaskDetail,
 } from "./schema.js";
-export { AUTHOR_BLOCKLIST, validateTaskDetail, validationContextFor, type ValidateContext } from "./validate.js";
+export { AUTHOR_BLOCKLIST, asksForTests, correctTestSteps, validateTaskDetail, validationContextFor, type ValidateContext } from "./validate.js";
 
 import { buildTaskContextPacket, type AuthorWorld } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";

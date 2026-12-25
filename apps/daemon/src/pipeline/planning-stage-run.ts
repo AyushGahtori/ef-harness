@@ -5,6 +5,7 @@ import { featureWorkLanded } from "../execution/project-setup.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import path from "node:path";
 import {
+  addTaskTests,
   DeterministicGraphCompiler,
   FeaturePlanDatabase,
   FeaturePlanError,
@@ -83,6 +84,7 @@ import {
 } from "./planning-plan-gate.js";
 import { dedupeIntegrationTaskIds, repairLeafGroupTasks } from "./planning-plan-normalize.js";
 import { recordPlannedTasks } from "./planning-task-records.js";
+import { projectRunsVitest } from "./task-test-runner.js";
 import {
   applyCapabilityCoverage,
   applyContractProducers,
@@ -776,6 +778,13 @@ export async function run(
     if (dependencies.unowned.length > 0) {
       self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText("G4", dependencies.unowned.length) });
       self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
+    }
+
+    // Every task that writes logic gets its own test file, before the plans are saved, recorded and described.
+    const built = (self.stateDb.writer?.all("SELECT 1 AS one FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE') LIMIT 1") ?? []).length > 0;
+    if (projectRunsVitest(self.workspaceDir, built)) {
+      const tested = addTaskTests(featurePlans);
+      featurePlans.splice(0, featurePlans.length, ...tested.plans);
     }
 
     // Persist any normalized feature plan back to its file & checkpoint so resumes load the canonical graph.

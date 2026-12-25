@@ -1,5 +1,6 @@
+import { TASK_TEST_FILE, testFileOf } from "../feature-plan/task-tests.js";
 import { knownSourceIds, type AuthorWorld } from "./context-packet.js";
-import type { TaskDetail } from "./schema.js";
+import { TASK_DETAIL_LIMITS, type TaskDetail } from "./schema.js";
 
 /**
  * Phrases that mark boilerplate. A task that says any of these has not said anything about itself.
@@ -26,6 +27,28 @@ function inScope(file: string, scope: readonly string[]): boolean {
     if (prefix === "") return false;
     return entry.includes("*") ? path === prefix || path.startsWith(`${prefix}/`) : path === prefix;
   });
+}
+
+const ASKS_FOR_TESTS = /\b(?:cover|write|add)\b[^.]{0,60}\b(?:tests?|specs?)\b|\b(?:unit|integration) tests?\b|\btest file\b|\bone test\b/i;
+
+export const asksForTests = (step: TaskDetail["scope_steps"][number]): boolean =>
+  TASK_TEST_FILE.test(step.file) || ASKS_FOR_TESTS.test(`${step.title}. ${step.detail}`);
+
+/**
+ * Tests go in the task's own test file, so a step that asks for them is pointed there, and one is added when none
+ * does. A task without a test file is asked for no tests, as long as enough other steps stay.
+ */
+export function correctTestSteps(detail: TaskDetail, writeScope: readonly string[]): TaskDetail {
+  const file = testFileOf(writeScope);
+  if (file === null) {
+    const others = detail.scope_steps.filter((step) => !asksForTests(step));
+    return others.length < TASK_DETAIL_LIMITS.steps.min ? detail : { ...detail, scope_steps: others };
+  }
+  const steps = detail.scope_steps.map((step) => (asksForTests(step) ? { ...step, file } : step));
+  if (!steps.some((step) => step.file === file) && steps.length < TASK_DETAIL_LIMITS.steps.max) {
+    steps.push({ title: "Cover the task in its test file", file, detail: "One test for each edge case of this task, all in this one file." });
+  }
+  return { ...detail, scope_steps: steps };
 }
 
 export interface ValidateContext {
