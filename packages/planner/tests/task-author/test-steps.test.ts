@@ -30,6 +30,7 @@ describe("test steps", () => {
 
   it("the model is told where tests go", () => {
     expect(TASK_AUTHOR_SCHEMA_GUIDE).toContain("Tests are written only in");
+    expect(TASK_AUTHOR_SCHEMA_GUIDE).toContain('openDatabase(":memory:")');
   });
 });
 
@@ -39,5 +40,15 @@ describe("a setup task that owns folders only", () => {
     const packet = buildTaskContextPacket(world, world.tasks[0]!.id);
     const setup = { ...packet, task: { ...packet.task, task: { ...packet.task.task, files: [], writeScope: ["src/auth/**", "src/http/**"], expectedOutputs: [], seedSteps: ["Add session checks."] } } };
     for (const item of deterministicTaskDetail(setup).scope_steps) expect(item.file).toMatch(/^src\/auth\//);
+  });
+});
+
+describe("the test step of a task with a table", () => {
+  it("opens a database of its own in memory", () => {
+    const world = planAuthorWorld(swipeFixture());
+    const packet = world.tasks.map((task) => buildTaskContextPacket(world, task.id)).find((one) => one.task.entities.length > 0)!;
+    const tested = { ...packet, task: { ...packet.task, task: { ...packet.task.task, writeScope: [...packet.task.task.writeScope, "tests/deck/a.test.ts"], seedSteps: [] } } };
+    const step = deterministicTaskDetail(tested).scope_steps.find((item) => item.file === "tests/deck/a.test.ts")!;
+    expect(step.detail).toContain('openDatabase(":memory:")');
   });
 });
