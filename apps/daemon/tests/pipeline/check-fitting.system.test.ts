@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { bindKnowledgeGraph, closeOpenProjectStateDbs } from "@ef-harness/db";
 import type { AuthorWorld, FeaturePlanDocument, TaskDetail } from "@ef-harness/planner";
-import { fitPlanChecks } from "../../src/pipeline/check-fitting.js";
+import { fitPlanChecks, fitStoredChecks } from "../../src/pipeline/check-fitting.js";
 import { readPlanReview, reviewNotes, saveCheckNotes } from "../../src/pipeline/plan-walk.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
 
@@ -43,5 +43,23 @@ describe("checks fitted to their signatures", () => {
     expect(reviewNotes(readPlanReview(stateDb))).toEqual(notes);
     // A second pass over the same plan finds nothing to change and keeps the note.
     expect(fitPlanChecks(stateDb, [plan], { tasks: [] } as unknown as AuthorWorld, new Map())).toEqual(notes);
+  });
+
+  it("fits the checks of a plan that is already stored, from the signatures in its task briefs", () => {
+    const { stateDb } = stateDbPool.open();
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "planner",
+      author: "test",
+      summary: "an older plan",
+      nodes: [
+        ...CHECKS.map((check) => ({ op: "create" as const, id: check.id, kind: "check" as const, title: check.id, text: check.assertion, status: "active" as const, fields: { kind: "unit", entry_point: "src/a.ts", export: check.exportName, input: check.input, expected: check.expected, assertion: check.assertion } })),
+        { op: "create" as const, id: "t1", kind: "task" as const, title: "t1", text: "t1", status: "active" as const, fields: { feature: "F-1", brief_packet: { must: [{ text: SIGNATURES.map((item) => `- exports function ${item.name}: ${item.signature}`).join("\n") }] } } },
+      ],
+    });
+    expect(fitStoredChecks(stateDb)).toBe(2);
+    const stored = (id: string) => JSON.parse((stateDb.writer.all("SELECT fields FROM nodes WHERE id = ?", [id])[0] as { fields: string }).fields) as Record<string, unknown>;
+    expect(stored("check-orders")).toMatchObject({ assertion: "expect(result.orders).toEqual([])", entry_point: "src/a.ts" });
+    expect(stored("check-pickup")).toMatchObject({ assertion: "module_contract" });
+    expect(fitStoredChecks(stateDb)).toBe(0);
   });
 });

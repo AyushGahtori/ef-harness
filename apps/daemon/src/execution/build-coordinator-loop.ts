@@ -22,6 +22,7 @@ import { META_NETWORK_ALLOWED, openEnforcingSelector, setupIsolation } from "./h
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { fitStoredChecks } from "../pipeline/check-fitting.js";
 import { installWaiting, prepareProject, readProjectConfig, renewPlannedTables } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
@@ -128,6 +129,7 @@ async function runClaimedBuild(
   // Auto-repair any legacy bare-function unit checks (B1) before Phase 0 or task verification runs.
   try {
     repairPlanUnitChecks(runtime.stateDb);
+    fitStoredChecks(runtime.stateDb);
   } catch {
     // Best-effort repair; do not abort build loop on read-only or minimal test DBs.
   }
