@@ -260,7 +260,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
     ((tests) =>
       tests === null
-        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass.`
+        ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass with ${task.writeScope.map(tick).join(", ")} in place.`
         : `- Run ${tick(`pnpm exec vitest run ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testTarget(task)),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",

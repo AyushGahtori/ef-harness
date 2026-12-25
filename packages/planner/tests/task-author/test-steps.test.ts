@@ -1,6 +1,8 @@
 // covers: AREA-PLAN — a task's test step points at its test file, never at a source file
 import { describe, expect, it } from "vitest";
-import { correctTestSteps, TASK_AUTHOR_SCHEMA_GUIDE, type TaskDetail } from "../../src/task-author/index.js";
+import { buildTaskContextPacket, correctTestSteps, deterministicTaskDetail, TASK_AUTHOR_SCHEMA_GUIDE, type TaskDetail } from "../../src/task-author/index.js";
+import { planAuthorWorld } from "../../src/views-export/gold-plans/index.js";
+import { swipeFixture } from "./fixture.js";
 
 const source = "src/features/orders/status-rules.ts";
 const test = "tests/orders/orders-rules.test.ts";
@@ -28,5 +30,14 @@ describe("test steps", () => {
 
   it("the model is told where tests go", () => {
     expect(TASK_AUTHOR_SCHEMA_GUIDE).toContain("Tests are written only in");
+  });
+});
+
+describe("a setup task that owns folders only", () => {
+  it("has its steps inside one of them", () => {
+    const world = planAuthorWorld(swipeFixture());
+    const packet = buildTaskContextPacket(world, world.tasks[0]!.id);
+    const setup = { ...packet, task: { ...packet.task, task: { ...packet.task.task, files: [], writeScope: ["src/auth/**", "src/http/**"], expectedOutputs: [], seedSteps: ["Add session checks."] } } };
+    for (const item of deterministicTaskDetail(setup).scope_steps) expect(item.file).toMatch(/^src\/auth\//);
   });
 });

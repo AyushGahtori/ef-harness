@@ -35,7 +35,9 @@ function ownedFiles(packet: TaskContextPacket["task"]): string[] {
   const own = [...packet.task.files, ...packet.task.writeScope].filter((file) => isConcrete(file) && !TASK_TEST_FILE.test(file));
   const unique = [...new Set(own)];
   if (unique.length > 0) return unique;
-  return [`${packet.featureRoot}/${slug(packet.task.id)}.ts`];
+  // A setup task owns folders: the made-up file goes into one of them, so that no step leaves the scope.
+  const folder = packet.task.writeScope.find((entry) => entry.endsWith("/**") && !entry.startsWith("tests/"))?.slice(0, -3);
+  return [`${folder ?? packet.featureRoot}/${slug(packet.task.id)}.ts`];
 }
 
 function statusLine(contract: AuthorContract): string {
