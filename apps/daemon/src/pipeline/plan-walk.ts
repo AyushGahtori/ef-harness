@@ -58,22 +58,29 @@ export function walkAsk(
   signal?: AbortSignal,
 ): WalkAsk {
   return async (input, label) => {
-    try {
-      if (gateway === undefined || !gateway.routingSummary().configured) return { failed: "no model is set up" };
-      const result = await gateway.adapterForRole("architect").completeJson({
-        systemPrompt: prompt.text,
-        promptVersion: `${prompt.id}@${prompt.version}`,
-        messages: [{ role: "user", text: `<data source="walk">\n${serializeForPrompt(input)}\n</data>` }],
-        stage,
-        activityLabel: label,
-        taskProfile: stage === "architecture" ? { kind: "architecture", criticality: "critical" } : { kind: "planning", criticality: "critical" },
-        ...(signal ? { signal } : {}),
-      });
-      return parseFindings(result.parsed) ?? { failed: "the reviewer's answer could not be read" };
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      return { failed: "the reviewer could not be reached" };
+    if (gateway === undefined || !gateway.routingSummary().configured) return { failed: "no AI is set up" };
+    // An answer that cannot be read is often a one-off, so the reviewer is asked once more before giving up.
+    let failed = "";
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = await gateway.adapterForRole("architect").completeJson({
+          systemPrompt: prompt.text,
+          promptVersion: `${prompt.id}@${prompt.version}`,
+          messages: [{ role: "user", text: `<data source="walk">\n${serializeForPrompt(input)}\n</data>` }],
+          stage,
+          activityLabel: label,
+          taskProfile: stage === "architecture" ? { kind: "architecture", criticality: "critical" } : { kind: "planning", criticality: "critical" },
+          ...(signal ? { signal } : {}),
+        });
+        const found = parseFindings(result.parsed);
+        if (found !== null) return found;
+        failed = "the second AI answer could not be read";
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        failed ||= "the AI for the second look could not be reached";
+      }
     }
+    return { failed };
   };
 }
 
@@ -81,6 +88,41 @@ export interface PlanReviewRecord {
   readonly architecture?: WalkRecord;
   readonly tasks?: WalkRecord;
   readonly checks?: readonly string[];
+  readonly weak?: WeakParts;
+}
+
+/** Parts of a plan that are there but thinner than they should be. Each is one sentence on the plan screen. */
+export interface WeakParts {
+  /** No product plan could be made ("failed"), or the earlier one had to be used ("earlier"). */
+  readonly product?: "failed" | "earlier" | undefined;
+  /** Build steps whose description fell back to a fixed text. */
+  readonly fixedTaskTexts?: number | undefined;
+  /** Features planned from a standard pattern. */
+  readonly standardFeatures?: number | undefined;
+}
+
+export function saveWeakParts(stateDb: ProjectStateDb, parts: WeakParts): void {
+  const record = readPlanReview(stateDb);
+  stateDb.setMeta(META, JSON.stringify({ ...record, weak: { ...record.weak, ...parts } }));
+}
+
+function weakNotes(weak: WeakParts): string[] {
+  const notes: string[] = [];
+  if (weak.product === "failed") {
+    notes.push("EF could not write down what version 1 does. The design was made from a general list, so something you asked for may be missing.");
+  }
+  if (weak.product === "earlier") {
+    notes.push("Your latest change is not in the list of what version 1 does. The design got your words as you wrote them, so check that part of the app.");
+  }
+  const steps = weak.fixedTaskTexts ?? 0;
+  if (steps > 0) {
+    notes.push(`${String(steps)} build ${steps === 1 ? "step has" : "steps have"} only a general description because the AI gave no usable one. The builder knows less there, so check those parts of the app with care.`);
+  }
+  const features = weak.standardFeatures ?? 0;
+  if (features > 0) {
+    notes.push(`${String(features)} ${features === 1 ? "feature was" : "features were"} planned from a standard pattern because the AI gave no usable answer. Details you asked for may be missing there.`);
+  }
+  return notes;
 }
 
 export function readPlanReview(stateDb: ProjectStateDb): PlanReviewRecord {
@@ -123,11 +165,11 @@ export function saveCheckNotes(stateDb: ProjectStateDb, checks: readonly string[
 
 /** What the plan preview says about the two walks, in plain words. */
 export function reviewNotes(record: PlanReviewRecord): string[] {
-  const notes: string[] = [];
-  for (const [part, name] of [["architecture", "design"], ["tasks", "tasks"]] as const) {
+  const notes: string[] = weakNotes(record.weak ?? {});
+  for (const [part, name] of [["architecture", "design"], ["tasks", "build steps"]] as const) {
     const walk = record[part];
     if (walk === undefined) continue;
-    if (!walk.ran) notes.push(`The walk-through of the ${name} did not run: ${walk.reason ?? "unknown reason"}.`);
+    if (!walk.ran) notes.push(`Nobody checked the ${name} for gaps: ${walk.reason ?? "the reason is not known"}. A mistake there may only show while the app is built or when you try it.`);
     if (walk.handed !== undefined) notes.push(walk.handed);
     for (const item of walk.open) notes.push(`${item.problem} Suggested change: ${item.change}`);
     for (const item of walk.later) notes.push(`Left for after version 1: ${item.problem}`);

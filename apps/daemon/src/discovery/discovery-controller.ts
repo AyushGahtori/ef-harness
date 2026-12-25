@@ -441,7 +441,7 @@ export class DiscoveryController {
       });
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
       const offlineLine = this.connectionTroubleFound !== null
-        ? `${connectionTroubleText(this.connectionTroubleFound)} I have not reviewed your last message yet.`
+        ? `I have not reviewed your last message yet. ${connectionTroubleText(this.connectionTroubleFound)}`
         : this.answersUnusable && openingReview?.ok !== true
           ? "Your AI model gave no answer I could use, so I have not read your last message yet. Send it again, or choose another model in Settings."
           : null;

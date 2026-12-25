@@ -1,4 +1,5 @@
 // covers: AREA-PLAN — the product plan step: one repair round, degraded and fallback, reuse, and a change by the owner
+import { readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -129,6 +130,7 @@ describe("the product plan step", () => {
     const bad = Object.assign(new Error("not json"), { code: "invalid_json" });
     expect(await makeProductPlan(input(stateDb, scripted(bad, {}).gateway, { onNote: (text) => notes.push(text) }))).toBeNull();
     expect(notes).toHaveLength(1);
+    expect(reviewNotes(readPlanReview(stateDb))[0]).toContain("could not write down what version 1 does");
     expect(await makeProductPlan(input(stateDb, undefined as never, { onNote: (text) => notes.push(text) }))).toBeNull();
     const noKey = scripted(Object.assign(new Error("no key"), { code: "no_provider_key" }));
     expect(await makeProductPlan(input(stateDb, noKey.gateway, { onNote: (text) => notes.push(text) }))).toBeNull();

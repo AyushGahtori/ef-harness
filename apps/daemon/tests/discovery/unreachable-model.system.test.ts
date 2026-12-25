@@ -76,7 +76,7 @@ describe("a model that cannot be reached", () => {
 
     const result = (await client.request("chat.send", { text: "Build a task tracker" })) as { reply: string };
 
-    expect(result.reply).toContain("I could not reach your AI connection");
+    expect(result.reply).toContain("EF could not reach your AI connection");
     expect(asked).toHaveBeenCalledTimes(1);
   });
 });

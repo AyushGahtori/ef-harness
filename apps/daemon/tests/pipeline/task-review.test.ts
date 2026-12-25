@@ -109,7 +109,7 @@ describe("the walk through a feature's tasks", () => {
 
     const off = await reviewed([], { configured: false });
     expect(off.asked).toEqual([]);
-    expect(off.record).toMatchObject({ ran: false, reason: "no model is set up (1 of 1 features)" });
+    expect(off.record).toMatchObject({ ran: false, reason: "no AI is set up (1 of 1 features)" });
   });
 });
 

@@ -42,6 +42,7 @@ import { buildCatalogPack, readProjectLocalQuestions } from "../discovery/discov
 import { describeError } from "../diagnostics/describe-error.js";
 import { ownerSources, type OwnerSource } from "../discovery/owner-text.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import { saveWeakParts } from "./plan-walk.js";
 import { PRODUCT_OPEN_PAGES_PROMPT, PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
 import { runStopSignal } from "./run-stop.js";
 import { researchProduct } from "./product-research.js";
@@ -324,6 +325,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     input.onLog?.("warn", "product_plan.call_failed", describeError(error));
   }
 
+  saveWeakParts(input.stateDb, { product: best !== null ? undefined : stored ? "earlier" : "failed" });
   if (best === null) {
     if (stored) {
       input.onNote?.("The product plan could not be updated with your latest change. The earlier one is used, and your change is given to the design as it is.");
