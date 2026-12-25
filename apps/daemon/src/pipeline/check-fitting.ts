@@ -2,6 +2,7 @@
  * After the task author: a unit check that still does not fit its function's signature is changed by code, in the graph
  * the runner reads and in the feature plan the files are written from. No model call.
  */
+import { repoProfile } from "@ef-harness/brownfield";
 import { fitCheck, signatureFor, type AuthorWorld, type FeaturePlanDocument, type TaskDetail } from "@ef-harness/planner";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 
@@ -17,17 +18,17 @@ export function fitPlanChecks(
   const changed = new Map<string, { input: string; expected: string; assertion: string }>();
   for (const task of world.tasks) {
     const exports = details.get(task.id)?.detail.exports ?? [];
-    const notes: string[] = [];
+    let givenUp = 0;
     for (const check of task.checks) {
       const signature = signatureFor(check, exports);
       const fitted = signature === null ? null : fitCheck(check, signature);
       if (fitted === null) continue;
       const { note, ...example } = fitted;
       changed.set(check.id, example);
-      if (note) notes.push(note);
+      if (note) givenUp += 1;
     }
     const row = planned.get(task.id);
-    if (row && notes.length > 0) row.reviewNote = notes.join(" ");
+    if (row && givenUp > 0) row.reviewNote = `${checksOf(givenUp, "task")} that the part exists, not what it answers: its planned example did not match.`;
   }
   if (changed.size > 0) {
     for (const task of planned.values()) {
@@ -42,8 +43,12 @@ export function fitPlanChecks(
       bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "check-fit", summary: `${String(updates.length)} checks fitted to their signatures`, nodes: updates });
     }
   }
-  return [...planned.values()].flatMap((task) => (task.reviewNote ? [task.reviewNote] : []));
+  // One sentence for the whole plan; each task's note starts with its own count.
+  const total = [...planned.values()].reduce((sum, task) => sum + (Number.parseInt(task.reviewNote ?? "", 10) || 0), 0);
+  return total === 0 ? [] : [`${checksOf(total, "plan")} that a part of the app exists, not what it answers, because ${total === 1 ? "its planned example" : "their planned examples"} did not match that part.`];
 }
+
+const checksOf = (count: number, of: "task" | "plan"): string => `${String(count)} ${count === 1 ? "check" : "checks"} of this ${of} only ${count === 1 ? "confirms" : "confirm"}`;
 
 /** Every text inside a stored value. */
 function* textsIn(value: unknown): Generator<string> {
@@ -53,7 +58,8 @@ function* textsIn(value: unknown): Generator<string> {
 
 /** The same for a plan that was made before checks were compared: the signatures stand in the stored task briefs. */
 export function fitStoredChecks(stateDb: ProjectStateDb): number {
-  if (stateDb.mode === "readonly") return 0;
+  // An existing repository keeps its own checks: its signatures and layout are not the planner's.
+  if (stateDb.mode === "readonly" || repoProfile.isExistingRepo(repoProfile.readRepoProfile(stateDb))) return 0;
   const read = (kind: string) =>
     (stateDb.writer.all("SELECT id, fields FROM nodes WHERE kind = ? AND status = 'active'", [kind]) as readonly { id: string; fields: string }[]).map((row) => ({
       id: row.id,
@@ -61,16 +67,19 @@ export function fitStoredChecks(stateDb: ProjectStateDb): number {
     }));
   const checks = read("check").filter((row) => row.fields.kind === "unit" && typeof row.fields.export === "string" && typeof row.fields.input === "string" && typeof row.fields.expected === "string" && typeof row.fields.assertion === "string");
   const tasks = read("task");
-  const exports = new Map<string, string>();
-  for (const task of tasks) {
-    for (const text of textsIn(task.fields)) {
-      for (const [, name, signature] of text.matchAll(/^(?:- )?exports function (\w+): (.+)$/gm)) exports.set(name!, signature!);
-    }
-  }
-  const known = [...exports].map(([name, signature]) => ({ name, signature }));
+  // Every route exports GET or POST, so a signature is looked up by name and file: in the check's own task first.
+  const given = tasks.map((task) => ({
+    fields: task.fields,
+    exports: [...textsIn(task.fields)].flatMap((text) => [...text.matchAll(/^(?:- )?exports function (\w+): (.+)$/gm)].map(([, name, signature]) => ({ name: name!, signature: signature! }))),
+  }));
+  const knownFor = (checkId: string, fields: Record<string, unknown>): { name: string; signature: string }[] => {
+    const named = (list: typeof given) => list.flatMap((task) => task.exports).filter((item) => item.name === fields.export);
+    const own = named(given.filter((task) => ((task.fields.brief_packet as { must?: readonly { id?: unknown }[] } | undefined)?.must ?? []).some((item) => item?.id === checkId)));
+    return own.length > 0 ? own : named(given.filter((task) => writes(task.fields.write_scope, String(fields.entry_point ?? ""))));
+  };
   const updates = checks.flatMap(({ id, fields }) => {
     const check = { id, kind: "unit", exportName: fields.export as string, input: fields.input as string, expected: fields.expected as string, assertion: fields.assertion as string };
-    const signature = signatureFor(check, known);
+    const signature = signatureFor(check, knownFor(id, fields));
     const fitted = signature === null ? null : fitCheck(check, signature);
     if (fitted === null) return [];
     const { note: _note, ...example } = fitted;
@@ -86,6 +95,10 @@ export function fitStoredChecks(stateDb: ProjectStateDb): number {
     bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "check-fit", summary: `${String(updates.length)} checks fitted to their signatures`, nodes: [...updates, ...briefs] });
   }
   return updates.length;
+}
+
+function writes(scope: unknown, file: string): boolean {
+  return Array.isArray(scope) && scope.some((item) => typeof item === "string" && (item === file || (item.endsWith("/**") && file.startsWith(item.slice(0, -2)))));
 }
 
 /** A task's fields with each check quoted as it is now, or null when nothing changes. */

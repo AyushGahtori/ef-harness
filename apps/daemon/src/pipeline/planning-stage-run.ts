@@ -26,6 +26,11 @@ import {
   ROUTER_MODULE,
   buildingBlocks,
   usesStarterRoutes,
+  linkedJourneys,
+  menuFile,
+  navLines,
+  navPlan,
+  navScreens,
   sidesOf,
 } from "@ef-harness/planner";
 import { deliveredSlice } from "./planning-master-plan.js";
@@ -396,6 +401,7 @@ export async function run(
   const databaseExists =
     self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass" &&
     (repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb)) || (await featureWorkLanded(self.workspaceDir)));
+  const screensByFeature = readScreensByFeature(self.stateDb);
   // The shared pieces of the starter, said to every planner and writer of code. An app that has features already gets
   // the router lines only when it has the router.
   const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb));
@@ -404,9 +410,12 @@ export async function run(
     usesStarterRoutes(projectKind, architectureFacts.stack.map((item) => item.name).join(", ")) &&
     (!databaseExists || fs.existsSync(path.join(self.workspaceDir, ROUTER_MODULE)));
   const sides = existing ? null : sidesOf(projectKind, architectureFacts.stack.map((item) => item.name).join(", "));
-  const blocks = buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides });
+  const pageNav = sides === null ? null : navPlan(navScreens([...screensByFeature.values()].flat()), input.contracts ?? []);
+  const blocks = [
+    ...buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides }),
+    ...(pageNav === null || sides === null ? [] : navLines(pageNav, menuFile(sides))),
+  ];
   const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };
-  const screensByFeature = readScreensByFeature(self.stateDb);
   const productViewOf = (requirements: readonly { readonly id: string }[]) =>
     featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
   const featureInputs = new Map(
@@ -784,6 +793,11 @@ export async function run(
     if (exported.findings.length > 0) self.onLog?.("warn", "planning.index_exports.added", { items: exported.findings.slice(0, 50) });
     const onRoutes = addRouteDependencies(featurePlans, input.contracts ?? [], [...screensByFeature.values()].flat());
     featurePlans.splice(0, featurePlans.length, ...onRoutes.plans);
+    // Where a page is reached by a link, a journey uses the link instead of typing the address.
+    if (pageNav !== null) {
+      const journeys = linkedJourneys(featurePlans.map((plan) => plan.journey), pageNav);
+      featurePlans.splice(0, featurePlans.length, ...featurePlans.map((plan, index) => (journeys[index] === undefined ? plan : { ...plan, journey: journeys[index] })));
+    }
     if (onRoutes.added.length > 0) self.onLog?.("info", "planning.route_dependencies.added", { count: onRoutes.added.length });
     if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });
     if (dependencies.cycles.length > 0) {

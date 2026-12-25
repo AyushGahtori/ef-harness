@@ -67,13 +67,14 @@ function recipe(input: Phase0Recipe): Phase0Recipe {
 
 export function phase0Catalog(
   profile: PlanningProfile,
-  options: { readonly nextWeb?: boolean; readonly oneSpace?: boolean; readonly noSignIn?: boolean } = {},
+  options: { readonly nextWeb?: boolean; readonly oneSpace?: boolean; readonly noSignIn?: boolean; readonly starterRoutes?: boolean } = {},
 ): ReadonlyMap<string, Phase0Recipe> {
   const cli = profile.projectKind === "cli_tool" && !profile.brownfield;
   // Next.js owns its own entry (the root layout) and its scaffold files; other stacks keep src/server.ts or src/cli.ts.
   const nextWeb = options.nextWeb === true && !profile.brownfield;
   const entry = nextWeb ? "src/app/layout.tsx" : cli ? "src/cli.ts" : "src/server.ts";
-  const router = !nextWeb && !cli && !profile.brownfield;
+  // False for a stack with its own server framework or none (phase0/handlers.ts).
+  const router = !nextWeb && !cli && !profile.brownfield && options.starterRoutes !== false;
   const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry, ...(router ? [ROUTER_MODULE, ENVELOPE_MODULE] : [])];
   const ui = isUiProjectKind(profile.projectKind) && !profile.brownfield;
   const smokeScope = ui

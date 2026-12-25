@@ -42,7 +42,7 @@ describe("Phase 0 for the Next.js stack", () => {
 
   it("without a stack, Phase 0 is exactly the existing catalog", () => {
     const withoutStack = generator.generate({ projectKind: "web_saas" });
-    const otherStack = generator.generate({ projectKind: "web_saas", stack: ["Node.js", "Fastify"] });
+    const otherStack = generator.generate({ projectKind: "web_saas", stack: ["Node.js", "SQLite"] });
     expect(otherStack).toEqual(withoutStack);
 
     const { p01 } = scaffold();
@@ -63,5 +63,17 @@ describe("Phase 0 for the Next.js stack", () => {
     expect(isNextStack(["nextjs"])).toBe(true);
     expect(isNextStack(["Node.js"])).toBe(false);
     expect(isNextStack(undefined)).toBe(false);
+  });
+});
+
+describe("the router's texts", () => {
+  const plan = (stack: string[]) => new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack } as never).recipes;
+  const text = (stack: string[]) => JSON.stringify(plan(stack));
+
+  it("stand only where the starter's router is written", () => {
+    expect(text(["TypeScript", "Vite", "React"])).toContain("src/http/router.ts");
+    expect(text(["TypeScript", "Express"])).not.toContain("src/http/router.ts");
+    expect(text(["TypeScript", "Express"])).toContain("Add one shared error and response envelope");
+    expect(text(["HTML", "vanilla JavaScript"])).not.toContain("src/http/router.ts");
   });
 });

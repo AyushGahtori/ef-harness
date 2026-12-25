@@ -57,12 +57,14 @@ const MADE_BY_APP = /^(?:now|null|none|today|current|server|auto|generated?|rand
 function literalDefault(type: string, extras: ColumnExtras): unknown {
   const value = extras.default;
   if (typeof value !== "string") return value;
-  const text = value.trim();
+  // Words are a value only when the architect quotes them; the quotes are not part of it.
+  const quoted = /^(['"])([\s\S]*)\1$/.exec(value.trim())?.[2];
+  const text = quoted ?? value.trim();
   if (extras.enum) return extras.enum.includes(text) ? text : undefined;
   if (isBooleanType(type)) return text === "true" || text === "1" ? 1 : text === "false" || text === "0" ? 0 : undefined;
   if (sqlType(type) !== "TEXT") return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : undefined;
   if (/date|time/i.test(type) && !/^\d[\d:.\-TZ+ ]*$/.test(text)) return undefined;
-  return MADE_BY_APP.test(text) ? undefined : text;
+  return quoted !== undefined || !(MADE_BY_APP.test(text) || /\s/.test(text)) ? text : undefined;
 }
 
 function isBooleanType(raw: string): boolean {

@@ -3,6 +3,7 @@ import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/
 import { handlerMisfits, withHandlerForm } from "../phase0/handlers.js";
 import { checkMisfits } from "./check-fit.js";
 import { sideMisfits, withoutPagesInIndex } from "./sides.js";
+import { linkMisfits } from "../system-arch/nav.js";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
@@ -262,7 +263,7 @@ async function authorOne(
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : [])];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
