@@ -1,3 +1,4 @@
+import { publishCompiled } from "@ef-harness/sandbox";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -128,17 +129,15 @@ async function compileHelper(guard: PollSubprocessGuard): Promise<string> {
     throw new TelemetryError("helper_compile", `C# compiler is not available at ${CSC}`);
   }
   guard.recordStart(CSC);
-  const result = spawnSync(
-    CSC,
-    ["/nologo", "/platform:x64", "/optimize+", "/r:System.Web.Extensions.dll", `/out:${executable}`, sourcePath],
-    { encoding: "utf8", windowsHide: true },
-  );
-  if (result.status !== 0 || !fs.existsSync(executable)) {
-    throw new TelemetryError(
-      "helper_compile",
-      `telemetry helper compile failed\n${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim(),
-    );
-  }
+  publishCompiled(executable, (out) => {
+    const result = spawnSync(CSC, ["/nologo", "/platform:x64", "/optimize+", "/r:System.Web.Extensions.dll", `/out:${out}`, sourcePath], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (result.status !== 0 || !fs.existsSync(out)) {
+      throw new TelemetryError("helper_compile", `telemetry helper compile failed\n${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim());
+    }
+  });
   return executable;
 }
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandLaunchError } from "./errors.js";
 import type { JobLimits, JobRunHandlers, JobRunPlan, JobRunResult, TerminationReason, WindowsJobManager, CommandJob } from "./types.js";
+import { publishCompiled } from "../job-objects/publish-compiled.js";
 
 let compileTask: Promise<string> | null = null;
 
@@ -53,30 +54,19 @@ async function compileJobHost(): Promise<string> {
   fs.mkdirSync(dir, { recursive: true });
   const exe = path.join(dir, `job-host-${hash}.exe`);
   if (fs.existsSync(exe)) return exe;
-  const csPath = path.join(dir, `job-host-${hash}.cs`);
-  const built = path.join(dir, `job-host-${hash}.building.exe`);
+  const csPath = path.join(dir, `job-host-${hash}.${String(process.pid)}.cs`);
   fs.writeFileSync(csPath, source);
-  if (fs.existsSync(built)) fs.rmSync(built, { force: true });
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    `$src = Get-Content -Raw -LiteralPath ${psQuote(csPath)}`,
-    `Add-Type -TypeDefinition $src -OutputAssembly ${psQuote(built)} -OutputType ConsoleApplication`,
-  ].join("; ");
-  const result = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", windowsHide: true },
-  );
-  if (result.status !== 0 || !fs.existsSync(built)) {
-    throw new CommandLaunchError(
-      `job host compile failed: ${(result.stderr || result.stdout || "unknown compiler error").trim()}`,
-    );
-  }
-  try {
-    fs.renameSync(built, exe);
-  } catch {
-    if (!fs.existsSync(exe)) throw new CommandLaunchError("job host executable was not published");
-  }
+  publishCompiled(exe, (built) => {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      `$src = Get-Content -Raw -LiteralPath ${psQuote(csPath)}`,
+      `Add-Type -TypeDefinition $src -OutputAssembly ${psQuote(built)} -OutputType ConsoleApplication`,
+    ].join("; ");
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+    if (result.status !== 0 || !fs.existsSync(built)) {
+      throw new CommandLaunchError(`job host compile failed: ${(result.stderr || result.stdout || "unknown compiler error").trim()}`);
+    }
+  });
   return exe;
 }
 

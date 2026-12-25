@@ -670,3 +670,4 @@ export type {
   IsolationGuard,
   AgentCapacityInput,
 } from "./worktree-isolation/index.js";
+export { publishCompiled } from "./job-objects/publish-compiled.js";

@@ -10,6 +10,7 @@ import {
   type JobProcessInfo,
   type ProcessInspection,
 } from "./types.js";
+import { publishCompiled } from "./publish-compiled.js";
 
 const CSC = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe";
 
@@ -33,24 +34,15 @@ async function compileHelper(): Promise<string> {
   if (!fs.existsSync(CSC)) {
     throw new JobObjectError("helper_compile", `C# compiler is not available at ${CSC}`);
   }
-  const result = spawnSync(
-    CSC,
-    [
-      "/nologo",
-      "/platform:x64",
-      "/optimize+",
-      "/r:System.Web.Extensions.dll",
-      `/out:${executable}`,
-      sourcePath,
-    ],
-    { encoding: "utf8", windowsHide: true },
-  );
-  if (result.status !== 0 || !fs.existsSync(executable)) {
-    throw new JobObjectError(
-      "helper_compile",
-      `job helper compile failed\n${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim(),
-    );
-  }
+  publishCompiled(executable, (out) => {
+    const result = spawnSync(CSC, ["/nologo", "/platform:x64", "/optimize+", "/r:System.Web.Extensions.dll", `/out:${out}`, sourcePath], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (result.status !== 0 || !fs.existsSync(out)) {
+      throw new JobObjectError("helper_compile", `job helper compile failed\n${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim());
+    }
+  });
   return executable;
 }
 
