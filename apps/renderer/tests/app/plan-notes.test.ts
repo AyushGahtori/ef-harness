@@ -137,3 +137,12 @@ describe("the plan screen", () => {
     expect(first).not.toMatch(/work units|Workers|WI-PROJECT|\bw1\b|L1|src\/|master-plan|Crew/);
   });
 });
+
+describe("the cost line of the plan screen", () => {
+  it("reads the money spent once the estimate is in", () => {
+    const { shell, requests } = setup();
+    shell.activate("plan:forecast");
+    shell.notePlanRpcResult("plan.get", { plan: null, planPreview: null, forecast: { estimatedBuildCostLowUsd: 1, estimatedBuildCostHighUsd: 2 } });
+    expect(requests().at(-1)!.method).toBe("budget.status");
+  });
+});
