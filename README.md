@@ -44,6 +44,8 @@ When a release exists, it will be on the [releases page](https://github.com/ayus
 
 How to publish a version: [docs/release.md](docs/release.md).
 
+Tests: `pnpm test` fails on a failing test and only lists time budget overruns, which depend on the machine; `pnpm test:strict` (CI) fails on those too.
+
 ---
 
 # Architecture

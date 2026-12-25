@@ -8,6 +8,7 @@
 //   node scripts/run-tests.mjs file <file...>   the given files, tier picked by name
 //   node scripts/run-tests.mjs coverage         fast tier with v8 coverage (needs @vitest/coverage-v8)
 //   node scripts/run-tests.mjs release          release tier (owner or release only)
+// Add --strict to fail on a time budget overrun (CI does); without it the overruns are listed at the end.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -15,12 +16,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Budget reporter fails on overruns when EF_TEST_BUDGET=strict. Default strict for pnpm test; opt out locally
-// with any other value (e.g. EF_TEST_BUDGET=warn).
-if (process.env.EF_TEST_BUDGET === undefined) {
-  process.env.EF_TEST_BUDGET = "strict";
-}
+// Time budgets depend on the machine, so they only warn unless asked: --strict or EF_TEST_BUDGET=strict.
+const STRICT = process.argv.includes("--strict");
+if (STRICT) process.env.EF_TEST_BUDGET = "strict";
 const RESULTS = path.join(ROOT, "test-results");
+// Every vitest process adds its overruns here, so that they are printed once, together, at the end.
+const OVERRUNS = path.join(RESULTS, "budget-overruns.txt");
+process.env.EF_BUDGET_LIST = OVERRUNS;
 const LAST_RUN = path.join(RESULTS, "last-run.json");
 const TIMINGS = path.join(RESULTS, "timings.json");
 const BUDGET = path.join(ROOT, "tests", "system", "budget.json");
@@ -129,6 +131,13 @@ function printSummary(rows) {
   }
 }
 
+function printOverruns() {
+  if (!fs.existsSync(OVERRUNS)) return;
+  const strict = process.env.EF_TEST_BUDGET === "strict";
+  console.log(`\nOver the time budget (${strict ? "these fail a strict run" : "a warning; pnpm test:strict fails on them"}):`);
+  for (const line of fs.readFileSync(OVERRUNS, "utf8").split("\n").filter(Boolean)) console.log(`  ${line}`);
+}
+
 async function runFast(filters) {
   return runVitest(["--project", "fast", ...filters]);
 }
@@ -208,8 +217,9 @@ async function runCoverage(filters) {
 }
 
 async function main() {
-  const [mode = "all", ...rest] = process.argv.slice(2);
+  const [mode = "all", ...rest] = process.argv.slice(2).filter((arg) => arg !== "--strict");
   fs.mkdirSync(RESULTS, { recursive: true });
+  fs.rmSync(OVERRUNS, { force: true });
 
   if (mode === "fast") return (await runFastWithTooling(rest)).code;
   if (mode === "system") return (await runSystem(rest)).code;
@@ -251,6 +261,7 @@ function finish(rows, code) {
 
 main().then(
   (code) => {
+    printOverruns();
     process.exitCode = code;
   },
   (error) => {

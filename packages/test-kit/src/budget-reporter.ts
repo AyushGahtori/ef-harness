@@ -190,6 +190,12 @@ export default class BudgetReporter implements Reporter {
     }
     if (violations.length === 0) lines.push("  no budget violations");
     console.log(lines.join("\n"));
+    const list = process.env.EF_BUDGET_LIST;
+    const overruns = violations.filter((violation) => violation.severity === "fail");
+    if (list && overruns.length > 0) {
+      fs.mkdirSync(path.dirname(list), { recursive: true });
+      fs.appendFileSync(list, overruns.map((violation) => `${violation.message}\n`).join(""));
+    }
 
     const updatedAt = new Date().toISOString();
     const resultsDir = path.join(this.root, "test-results");

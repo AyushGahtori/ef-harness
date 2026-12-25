@@ -15,6 +15,7 @@
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
     "test": "node scripts/run-tests.mjs",
+    "test:strict": "node scripts/run-tests.mjs --strict",
     "test:fast": "node scripts/run-tests.mjs fast",
     "test:system": "node scripts/run-tests.mjs system",
     "test:changed": "node scripts/run-tests.mjs changed",
