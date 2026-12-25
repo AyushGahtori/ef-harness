@@ -256,9 +256,9 @@ async function authorOne(
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
-    const detail = correctTestSteps(parsed.detail, context.writeScope);
+    const detail = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
     const problems = validateTaskDetail(detail, context);
-    if (testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
+    if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
     const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports) : [])];

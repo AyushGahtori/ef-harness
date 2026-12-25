@@ -37,8 +37,14 @@ beforeEach(async () => {
   write("db/schema.sql", OLD);
   write("db/migrations/0001_up.sql", OLD);
   write("db/migrations/0001_down.sql", "DROP TABLE IF EXISTS orders;\n");
+  write("src/db/database.ts", "// opens the database\n");
   await commit("phase0: P0.2 Database schema");
 });
+/** As an app that an earlier version of EF set up: without the file that opens the database. */
+async function earlierApp(): Promise<void> {
+  await git("rm", "-q", "src/db/database.ts");
+  await commit("an earlier setup");
+}
 async function newPlan(sql = NEW): Promise<void> {
   await git("checkout", "main");
   write(".ef-harness/plans/schema.sql", sql);
@@ -52,6 +58,16 @@ describe("the tables of a changed plan", () => {
     expect(await branchFile("db/migrations/0001_up.sql")).toBe(NEW.trim());
     expect(await branchFile("db/migrations/0001_down.sql")).toContain("DROP TABLE IF EXISTS products;");
     expect(fs.existsSync(path.join(repo, "db"))).toBe(false);
+    expect(await renewPlannedTables(repo)).toBe(false);
+  });
+
+  it("still get the file that opens the database after a feature landed, and nothing else", async () => {
+    await earlierApp();
+    await commit("Integrate F-Ordering");
+    await newPlan();
+    expect(await renewPlannedTables(repo)).toBe(true);
+    expect(await branchFile("src/db/database.ts")).toContain("getDatabase");
+    expect(await branchFile("db/schema.sql")).toBe(OLD.trim());
     expect(await renewPlannedTables(repo)).toBe(false);
   });
 
@@ -72,6 +88,7 @@ describe("the tables of a changed plan", () => {
   });
 
   it("bring the file that opens the database to an app set up without it, once", async () => {
+    await earlierApp();
     await newPlan(OLD);
     expect(await renewPlannedTables(repo)).toBe(true);
     expect(await branchFile("src/db/database.ts")).toContain("export function getDatabase()");

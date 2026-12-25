@@ -218,6 +218,7 @@ export async function exportPlanViews(
     masterPlan: args.masterPlan,
     ...(productPlan ? { product: productPlan } : {}),
   };
+  removeDroppedFeatureFiles(self.workspaceDir, savedPlans.map((plan) => plan.featureId), exportResult.written);
   const written = renderGoldPlanPack(args.plansExportDir, goldInput);
   for (const filePath of written) self.emitCreatedFile(filePath);
   emitPlanFileActivity(self, written, args.plansExportDir);
@@ -352,4 +353,20 @@ export function emitCreatedFile(self: PlanningStage, filePath: string): void {
   } catch {
     // A file-list listener must not fail plan export.
   }
+}
+
+/** A changed plan drops features: their journeys and views in the folder go too, so nothing reads them as current. */
+function removeDroppedFeatureFiles(workspaceDir: string, featureIds: readonly string[], writtenViews: readonly string[]): void {
+  if (featureIds.length === 0) return;
+  const listed = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+  const journeys = path.join(workspaceDir, "features");
+  for (const id of listed(journeys)) {
+    const file = path.join(journeys, id, "journey.test.mjs");
+    if (!id.startsWith("F-") || featureIds.includes(id) || !fs.existsSync(file)) continue;
+    fs.rmSync(file);
+    if (listed(path.join(journeys, id)).length === 0) fs.rmdirSync(path.join(journeys, id));
+  }
+  const views = path.join(workspaceDir, ".harness", "views", "features");
+  const current = new Set(writtenViews.map((name) => path.basename(name).toLowerCase()));
+  for (const name of listed(views)) if (name.endsWith(".md") && !current.has(name.toLowerCase())) fs.rmSync(path.join(views, name));
 }
