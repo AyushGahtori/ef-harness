@@ -61,6 +61,8 @@ export interface AuthorTasksInput {
   readonly world: AuthorWorld;
   readonly port: TaskAuthorPort | null;
   readonly stored?: ReadonlyMap<string, StoredTaskDetail>;
+  /** A text written for this hash before, when the task has since had another: going back to a plan costs nothing. */
+  readonly earlier?: (hash: string) => StoredTaskDetail | undefined;
   readonly parallelism?: number;
   readonly onFallback?: (taskId: string, reason: string) => void;
   /**
@@ -72,9 +74,45 @@ export interface AuthorTasksInput {
   readonly signal?: AbortSignal;
 }
 
-/** `sha256(packet + prompt_version)`: the cache key stored in `task.fields.detail_hash`. */
+/**
+ * What of the final checks concerns a task: those of its own feature, and what another feature's check does on a page or
+ * an address this task has. A task that joins the whole app uses them all.
+ */
+function finalChecksUsed(packet: TaskContextPacket): TaskContextPacket["shared"]["final_checks"] {
+  const { task, contracts } = packet.task;
+  const all = packet.shared.final_checks ?? [];
+  if (task.type !== "leaf" && task.type !== "feature_integration") return all;
+  const own = new Set(
+    [...task.checks.map((check) => check.entryPoint.trim().split(/\s+/).find((word) => word.startsWith("/")) ?? ""), ...contracts.map((contract) => contract.route.split(/\s+/).at(-1) ?? "")].filter(Boolean),
+  );
+  return all.flatMap((check) => {
+    if (check.feature === task.featureId) return [check];
+    let here = false;
+    const steps = check.steps.filter((step) => {
+      if (step.do === "goto") here = own.has(step.path);
+      return step.do === "request" ? own.has(step.path) : here;
+    });
+    return steps.length === 0 ? [] : [{ feature: check.feature, steps }];
+  });
+}
+
+/**
+ * `sha256(what the task uses + prompt_version)`: the cache key stored in `task.fields.detail_hash`. The model is shown
+ * the whole packet; only what the task builds on decides whether its text is written again. Of the tasks before it that
+ * is what they give and where, of the tasks after it only who they are.
+ */
 export function taskDetailHash(packet: TaskContextPacket, promptVersion: string = TASK_AUTHOR_PROMPT_VERSION): string {
-  return createHash("sha256").update(JSON.stringify(packet)).update("\n").update(promptVersion).digest("hex");
+  const { upstream, downstream, ...task } = packet.task;
+  const used = {
+    shared: { ...packet.shared, final_checks: finalChecksUsed(packet) },
+    feature: packet.feature,
+    task: {
+      ...task,
+      upstream: upstream.map((item) => ({ id: item.task.id, files: item.task.files, writeScope: item.task.writeScope, exports: item.exports })),
+      downstream: downstream.map((item) => item.id),
+    },
+  };
+  return createHash("sha256").update(JSON.stringify(used)).update("\n").update(promptVersion).digest("hex");
 }
 
 /**
@@ -199,7 +237,8 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
 }
 
 function reuse(input: AuthorTasksInput, taskId: string, hash: string, modelRun: boolean): TaskDetail | null {
-  const stored = input.stored?.get(taskId);
+  const current = input.stored?.get(taskId);
+  const stored = current?.hash === hash ? current : input.earlier?.(hash);
   if (stored === undefined || stored.hash !== hash) return null;
   // A derived detail does not stop a model run from trying; a model detail is always kept.
   if (modelRun && stored.basis !== "model") return null;
