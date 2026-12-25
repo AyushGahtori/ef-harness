@@ -5,8 +5,8 @@
 import { featureSlugFromRoot, normalizePath } from "./scope.js";
 import { isSharedRegistryFile, type FeaturePlanDocument, type PlannedTask } from "./types.js";
 
-/** The script the build puts into a new app: it runs one test file the way the merge gate does. */
-export const TEST_RUNNER = "scripts/ef-test.cjs";
+/** The script the build puts into a new app: it runs one test file the way the merge gate does. Under tests/, so no audit reads it as app code. */
+export const TEST_RUNNER = "tests/ef-run.cjs";
 
 export const TASK_TEST_FILE = /^tests\/.+\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 
