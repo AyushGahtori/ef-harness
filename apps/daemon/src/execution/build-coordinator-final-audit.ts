@@ -335,6 +335,17 @@ export async function readCheckoutSnapshot(self: BuildCoordinator, slotPath: str
   return { files, entryFile };
 }
 
+/** The part of the code review that holds them (a feature id is never this short). */
+const WALK_PART = "walk";
+
+/** What the plan's walk-through left to a task's coder, as requirements of that task; none for a task left out. */
+function walkRequirements(db: ProjectStateDb): RequirementRef[] {
+  const out = readLeftOut(db);
+  return Object.entries(readWalkFixes(db))
+    .filter(([taskId]) => !out.has(taskId))
+    .flatMap(([taskId, lines]) => lines.map((text, index) => ({ id: `walk-${taskId}-${String(index + 1)}`, text })));
+}
+
 export function readCanonicalCatalog(self: BuildCoordinator, db: ProjectStateDb): CanonicalCatalog {
   const reqRows = sqlAll(
     db,
@@ -366,7 +377,7 @@ export function readCanonicalCatalog(self: BuildCoordinator, db: ProjectStateDb)
   })();
 
   const askedInChat = sqlAll(db, "SELECT id FROM nodes WHERE kind = 'feature' AND status = 'active' AND fields LIKE '%mid_build_steering%'") as Array<{ id?: unknown }>;
-  const requirementIds = [...reqRows, ...askedInChat]
+  const requirementIds = [...reqRows, ...askedInChat, ...walkRequirements(db)]
     .map((row) => row.id)
     .filter((id): id is string => typeof id === "string");
   const ruleIds = ruleRows
@@ -473,10 +484,9 @@ export async function buildShardInputs(
       ? [{ id: row.id, text: (typeof row.text === "string" && row.text.trim()) || (typeof row.title === "string" ? row.title : row.id) }]
       : [],
   );
-  // What the plan's walk-through left to the coder is judged the same way.
-  for (const [taskId, lines] of Object.entries(readWalkFixes(db))) {
-    lines.forEach((text, index) => general.push({ id: `walk-${taskId}-${String(index + 1)}`, text }));
-  }
+  // What the plan's walk-through left to the coder is reviewed as well, in a part of its own.
+  const walk = walkRequirements(db);
+  if (walk.length > 0) features.push({ id: WALK_PART, requirements: walk, files: snapshot.files, diff: "" });
   const rules: ShardSlice[] =
     general.length === 0 ? [] : [{ id: general[0]!.id, requirements: general, files: snapshot.files, diff: "", active: true }];
 
@@ -1068,7 +1078,7 @@ export async function runLayerCAudit(
   const incomplete = shardRuns.filter((run) => run.status !== "complete");
   if (incomplete.length > 0) {
     const titles = new Map(sqlAll(runtime.stateDb, "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active'").map((row) => [String(row.id), String(row.title || row.id)]));
-    const names = incomplete.map((run) => (run.shard.kind === "rule" ? "the general rules" : `"${titles.get(run.shard.subjectId) ?? run.shard.subjectId}"`));
+    const names = incomplete.map((run) => (run.shard.kind === "rule" ? "the general rules" : run.shard.subjectId === WALK_PART ? "what the plan left to be solved while building" : `"${titles.get(run.shard.subjectId) ?? run.shard.subjectId}"`));
     self.auditNotChecked.push(`the code review of ${names.join(", ")}`);
   }
   return {

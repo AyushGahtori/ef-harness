@@ -8,6 +8,7 @@ export function bakeryPlan(cited: readonly string[] = ["D1"]) {
   return {
     problem: "Customers cannot see what the bakery sells or order ahead.",
     success: "A customer orders bread for pickup and the owner marks it ready.",
+    managed_by: ["owner"],
     actors: [
       { name: "customer", wants: "to order bread and pick it up", signs_in: false },
       { name: "owner", wants: "to see the orders and get them ready", signs_in: true },

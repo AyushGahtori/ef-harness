@@ -10,6 +10,9 @@ import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
   isPasswordRule,
+  keepSettings,
+  quotedSentence,
+  withoutCodeWritten,
   protectManagers,
   withoutEmptyPromises,
   isUsableProductPlan,
@@ -36,7 +39,7 @@ import {
 import { describeError } from "../diagnostics/describe-error.js";
 import { ownerSources, type OwnerSource } from "../discovery/owner-text.js";
 import type { ModelGateway } from "../models/model-gateway.js";
-import { PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
+import { PRODUCT_OPEN_PAGES_PROMPT, PRODUCT_PLAN_PROMPT } from "../prompts/product-plan.js";
 import { runStopSignal } from "./run-stop.js";
 import { researchProduct } from "./product-research.js";
 import { hasScreens } from "./pipeline-planning-inputs.js";
@@ -181,7 +184,8 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     decisions: asked,
     ruled_out: input.exclusions,
     domain_outline: input.expandedSpec.domainOutline ?? null,
-    ...(before ? { earlier_plan: before } : {}),
+    // Without what EF wrote into it: none of that is the owner's.
+    ...(before ? { earlier_plan: forModelOf(before) } : {}),
     ...(research.length > 0 ? { web_research: research } : {}),
     ...(input.changes.length > 0 ? { changes_asked: input.changes.map((item) => item.text) } : {}),
   };
@@ -215,6 +219,29 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const reworded = (plan: ProductPlan): string[] =>
     changedRules([...seenRules.values()], plan, factsFor(plan)).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
 
+  // The second question's answers, by sentence and pages: kept with the plan, so none is asked twice.
+  const ownerTexts = [facts.ownerWords, ...decisions.filter((item) => item.basis === "explicit").map((item) => item.value)];
+  const answered = new Map<string, boolean>();
+  const openKey = (actor: string, sentence: string): string => `${actor.toLowerCase()}|${sentence}`;
+  for (const entry of stored?.plan.access ?? []) {
+    const sentence = quotedSentence(entry.open_by, ownerTexts);
+    if (sentence !== undefined && entry.confirmed !== undefined) answered.set(openKey(entry.actor, sentence), entry.confirmed);
+  }
+  const confirmAccess = async (plan: ProductPlan): Promise<ProductPlan> => {
+    if (plan.access === undefined) return plan;
+    const access: { actor: string; open_by: string; confirmed?: boolean }[] = [];
+    for (const { actor, open_by } of plan.access) {
+      const sentence = quotedSentence(open_by, ownerTexts);
+      let confirmed = sentence === undefined ? undefined : answered.get(openKey(actor, sentence));
+      if (sentence !== undefined && confirmed === undefined) {
+        confirmed = await asksForOpenPages(input, stop, { sentence, people: plan.actors.map((item) => item.name), pages_of: actor });
+        if (confirmed !== undefined) answered.set(openKey(actor, sentence), confirmed);
+      }
+      access.push({ actor, open_by, ...(confirmed === undefined ? {} : { confirmed }) });
+    }
+    return { ...plan, access };
+  };
+
   let best: { plan: ProductPlan; problems: string[] } | null = null;
   try {
     const adapter = input.modelGateway.adapterForRole("architect");
@@ -238,7 +265,8 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
       } catch (error) {
         if ((error as { code?: unknown }).code !== "invalid_json") throw error;
       }
-      const plan = parseProductPlan(answer, new Set(research.map((fact) => fact.url)));
+      const parsed = parseProductPlan(answer, new Set(research.map((fact) => fact.url)));
+      const plan = parsed === null || !isUsableProductPlan(parsed) ? parsed : await confirmAccess(before ? keepSettings(before, parsed) : parsed);
       let problems = ['The answer was not a usable plan. Return one JSON object with "actors" and at least one "must" capability with id, title, actor and story.'];
       if (isUsableProductPlan(plan)) {
         const settled = settleIds(plan, taken);
@@ -370,6 +398,35 @@ export function addReviewLaterItems(
   saveRecord(stateDb, next);
   const file = path.join(plansDir, PRODUCT_DOC);
   if (fs.existsSync(file)) fs.writeFileSync(file, renderProductMd(next), "utf8");
+}
+
+/** Undefined when the question got no answer; the password stays then, and a later plan may ask again. */
+async function asksForOpenPages(input: ProductPlanInput, stop: AbortSignal, asked: { readonly sentence: string; readonly people: readonly string[]; readonly pages_of: string }): Promise<boolean | undefined> {
+  try {
+    const response = await endOnStop(stop, input.modelGateway!.adapterForRole("architect").completeJson({
+      signal: stop,
+      systemPrompt: PRODUCT_OPEN_PAGES_PROMPT.text,
+      promptVersion: `${PRODUCT_OPEN_PAGES_PROMPT.id}@${PRODUCT_OPEN_PAGES_PROMPT.version}`,
+      messages: [{ role: "user", text: `<data source="sentence">\n${escapeData(JSON.stringify(asked))}\n</data>` }],
+      feature: "spec-expansion:product-plan",
+      stage: "spec_expansion",
+      activityLabel: "Product Plan",
+      taskProfile: { kind: "spec_expansion" },
+      attempt: 1,
+    }));
+    const answer = (response.parsed as { open_to_anyone?: unknown } | null)?.open_to_anyone;
+    return typeof answer === "boolean" ? answer : undefined;
+  } catch (error) {
+    stop.throwIfAborted();
+    input.onLog?.("warn", "product_plan.open_pages_unanswered", describeError(error));
+    return undefined;
+  }
+}
+
+/** The plan as the model is shown it: nothing EF wrote, and none of the second question's answers. */
+function forModelOf(plan: ProductPlan): ProductPlan {
+  const clean = withoutCodeWritten(plan);
+  return clean.access === undefined ? clean : { ...clean, access: clean.access.map(({ actor, open_by }) => ({ actor, open_by })) };
 }
 
 /** The call's answer, or an error as soon as the run is stopped, whether or not the call ends then. */

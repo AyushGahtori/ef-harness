@@ -16,6 +16,8 @@ export interface Phase0SelectionInput {
   /** Settled answers: one space means no tenants anywhere; no sign-in means no sessions or roles. */
   readonly oneSpace?: boolean;
   readonly noSignIn?: boolean;
+  /** A feature builds the sign-in, so the setup has no sessions of its own. */
+  readonly featureSignIn?: boolean;
 }
 
 export interface PlanningProfile {

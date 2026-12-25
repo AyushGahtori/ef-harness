@@ -8,7 +8,11 @@ import {
   assertDisjointWriteScopes,
   assertTaskBounds,
   expectsProse,
+  impossibleSteps,
+  journeyGaps,
+  parseJourneySteps,
   isTouchTag,
+  type ContractInput,
   type FeaturePlanDocument,
   type PlannedCheck,
   type PlannedTask,
@@ -30,6 +34,7 @@ export const REPAIR_PATCH_GUIDE = [
   "An addTasks entry carries every field above. files and writeScope are the same 1 to 5 paths and must not overlap any other task.",
   "A check is { id, kind: api|ui|unit, requirementIds, visibility: \"visible\", entryPoint, example: { input, expected, assertion } }.",
   "expected is a value or shape ({ ok: true }, 200, [], throws BudgetError), never a sentence.",
+  "When a gap is in the journey itself (a click, a typed value or an expected text that is missing or wrong), add \"journey\": the whole list of steps, in the same step shapes as the journey you were given. Add \"proves\" when the acceptance cases it shows change.",
   "removeTaskIds may only name tasks that the gaps name. Each gap lists what is missing; fix exactly those.",
 ].join("\n");
 
@@ -133,6 +138,22 @@ export function materializeTask(raw: Record<string, unknown>, previous: PlannedT
   };
 }
 
+type Steps = NonNullable<FeaturePlanDocument["journey"]>;
+
+/** The repaired steps, or why they cannot be used: they run, none can never pass, and they prove no less than before. */
+function changedJourney(plan: FeaturePlanDocument, raw: unknown, checks: Parameters<typeof applyValidatedPatch>[4] & object): Steps | string {
+  const steps = parseJourneySteps(raw);
+  if (steps.length === 0) return "the journey has a step that cannot be run, or expects nothing";
+  const before = plan.journey ?? [];
+  const contracts = checks.contracts ?? [];
+  const known = new Set(impossibleSteps(before, contracts));
+  const never = impossibleSteps(steps, contracts).filter((problem) => !known.has(problem));
+  if (never.length > 0) return `the journey has steps that can never pass: ${never.join(" ")}`;
+  const open = new Set(journeyGaps(checks.requirements ?? [], before).map((gap) => gap.phrase));
+  const lost = journeyGaps(checks.requirements ?? [], steps).filter((gap) => !open.has(gap.phrase));
+  return lost.length > 0 ? `the journey no longer proves: ${lost.map((gap) => gap.phrase).join("; ")}` : steps;
+}
+
 export interface PatchedFeature {
   readonly plan: FeaturePlanDocument;
   /** Tasks that were added or whose content changed. Everything else is byte-identical to the plan before. */
@@ -148,6 +169,8 @@ export function applyValidatedPatch(
   response: Record<string, unknown> | undefined,
   removableTaskIds: readonly string[],
   knownTaskIds?: ReadonlySet<string>,
+  /** What a changed journey is checked against, as that of a new plan. */
+  journeyChecks: { readonly requirements?: readonly { readonly id: string; readonly title: string; readonly text: string }[]; readonly contracts?: readonly ContractInput[] } = {},
 ): PatchedFeature | string {
   if (response === undefined) return "the response was not JSON";
   if ("schema" in response || "patch" in response) return "a repair must be { addTasks, changeTasks, removeTaskIds, reasons }, not a whole plan";
@@ -209,9 +232,15 @@ export function applyValidatedPatch(
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  if (changedIds.length === 0 && removed.length === 0 && !integrationChanged) return "the patch changed nothing";
+  const journey = response.journey === undefined ? undefined : changedJourney(plan, response.journey, journeyChecks);
+  if (typeof journey === "string") return journey;
+  const newJourney = journey !== undefined && JSON.stringify(journey) !== JSON.stringify(plan.journey);
+  if (changedIds.length === 0 && removed.length === 0 && !integrationChanged && !newJourney) return "the patch changed nothing";
+  // The task that runs the journey is written again, so the new steps reach it.
+  if (newJourney && !changedIds.includes(integration.id)) changedIds.push(integration.id);
+  const proves = strings(response.proves);
   return {
-    plan: { ...plan, tasks, integration: integrationChanged ? integration : plan.integration },
+    plan: { ...plan, tasks, integration: integrationChanged ? integration : plan.integration, ...(newJourney ? { journey } : {}), ...(newJourney && proves ? { proves } : {}) },
     changedIds,
   };
 }

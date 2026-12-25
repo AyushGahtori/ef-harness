@@ -232,7 +232,7 @@ export interface PlanningStageInput {
   /** The product plan and the owner's words; each feature planner is given its own part. */
   readonly product?: { readonly plan: import("@ef-harness/planner").ProductPlan; readonly ownerBrief: string };
   /** What the settled answers say about spaces and sign-in (see settled-access.ts). */
-  readonly access?: { readonly oneSpace?: boolean; readonly noSignIn?: boolean };
+  readonly access?: { readonly oneSpace?: boolean; readonly noSignIn?: boolean; readonly featureSignIn?: boolean };
   readonly currency?: CurrencyKind;
   readonly totalBudgetUnits?: bigint;
   readonly plannedPaperworkUnits?: bigint;

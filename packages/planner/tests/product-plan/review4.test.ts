@@ -15,7 +15,9 @@ const open = (quote?: string, actor = "owner") => {
   if (quote !== undefined) raw["access"] = [{ actor, open_by: quote }];
   return parseProductPlan(raw)!;
 };
-const locked = (said: string, quote = said) => protectManagers(open(quote), [said]).actors[1]!.signs_in;
+/** The second question's honest answer about that sentence. */
+const answered = (plan: ReturnType<typeof open>, confirmed: boolean) => ({ ...plan, access: plan.access!.map((item) => ({ ...item, confirmed })) });
+const locked = (said: string, quote = said, yes = true) => protectManagers(answered(open(quote), yes), [said]).actors[1]!.signs_in;
 
 describe("the password is switched off only by the owner's own words", () => {
   it.each([
@@ -27,7 +29,7 @@ describe("the password is switched off only by the owner's own words", () => {
     "Ohne Passwort darf niemand die Bestellungen sehen.",
     "I don't want strangers in there without a password",
     "Meine Liste soll niemand ohne Anmeldung sehen.",
-  ])("keeps the password for %s, even quoted by the model", (said) => expect(locked(said)).toBe(true));
+  ])("keeps the password for %s when the second question says no", (said) => expect(locked(said, said, false)).toBe(true));
 
   it.each(["I do not want a password on my page.", "Kein Passwort bitte.", "No password please.", "Ich will auf meiner Seite kein Passwort.", "The owner's page needs no login."])(
     "opens the pages for the quoted wish %s",
@@ -37,8 +39,8 @@ describe("the password is switched off only by the owner's own words", () => {
   it("keeps the password without a quote, with words the owner never wrote, or a quote about somebody else", () => {
     expect(protectManagers(open(), ["No password please."]).actors[1]!.signs_in).toBe(true);
     expect(locked("An app for my bakery.", "No password please.")).toBe(true);
-    expect(protectManagers(open("No password please.", "customer"), ["No password please."]).actors[1]!.signs_in).toBe(true);
-    expect(validateProductPlan(open("No password please."), { ...facts, ownerWords: "No password please." })).toEqual([]);
+    expect(protectManagers(answered(open("No password please.", "customer"), true), ["No password please."]).actors[1]!.signs_in).toBe(true);
+    expect(validateProductPlan(answered(open("No password please."), true), { ...facts, ownerWords: "No password please." })).toEqual([]);
   });
 });
 
@@ -138,42 +140,14 @@ describe("PRODUCT.md of an app without screens", () => {
 });
 
 describe("an app whose permissions say nothing about what they reach", () => {
-  type Allow = [string, string, string, boolean?];
-  const app = (actors: (string | [string, boolean])[], allows: Allow[], moves: [string, string, string][] = []) =>
-    parseProductPlan({
+  it.each(["customer", "Kunden", "member"])("locks only whom managed_by names, not the %s", (name) => {
+    const plan = parseProductPlan({
       ...bakeryPlan(),
-      actors: actors.map((item) => (typeof item === "string" ? { name: item, wants: "x", signs_in: false } : { name: item[0], wants: "x", signs_in: item[1] })),
-      permissions: allows.map(([actor, action, object, allowed = true]) => ({ actor, action, object, allowed })),
-      lifecycles: moves.length === 0 ? [] : [{ thing: "order", states: ["new", "ready", "cancelled"], moves: moves.map(([from, to, actor]) => ({ from, to, actor })), basis: ["D1"] }],
+      actors: [name, "owner"].map((actor) => ({ name: actor, wants: "x", signs_in: false })),
+      permissions: [name, "owner"].map((actor) => ({ actor, action: "change", object: "products", allowed: true })),
+      managed_by: ["owner"],
     })!;
-  const protectedOf = (plan: ReturnType<typeof app>, said: string[] = []) =>
-    protectManagers(plan, said).rules.filter((rule) => rule.id.endsWith("-password") && !rule.id.endsWith("-first-password")).map((rule) => rule.id.slice("RULE-".length, -"-password".length));
-
-  it("takes as manager the one who does what another is refused", () => {
-    const plan = app(["customer", "owner"], [["customer", "see", "products"], ["customer", "change", "products", false], ["owner", "change", "products"]]);
-    expect(protectedOf(plan)).toEqual(["owner"]);
-    expect(protectManagers(plan, []).assumptions.map((item) => item.text).join(" ")).toContain("EF decided that the pages of the owner ask for a password and those of the customer do not");
-  });
-
-  it("takes as manager the one who moves what another starts", () => {
-    const plan = app(["customer", "owner"], [["customer", "place", "an order"], ["owner", "see", "orders"]], [["new", "ready", "owner"], ["new", "cancelled", "owner"], ["new", "cancelled", "customer"]]);
-    expect(protectedOf(plan)).toEqual(["owner"]);
-  });
-
-  it("protects nobody by guess, and never everybody", () => {
-    const even = app(["customer", "owner"], [["customer", "place", "an order"], ["owner", "see", "orders"]]);
-    expect(protectedOf(even)).toEqual([]);
-    expect(protectManagers(even, []).assumptions.map((item) => item.text).join(" ")).toContain("could not tell who manages");
-    expect(managers(app(["customer", ["owner", true]], [["customer", "place", "an order"], ["owner", "see", "orders"]])).map((item) => item.actor.name)).toEqual(["owner"]);
-    const all = app(["a", "b"], [["a", "change", "list"], ["a", "see", "log", false], ["b", "see", "log"], ["b", "change", "list", false]]);
-    expect(managers(all)).toEqual([]);
-  });
-
-  it.each(["Customers need no account.", "Customers do not need an account.", "Kunden brauchen kein Konto."])("never locks out who the owner said needs no account: %s", (said) => {
-    const name = said.startsWith("Kunden") ? "Kunden" : "customer";
-    const plan = app([name, "owner"], [[name, "change", "products"], ["owner", "change", "prices"], ["owner", "change", "products", false]]);
-    expect(protectedOf(plan, [said])).not.toContain(name.toLowerCase());
-    expect(protectedOf(plan)).toContain(name.toLowerCase());
+    expect(protectManagers(plan, []).actors.map((item) => item.signs_in)).toEqual([false, true]);
   });
 });
 

@@ -449,3 +449,36 @@ describe("nothing is lost on the way", () => {
     expect(made!.problems.join(" ")).toContain("now says");
   });
 });
+
+describe("pages the owner wants open", () => {
+  const SENTENCE = "Please, no password anywhere.";
+  const plan = () => ({ ...bakeryPlan(), access: [{ actor: "all", open_by: "no password anywhere" }] });
+  const words = `${BAKERY_WORDS} ${SENTENCE}`;
+
+  it("asks a second question about the sentence alone, keeps the answer and does not ask again", async () => {
+    const stateDb = project();
+    const model = scripted(plan(), { open_to_anyone: true }, plan());
+    const made = await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words }));
+    expect(model.asked).toHaveLength(2);
+    const second = model.asked[1]!.join(" ");
+    expect(second).toContain(SENTENCE);
+    expect(second).toContain("owner");
+    expect(second).not.toContain("bakery");
+    expect(made!.plan.access![0]!.confirmed).toBe(true);
+    expect(made!.plan.rules.map((item) => item.id)).not.toContain("RULE-owner-password");
+
+    await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words, changes: [{ id: "c1", text: "Show the opening hours." }] }));
+    // The plan call and its one repair at most: never the second question again.
+    expect(model.asked.slice(2).every((call) => call[0]!.includes('<data source="product">'))).toBe(true);
+    expect(model.asked[2]![0]).not.toContain("confirmed");
+  });
+
+  it("keeps the password when the answer is no, and quotes the sentence", async () => {
+    const stateDb = project();
+    const model = scripted(plan(), { open_to_anyone: false }, plan());
+    const made = await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words }));
+    expect(made!.plan.actors.find((item) => item.name === "owner")!.signs_in).toBe(true);
+    expect(made!.plan.assumptions.map((item) => item.text).join(" ")).toContain(SENTENCE);
+  });
+});
+

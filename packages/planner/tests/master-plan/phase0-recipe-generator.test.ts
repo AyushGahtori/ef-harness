@@ -1,4 +1,5 @@
 // covers: AREA-PLAN — phase 0 recipe: serial P0.1, parallel P0.2-P0.8, skips by project kind
+import { buildingBlocks } from "../../src/phase0/handlers.js";
 import { describe, expect, it } from "vitest";
 
 import { Phase0RecipeGenerator, writeScopesOverlap } from "../../src/master-plan/index.js";
@@ -48,6 +49,21 @@ describe("Phase0RecipeGenerator", () => {
     expect(plan.recipes.find((recipe) => recipe.id === "P0.8")?.refs).toEqual(["preview"]);
     expect(overlapsAny(plan.recipes.map((recipe) => recipe.writeScope))).toBe(false);
     expect(plan.omitted).toEqual([]);
+  });
+
+  it("has no shared access task where a feature builds sign-in and the starter has the error shape", () => {
+    const made = (extra: object) => new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack: ["TypeScript", "Node.js"], ...extra });
+    expect(made({ featureSignIn: true }).recipes.map((recipe) => recipe.id)).not.toContain("P0.3");
+    expect(made({ featureSignIn: true }).recipes.map((recipe) => recipe.title).join(" ")).not.toMatch(/session|auth/i);
+    expect(made({}).recipes.map((recipe) => recipe.id)).toContain("P0.3");
+    // Another server framework: the error shape is still this task's to write, the sessions are not.
+    const own = new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack: ["Next.js"], featureSignIn: true }).recipes.find((recipe) => recipe.id === "P0.3");
+    expect(own?.title).toBe("Shared request checks and the error envelope");
+    expect(own?.writeScope).toEqual(["src/http/**"]);
+  });
+
+  it("tells every worker and planner that the starter has the error shape", () => {
+    expect(buildingBlocks({ database: false, routes: true }).join(" ")).toContain("no task builds an error shape of its own");
   });
 
   it("skips P0.3, P0.4, and P0.8 for a headless CLI", () => {

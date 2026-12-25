@@ -10,6 +10,7 @@ import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
 import { TASK_AUTHOR_PROMPT_VERSION } from "./prompt.js";
 import { TASK_DETAIL_SCHEMA, parseTaskDetail, type TaskDetail } from "./schema.js";
+import { contractWords } from "./contract-words.js";
 import { asksForTests, correctTestSteps, validateTaskDetail, validationContextFor } from "./validate.js";
 import { testFileOf } from "../feature-plan/task-tests.js";
 
@@ -302,6 +303,13 @@ async function authorOne(
     const texts = [...detail.scope_steps.map((step) => step.detail), ...detail.edge_cases.map((item) => `${item.case}: ${item.handling}`), ...detail.invariants.map((item) => item.rule)];
     return moves.flatMap((move) => texts.filter((text) => saysOtherwise(text, move)).map((text) => `"${text.slice(0, 120)}" contradicts the contract: ${moveLine(move)}`));
   };
+  const cites = world.contracts.filter((contract) => cited.has(contract.id));
+  const worded = (detail: TaskDetail) =>
+    contractWords(
+      [...detail.scope_steps.map((step) => step.detail), ...detail.edge_cases.map((item) => `${item.case}: ${item.handling}`), ...detail.invariants.map((item) => item.rule), ...detail.exports.map((item) => item.signature)],
+      cites,
+      world.contracts,
+    );
   // A detail that is right but for a check that does not fit its signature: kept if no repair does better, and the
   // check is then changed by code.
   let usable: TaskDetail | undefined;
@@ -315,7 +323,7 @@ async function authorOne(
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail)];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail), ...worded(detail).map((misfit) => `the task's text disagrees with the contract, which is the truth: ${misfit.truth}`)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
@@ -343,7 +351,11 @@ async function authorOne(
       }
       verdict = check(base);
     }
-    if ("problems" in verdict && usable !== undefined) verdict = { detail: usable };
+    // Still unmended: the text stays, and the contract is said beside it.
+    if ("problems" in verdict && usable !== undefined) {
+      const said = worded(usable).map((misfit) => ({ name: "The contract is the truth", rule: `${misfit.truth}: where this task says otherwise, follow the contract.`, source_id: misfit.contractId }));
+      verdict = { detail: { ...usable, invariants: [...usable.invariants, ...said] } };
+    }
     if ("problems" in verdict) return fail(verdict.problems.join("; "));
     const formed = world.handlers ? { ...verdict.detail, exports: withHandlerForm(verdict.detail.exports) } : verdict.detail;
     const detail = world.browser ? withoutPagesInIndex(world.tasks, taskId, formed) : formed;
