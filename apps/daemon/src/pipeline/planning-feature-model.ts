@@ -22,6 +22,8 @@ import {
   acceptanceProof,
   journeyGaps,
   parseJourneySteps,
+  localDay,
+  relativeDates,
   type StoredTaskDetail,
   type TaskAuthorCallMeta,
   type TaskAuthorNode,
@@ -400,7 +402,9 @@ export function guardFeatureModel(
             requireLeafRequirements: self.requireLeafRequirements,
             checkDelivers: !deliversOpen,
           });
-          return normalized;
+          // A plan is built and tried later: its near dates are kept as days from the day of the run.
+          const plan = normalized as Record<string, unknown>;
+          return plan.journey === undefined ? plan : { ...plan, journey: relativeDates(plan.journey, localDay(self.now?.() ?? Date.now())) };
         }
         const normalized = normalizeOracleAuthorPayload(raw);
         assertOracleCandidate(normalized, originalInput, request.repair !== null);

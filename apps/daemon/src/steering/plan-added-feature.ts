@@ -4,7 +4,7 @@
  */
 import crypto from "node:crypto";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
-import { parseJourneySteps, strengthenJourney } from "@ef-harness/planner";
+import { localDay, parseJourneySteps, relativeDates, strengthenJourney } from "@ef-harness/planner";
 import { journeyForWorker } from "../execution/journey-check.js";
 import { codeAt, codeFiles } from "../lanes/look.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -122,7 +122,7 @@ export async function planAddedFeature(input: {
   // The finished app is used for this feature too. The worker reads these steps before it writes the code. The node has
   // no entry point, so no task check is made from it.
   const requirements = [{ id: featureId, text: words }];
-  const journey = strengthenJourney(requirements, parseJourneySteps(answer.journey));
+  const journey = relativeDates(strengthenJourney(requirements, parseJourneySteps(answer.journey)), localDay(Date.now()));
   if (journey.length > 0) {
     const fields = JSON.stringify({ feature: featureId, gate: "feature_journey", journey_steps: journey });
     run(

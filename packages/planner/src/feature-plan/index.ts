@@ -12,6 +12,7 @@ export { JitFeaturePlanner } from "./jit-feature-planner.js";
 export type { PlannerRun, ReplanRun } from "./jit-feature-planner.js";
 export { featureJourneyTestPath, renderFeatureJourneyScript, splitModuleExport } from "./journey-script.js";
 export { parseJourneySteps, type JourneyStep } from "./journey-steps.js";
+export { localDay, relativeDates, resolveDates } from "./journey-dates.js";
 export {
   ACCOUNT_ROUTE, impossibleSteps,
   acceptanceProof,
