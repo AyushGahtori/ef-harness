@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit/temp.js";
 import { EARLIER_API_ENTRY } from "../../../../packages/planner/src/phase0/foundation-files.js";
 import { execGit } from "../../src/execution/git-exec.js";
-import { featureWorkLanded, renewJourneys, renewPlannedTables, renewStarter } from "../../src/execution/project-setup.js";
+import { featureWorkLanded, renewJourneys, renewPlanDocuments, renewPlannedTables, renewStarter } from "../../src/execution/project-setup.js";
 
 const table = (name: string, column: string): string =>
   `PRAGMA foreign_keys = ON;\n\nCREATE TABLE IF NOT EXISTS ${name} (\n  id TEXT PRIMARY KEY NOT NULL,\n  ${column} INTEGER NOT NULL\n);\n`;
@@ -142,5 +142,19 @@ describe("the journeys of a changed plan", () => {
     write(journey("F-Auth"), "// old\n");
     await commit("phase0: journeys");
     expect(await renewJourneys(repo, [])).toBe(false);
+  });
+});
+
+describe("the plan documents of a changed plan", () => {
+  it("replace the branch's: changed ones updated and dropped ones gone", async () => {
+    write(".ef-harness/plans/master-plan.md", "old\n");
+    write(".ef-harness/plans/features/F-Beta.json", "{}\n");
+    await commit("phase0: the plan");
+    await git("checkout", "main");
+    write(".ef-harness/plans/master-plan.md", "new\n");
+    expect(await renewPlanDocuments(repo)).toBe(true);
+    expect(await branchFile(".ef-harness/plans/master-plan.md")).toBe("new");
+    expect(await git("ls-tree", "-r", "--name-only", "harness/integration", ".ef-harness")).not.toContain("F-Beta");
+    expect(await renewPlanDocuments(repo)).toBe(false);
   });
 });
