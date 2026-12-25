@@ -28,7 +28,7 @@ describe("a blocked worker's next try", () => {
     git("commit", "-m", "app");
     const db = openProjectStateDb({ rootDir: tempDir("widen-db"), projectId: "p" });
     db.writer.prepare("INSERT INTO change_sets(id, rev, origin, author, created_at, summary) VALUES ('c', 1, 'chat', 'steering', 1, 's')").run([]);
-    for (const id of ["task-steer-1", "planned"]) {
+    for (const id of ["task-steer-1", "planned", "FI-APP"]) {
       db.writer
         .prepare("INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES (?, 'task', 1, 'h', 'x', 'x', ?, 'active', 'c', 1, 1)")
         .run([id, JSON.stringify({ write_scope: ["src/web/form.tsx"], compiled_brief_text: "Dates." })]);
@@ -36,6 +36,8 @@ describe("a blocked worker's next try", () => {
     const input = { db, repo, base: "HEAD", scope: ["src/web/form.tsx"], reason };
     expect(await widenScope({ ...input, taskId: "planned" })).toEqual([]);
     expect(await widenScope({ ...input, taskId: "task-steer-1" })).toEqual(["src/web/task-client.ts"]);
+    // The last task is the first to use the whole app: a fault it finds in a finished part must not end the build.
+    expect(await widenScope({ ...input, taskId: "FI-APP" })).toEqual(["src/web/task-client.ts"]);
     const fields = JSON.parse(String((db.writer.prepare("SELECT fields FROM nodes WHERE id = 'task-steer-1'").get([]) as { fields: string }).fields)) as Record<string, unknown>;
     expect(fields.write_scope).toEqual(["src/web/form.tsx", "src/web/task-client.ts"]);
     expect(fields.compiled_brief_text).toContain("You may also write src/web/task-client.ts.");
