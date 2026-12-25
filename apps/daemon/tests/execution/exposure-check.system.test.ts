@@ -59,6 +59,19 @@ describe("what a stranger gets from the running app", () => {
 
 });
 
+describe("the first password of a hosted app", () => {
+  const router = "export const fromThisComputer = () => true; export const isSetupCode = () => true;";
+  const hostedApp = { protectedReads: [], localSetup: false, setupCode: true };
+
+  it("is reported when nothing asks for the setup code, and not when a handler does", async () => {
+    const url = await app({});
+    const open = checkout({ "src/http/router.ts": router, "src/setup.ts": "export const choose = () => true;" });
+    expect((await exposureProblems(url, open, hostedApp)).map((item) => item.code)).toEqual(["open-first-password"]);
+    const asked = checkout({ "src/http/router.ts": router, "src/setup.ts": 'export const choose = (typed) => isSetupCode(typed);' });
+    expect(await exposureProblems(url, asked, hostedApp)).toEqual([]);
+  });
+});
+
 describe("the app EF itself starts", () => {
   it("is the dev server on this computer, not the start command that serves the network", () => {
     const root = checkout({ "package.json": JSON.stringify({ scripts: { dev: "vite --host 127.0.0.1", build: "vite build", start: "vite build && vite preview --host 0.0.0.0" } }) });

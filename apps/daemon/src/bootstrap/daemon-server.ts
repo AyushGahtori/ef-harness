@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { backupWithCode } from "../durable/code-record.js";
-import { noteBuildEvent, takeBuildEnd } from "../execution/build-end-record.js";
+import { noteBuildEvent, claimBuildEnd, settleBuildEnd } from "../execution/build-end-record.js";
 import { leaveOutList, leaveOutTask, retryTask, waitingState } from "../execution/held-tasks.js";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
@@ -95,6 +95,7 @@ import {
   shutdownReceiptPath,
   stateDatabasePath,
 } from "./paths.js";
+import { startupTrace } from "./startup-trace.js";
 import { generateSessionToken, timingSafeTokenEqual, writeSessionToken } from "./session-token.js";
 import { explainCockpit } from "../cockpit/explain.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
@@ -467,7 +468,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.takeEnd", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.takeEnd", "build.endPosted", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
@@ -743,8 +744,17 @@ export class HarnessDaemon {
     this.token = generateSessionToken();
     this.server = net.createServer((socket) => this.onSocket(socket));
     this.startupPhase = "listen";
-    await this.listenWithRetry();
-    writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
+    // Before the pipe listens: a client reads the file and then connects, and the last run's token is refused.
+    const tokenFile = sessionTokenPath(this.opts.profileDir);
+    const before = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8") : null;
+    writeSessionToken(tokenFile, this.token);
+    try {
+      await this.listenWithRetry();
+    } catch (error) {
+      // The pipe is another backend's: it keeps the token its clients read.
+      if (before !== null) writeSessionToken(tokenFile, before);
+      throw error;
+    }
     this.startupPhase = "open_databases";
     writeBoot(this.opts.profileDir, this.startupPhase);
     await this.opts.beforeDatabasesServed?.();
@@ -1419,6 +1429,8 @@ export class HarnessDaemon {
     try {
       // Timing: the synchronous part of a handler blocks the loop, so it is measured on its own (rpc.slow_sync).
       const startedAt = performance.now();
+      // Only with EF_STARTUP_TRACE: what came in and what was answered, for a start that stops answering.
+      startupTrace(this.opts.profileDir, `rpc in ${method} ${String(id)}`);
       const result = this.dispatch(conn, method, paramsWithOperation(record), id);
       this.noteRpcTiming(method, startedAt, "sync");
       if (isPromise(result)) {
@@ -1426,6 +1438,7 @@ export class HarnessDaemon {
           .then(
             (value) => {
               this.noteRpcTiming(method, startedAt, "total");
+              startupTrace(this.opts.profileDir, `rpc out ${method} ${String(id)}`);
               if (value === DEFERRED) return;
               try {
                 this.reply(conn, id, value);
@@ -1723,7 +1736,11 @@ export class HarnessDaemon {
       if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
     }
     if (method === "build.resume") return this.buildResumeRpc(record);
-    if (method === "build.takeEnd") return { end: takeBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb) };
+    if (method === "build.takeEnd") return { end: claimBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb, conn, Date.now()) };
+    if (method === "build.endPosted") {
+      settleBuildEnd((await this.requireDiscoveryController().ensureProject()).stateDb, String(record.id));
+      return { ok: true };
+    }
     if (method === "build.waiting" || method === "build.retryTask" || method === "build.leaveOutTask") return this.heldTaskRpc(method, record);
     if (method === "budget.raiseAndResume") return this.raiseCapAndResumeRpc(record);
     if (method === "build.permissionAnswer") return this.buildPermissionAnswerRpc(record);

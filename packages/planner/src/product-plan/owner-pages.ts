@@ -15,19 +15,74 @@ export interface Manager {
   readonly other: string;
 }
 
+const thing = (text: string): string => text.toLowerCase().replace(/\b(?:a|an|the)\b/g, " ").replace(/s\b/g, "").replace(/\s+/g, " ").trim();
+
 /**
- * Who manages: by what the permissions say they reach, never by a name. An unmarked permission counts as reaching
- * what others entered. An app one person uses has no manager.
+ * For permissions that do not say what they reach: does this actor do something another is refused, or move a thing
+ * along that another one starts (moves it more often than somebody else who has to do with it)?
  */
-export function managers(plan: ProductPlan): Manager[] {
+function managesByStructure(plan: ProductPlan, actor: ProductActor): boolean {
+  const mine = plan.permissions.filter((item) => item.allowed && same(item.actor, actor.name) && item.reaches === undefined);
+  if (mine.length === 0) return false;
+  const others = plan.permissions.filter((item) => !same(item.actor, actor.name));
+  if (others.some((no) => !no.allowed && mine.some((yes) => thing(yes.action) === thing(no.action) || thing(yes.object) === thing(no.object)))) return true;
+  return plan.lifecycles.some((life) => {
+    const moves = (name: string): number => life.moves.filter((move) => same(move.actor, name)).length;
+    return moves(actor.name) > 0 && others.some((item) => item.allowed && thing(item.object).includes(thing(life.thing)) && moves(item.actor) < moves(actor.name));
+  });
+}
+
+const NO_ACCOUNT = /\b(?:need(?:s)? no|(?:do|does)(?: not|n't) need(?: an?y?)?|without(?: an?y?)?|brauch\w* (?:kein\w*|nicht)|ohne)\s+(?:account|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?(?:in|up)|password|konto|anmeld\w*|passwort)/i;
+const MAY_NOT = /\b(?:cannot|can't|can not|mustn't)\b/i;
+
+/** The owner's own sentence that this actor, named and alone in it, needs no account. */
+function needsNoAccount(plan: ProductPlan, actor: string, said: readonly string[]): boolean {
+  const sentences = said.flatMap((text) => text.split(/(?<=[.!?\n])|\bbut\b|\baber\b/i)).map((text) => text.toLowerCase());
+  return sentences.some(
+    (sentence) =>
+      sentence.includes(actor.toLowerCase()) && NO_ACCOUNT.test(sentence) && !KEEPS_OUT.test(sentence) && !MAY_NOT.test(sentence) &&
+      !plan.actors.some((one) => !same(one.name, actor) && sentence.includes(one.name.toLowerCase())),
+  );
+}
+
+/**
+ * Who manages: by what the permissions say they reach, else by the plan's structure, never by a name. Not every actor
+ * of an app: then only those the structure shows, else those the plan has sign in. An actor the owner said needs no
+ * account is none, and an app one person uses has no manager.
+ */
+export function managers(plan: ProductPlan, said: readonly string[] = []): Manager[] {
   const using = usingActors(plan);
   if (using.length < 2) return [];
-  return using.flatMap((actor) => {
-    const does = plan.permissions
-      .filter((item) => item.allowed && same(item.actor, actor.name) && item.reaches !== "own" && item.reaches !== "shared_view")
-      .map((item) => `${item.action} ${item.object}`);
-    return does.length > 0 ? [{ actor, does, other: using.find((one) => one !== actor)!.name }] : [];
-  });
+  const marked = (actor: ProductActor): boolean =>
+    plan.permissions.some((item) => item.allowed && same(item.actor, actor.name) && (item.reaches === "others" || item.reaches === "shared_change"));
+  const signsIn = using.filter((actor) => actor.signs_in);
+  let found = using.filter((actor) => marked(actor) || managesByStructure(plan, actor));
+  if (found.length === using.length) found = using.filter((actor) => managesByStructure(plan, actor));
+  if (found.length === using.length || (found.length === 0 && undecided(plan))) found = signsIn;
+  return found
+    .filter((actor) => !needsNoAccount(plan, actor.name, said))
+    .map((actor) => ({
+      actor,
+      does: plan.permissions.filter((item) => item.allowed && same(item.actor, actor.name) && item.reaches !== "own" && item.reaches !== "shared_view").map((item) => `${item.action} ${item.object}`),
+      other: using.find((one) => one !== actor)!.name,
+    }));
+}
+
+/** More than one kind of person, and a permission that does not say what it reaches. */
+function undecided(plan: ProductPlan): boolean {
+  return usingActors(plan).length > 1 && plan.permissions.some((item) => item.allowed && item.reaches === undefined);
+}
+
+/** What EF decided where the plan did not say, told to the owner. */
+function withDecision(plan: ProductPlan, locked: readonly string[]): ProductPlan {
+  const open = usingActors(plan).map((actor) => actor.name).filter((name) => !locked.includes(name));
+  const names = (list: readonly string[]): string => list.map((name) => `the ${name}`).join(" and ");
+  const text =
+    locked.length === 0
+      ? "EF could not tell who manages this app, so no page asks for a password."
+      : `EF decided that the pages of ${names(locked)} ask for a password${open.length > 0 ? ` and those of ${names(open)} do not` : ""}.`;
+  if (plan.assumptions.some((item) => item.text === text)) return plan;
+  return { ...plan, assumptions: [...plan.assumptions, { text, why: "The plan did not say who manages, so EF went by what one may do and another may not", if_wrong: "Say whose pages need a password" }] };
 }
 
 const SIGNING_IN = /password|passwort|kennwort|sign(?:s|ed|ing)?[ -]?in|log(?:s|ged|ging)?[ -]?in|anmeld\w*|einlogg\w*/i;
@@ -74,7 +129,8 @@ export const isPasswordRule = (rule: { readonly id: string; readonly basis: read
  */
 export function protectManagers(plan: ProductPlan, said: readonly string[], answers: readonly string[] = said): ProductPlan {
   let next = plan;
-  for (const { actor } of managers(plan).filter((item) => !leftOpen(plan, item.actor.name, said))) {
+  const locked = managers(plan, [...said, ...answers]).filter((item) => !leftOpen(plan, item.actor.name, said));
+  for (const { actor } of locked) {
     const add = (id: string, text: string): void => {
       if (!next.rules.some((rule) => same(rule.id, id))) next = { ...next, rules: [...next.rules, { id, text, basis: ["proposed"] }] };
     };
@@ -84,7 +140,7 @@ export function protectManagers(plan: ProductPlan, said: readonly string[], answ
     }
     // Where the network reaches the app, the first visitor could otherwise choose the password before the owner does.
     if (usedByOthers(next)) {
-      if (hosted(next, answers)) add(`RULE-${slugOf(actor.name)}-setup-code`, `The first password of the ${actor.name} is accepted only together with the setup code the server prints in its log when it first starts; the setup page asks for it and says where to find it.`);
+      if (hosted(next, answers)) add(`RULE-${slugOf(actor.name)}-setup-code`, `The first password of the ${actor.name} is accepted only together with the setup code the server prints in its log, checked with isSetupCode (src/http/router.ts); the setup page asks for it and says to look in the server's log.`);
       else add(`RULE-${slugOf(actor.name)}-first-password`, `The first password of the ${actor.name} is accepted from the computer the app runs on and from nowhere else (checked with fromThisComputer); the page says so and tells them to open it there.`);
     }
     const text = `The pages of the ${actor.name} are protected by a password.`;
@@ -98,7 +154,7 @@ export function protectManagers(plan: ProductPlan, said: readonly string[], answ
       ],
     };
   }
-  return next;
+  return undecided(plan) ? withDecision(next, locked.map((item) => item.actor.name)) : next;
 }
 
 /** Whether more than one kind of person uses it, so it has to be reachable from their own devices. */

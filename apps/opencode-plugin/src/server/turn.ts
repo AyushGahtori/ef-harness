@@ -44,8 +44,10 @@ export interface TurnOutcome {
    * A turn that stays open to show a run that is already going (planning started outside a chat turn): `run` appends lines
    * to the Updates block as they happen and resolves with the closing text when the run ends.
    */
+  /** Called once the chat holds this text. */
+  readonly posted?: () => void;
   readonly follow?: {
-    readonly run: (write: (line: string) => void, interrupted?: AbortSignal) => Promise<{ readonly text: string; readonly question?: TurnOutcome["question"] }>;
+    readonly run: (write: (line: string) => void, interrupted?: AbortSignal) => Promise<{ readonly text: string; readonly question?: TurnOutcome["question"]; readonly posted?: () => void }>;
   };
 }
 

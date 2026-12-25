@@ -16,18 +16,21 @@ export function buildEndText(payload: unknown): string {
 
 /** The end of a build as harnessd kept it (`build.takeEnd`). */
 export interface TakenEnd {
+  readonly id?: string;
   readonly type: string;
   readonly payload: Record<string, unknown>;
   readonly failures: Record<string, string>;
 }
 
 export interface BuildEndHost {
-  /** Takes the kept end: null when there is none, or somebody has said it. */
+  /** Claims the kept end: null when there is none, or somebody is saying it. */
   take(): Promise<TakenEnd | null>;
   /** The finished report, when the build left something to put in the folder. */
   report(payload: unknown, failures: Record<string, string>): Promise<string | undefined>;
-  /** Posts a line into the chat without asking any model. */
-  say(sessionID: string, text: string): Promise<void>;
+  /** Posts a line into the chat without asking any model; `shown` is called once the chat holds it. */
+  say(sessionID: string, text: string, shown: () => void): Promise<void>;
+  /** The line is in the chat: the backend stops offering this end. */
+  posted(id: string): Promise<unknown>;
   sessions(): readonly string[];
   /** A chat turn is running. */
   busy(): boolean;
@@ -43,19 +46,26 @@ const BUSY_TRIES = 150;
 export class BuildEndAnnouncer {
   constructor(private readonly host: BuildEndHost) {}
 
-  /** The words of the end nobody has said yet, taken, else null. */
-  async words(): Promise<string | null> {
+  /** The words of the end nobody has said yet, else null. `shown` says they are in the chat. */
+  async words(): Promise<{ readonly text: string; readonly shown: () => void } | null> {
     const end = await this.host.take();
     if (end === null) return null;
-    if (end.type === "recovery.unexpected_end") return buildEndText({ ...end.payload, status: "paused" });
-    return (await this.host.report(end.payload, end.failures).catch(() => undefined)) ?? buildEndText(end.payload);
+    const text =
+      end.type === "recovery.unexpected_end"
+        ? buildEndText({ ...end.payload, status: "paused" })
+        : ((await this.host.report(end.payload, end.failures).catch(() => undefined)) ?? buildEndText(end.payload));
+    const shown = (): void => {
+      if (end.id === undefined) return;
+      void Promise.resolve(this.host.posted(end.id)).catch((error: unknown) => this.host.log("build_end.posted_failed", { error: String(error) }));
+    };
+    return { text, shown };
   }
 
   /** A chat of this folder was opened. */
   async opened(sessionID: string): Promise<void> {
     try {
-      const text = await this.words();
-      if (text !== null) await this.host.say(sessionID, text);
+      const words = await this.words();
+      if (words !== null) await this.host.say(sessionID, words.text, words.shown);
     } catch (error) {
       this.host.log("build_end.say_failed", { error: String(error) });
     }

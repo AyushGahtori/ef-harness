@@ -25,7 +25,7 @@ export interface FollowDeps {
   /** This folder's project. An event that names another project is never shown here (B10). Null when not known yet. */
   readonly projectId?: () => string | null;
   /** Takes the build's closing words; null when they were already said. */
-  readonly buildWords?: () => Promise<string | null>;
+  readonly buildWords?: () => Promise<{ readonly text: string; readonly shown: () => void } | null>;
   /** Offers the retry card a failed run ends with (B3.1). Without it the follow says how to retry in text only. */
   readonly retryOffer?: (failure: string, failureKey: string) => Promise<TurnOutcome>;
   /** The repair-stop card: Retry (`plan.retry`) and Accept with warnings (`plan.acceptWarnings`). */
@@ -42,7 +42,7 @@ export interface FollowDeps {
   readonly idleCloseMs?: number;
 }
 
-type Outcome = { text: string; question?: TurnOutcome["question"] };
+type Outcome = { text: string; question?: TurnOutcome["question"]; posted?: () => void };
 
 /** One chat's place in a run: its lines queue until the catch-up is written and the turn's writer is ready. */
 interface Attachment {
@@ -346,7 +346,8 @@ export class PlanningFollower {
     if (run.attachments.size === 0) return { text };
     try {
       const words = await this.deps.buildWords?.();
-      return { text: words === undefined ? text : (words ?? "") };
+      if (words === undefined) return { text };
+      return words === null ? { text: "" } : { text: words.text, posted: words.shown };
     } catch (error) {
       this.deps.log("planning_follow.build_words_failed", { error: String(error) });
       return { text };

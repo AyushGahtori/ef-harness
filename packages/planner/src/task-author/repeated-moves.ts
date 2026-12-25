@@ -55,24 +55,33 @@ export const moveLine = (move: RepeatedMove): string =>
 
 const mentions = (move: RepeatedMove): RegExp => new RegExp(`\\b(?:${move.state.toLowerCase()}|${move.verb})`, "i");
 
+const AGAIN = /\b(?:again|twice|a second|second time)\b/i;
+/** Words that say how it is answered: a sentence of nothing but these and the thing names no other action. */
+const ANSWER_WORDS = new Set(
+  "a an the is are was be been when if then it that this its of for to on in at and or not no with same case cannot can answer answers answered return returns respond responds refuse refuses refused reject rejects rejected fail fails error code status http request response get gets mark marked marking set setting make made making move changes nothing stays succeeds accepted".split(" "),
+);
+
+/** "Cancelling an already cancelled booking", not "a booking already cancelled cannot be paid". */
+function sameMove(sentence: string, move: RepeatedMove): boolean {
+  const rest = sentence.replace(new RegExp(`\\balready (?:been )?(?:marked (?:as )?)?${move.state}\\b`, "gi"), " ");
+  if (rest === sentence) return AGAIN.test(sentence) && mentions(move).test(sentence);
+  const words = rest.replace(/\b[A-Z]+_[A-Z_]+\b/g, " ").toLowerCase().match(/\p{L}+/gu) ?? [];
+  return mentions(move).test(rest) || words.every((word) => ANSWER_WORDS.has(word) || move.noun.toLowerCase().split(" ").includes(word));
+}
+
 /** One sentence or edge case that gives the other answer for the same move done again. */
 export function saysOtherwise(text: string, move: RepeatedMove): boolean {
   return text.split(/(?<=[.;])\s+/).some((sentence) => {
-    if (!/\b(?:already|again|twice|a second|second time)\b/i.test(sentence) || !mentions(move).test(sentence)) return false;
+    if (!sameMove(sentence, move)) return false;
     return move.status < 300
       ? /\b(?:40\d|[A-Z]+_[A-Z_]+|[Rr]efus\w*|[Rr]eject\w*|fails?|error)\b|\bcannot be (?:marked|made|set)\b|\bnot allowed\b/.test(sentence)
       : /\b20\d\b|\bstays\b|\bsucceed\w*|\bchanges nothing\b|\baccepted\b/i.test(sentence) && !/\b40\d\b/.test(sentence);
   });
 }
 
-/**
- * The line with the contract's status in place of its own, when it is surely the move itself that is done again: "an
- * already cancelled booking cannot be paid" is about paying, and keeps its words.
- */
+/** The line with the contract's status in place of its own. */
 function putRight(line: string, move: RepeatedMove): string {
   if (!saysOtherwise(line, move)) return line;
-  const phrase = new RegExp(`\\balready (?:been )?(?:marked (?:as )?)?${move.state}\\b`, "gi");
-  if (!/\b(?:again|twice|a second|second time)\b/i.test(line) && !mentions(move).test(line.replace(phrase, ""))) return line;
   const wrong = move.status < 300 ? /\b4\d\d\b(?: [A-Z]+_[A-Z_]+)?/g : /\b2\d\d\b/g;
   return line.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`);
 }

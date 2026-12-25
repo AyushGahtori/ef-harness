@@ -4,6 +4,7 @@ import {
   architectProductLines, holdsByAbsence, lostCapabilities, managers, parseProductPlan, productRequirements, protectManagers, renderProductMd, validateProductPlan, withoutEmptyPromises,
   type ProductPlanFacts,
 } from "../../src/product-plan/index.js";
+import { saysOtherwise, repeatedMoves } from "../../src/task-author/repeated-moves.js";
 import { bakeryPlan } from "./bakery.js";
 
 const facts: ProductPlanFacts = { decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }], exclusions: [] };
@@ -57,8 +58,7 @@ describe("who manages is read from the permissions, never from a name", () => {
     ["owner", "student"], ["owner", "volunteer"], ["coach", "player"], ["Inhaberin", "Kunden"], ["Besitzer", "Teilnehmer"],
   ])("finds %s beside %s", (boss, other) => expect(managers(two(boss, other)).map((item) => item.actor.name)).toEqual([boss]));
 
-  it("counts an unmarked permission as reaching others, and nobody for own things and shared views", () => {
-    expect(managers(two("a", "b", [undefined, undefined, "own"])).map((item) => item.actor.name)).toEqual(["a"]);
+  it("counts nobody for own things and shared views, and sends an unmarked permission back", () => {
     expect(managers(two("a", "b", ["own", "shared_view", "own"]))).toEqual([]);
     expect(validateProductPlan(two("a", "b", [undefined, "own", "own"]), facts).join(" ")).toContain('permissions[0]: add "reaches"');
   });
@@ -134,5 +134,60 @@ describe("PRODUCT.md of an app without screens", () => {
   it("says nothing about opening it", () => {
     const text = renderProductMd({ plan: parseProductPlan(bakeryPlan())!, problems: [], sources: {}, screens: false });
     expect(text).not.toMatch(/Who can reach it|npm run start/);
+  });
+});
+
+describe("an app whose permissions say nothing about what they reach", () => {
+  type Allow = [string, string, string, boolean?];
+  const app = (actors: (string | [string, boolean])[], allows: Allow[], moves: [string, string, string][] = []) =>
+    parseProductPlan({
+      ...bakeryPlan(),
+      actors: actors.map((item) => (typeof item === "string" ? { name: item, wants: "x", signs_in: false } : { name: item[0], wants: "x", signs_in: item[1] })),
+      permissions: allows.map(([actor, action, object, allowed = true]) => ({ actor, action, object, allowed })),
+      lifecycles: moves.length === 0 ? [] : [{ thing: "order", states: ["new", "ready", "cancelled"], moves: moves.map(([from, to, actor]) => ({ from, to, actor })), basis: ["D1"] }],
+    })!;
+  const protectedOf = (plan: ReturnType<typeof app>, said: string[] = []) =>
+    protectManagers(plan, said).rules.filter((rule) => rule.id.endsWith("-password") && !rule.id.endsWith("-first-password")).map((rule) => rule.id.slice("RULE-".length, -"-password".length));
+
+  it("takes as manager the one who does what another is refused", () => {
+    const plan = app(["customer", "owner"], [["customer", "see", "products"], ["customer", "change", "products", false], ["owner", "change", "products"]]);
+    expect(protectedOf(plan)).toEqual(["owner"]);
+    expect(protectManagers(plan, []).assumptions.map((item) => item.text).join(" ")).toContain("EF decided that the pages of the owner ask for a password and those of the customer do not");
+  });
+
+  it("takes as manager the one who moves what another starts", () => {
+    const plan = app(["customer", "owner"], [["customer", "place", "an order"], ["owner", "see", "orders"]], [["new", "ready", "owner"], ["new", "cancelled", "owner"], ["new", "cancelled", "customer"]]);
+    expect(protectedOf(plan)).toEqual(["owner"]);
+  });
+
+  it("protects nobody by guess, and never everybody", () => {
+    const even = app(["customer", "owner"], [["customer", "place", "an order"], ["owner", "see", "orders"]]);
+    expect(protectedOf(even)).toEqual([]);
+    expect(protectManagers(even, []).assumptions.map((item) => item.text).join(" ")).toContain("could not tell who manages");
+    expect(managers(app(["customer", ["owner", true]], [["customer", "place", "an order"], ["owner", "see", "orders"]])).map((item) => item.actor.name)).toEqual(["owner"]);
+    const all = app(["a", "b"], [["a", "change", "list"], ["a", "see", "log", false], ["b", "see", "log"], ["b", "change", "list", false]]);
+    expect(managers(all)).toEqual([]);
+  });
+
+  it.each(["Customers need no account.", "Customers do not need an account.", "Kunden brauchen kein Konto."])("never locks out who the owner said needs no account: %s", (said) => {
+    const name = said.startsWith("Kunden") ? "Kunden" : "customer";
+    const plan = app([name, "owner"], [[name, "change", "products"], ["owner", "change", "prices"], ["owner", "change", "products", false]]);
+    expect(protectedOf(plan, [said])).not.toContain(name.toLowerCase());
+    expect(protectedOf(plan)).toContain(name.toLowerCase());
+  });
+});
+
+describe("another action on a thing that already has a state", () => {
+  const [move] = repeatedMoves([{ table: "bookings", states: ["booked", "cancelled"] }], [{ id: "c", method: "POST", route: "/api/bookings/:id/cancel", statuses: [{ code: 200, when: "cancelled" }] }]);
+  it.each(["a booking already cancelled cannot be paid: 409", "Paying an already cancelled booking answers 409 BOOKING_CANCELLED.", "An already cancelled booking cannot be paid again: it answers 409."])("is no contradiction: %s", (line) =>
+    expect(saysOtherwise(line, move!)).toBe(false),
+  );
+  it.each(["booking already cancelled: answer 409", "Cancelling an already cancelled booking is refused.", "answer INVALID_TRANSITION when the booking is already cancelled"])("is one: %s", (line) => expect(saysOtherwise(line, move!)).toBe(true));
+});
+
+describe("PRODUCT.md without being told whether there are screens", () => {
+  it("says nothing about opening a tool one person uses", () => {
+    const plan = parseProductPlan({ ...bakeryPlan(), actors: [{ name: "owner", wants: "to sort", signs_in: false }], permissions: [] })!;
+    expect(renderProductMd({ plan, problems: [], sources: { D1: "A command line tool that runs on my own computer." } })).not.toMatch(/Who can reach it|npm run start/);
   });
 });

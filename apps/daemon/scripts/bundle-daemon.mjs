@@ -184,6 +184,8 @@ export function buildDaemonDist({ daemonDir = DAEMON_DIR, run = spawnSync, statF
 
 /** Builds both outputs: the daemon and the startup-probe worker it spawns from its own folder. */
 export async function bundleDaemon({ outDir = BUNDLE_DIR, daemonDir = DAEMON_DIR, skipBuild = false } = {}) {
+  // The old bundle goes first: a run that fails must not leave one for a launcher to start.
+  for (const name of [BUNDLE_ENTRY_NAME, "startup-probe-worker.js", "l0-scan-worker.js"]) fs.rmSync(path.join(outDir, name), { force: true });
   if (!skipBuild) buildDaemonDist({ daemonDir });
   const { build } = loadEsbuild();
   fs.mkdirSync(outDir, { recursive: true });

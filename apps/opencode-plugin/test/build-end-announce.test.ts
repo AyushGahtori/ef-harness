@@ -10,10 +10,16 @@ const failed: TakenEnd = { type: "build.failed", payload: { message: "The build 
 function setup(ends: (TakenEnd | null)[], options: { busy?: () => boolean; report?: string; sessions?: string[] } = {}) {
   const said: [string, string][] = [];
   const queued: (() => void)[] = [];
+  const posted: string[] = [];
+  const post: (() => void)[] = [];
   const announcer = new BuildEndAnnouncer({
     take: async () => ends.shift() ?? null,
     report: async () => options.report,
-    say: async (sessionID, text) => void said.push([sessionID, text]),
+    say: async (sessionID, text, shown) => {
+      said.push([sessionID, text]);
+      post.push(shown);
+    },
+    posted: async (id) => void posted.push(id),
     sessions: () => options.sessions ?? ["ses_1"],
     busy: options.busy ?? (() => false),
     schedule: (run) => void queued.push(run),
@@ -23,7 +29,7 @@ function setup(ends: (TakenEnd | null)[], options: { busy?: () => boolean; repor
     queued.shift()?.();
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { said, queued, announcer, run };
+  return { said, queued, announcer, run, posted, post };
 }
 
 describe("the closing line of a build nobody was watching", () => {
@@ -77,9 +83,17 @@ describe("the closing line of a build nobody was watching", () => {
     expect(ends).toHaveLength(1);
   });
 
+  it("counts as taken only once the chat has shown it", async () => {
+    const { announcer, posted, post } = setup([{ ...failed, id: "e1" }]);
+    await announcer.opened("ses_1");
+    expect(posted).toEqual([]);
+    post[0]!();
+    expect(posted).toEqual(["e1"]);
+  });
+
   it("gives a live turn the words, or nothing when they were already said", async () => {
     const { announcer } = setup([failed]);
-    expect(await announcer.words()).toContain("Git is missing");
+    expect((await announcer.words())?.text).toContain("Git is missing");
     expect(await announcer.words()).toBeNull();
   });
 });

@@ -609,7 +609,7 @@ export function preferDaemonBundle({ distEntry, repoRoot, env = {}, stat = defau
   if (env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
   const bundle = stat(path.join(repoRoot, ...DAEMON_BUNDLE_REL));
   const dist = stat(distEntry);
-  return bundle !== null && dist !== null && bundle.isFile() && bundle.mtimeMs >= dist.mtimeMs && !packageBuildNewer(repoRoot, bundle.mtimeMs)
+  return bundle !== null && dist !== null && bundle.isFile() && bundle.mtimeMs >= dist.mtimeMs && !packageBuildNewer(repoRoot, bundle.mtimeMs) && backendSourcesNewer(repoRoot, bundle.mtimeMs) === null
     ? path.join(repoRoot, ...DAEMON_BUNDLE_REL)
     : distEntry;
 }
