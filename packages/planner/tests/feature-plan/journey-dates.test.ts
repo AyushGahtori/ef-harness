@@ -64,15 +64,15 @@ describe("a fixed date a plan wrote", () => {
 
 describe("the weekday of a planned date", () => {
   const day = (value: string) => new Date(`${value}T00:00:00Z`).getUTCDay();
-  // Planned on a Monday for the Tuesday after.
-  const planned = relativeDates([{ do: "fill", target: "label=Date", value: "2027-01-05" }, { do: "fill", target: "label=Before", value: "2027-01-01" }, { do: "expectText", text: "{{today}}" }], "2027-01-04");
+  const fill = (value: string) => ({ do: "fill", target: "label=Date", value }) as const;
+  // Planned on a Monday: the Tuesday of the week after, the day after, and "in 3 days" as the planner wrote it.
+  const planned = relativeDates([fill("2027-01-12"), fill("2027-01-05"), fill("{{today+9}}")], "2027-01-04");
 
-  it.each(["2027-01-04", "2027-01-05", "2027-01-09", "2027-03-07"])("stays on a run on %s", (run) => {
-    const [next, past, today] = resolveDates(planned, run, "2027-01-04") as { value?: string; text?: string }[];
-    expect(day(next!.value!)).toBe(day("2027-01-05"));
-    expect(next!.value! > run).toBe(true);
-    expect(day(past!.value!)).toBe(day("2027-01-01"));
-    expect(past!.value! < run).toBe(true);
-    expect(today!.text).toBe(run);
+  it.each(["2027-01-04", "2027-01-09", "2027-03-07"])("stays for a fixed date a week or more ahead, run on %s", (run) => {
+    const [fixed, near, written] = resolveDates(planned, run) as { value: string }[];
+    expect(day(fixed!.value)).toBe(day("2027-01-12"));
+    const after = (days: number) => new Date(Date.parse(`${run}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    expect(near!.value).toBe(after(1));
+    expect(written!.value).toBe(after(9));
   });
 });

@@ -2,7 +2,10 @@
  * A journey is run days or months after it was planned, and an app may rightly refuse a date that has passed. So its
  * dates are written as days from the day of the run: {{today}}, {{today+2}}, {{today-1}}, each giving YYYY-MM-DD.
  */
-const RELATIVE = /\{\{\s*today\s*(?:([+-])\s*(\d{1,4}))?\s*\}\}/g;
+const RELATIVE = /\{\{\s*today\s*(?:([+-])\s*(\d{1,4}))?\s*(?::(sun|mon|tue|wed|thu|fri|sat))?\s*\}\}/g;
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+// Day 0 of 1970 was a Thursday.
+const weekdayOf = (day: number): number => (((day + 4) % 7) + 7) % 7;
 const FIXED = /(?<![\d-])\d{4}-\d{2}-\d{2}(?![\d-])/g;
 /** What a date field is filled with: a date, or a date and a time. */
 const DATE_VALUE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -31,18 +34,16 @@ function eachText<T>(value: T, change: (text: string) => string): T {
 }
 
 /**
- * With the day the journey was planned, a date keeps its weekday: it moves on to the next such day (a past one back), so
- * a shop that is closed on Sundays does not fail the journey on some days of the week.
+ * A date that was fixed a week or more ahead names its weekday and moves on to the next such day, so a shop that is closed
+ * on Sundays does not fail the journey on some days. "Tomorrow" and "in 3 days" stay what they are.
  */
-export function resolveDates<T>(steps: T, today: string, planDay?: string): T {
+export function resolveDates<T>(steps: T, today: string): T {
   const base = dayNumber(today)!;
-  const planned = planDay === undefined ? null : dayNumber(planDay);
   return eachText(steps, (text) =>
-    text.replace(RELATIVE, (_all, sign: string | undefined, days: string | undefined) => {
-      const offset = (sign === "-" ? -1 : 1) * Number(days ?? 0);
-      const direction = Math.sign(offset);
-      const off = planned === null || direction === 0 ? 0 : (((direction * (planned - base)) % 7) + 7) % 7;
-      return new Date((base + offset + direction * off) * DAY_MS).toISOString().slice(0, 10);
+    text.replace(RELATIVE, (_all, sign: string | undefined, days: string | undefined, weekday: string | undefined) => {
+      const day = base + (sign === "-" ? -1 : 1) * Number(days ?? 0);
+      const on = weekday === undefined ? -1 : WEEKDAYS.indexOf(weekday);
+      return new Date((day + (on < 0 ? 0 : (((on - weekdayOf(day)) % 7) + 7) % 7)) * DAY_MS).toISOString().slice(0, 10);
     }),
   );
 }
@@ -64,7 +65,7 @@ export function relativeDates<T>(steps: T, planDay: string): T {
     const number = dayNumber(day);
     if (number === null || Math.abs(number - base) > NEAR_DAYS) continue;
     const days = number - base;
-    turned.set(day, `{{today${days === 0 ? "" : `${days > 0 ? "+" : ""}${String(days)}`}}}`);
+    turned.set(day, `{{today${days === 0 ? "" : `${days > 0 ? "+" : ""}${String(days)}`}${days >= 7 ? `:${WEEKDAYS[weekdayOf(number)]!}` : ""}}}`);
   }
   return turned.size === 0 ? steps : eachText(steps, (text) => text.replace(FIXED, (day) => turned.get(day) ?? day));
 }

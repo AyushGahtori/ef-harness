@@ -146,3 +146,16 @@ describe("a removal of something else that shares one common word", () => {
     expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
   });
 });
+
+describe("a change with a modal verb", () => {
+  const pay = { id: "CAP-pay", title: "Pay online", actor: "Customer", story: "A customer pays online by card", priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] };
+  const lost = (value: string) => lostCapabilities([pay], { capabilities: [], rules: [] } as never, { decisions: [{ id: "c", value }], exclusions: [], changed: new Set(["c"]), earlier: { actors: [], lifecycles: [], rules: [], capabilities: [pay] } } as never);
+
+  it.each(["Remove online payment", "Customers shouldn't be able to pay online", "Customers should not be able to pay online", "We won't need online payment", "Customers cannot pay online any more", "I changed my mind, we must not take online payment"])("asks to remove: %s", (change) => {
+    expect(lost(change)).toEqual([]);
+  });
+
+  it.each(["Customers can't pay online more than 500", "Customers cannot pay online without an email address", "Customers should not be able to pay online before 8", "Customers must not see how others pay online"])("states a limit: %s", (change) => {
+    expect(lost(change)).toHaveLength(1);
+  });
+});

@@ -79,18 +79,24 @@ export function sideMisfits(tasks: readonly Planned[], taskId: string, detail: T
   return found;
 }
 
-/** The same answer without pages in an index, for what no repair changed. */
+const NO_PAGE_HERE = "Export no page here: the page table imports each page from its own file.";
+
+/** The same answer without pages in an index, for what no repair changed. No other work of a step is dropped. */
 export function withoutPagesInIndex(tasks: readonly Planned[], taskId: string, detail: TaskDetail): TaskDetail {
   const task = tasks.find((one) => one.id === taskId);
   if (task === undefined || !task.writeScope.some((file) => DOOR.test(file))) return detail;
   const pages = new Set(detail.exports.filter((one) => one.kind === "component").map((one) => one.name));
   if (pages.size === 0) return detail;
-  const named = new RegExp(`\\b(?:${[...pages].join("|")})\\b`);
+  const any = `(?:${[...pages].join("|")})`;
+  const named = new RegExp(`\\b${any}\\b`);
+  // Only a step that says nothing but "export these pages" is replaced.
+  const only = new RegExp(`^\\s*(?:re-?)?export\\s+(?:the\\s+)?\\{?\\s*${any}(?:\\s*(?:,|and)\\s*${any})*\\s*\\}?(?:\\s+(?:page|component)s?)?(?:\\s+from\\s+(?:the\\s+)?[\\w./'"-]+(?:\\s+(?:page|module|file))*)?\\s*\\.?\\s*$`, "i");
   return {
     ...detail,
     exports: detail.exports.filter((one) => !pages.has(one.name)),
-    scope_steps: detail.scope_steps.map((step) =>
-      named.test(step.detail) ? { ...step, title: "Leave the pages out", detail: "Export no page here: the page table imports each page from its own file." } : step,
-    ),
+    scope_steps: detail.scope_steps.map((step) => {
+      if (only.test(step.detail)) return { ...step, title: "Leave the pages out", detail: NO_PAGE_HERE };
+      return named.test(step.detail) ? { ...step, detail: `${step.detail} ${NO_PAGE_HERE}` } : step;
+    }),
   };
 }
