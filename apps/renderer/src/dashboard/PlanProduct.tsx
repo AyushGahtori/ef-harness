@@ -23,7 +23,16 @@ export function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
           <li key={`${String(index)}-${note}`}>{note}</li>
         ))}
       </ul>
-      {notes.length > SHOWN_NOTES ? <p>And {notes.length - SHOWN_NOTES} more.</p> : null}
+      {notes.length > SHOWN_NOTES ? (
+        <details>
+          <summary>Show {notes.length - SHOWN_NOTES} more</summary>
+          <ul>
+            {notes.slice(SHOWN_NOTES).map((note, index) => (
+              <li key={`${String(index)}-${note}`}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </section>
   );
 }
