@@ -1,3 +1,4 @@
+import { usesStarterRoutes } from "../phase0/handlers.js";
 import { isNextStack } from "../stack-names.js";
 import { MasterPlanError } from "./errors.js";
 import { phase0Catalog } from "./phase0-catalog.js";
@@ -28,6 +29,7 @@ export class Phase0RecipeGenerator {
     const ids = expectedPhase0Ids(profile, capabilities);
     const catalog = phase0Catalog(profile, {
       nextWeb: !profile.brownfield && isNextStack(input.stack),
+      starterRoutes: usesStarterRoutes(input.projectKind, (input.stack ?? []).join(", ")),
       ...(input.oneSpace === true ? { oneSpace: true } : {}),
       ...(input.noSignIn === true ? { noSignIn: true } : {}),
     });
