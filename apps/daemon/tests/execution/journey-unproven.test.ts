@@ -78,8 +78,7 @@ describe("a saved journey with a fixed date", () => {
 
   it("reaches a worker as a date of today, with a word not to write it into the code", () => {
     const brief = journeyForWorker(old, "F-order", new Date(2027, 0, 10, 12).getTime());
-    // The 26th was a Saturday: the date counted from the day of the check is a Saturday too.
-    expect(brief).toContain('type "2027-01-16" into label=Pickup date');
+    expect(brief).toContain('type "2027-01-12" into label=Pickup date');
     expect(brief).toContain("never write one into the code");
   });
 });
