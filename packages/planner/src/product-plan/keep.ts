@@ -110,7 +110,8 @@ function asksToRemove(about: string, facts: KeptFacts): boolean {
     const narrower = [...asked].some((word) => named.has(word) && !everywhere.has(word));
     const own = [...new Set(words(about))];
     const shared = own.filter((word) => asked.has(word) && !(narrower && everywhere.has(word)));
-    return shared.length > 0 && (shared.some((word) => !common(word)) || shared.length >= Math.min(2, own.length));
+    // One shared common word is enough only when the change speaks of nothing else.
+    return shared.length > 0 && (shared.some((word) => !common(word)) || shared.length > 1 || [...asked].every((word) => own.includes(word)));
   });
 }
 

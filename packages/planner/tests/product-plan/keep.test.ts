@@ -136,3 +136,13 @@ describe("a sentence that states a rule", () => {
     expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
   });
 });
+
+describe("a removal of something else that shares one common word", () => {
+  it("keeps what the word does not name by itself", () => {
+    const item = (id: string, title: string, story: string) => ({ id, title, actor: "Guest", story, priority: "must" as const, reason: "", basis: ["proposed"], acceptance: [], failure_cases: [] });
+    const capabilities = [item("CAP-book", "Book a table", "A guest books a table"), item("CAP-mine", "See my booking", "A guest sees their booking")];
+    const earlier = { actors: [{ name: "Guest" }], lifecycles: [], capabilities, rules: [] } as never;
+    const facts = { decisions: [{ id: "D1", value: "Remove the booking confirmation email" }], exclusions: [], changed: new Set(["D1"]), earlier } as never;
+    expect(lostCapabilities(capabilities, { capabilities: [], rules: [] } as never, facts)).toHaveLength(2);
+  });
+});
