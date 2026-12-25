@@ -1,5 +1,4 @@
 // covers: AREA-SANDBOX — blocks third-party and tracker requests and keeps a cookieless ephemeral context
-import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PlaywrightDocRenderer, shouldBlockBrowserRequest } from "../../src/doc-fetcher/index.js";
 import { listen } from "./http-fixture.js";
@@ -118,7 +117,8 @@ it.skipIf(!liveBrowser)("renders a local page when Chromium is already installed
     );
   });
   try {
-    const renderer = new PlaywrightDocRenderer();
+    // The loader is given here: the built-in one imports in a way the test runner cannot follow.
+    const renderer = new PlaywrightDocRenderer(() => import("playwright"));
     const rendered = await renderer.render({
       url: `http://127.0.0.1:${fixture.port}/`,
       timeoutMs: 15_000,
@@ -130,14 +130,12 @@ it.skipIf(!liveBrowser)("renders a local page when Chromium is already installed
   }
 }, 20_000);
 
+/** Asks Playwright itself: the headless browser it starts is not always the file `executablePath` names. */
 async function chromiumInstalled(): Promise<boolean> {
   try {
-    const importer = new Function("specifier", "return import(specifier);") as (
-      specifier: string,
-    ) => Promise<{ chromium?: { executablePath?: () => string } }>;
-    const loaded = await importer("playwright");
-    const executable = loaded.chromium?.executablePath?.();
-    return typeof executable === "string" && executable.length > 0 && existsSync(executable);
+    const browser = await (await import("playwright")).chromium.launch({ headless: true });
+    await browser.close();
+    return true;
   } catch {
     return false;
   }

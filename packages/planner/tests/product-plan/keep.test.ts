@@ -112,7 +112,7 @@ describe("a change that takes something out", () => {
   });
 
   it("goes only where the plan names it and the change that does it", () => {
-    const named = facts("Please remove cancelling orders.", [{ id: "order", by: "C1" }, { id: "RULE-cancel", by: "C1" }]);
+    const named = facts("Please remove cancelling orders.", [{ id: "order: cancelled", by: "C1" }, { id: "RULE-cancel", by: "C1" }]);
     expect(lostLifecycles([lifecycle], after, named)).toEqual([]);
     expect(lostRules([rule, phone], after, named).map((item) => item.id)).toEqual(["RULE-phone"]);
     expect(lostLifecycles([lifecycle], { ...plan, lifecycles: [] }, facts("Remove orders completely.", [{ id: "order", by: "C1" }]))).toEqual([]);

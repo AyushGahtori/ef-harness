@@ -1,3 +1,2 @@
-Change this number and push to run the Windows proof again: 36
+Change this number and push to run the Windows proof again: 37
 # A line "only: <group>[,<group>]" runs those alone ("system:3/4" is one part); without it, every group.
-only: fast,speed,desktop-smoke,system:3/4,system:4/4

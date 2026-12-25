@@ -80,6 +80,7 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     take: async () => ((await client.call("build.takeEnd", {}, { timeoutMs: 15_000 })) as { end?: TakenEnd | null }).end ?? null,
     report: async (payload, failures) => deps.buildReport?.(payload, failures),
     say: (sessionID, text, shown) => deps.speak(sessionID, { text, posted: shown }),
+    hold: (id) => client.call("build.holdEnd", { id }, { timeoutMs: 15_000 }),
     posted: (id) => client.call("build.endPosted", { id }, { timeoutMs: 15_000 }),
     sessions: deps.sessions,
     busy: () => turns.busy,
