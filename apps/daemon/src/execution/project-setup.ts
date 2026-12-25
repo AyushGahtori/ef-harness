@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, type GitWorkspace } from "@ef-harness/planner";
+import { repoProfile } from "@ef-harness/brownfield";
+import { TEST_RUNNER_SOURCE } from "./test-reminder.js";
+import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -134,6 +136,9 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   const ignore = (await show(".gitignore")) ?? "";
   const ignores = ignoreFileFor(ignore);
   if (ignores !== null) changes.set(".gitignore", ignores);
+  if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb)) && (await show(TEST_RUNNER)) !== TEST_RUNNER_SOURCE) {
+    changes.set(TEST_RUNNER, TEST_RUNNER_SOURCE);
+  }
 
   const { manifests, inputs } = await installInputs(repo, BRANCH);
   const wanted = await asksForPackages(manifests, show);

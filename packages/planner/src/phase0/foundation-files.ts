@@ -213,8 +213,7 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
               "@types/react-dom": "^18.3.0",
             }
           : {}),
-        // Every task that writes logic writes its tests with it.
-        vitest: "^3.0.0",
+        ...(/\bvitest\b/.test(stack) ? { vitest: "^3.0.0" } : {}),
       },
     },
     null,

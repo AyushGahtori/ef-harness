@@ -1,3 +1,4 @@
+import { TASK_TEST_FILE } from "../feature-plan/task-tests.js";
 import { fieldOf, globToPrefix, parseTaskMarkdown, scopesOverlap, type ParsedTask } from "./parse.js";
 import type { ContradictionIssue } from "./contradictions.js";
 
@@ -179,7 +180,7 @@ function checkPaths(task: ParsedTask, context: RubricContext): string | null {
   if (root !== undefined) {
     const prefix = globToPrefix(root);
     const outside = task.writeScope.filter(
-      (entry) => !(entry.startsWith(".agent-handoffs/") || globToPrefix(entry) === prefix || globToPrefix(entry).startsWith(`${prefix}/`)),
+      (entry) => !(entry.startsWith(".agent-handoffs/") || TASK_TEST_FILE.test(entry) || globToPrefix(entry) === prefix || globToPrefix(entry).startsWith(`${prefix}/`)),
     );
     if (outside.length > 0) return `paths: ${outside.join(", ")} is outside the feature root ${root}`;
   }

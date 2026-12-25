@@ -1,4 +1,4 @@
-import { testFileOf } from "../../feature-plan/task-tests.js";
+import { testFileOf, TEST_RUNNER } from "../../feature-plan/task-tests.js";
 import type { AssembledPlan } from "./assemble.js";
 import type { GoldTask } from "./types.js";
 
@@ -148,16 +148,6 @@ function dependsOnLinks(context: Context, task: GoldTask): string {
     .join(", ");
 }
 
-/** What to run the tests of: the task's own test file or a check's, else a test folder it writes; null when it writes no test. */
-function testTarget(task: GoldTask): string | null {
-  const named =
-    testFileOf(task.writeScope) ??
-    task.checks.map((check) => check.entryPoint).find((entry) => /\.(?:spec|test)\.[a-z]+$/i.test(entry)) ??
-    (task.files ?? task.writeScope).find((file) => /\.(?:spec|test)\.[a-z]+$/i.test(file));
-  if (named !== undefined) return named;
-  return task.writeScope.find((file) => file.startsWith("tests/")) ?? null;
-}
-
 /** A behaviour check. File-exists lines are omitted once a task has one of these. */
 function hasRealCheck(task: GoldTask): boolean {
   return task.checks.some((check) => {
@@ -261,7 +251,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     ((tests) =>
       tests === null
         ? `- Run ${tick("pnpm exec tsc --noEmit")}; it must pass with ${task.writeScope.map(tick).join(", ")} in place.`
-        : `- Run ${tick(`pnpm exec vitest run ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testTarget(task)),
+        : `- Run ${tick(`node ${TEST_RUNNER} ${tests}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`)(testFileOf(task.writeScope)),
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
     "",
     `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,

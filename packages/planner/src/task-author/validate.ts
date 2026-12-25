@@ -46,7 +46,7 @@ export function correctTestSteps(detail: TaskDetail, writeScope: readonly string
   }
   const steps = detail.scope_steps.map((step) => (asksForTests(step) ? { ...step, file } : step));
   if (!steps.some((step) => step.file === file) && steps.length < TASK_DETAIL_LIMITS.steps.max) {
-    steps.push({ title: "Cover the task in its test file", file, detail: "One test for each edge case of this task, all in this one file." });
+    steps.push({ title: "Cover the task in its test file", file, detail: "One node:test test (with node:assert) for each edge case of this task, all in this one file." });
   }
   return { ...detail, scope_steps: steps };
 }

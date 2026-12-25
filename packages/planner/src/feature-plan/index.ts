@@ -99,5 +99,5 @@ export {
 } from "./requirement-groups.js";
 export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";
 export { isSharedRegistryFile } from "./types.js";
-export { addTaskTests, TASK_TEST_FILE, testFileOf, writesLogic } from "./task-tests.js";
+export { addTaskTests, TASK_TEST_FILE, TEST_RUNNER, testFileOf, writesLogic } from "./task-tests.js";
 export type { EntityColumnInput, WiringNeed } from "./types.js";

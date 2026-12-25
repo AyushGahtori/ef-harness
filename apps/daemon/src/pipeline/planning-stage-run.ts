@@ -84,7 +84,6 @@ import {
 } from "./planning-plan-gate.js";
 import { dedupeIntegrationTaskIds, repairLeafGroupTasks } from "./planning-plan-normalize.js";
 import { recordPlannedTasks } from "./planning-task-records.js";
-import { projectRunsVitest } from "./task-test-runner.js";
 import {
   applyCapabilityCoverage,
   applyContractProducers,
@@ -781,8 +780,8 @@ export async function run(
     }
 
     // Every task that writes logic gets its own test file, before the plans are saved, recorded and described.
-    const built = (self.stateDb.writer?.all("SELECT 1 AS one FROM task_runtime WHERE state IN ('ACCEPTED', 'MERGED_TO_FEATURE') LIMIT 1") ?? []).length > 0;
-    if (projectRunsVitest(self.workspaceDir, built)) {
+    // An existing repository keeps its own way of testing.
+    if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb))) {
       const tested = addTaskTests(featurePlans);
       featurePlans.splice(0, featurePlans.length, ...tested.plans);
     }
