@@ -164,6 +164,11 @@ State on 25 December, 20:00 UTC: done. The to-do list (`todo5`) was built to "co
 
 **26 and 27 December:** the owner has no Windows PC and wants the work to go on. The jobs, their order and what may be cut are in `two-day-plan.md`. Up to three Sonnet helpers at medium effort; the test AI is only Haiku at low or medium. DeepSeek is not used without a yes of the owner.
 
+Where the two days stand (update this list):
+- A1 to A7 are in: false alarms gone, plan check (18 of the 19 old faults), causes fixed, decisions with their other option and price, readable plan, first connection, result page.
+- Hair salon (first new kind of app): EF listed "nobody can sign in" under "Comes later". Fixed: each table says how its first row comes to exist, and what stops a case of version 1 is always repaired. A new plan from zero has to show it.
+- Open: plain interview questions, start file and safety, the desktop walk on GitHub's Windows machine, six apps planned (A8), bakery built on the new code (B4), five plan changes (B6), README and examples (B8), freeze (B9).
+
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
 A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between
