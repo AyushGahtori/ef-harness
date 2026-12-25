@@ -12,6 +12,8 @@ export interface Exposure {
   readonly protectedReads: readonly string[];
   /** The plan says the first password is accepted only from the app's own computer. */
   readonly localSetup: boolean;
+  /** A hosted app: the first password needs the starter's setup code. */
+  readonly setupCode?: boolean;
 }
 
 interface Contract {
@@ -37,6 +39,7 @@ export function plannedExposure(stateDb: ProjectStateDb): Exposure {
   return {
     protectedReads: protectedReads(rows<Contract>("kind = 'contract'")),
     localSetup: readProductPlan(stateDb)?.plan.rules.some((rule) => rule.id.endsWith("-first-password")) === true,
+    setupCode: readProductPlan(stateDb)?.plan.rules.some((rule) => rule.id.endsWith("-setup-code")) === true,
   };
 }
 
@@ -85,11 +88,12 @@ export async function exposureProblems(baseUrl: string, checkout: string, exposu
     if (answer?.status !== 200 || /^\s*<|"ok"\s*:\s*false/.test(answer.body)) continue;
     out.push({ code: `open-route:${route}`, detail: `lost_or_wrong: GET ${route} answers 200 without a sign-in, so a stranger sees what only the owner may. Its handler must answer 401 without a signed-in session.` });
   }
-  // Only the starter's router says where a request came from.
+  // The starter's router says where a request came from and what the setup code is; a handler has to ask it.
   const router = path.join(checkout, "src/http/router.ts");
-  if (exposure.localSetup && fs.existsSync(router) && fs.readFileSync(router, "utf8").includes("fromThisComputer")) {
-    const asked = filesUnder(checkout, "src", (name) => /\.tsx?$/.test(name) && !name.startsWith("src/http/")).some((file) => /\bfromThisComputer\s*\(/.test(fs.readFileSync(path.join(checkout, file), "utf8")));
-    if (!asked) out.push({ code: "open-first-password", detail: "lost_or_wrong: nothing checks where the first password is sent from, so a stranger on the same network could choose it before the owner. The handler that accepts the first password answers 403 unless fromThisComputer(request) (src/http/router.ts), and the setup page says it is done on the computer the app runs on." });
-  }
+  const starter = fs.existsSync(router) ? fs.readFileSync(router, "utf8") : "";
+  const asks = (name: string): boolean =>
+    !starter.includes(name) || filesUnder(checkout, "src", (file) => /\.tsx?$/.test(file) && !file.startsWith("src/http/")).some((file) => new RegExp(`\\b${name}\\s*\\(`).test(fs.readFileSync(path.join(checkout, file), "utf8")));
+  if (exposure.localSetup && !asks("fromThisComputer")) out.push({ code: "open-first-password", detail: "lost_or_wrong: nothing checks where the first password is sent from, so a stranger on the same network could choose it before the owner. The handler that accepts the first password answers 403 unless fromThisComputer(request) (src/http/router.ts), and the setup page says it is done on the computer the app runs on." });
+  if (exposure.setupCode && !asks("isSetupCode")) out.push({ code: "open-first-password", detail: "lost_or_wrong: nothing asks for the setup code, so a stranger could choose the first password before the owner. The handler that accepts the first password answers 403 unless isSetupCode(typed) (src/http/router.ts), and the setup page asks for the code and says to look in the server's log." });
   return out;
 }

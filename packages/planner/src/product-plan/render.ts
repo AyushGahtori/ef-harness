@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { holdsByAbsence } from "./requirements.js";
-import { hosted, reachLine } from "./owner-pages.js";
+import { hosted, reachLine, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import { permissionWords } from "./requirements.js";
 import type { NoSourceReason, ProductPlan, ProductPlanRecord } from "./types.js";
@@ -74,7 +74,7 @@ export function renderProductMd(record: ProductPlanRecord): string {
     "",
     ...section("Still open in this plan", open.map((problem) => `- ${problem}`)),
     ...section("The problem", [plan.problem, "", `Version 1 is good when: ${plan.success}`]),
-    ...(record.screens !== false && !hosted(plan, Object.values(record.sources)) ? section("Who can reach it", [reachLine(plan)]) : []),
+    ...((record.screens ?? usedByOthers(plan)) && !hosted(plan, Object.values(record.sources)) ? section("Who can reach it", [reachLine(plan)]) : []),
     ...section("Who it is for", plan.actors.map((item) => `- **${item.name}** (${item.signs_in ? "signs in" : "no account"}): ${item.wants}`)),
     ...section("Version 1", plan.capabilities.filter((item) => inVersionOne(item.priority)).flatMap(capability)),
     ...section("Comes later", waits("later")),
