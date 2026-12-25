@@ -807,7 +807,10 @@ const DRAWS_PAGES = /\b(?:react|vite|next(?:\.js|js)?|vue|nuxt|svelte\w*|angular
 /** A new app with screens whose stack names nothing to draw them would get no page at all: it gets the starter's own. */
 export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
   const stack = skeleton.stack ?? [];
-  if ((skeleton.screens ?? []).length === 0 || stack.some((item) => DRAWS_PAGES.test(item.name))) return skeleton;
+  // "HTML and CSS" says what a page is made of: beside an API it names nothing that draws the pages or serves them.
+  const api = (skeleton.contracts ?? []).some((item) => String((item as { readonly route?: unknown }).route ?? "").startsWith("/"));
+  const draws = stack.some((item) => DRAWS_PAGES.test(api ? item.name.replace(/\b(?:html|css|vanilla)\b/gi, "") : item.name));
+  if ((skeleton.screens ?? []).length === 0 || draws) return skeleton;
   return { ...skeleton, stack: [...stack, { name: "React", version: "18", boundary: "the pages, in the browser" }, { name: "Vite", version: "5", boundary: "serves the pages and builds them" }] };
 }
 
