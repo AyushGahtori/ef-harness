@@ -55,6 +55,42 @@ describe.each(faults)("check %s: %s", (check, _name, plant, says) => {
   });
 });
 
+describe("n: a value that changed between seeing and saving", () => {
+  const shop = (order: { requestType: string; statuses: { code: number; when: string }[] }, sees = "the customer sees the new price and confirms again"): ConsistencyPlan =>
+    broken((p) => {
+      p.entities = [{ table: "products", columns: ["id", "price_minor"] }, { table: "order_items", columns: ["id", "product_id", "unit_price_minor"] }];
+      p.contracts.push({ id: "contract:buy", producer: "F-Orders", consumers: [], method: "POST", route: "/api/buy", text: "places the order", responseType: "Order", ...order });
+      p.product.capabilities[0].failure_cases = [{ goes_wrong: "the price changed while the page was open", sees }];
+    });
+  const good = { requestType: "{ items: { productId: string; unitPriceMinor: number }[] }", statuses: [{ code: 409, when: "a price is no longer the one sent" }] };
+
+  it("is quiet when the seen price is sent and a changed one is refused", () => {
+    expect(of(shop(good), "n")).toEqual([]);
+  });
+  it("is found when only the product is sent", () => {
+    expect(of(shop({ requestType: "{ items: { productId: string }[] }", statuses: [] }), "n")).toHaveLength(1);
+  });
+  it("is found when the product plan says otherwise than the design", () => {
+    expect(of(shop(good, "the order uses the price shown when it is placed"), "n").map(findingText).join()).toMatch(/the design refuses/);
+  });
+  it("takes either way of saying what a repeated key with other content does", () => {
+    for (const said of ["the same key with other content answers 409", "the page makes a new key whenever the basket changes"]) {
+      expect(of(shop({ requestType: `${good.requestType.slice(0, -1)}; idempotencyKey: string }`, statuses: [...good.statuses, { code: 200, when: said }] }), "n"), said).toEqual([]);
+    }
+  });
+});
+
+describe("o: what shows on a screen", () => {
+  const asked = [{ question: "Which currency are the prices in?", default: "No sign." }];
+  it("is quiet when the product plan assumes it", () => {
+    const plan = broken((p) => ((p.openQuestions = asked), p.product.assumptions.push({ text: "Prices are in one currency, shown with two decimals", why: "none said", if_wrong: "say which" })));
+    expect(of(plan, "o")).toEqual([]);
+  });
+  it("is found when only the design asks", () => {
+    expect(of(broken((p) => (p.openQuestions = asked)), "o")).toHaveLength(1);
+  });
+});
+
 describe("what is not a fault", () => {
   it("lets a named type stand for its written-out shape", () => {
     const plan = broken((p) => {
@@ -94,7 +130,10 @@ describe("the bakery plan with 19 known faults", () => {
     [14, "m", /No task makes the running app reachable/],
     [15, "j", /P0\.1, P0\.2.*same edge cases/],
     [16, "g", /vitest.*node:test/],
+    [10, "n", /POST \/api\/orders.*sees the price.*409/],
+    [11, "n", /api\/orders, sent again.*other content/],
     [17, "f", /restore is tested once/],
+    [18, "o", /Which currency/],
   ];
   it.each(found)("finds fault %i (check %s)", (_number, check, says) => {
     expect(said.filter((line) => line.startsWith(`${check} `)).join("\n")).toMatch(says);

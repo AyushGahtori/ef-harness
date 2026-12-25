@@ -5,6 +5,7 @@ import { holdsByAbsence } from "./requirements.js";
 import { hosted, reachLine, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import { permissionWords } from "./requirements.js";
+import { type ScreenQuestion, unsettled, visibleTopics } from "./visible.js";
 import type { NoSourceReason, ProductPlan, ProductPlanRecord } from "./types.js";
 
 export const PRODUCT_DOC = "PRODUCT.md";
@@ -44,7 +45,7 @@ function short(value: string): string {
 
 const cell = (value: string): string => value.replace(/\|/g, "\\|");
 
-export function renderProductMd(record: ProductPlanRecord): string {
+export function renderProductMd(record: ProductPlanRecord, questions: readonly ScreenQuestion[] = []): string {
   const { plan, problems, sources } = record;
   const open = [...problems, ...(record.unbuilt ?? []).map((title) => `No task builds this yet: ${title.replace(/[.\s]+$/, "")}.`)];
   /** Where an item comes from: one short line for each thing the person said, each named once. */
@@ -73,6 +74,10 @@ export function renderProductMd(record: ProductPlanRecord): string {
     "# What the first version is, and why",
     "",
     ...section("Still open in this plan", open.map((problem) => `- ${problem}`)),
+    ...section("Decided for you, and you will see it", [
+      ...plan.assumptions.filter((item) => visibleTopics(item.text).length > 0).map((item) => `- ${item.text}`),
+      ...unsettled(plan, questions).map((item) => `- ${item.question} Until you say otherwise: ${item.default}`),
+    ]),
     ...section("The problem", [plan.problem, "", `Version 1 is good when: ${plan.success}`]),
     ...((record.screens ?? usedByOthers(plan)) && !hosted(plan, Object.values(record.sources)) ? section("Who can reach it", [reachLine(plan)]) : []),
     ...section("Who it is for", plan.actors.map((item) => `- **${item.name}** (${item.signs_in ? "signs in" : "no account"}): ${item.wants}`)),

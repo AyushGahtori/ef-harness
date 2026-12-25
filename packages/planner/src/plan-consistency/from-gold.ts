@@ -53,7 +53,9 @@ export function consistencyPlanOf(input: GoldPlanInput): ConsistencyPlan {
         }),
   }));
   const operations = role("operations")[0] ?? {};
+  const openQuestions = gold.architect.openQuestions;
   return {
+    openQuestions,
     ...(input.product ? { product: input.product.plan } : {}),
     features: saved.map((plan) => ({
       id: text(plan.featureId),
@@ -91,7 +93,7 @@ export function consistencyPlanOf(input: GoldPlanInput): ConsistencyPlan {
     operations: [text(operations.deploy), ...texts(operations.environments)].join(". "),
     documents: [
       { name: "ARCHITECTURE.md", text: renderArchitectureMd(gold) },
-      ...(input.product ? [{ name: "PRODUCT.md", text: renderProductMd(input.product) }] : []),
+      ...(input.product ? [{ name: "PRODUCT.md", text: renderProductMd(input.product, openQuestions) }] : []),
     ],
   };
 }
