@@ -1,0 +1,97 @@
+// covers: AREA-DISCOVERY — eight openings: at most six questions in three rounds, and payment points only for paying in the app
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { inProcessDaemon } from "@ef-harness/test-kit";
+import { describe, expect, it } from "vitest";
+import { createModelGateway } from "../../src/models/model-gateway.js";
+
+const OPENINGS: Record<string, string> = {
+  todo: "A to-do list where I write down what I have to do, tick things off and see what is left.",
+  bakery: "An app for my shop. It is a bakery. People see our breads and cakes with prices and can order something to pick up. I see the orders and mark them ready.",
+  salon: "An app for my hair salon. Clients book an appointment with one of our stylists and see the free times. I see the bookings of the day on the computer in the salon.",
+  club: "An app for our sports club. Trainers put in the training times, members see them and say whether they are coming.",
+  stock: "A stock list for my small shop. I write down what we have, count it, and see what is running low.",
+  gallery: "A photo gallery for my family. We put our holiday photos in albums and look at them together.",
+  courses: "An app that sells my online courses. People look at the courses, pay in the app, and then watch the lessons.",
+  german: "Eine App für meinen Laden. Es ist eine Bäckerei. Die Leute sehen unser Brot und unsere Kuchen mit Preisen und können etwas zum Abholen bestellen. Ich sehe die Bestellungen und markiere sie als fertig.",
+};
+const ENGLISH: Record<string, string> = { german: OPENINGS.bakery! };
+// The worst a model can do: it guesses every topic for every app.
+const GUESSES = ["web", "auth", "payments", "api", "privacy", "notifications", "ai-llm", "cli", "browser-extension", "desktop", "mobile"];
+
+function data(prompt: string, source: string): string {
+  const m = new RegExp(`<data source="${source}">\\r?\\n([\\s\\S]*?)\\r?\\n</data>`).exec(prompt);
+  return (m?.[1] ?? "").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
+function reply(name: string, prompt: string): string {
+  const text = OPENINGS[name]!;
+  const quote = { turn: "turn-0001", start: 0, end: text.length, quote: text };
+  if (prompt.includes("prompt_id: opening-review@1")) {
+    const claim = (criterion: string, value: string) => ({ criterion, kind: "value", value, evidence: [quote] });
+    return JSON.stringify({
+      rubrics: [
+        { rubric: "opening.1", covered: ["purpose"], claims: [claim("product.purpose", "What the description says")], smallest_gap: null },
+        { rubric: "opening.2", covered: ["audience"], claims: [claim("product.audience", "The people the description names")], smallest_gap: null },
+        { rubric: "opening.4", covered: ["acceptance_example"], claims: [claim("workflows.primary", "What the description says")], smallest_gap: null },
+      ],
+      follow_up: null,
+      domains: GUESSES.map((pack) => ({ pack, evidence: [quote], certain: false })),
+    });
+  }
+  if (prompt.includes("prompt_id: batch-resolve@1")) {
+    const criteria = JSON.parse(data(prompt, "criteria")) as { id: string; questionId: string }[];
+    return JSON.stringify({ proposals: criteria.map((c) => ({ criterion: c.id, question: c.questionId, status: "missing", basis: null, value: null, evidence: [], rule: null, premises: [], delegation: null, conflict: null, missing_detail: c.id })), proposed_gaps: [] });
+  }
+  if (!prompt.includes("prompt_id:") && name === "german") return JSON.stringify({ english: ENGLISH[name] ?? text });
+  return "{}";
+}
+
+interface Q { questionId: string; criterionId: string; text: string; optionsVersion: number; options: { id: string; label: string; recommended: boolean }[] }
+interface D { currentCard: { questions: Q[] } | null; readiness: { canStart: { ready: boolean } }; chosenForYou: { criterionId: string; value: string }[] }
+
+const EXPECTED: Record<string, readonly string[]> = {
+  todo: [],
+  bakery: ["money.how_paid"],
+  salon: ["auth.needed", "time.opening_hours"],
+  club: ["auth.needed", "actors.roles"],
+  stock: [],
+  gallery: [],
+  courses: ["auth.needed", "billing.activation", "billing.refunds", "billing.tax_receipts"],
+  german: ["money.how_paid"],
+};
+
+describe("how many questions an app gets", () => {
+  it.each(Object.keys(OPENINGS))("%s", async (name) => {
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-"));
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-ws-"));
+    const adapter = { complete: async (r: { prompt: string }) => ({ text: reply(name, `${(r as { systemPrompt?: string }).systemPrompt ?? ""}\n${r.prompt}`) }) };
+    const daemon = await inProcessDaemon({
+      profileDir: profile,
+      modelGateway: createModelGateway({ providerOverride: { provider: "openai", apiKey: "sk-test" }, overrideAdapters: { discoveryPrimary: adapter, discoveryStrongerReviewer: adapter } }),
+      probeOnStartup: false, simTask: false, simStepMs: 0, handshakeMs: 500, diffNote: "x",
+    });
+    await daemon.hello();
+    await daemon.call("project.create", { workspaceDir: ws, title: "M" });
+    let end = ((await daemon.call("chat.send", { text: OPENINGS[name], target: null, clauses: [] })) as { discovery: D }).discovery;
+    const asked: string[] = [];
+    const cards: string[][] = [];
+    const seen = new Set<string>();
+    while (!end.readiness.canStart.ready && asked.length < 30 && end.currentCard) {
+      const ids = end.currentCard.questions.map((q) => q.criterionId);
+      if (ids.some((id) => !seen.has(id))) { cards.push(ids.filter((id) => !seen.has(id))); ids.forEach((id) => seen.add(id)); }
+      const q = end.currentCard.questions[0]!;
+      asked.push(q.criterionId);
+      const o = q.options.find((i) => i.recommended) ?? q.options[0]!;
+      end = ((await daemon.call("discovery.answer", { questionId: q.questionId, optionsVersion: q.optionsVersion, selectedOptionIds: [o.id] })) as { discovery: D }).discovery;
+    }
+    await daemon.close();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    expect(end.readiness.canStart.ready).toBe(true);
+    expect([...asked].sort()).toEqual([...EXPECTED[name]!].sort());
+    expect(asked.length).toBeLessThanOrEqual(6);
+    expect(cards.length).toBeLessThanOrEqual(3);
+  });
+});
