@@ -49,7 +49,7 @@ export function buildingBlocks(has: { readonly database: boolean; readonly route
       : []),
     ...(has.routes
       ? [
-          `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task). It also exports fromThisComputer(request): boolean, true only for a request sent from the computer the app runs on (a test sets the header "x-from-this-computer": "1").`,
+          `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task). It also exports fromThisComputer(request): boolean, true only for a request sent from the computer the app runs on (a test sets the header "x-from-this-computer": "1"). And isSetupCode(typed): boolean, true for the setup code the server prints in its log: the only source of that code, asked for when the first password of a hosted app is chosen (a test reads setupCode()).`,
           `Error shape (${ENVELOPE_MODULE}): a handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
           "Clock: a function that depends on the present time takes it as a parameter nowUtc: string; the route handler passes new Date().toISOString().",
         ]
@@ -73,7 +73,8 @@ export function fail(code: string, message: string, status: number, headers?: He
 }
 `;
 
-export const ROUTER_SOURCE = `import type { IncomingMessage, ServerResponse } from "node:http";
+export const ROUTER_SOURCE = `import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { fail } from "./envelope.ts";
 
 export type Handler = (request: Request, context: { params: Record<string, string> }) => Response | Promise<Response>;
@@ -93,6 +94,22 @@ const LOCAL_HEADER = "x-from-this-computer";
 
 /** Whether the request was sent from the computer the app runs on: only then may the first password be chosen. */
 export const fromThisComputer = (request: Request): boolean => request.headers.get(LOCAL_HEADER) === "1";
+
+let code = "";
+
+/**
+ * Lets the first password of an app on a hosting service be chosen, so that a stranger cannot be first. New at each
+ * start and printed in the server's log. A handler only calls isSetupCode; a test may read the code here.
+ */
+export function setupCode(): string {
+  if (code === "") {
+    code = randomBytes(5).toString("hex");
+    console.log("Setup code (only asked for when the first password is chosen on a hosted app): " + code);
+  }
+  return code;
+}
+
+export const isSetupCode = (typed: string): boolean => typed.trim().toLowerCase() === setupCode();
 
 function match(pattern: string, pathname: string): Record<string, string> | null {
   const wanted = pattern.split("/");
@@ -157,6 +174,7 @@ function headersOf(incoming: IncomingMessage): Headers {
 
 /** Node's request and response, answered by the routes. */
 export async function serve(routes: readonly Route[], incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
+  setupCode();
   let response: Response;
   try {
     const host = /^[\\w.:\\[\\]-]+$/.test(incoming.headers.host ?? "") ? incoming.headers.host! : "localhost";

@@ -205,8 +205,8 @@ function checkOpenPages(plan: ProductPlan, facts: ProductPlanFacts, say: (messag
       if (item.allowed && item.reaches === undefined) say(`permissions[${String(i)}]: add "reaches": "own" (only what this actor entered), "others" (what another actor entered), "shared_view" (only looks at what everybody uses) or "shared_change" (changes it).`);
     });
   }
-  for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in && !leftOpen(plan, item.actor.name, [facts.ownerWords ?? ""]))) {
-    say(`actors: the ${actor.name} may ${does.slice(0, 3).join(", ")}, in the same app as the ${other}, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password sees the sign-in instead, and add to "assumptions" that the pages are protected by a password. Only the owner's own words leave them open: "access": [{"actor": "${actor.name}", "open_by": "their exact words"}].`);
+  for (const { actor, does, other } of managers(plan, ownerSaid(facts)).filter((item) => !item.actor.signs_in && !leftOpen(plan, item.actor.name, [facts.ownerWords ?? ""]))) {
+    say(`actors: the ${actor.name} may ${does.slice(0, 3).join(", ") || "manage things"}, in the same app as the ${other}, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password sees the sign-in instead, and add to "assumptions" that the pages are protected by a password. Only the owner's own words leave them open: "access": [{"actor": "${actor.name}", "open_by": "their exact words"}].`);
   }
 }
 
