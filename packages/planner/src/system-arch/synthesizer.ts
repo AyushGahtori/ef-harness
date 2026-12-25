@@ -10,6 +10,7 @@ import { skeletonDraft } from "./persist-skeleton.js";
 import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { navPlan, navScreens } from "./nav.js";
+import { withoutEmptyFeatures, withoutSignIn } from "./not-needed.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
 import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
@@ -124,6 +125,9 @@ export class SystemArchitectureSynthesizer {
       // The first draft is checked as written; a repaired one gets its diagram labels quoted first.
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
       if (input.mode !== "brownfield" && input.web !== false) skeleton = withPageFramework(skeleton);
+      if (input.noSignIn) skeleton = withoutSignIn(skeleton);
+      // With a product plan every feature serves a capability of it, or owns something those need.
+      if (input.product) skeleton = withoutEmptyFeatures(skeleton);
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
@@ -785,6 +789,9 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
     ...(input.product ? ["product:", ...input.product] : []),
+    ...(input.noSignIn
+      ? ['auth: nobody signs in in this app. Give "auth": { "model": "none", "reason": "..." } and design no sign-in, session or account route, table, feature or screen.']
+      : []),
     "decisions:",
     ...decisionLines(input.decisions, input.product !== undefined),
     `requirements (${input.requirements.length}):`,

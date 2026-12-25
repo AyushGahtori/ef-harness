@@ -56,18 +56,22 @@ export function skeletonDraft(
     }),
   );
 
-  addNode(
-    node("arch:auth", "arch_node", "Auth, tenant, and session", authText(skeleton), {
-      feature: PHASE0_FOUNDATION,
-      basis: "derived",
-      arch_role: "auth",
-      owner: PHASE0_FOUNDATION,
-      model: skeleton.auth.model,
-      tenant: skeleton.auth.tenant,
-      session: skeleton.auth.session,
-      contract_id: skeleton.auth.contract_id,
-    }),
-  );
+  // Nobody signs in: no auth node and no sign-in contract.
+  const signsIn = skeleton.auth.model !== "none";
+  if (signsIn) {
+    addNode(
+      node("arch:auth", "arch_node", "Auth, tenant, and session", authText(skeleton), {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "auth",
+        owner: PHASE0_FOUNDATION,
+        model: skeleton.auth.model,
+        tenant: skeleton.auth.tenant,
+        session: skeleton.auth.session,
+        contract_id: skeleton.auth.contract_id,
+      }),
+    );
+  }
 
   addNode(
     node("arch:conventions", "arch_node", "Shared conventions", conventionText(skeleton), {
@@ -195,7 +199,7 @@ export function skeletonDraft(
   }
 
   const contracts = [...skeleton.contracts];
-  if (!contracts.some((contract) => contract.id === skeleton.auth.contract_id)) {
+  if (signsIn && !contracts.some((contract) => contract.id === skeleton.auth.contract_id)) {
     contracts.push({
       id: skeleton.auth.contract_id,
       producer: PHASE0_FOUNDATION,
@@ -218,7 +222,7 @@ export function skeletonDraft(
         ...(contract.request_type !== undefined ? { request_type: contract.request_type } : {}),
         ...(contract.response_type !== undefined ? { response_type: contract.response_type } : {}),
         ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
-        auth_contract: contract.id === skeleton.auth.contract_id || contract.id.includes("auth"),
+        auth_contract: signsIn && (contract.id === skeleton.auth.contract_id || contract.id.includes("auth")),
         ...(missing.length > 0 ? { unresolved_refs: missing } : {}),
       }),
     );

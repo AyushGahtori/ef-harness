@@ -158,6 +158,8 @@ export interface SynthesisInput {
   readonly requirements: readonly SettledRequirement[];
   /** The agreed first version (product-plan@1), as lines of the `product:` section. */
   readonly product?: readonly string[];
+  /** No actor of the product plan signs in: the design has no sign-in parts (see not-needed.ts). */
+  readonly noSignIn?: boolean;
   /** False for a command line tool or an API: the starter's pages are never added. */
   readonly web?: boolean;
   readonly researchFacts: readonly ResearchFactInput[];

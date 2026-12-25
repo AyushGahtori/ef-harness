@@ -19,7 +19,7 @@ export function sharedOwners(skeleton: SystemSkeleton): Record<string, string> {
   const owners: Record<string, string> = {};
   for (const entity of skeleton.entities) owners[entity.id] = entity.owner;
   for (const contract of skeleton.contracts) owners[contract.id] = contract.producer;
-  owners[skeleton.auth.contract_id] = owners[skeleton.auth.contract_id] ?? PHASE0_FOUNDATION;
+  if (skeleton.auth.contract_id !== "") owners[skeleton.auth.contract_id] = owners[skeleton.auth.contract_id] ?? PHASE0_FOUNDATION;
   for (const event of skeleton.events) owners[event.id] = event.owner;
   return owners;
 }
