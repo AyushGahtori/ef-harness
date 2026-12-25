@@ -70,9 +70,13 @@ export class DefaultPhase0Worker implements Phase0TaskWorker {
   constructor(private readonly stackOverview?: string) {}
 
   async execute(context: TaskExecutionContext): Promise<TaskExecution> {
+    const files = { ...filesForTask(context.task.id, context.projectKind, this.stackOverview) };
+    // A README somebody wrote stays; only EF's empty first one is replaced.
+    const readme = path.join(context.repoPath, "README.md");
+    if (fs.existsSync(readme) && !/^# (?:Project|harness integration)\s*$/.test(fs.readFileSync(readme, "utf8"))) delete files["README.md"];
     return {
       files: {
-        ...filesForTask(context.task.id, context.projectKind, this.stackOverview),
+        ...files,
         ...(context.task.id === "P0.2" ? plannedDatabaseFiles(context.repoPath) : null),
       },
       dependencyIntents: context.task.dependencyIntents ?? [],

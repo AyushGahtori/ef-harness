@@ -75,7 +75,7 @@ export function phase0Catalog(
   const entry = nextWeb ? "src/app/layout.tsx" : cli ? "src/cli.ts" : "src/server.ts";
   // False for a stack with its own server framework or none (phase0/handlers.ts).
   const router = !nextWeb && !cli && !profile.brownfield && options.starterRoutes !== false;
-  const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry, ...(router ? [ROUTER_MODULE, ENVELOPE_MODULE] : [])];
+  const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry, ...(router ? [ROUTER_MODULE, ENVELOPE_MODULE] : []), "README.md"];
   const ui = isUiProjectKind(profile.projectKind) && !profile.brownfield;
   const smokeScope = ui
     ? ["tests/smoke/**", "tests/e2e/**", "playwright.config.ts", "test-env/**", ".github/workflows/ci.yml"]

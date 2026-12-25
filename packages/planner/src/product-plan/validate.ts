@@ -38,6 +38,7 @@ export function validateProductPlan(plan: ProductPlan, facts: ProductPlanFacts):
   checkCapabilities(plan, facts, say);
   checkPeople(plan, say);
   checkOpenPages(plan, facts, say);
+  checkPromises(plan, say);
   if (usedByOthers(plan)) {
     for (const line of [...plan.rules.map((rule) => [`rule ${rule.id}`, rule.text]), ...plan.assumptions.map((item, i) => [`assumptions[${String(i)}]`, item.text])]) {
       if (shutsOthersOut(line[1]!)) say(`${line[0]!}: "${line[1]!.slice(0, 100)}" shuts out the others who use the app. Where it runs is not who reaches it: they open it from their own devices on the same network. Change or remove it.`);
@@ -199,8 +200,35 @@ export const ownerSaid = (facts: ProductPlanFacts): string[] => [facts.ownerWord
 function checkOpenPages(plan: ProductPlan, facts: ProductPlanFacts, say: (message: string) => void): void {
   if (ownerWantsNoPassword(ownerSaid(facts))) return;
   for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in)) {
-    say(`actors: the ${actor.name} manages things (${does.slice(0, 3).join(", ")}) that the ${other} may not, in the same app, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password opens that page and sees the sign-in instead, and add to "assumptions" that the pages are protected by a password and the owner can switch it off.`);
+    say(`actors: the ${actor.name} manages things (${does.slice(0, 3).join(", ")}) that the ${other} may not, in the same app, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password opens that page and sees the sign-in instead, and add to "assumptions" that the pages are protected by a password and do not promise a switch for it.`);
   }
+}
+
+const PROMISE = /\b(?:can|may|could|able to)\b[^.!?]*?(?:\b(?:switch|turn|toggle)\w*\b[^.!?]*?\b(?:off|on)\b|\b(?:in|on|from|under|through) (?:the |a |their |your |its )?(?:[\w'-]+ ){0,2}(?:settings?|preferences|options)\b)/i;
+const SETTABLE = /\b(?:settings?|preferences|switch\w*|toggle\w*|turns? (?:it )?(?:on|off))\b/i;
+
+/** Whether this text offers a switch or a settings page that version 1 does not have. */
+function promisesMore(plan: ProductPlan, text: string): boolean {
+  if (!PROMISE.test(text)) return false;
+  return !plan.capabilities.some((item) => inVersionOne(item.priority) && SETTABLE.test(`${item.title} ${item.story} ${item.acceptance.map((one) => `${one.when} ${one.then}`).join(" ")}`));
+}
+
+function checkPromises(plan: ProductPlan, say: (message: string) => void): void {
+  plan.assumptions.forEach((item, i) => {
+    for (const line of [item.text, item.why, item.if_wrong].filter((value) => promisesMore(plan, value))) {
+      say(`assumptions[${String(i)}]: "${line.slice(0, 120)}" promises something version 1 does not have. Say only what happens (the owner can ask EF to change it), or add the capability.`);
+    }
+  });
+}
+
+/** For a model that will not take such a promise back: the owner is never told of something that is not there. */
+export function withoutEmptyPromises(plan: ProductPlan): ProductPlan {
+  const assumptions = plan.assumptions.flatMap((item) =>
+    promisesMore(plan, item.text)
+      ? []
+      : [{ ...item, why: promisesMore(plan, item.why) ? "Chosen for you" : item.why, if_wrong: promisesMore(plan, item.if_wrong) ? "Ask EF to change it" : item.if_wrong }],
+  );
+  return JSON.stringify(assumptions) === JSON.stringify(plan.assumptions) ? plan : { ...plan, assumptions };
 }
 
 /**

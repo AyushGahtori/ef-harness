@@ -47,6 +47,8 @@ export interface BuildSummary {
   readonly audit: string;
   readonly spentUsd: number | null;
   readonly canRun: boolean;
+  /** The command that starts the app for the person, outside Preview; "" when there is none. */
+  readonly useCommand?: string;
   /** What the browser check saw, or why it did not look; "" for a project with no screen. */
   readonly screens: string;
   /** Where the browser check kept its pictures, or "". */
@@ -105,6 +107,7 @@ export function readBuildSummary(
               : "Final check: passed.",
     spentUsd: typeof body.totalSpentUsd === "number" ? body.totalSpentUsd : null,
     canRun: body.hasRunCommand === true,
+    useCommand: typeof body.useCommand === "string" ? body.useCommand : "",
     screens: screensLine(audit),
     behaviour: behaviourLine(rec(body.behaviour)),
     screenshotFolder: folderOfShots(audit),
@@ -159,6 +162,7 @@ export function readyText(summary: BuildSummary, folder: string): string {
     ...(summary.behaviour ? [summary.behaviour] : []),
     ...(summary.spentUsd !== null ? [`Spent so far: $${summary.spentUsd.toFixed(2)}.`] : []),
     `The new code is not in your folder "${folder}" yet.`,
+    ...(summary.useCommand ? [`Once it is there, run "${summary.useCommand}" in that folder to use the app yourself; it prints the address. Run in Preview shows it on this computer only.`] : []),
     // A long path, so it goes last where it does not break up the sentences.
     ...(summary.screenshotFolder === "" ? [] : [`Screenshots: ${summary.screenshotFolder}`]),
   ];
