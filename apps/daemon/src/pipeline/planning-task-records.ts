@@ -155,5 +155,9 @@ function supersede(state: ProjectStateDb, ids: readonly string[]): string[] {
     })),
     edges: links.filter((link) => gone.has(link.src) || gone.has(link.dst)).map((link) => ({ op: "retire" as const, src: link.src, type: link.type, dst: link.dst })),
   });
+  // What nobody started is no longer waiting to be picked up either.
+  for (const id of gone) {
+    state.writer.run("UPDATE task_runtime SET state = 'SUPERSEDED' WHERE task = ? AND state IN ('DRAFTED', 'READY')", [id]);
+  }
   return [...gone];
 }

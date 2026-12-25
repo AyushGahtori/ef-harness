@@ -28,9 +28,22 @@ export function isRequestHandler(signature: string): boolean {
   return (first === undefined || first.type === "Request") && /^(?:Promise<Response>|Response|Response \| Promise<Response>|)$/.test(parsed.returns);
 }
 
+/** Where code runs in the browser and where on the server: by which rule, for a new app of this stack; else null. */
+export function sidesOf(projectKind: string, stackOverview: string): "vite" | "next" | null {
+  if (/cli|brownfield/i.test(projectKind)) return null;
+  if (/next/i.test(stackOverview)) return "next";
+  return usesStarterRoutes(projectKind, stackOverview) && /vite|react/i.test(stackOverview) ? "vite" : null;
+}
+
+const SIDES = {
+  vite: "Browser and server: files under src/features/<feature>/ui and every .tsx file run in the browser. They import only other browser files and shared files (no node: module, no database, no secret), each by the file's own path and never through a feature's index.ts. A feature's index.ts is its server side: it exports services and handlers and no page; the page table imports each page from its own file.",
+  next: 'Browser and server: a file that starts with "use client", and what it imports, runs in the browser: no node: module, database or secret in it (type imports are fine).',
+};
+
 /** The lines the architecture, the planners, the task author and the workers all get. */
-export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean }): string[] {
+export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null }): string[] {
   return [
+    ...(has.sides ? [SIDES[has.sides]] : []),
     ...(has.database
       ? ['Database (src/db/database.ts): getDatabase() is the one open database. A route handler calls it and passes it to stores and services, which take it as their first parameter. A test opens its own with openDatabase(":memory:").']
       : []),

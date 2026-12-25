@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { runBackupBefore } from "@ef-harness/db";
+import { runBackupBefore, codeFileOf } from "@ef-harness/db";
 import { backupWithCode } from "../../src/durable/code-record.js";
 import { listRestorePoints, restorePoint } from "../../src/durable/restore-point.js";
 
@@ -300,6 +300,23 @@ describe("restore and the merged code", () => {
       const done = await restore(early);
 
       expect(done.note).toContain("The code is back to what it was then");
+      expect(done.note).not.toContain("still there");
+    });
+  });
+
+  it("says it does not know about the folder when the copy did not note where it was", async () => {
+    await built(async ({ root, work, save, merge, restore }) => {
+      git(work, "branch", "harness/integration");
+      const early = save();
+      const file = codeFileOf(path.join(root, "backups", early));
+      const record = JSON.parse(fs.readFileSync(file, "utf8")) as { head?: string };
+      delete record.head;
+      fs.writeFileSync(file, JSON.stringify(record));
+      merge("menu");
+
+      const done = await restore(early);
+
+      expect(done.note).toContain("cannot tell");
       expect(done.note).not.toContain("still there");
     });
   });

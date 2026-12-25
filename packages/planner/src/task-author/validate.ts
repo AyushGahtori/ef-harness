@@ -38,7 +38,9 @@ export const asksForTests = (step: TaskDetail["scope_steps"][number]): boolean =
  * Tests go in the task's own test file, so a step that asks for them is pointed there, and one is added when none
  * does. A task without a test file is asked for no tests, as long as enough other steps stay.
  */
-export function correctTestSteps(detail: TaskDetail, writeScope: readonly string[]): TaskDetail {
+export function correctTestSteps(detail: TaskDetail, writeScope: readonly string[], efRunner = true): TaskDetail {
+  // An existing repository keeps its own tests, where it keeps them.
+  if (!efRunner) return detail;
   const file = testFileOf(writeScope);
   if (file === null) {
     const others = detail.scope_steps.filter((step) => !asksForTests(step));
@@ -52,6 +54,8 @@ export function correctTestSteps(detail: TaskDetail, writeScope: readonly string
 }
 
 export interface ValidateContext {
+  /** False for an existing repository: its tests are its own. */
+  readonly efRunner?: boolean;
   readonly writeScope: readonly string[];
   /** Ids an invariant may cite. */
   readonly sourceIds: ReadonlySet<string>;
@@ -63,6 +67,7 @@ export function validationContextFor(world: AuthorWorld, taskId: string): Valida
   const task = world.tasks.find((item) => item.id === taskId);
   return {
     writeScope: task === undefined ? [] : [...task.writeScope, ...task.files],
+    efRunner: world.efRunner !== false,
     sourceIds: knownSourceIds(world),
     downstreamTaskIds: new Set(world.tasks.filter((other) => other.dependsOn.includes(taskId)).map((other) => other.id)),
   };

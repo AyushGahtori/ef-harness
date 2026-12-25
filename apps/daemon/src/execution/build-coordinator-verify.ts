@@ -41,6 +41,7 @@ import {
   type CheckSandbox,
 } from "./acceptance-checks.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { browserProblems } from "./browser-split.js";
 import { typeErrors, withTaskPackages } from "./project-setup.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
@@ -371,14 +372,17 @@ export async function verifyInCleanCheckout(
     supports: () => true,
     collect: async (input) => {
       const results = [];
-      const typed = await typeErrors(
+      const compiled = await typeErrors(
         input.checkoutPath,
         changedFiles.map((file) => file.path),
         commandIn(sandbox, input.checkoutPath, `typecheck-${attemptId}`),
       );
+      // A page that would pull server code into the browser fails the task like a type error does.
+      const leaks = browserProblems(runtime.stateDb, input.checkoutPath, changedFiles.map((file) => file.path));
+      const typed = [compiled, leaks].filter(Boolean).join("\n");
       if (typed !== "") {
         self.typeErrors.set(attemptId, typed);
-        self.recordInboxFinding(runtime.stateDb, task.taskId, `Type errors in ${task.title}`, typed);
+        self.recordInboxFinding(runtime.stateDb, task.taskId, `${compiled === "" ? "Server code in the browser" : "Type errors"} in ${task.title}`, typed);
         self.emit([{ type: "build.typecheck_failed", payload: { taskId: task.taskId, attemptId, errors: typed.slice(0, 2000) } }]);
       }
       for (const chk of input.checks) {

@@ -1,7 +1,8 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
 import { testFileOf } from "@ef-harness/planner";
-import { dropFailingOwnTest, takeOutOfCommit } from "./test-reminder.js";
+import { repoProfile } from "@ef-harness/brownfield";
+import { dropFailingOwnTest, mayDropOwnTest, takeOutOfCommit } from "./test-reminder.js";
 import { crashOf } from "./build-coordinator-verify.js";
 import { checkoutForChecks, META_PACKAGE_INSTALL } from "./project-setup.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
@@ -695,9 +696,11 @@ export async function runSingleTask(
     // On the last attempt a fault that is only in the worker's own test does not fail the task: the test goes, and
     // the plan's checks judge the code.
     const ownTest = testFileOf(task.writeScope);
-    const onlyTheTest = tried > Math.max(0, self.runOptions?.maxRetriesPerTask ?? 2) && ownTest !== null && staticAuditReport.findings.every((finding) => finding.file === ownTest);
+    const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb));
+    const mayDrop = !existing && mayDropOwnTest({ tried, maxRetries: Math.max(0, self.runOptions?.maxRetriesPerTask ?? 2), checks: plan.checks });
+    const onlyTheTest = mayDrop && ownTest !== null && staticAuditReport.findings.every((finding) => finding.file === ownTest);
     if (!staticAuditReport.passed && onlyTheTest) {
-      candidateSha = await takeOutOfCommit(worktreePath, ownTest);
+      candidateSha = await takeOutOfCommit(worktreePath, ownTest, baseCommitSha);
       workspaceFiles = workspaceFiles.filter((file) => file.path !== ownTest);
       changedFiles = changedFiles.filter((file) => file.path !== ownTest);
       noteDroppedTest(self, runtime, task, attemptId, ownTest, staticAuditReport.findings.map((finding) => finding.message).join(" "));
@@ -846,7 +849,7 @@ export async function runSingleTask(
           verification.workerFacing.summary,
           ...verification.workerFacing.checks.filter((c) => c.status !== "pass").map((c) => `${c.checkId}: ${c.message}`),
           ...verification.workerFacing.messages,
-          ...(self.typeErrors.has(attemptId) ? [`Type errors:\n${self.typeErrors.get(attemptId)}`] : []),
+          ...(self.typeErrors.has(attemptId) ? [`Errors in the code:\n${self.typeErrors.get(attemptId)}`] : []),
         ]
           .filter(Boolean)
           .join("\n"),
@@ -854,7 +857,16 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: "retry" };
     }
 
-    const dropped = await dropFailingOwnTest({ engine: sandbox.engine, attemptId, featureId: task.featureId, worktreePath, writeScope: task.writeScope });
+    const dropped = await dropFailingOwnTest({ engine: sandbox.engine, attemptId, featureId: task.featureId, worktreePath, writeScope: task.writeScope, baseSha: baseCommitSha, drop: mayDrop });
+    if (dropped !== null && dropped.commitSha === null) {
+      // Not the last try, or nothing but the file's presence was checked: the test still counts.
+      const said = `Your test file ${dropped.file} fails. Fix the test or the code.\n${dropped.output}`;
+      self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
+      self.retryFeedback.set(task.taskId, said);
+      self.retryCandidates.set(task.taskId, candidateSha);
+      self.emit([{ type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "own_test_fails", detail: dropped.output } }]);
+      return { taskId: task.taskId, outcome: "retry" };
+    }
     if (dropped !== null) noteDroppedTest(self, runtime, task, attemptId, dropped.file, dropped.output);
 
     // Squash the verified leaf onto harness/f/<feature>. Integration is a separate, queued step.
