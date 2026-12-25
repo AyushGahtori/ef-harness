@@ -10,6 +10,7 @@ import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
   isPasswordRule,
+  NEWEST_CHANGE,
   keepSettings,
   quotedSentence,
   withoutCodeWritten,
@@ -149,9 +150,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     .slice(0, 24);
   if (stored?.inputHash === inputHash) return stored;
   const screens = hasScreens(input.expandedSpec.profile);
+  const history = ownerHistory(input.ownerWords, decisions, input.changes);
   // An answer changed back: the plan made from these inputs before is the plan again.
   const earlier = readHistory(input.stateDb)[inputHash];
-  if (earlier !== undefined) {
+  // Not one that leaves pages open on words the owner has added to since.
+  if (earlier !== undefined && (earlier.plan.access ?? []).every((entry) => entry.confirmed !== true || entry.checked === digest(writtenAfter(history, entry.open_by)))) {
     const again = stored ? { ...earlier, plan: keepReviewLater(stored.plan, earlier.plan) } : earlier;
     storeItems(input.stateDb, again.plan, decisions, screens);
     saveRecord(input.stateDb, again);
@@ -219,25 +222,33 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const reworded = (plan: ProductPlan): string[] =>
     changedRules([...seenRules.values()], plan, factsFor(plan)).map(({ old, now }) => `rule ${old.id} said "${old.text.slice(0, 160)}" before and now says "${now.text.slice(0, 160)}", with no answer that changed it.`);
 
-  // The second question's answers, by sentence and pages: kept with the plan, so none is asked twice.
+  // The second question's answers, by sentence, pages and what was written since: none is asked twice for the same words.
   const ownerTexts = [facts.ownerWords, ...decisions.filter((item) => item.basis === "explicit").map((item) => item.value)];
-  const answered = new Map<string, boolean>();
-  const openKey = (actor: string, sentence: string): string => `${actor.toLowerCase()}|${sentence}`;
+  // null: asked in this run and not answered.
+  const answered = new Map<string, boolean | null>();
+  const openKey = (actor: string, sentence: string, checked: string): string => `${actor.toLowerCase()}|${sentence}|${checked}`;
   for (const entry of stored?.plan.access ?? []) {
     const sentence = quotedSentence(entry.open_by, ownerTexts);
-    if (sentence !== undefined && entry.confirmed !== undefined) answered.set(openKey(entry.actor, sentence), entry.confirmed);
+    if (sentence !== undefined && entry.confirmed !== undefined && entry.checked !== undefined) answered.set(openKey(entry.actor, sentence, entry.checked), entry.confirmed);
   }
   const confirmAccess = async (plan: ProductPlan): Promise<ProductPlan> => {
     if (plan.access === undefined) return plan;
-    const access: { actor: string; open_by: string; confirmed?: boolean }[] = [];
+    const access: { actor: string; open_by: string; confirmed?: boolean; checked?: string }[] = [];
     for (const { actor, open_by } of plan.access) {
       const sentence = quotedSentence(open_by, ownerTexts);
-      let confirmed = sentence === undefined ? undefined : answered.get(openKey(actor, sentence));
-      if (sentence !== undefined && confirmed === undefined) {
-        confirmed = await asksForOpenPages(input, stop, { sentence, people: plan.actors.map((item) => item.name), pages_of: actor });
-        if (confirmed !== undefined) answered.set(openKey(actor, sentence), confirmed);
+      if (sentence === undefined) {
+        access.push({ actor, open_by });
+        continue;
       }
-      access.push({ actor, open_by, ...(confirmed === undefined ? {} : { confirmed }) });
+      const later = writtenAfter(history, open_by);
+      const checked = digest(later);
+      let confirmed = answered.get(openKey(actor, sentence, checked));
+      if (confirmed === undefined) {
+        confirmed = (await asksForOpenPages(input, stop, { sentence, written_later: later, people: plan.actors.map((item) => item.name), pages_of: actor })) ?? null;
+        answered.set(openKey(actor, sentence, checked), confirmed);
+      }
+      // No answer is a no for this plan; without `checked` a later one asks again.
+      access.push({ actor, open_by, ...(confirmed === null ? {} : { confirmed, checked }) });
     }
     return { ...plan, access };
   };
@@ -401,7 +412,7 @@ export function addReviewLaterItems(
 }
 
 /** Undefined when the question got no answer; the password stays then, and a later plan may ask again. */
-async function asksForOpenPages(input: ProductPlanInput, stop: AbortSignal, asked: { readonly sentence: string; readonly people: readonly string[]; readonly pages_of: string }): Promise<boolean | undefined> {
+async function asksForOpenPages(input: ProductPlanInput, stop: AbortSignal, asked: { readonly sentence: string; readonly written_later: readonly string[]; readonly people: readonly string[]; readonly pages_of: string }): Promise<boolean | undefined> {
   try {
     const response = await endOnStop(stop, input.modelGateway!.adapterForRole("architect").completeJson({
       signal: stop,
@@ -428,6 +439,24 @@ function forModelOf(plan: ProductPlan): ProductPlan {
   const clean = withoutCodeWritten(plan);
   return clean.access === undefined ? clean : { ...clean, access: clean.access.map(({ actor, open_by }) => ({ actor, open_by })) };
 }
+
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter((part) => part !== "");
+
+/** The owner's sentences in the order written: the conversation, then answers and changes that are not in it. */
+function ownerHistory(words: string, decisions: readonly ProductDecision[], changes: ProductPlanInput["changes"]): string[] {
+  const said = sentencesOf(words.replaceAll(NEWEST_CHANGE, ""));
+  const all = said.join(" ");
+  const more = [...decisions.filter((item) => item.basis === "explicit" && !changes.some((change) => change.id === item.id)).map((item) => item.value), ...changes.map((item) => item.text)];
+  return [...said, ...more.flatMap(sentencesOf).filter((part) => !all.includes(part))];
+}
+
+/** What follows the last place the quoted words stand; everything when they stand only in a document. */
+function writtenAfter(history: readonly string[], quote: string): string[] {
+  const at = history.findLastIndex((sentence) => quotedSentence(quote, [sentence]) !== undefined);
+  return history.slice(at + 1);
+}
+
+const digest = (lines: readonly string[]): string => createHash("sha256").update(JSON.stringify(lines)).digest("hex").slice(0, 16);
 
 /** The call's answer, or an error as soon as the run is stopped, whether or not the call ends then. */
 function endOnStop<T>(stop: AbortSignal, call: Promise<T>): Promise<T> {

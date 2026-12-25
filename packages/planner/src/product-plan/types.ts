@@ -80,9 +80,10 @@ export interface ProductPlan {
   readonly nobody_manages?: string;
   /**
    * Pages the owner wants open: the actor ("all" for every page) and the owner's exact words. `confirmed` is set by code
-   * alone, from a second question to the model about that sentence.
+   * alone, from a second question to the model about that sentence and what the owner wrote after it; `checked`
+   * names those words, so the question is asked again only when there are new ones.
    */
-  readonly access?: readonly { readonly actor: string; readonly open_by: string; readonly confirmed?: boolean }[];
+  readonly access?: readonly { readonly actor: string; readonly open_by: string; readonly confirmed?: boolean; readonly checked?: string }[];
   /** What a change takes out of the plan before: the item's id (a lifecycle's thing) and the decision that does it. */
   readonly removed?: readonly { readonly id: string; readonly by: string }[] | undefined;
   readonly runs_on?: "local_machine" | "managed_host" | "own_servers";

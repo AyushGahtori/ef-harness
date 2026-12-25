@@ -70,6 +70,15 @@ describe("the first password of a hosted app", () => {
     const asked = checkout({ "src/http/router.ts": router, "src/setup.ts": 'export const choose = (typed) => isSetupCode(typed);' });
     expect(await exposureProblems(url, asked, hostedApp)).toEqual([]);
   });
+
+  it("is reported when the router has no setup code at all, and not for an app that runs at home", async () => {
+    const url = await app({});
+    const old = checkout({ "src/http/router.ts": "export const fromThisComputer = () => true;", "src/setup.ts": "export const choose = () => true;" });
+    const found = await exposureProblems(url, old, hostedApp);
+    expect(found.map((item) => item.code)).toEqual(["open-first-password"]);
+    expect(found[0]!.detail).toContain("the first password can be set by anyone who finds the page");
+    expect(await exposureProblems(url, old, { ...hostedApp, setupCode: false })).toEqual([]);
+  });
 });
 
 describe("the app EF itself starts", () => {

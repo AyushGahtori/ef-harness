@@ -24,8 +24,8 @@
     "sha256": "fd9dc1239917cd62664f7e5b26f086bea0c5e4383e3ae6c0ecade580b008a2fd"
   },
   "product-plan.open-pages": {
-    "version": "1.0.0",
-    "sha256": "5160998c415e07658523c692577d66f2b855fc3067546233e078061c27728a5d"
+    "version": "1.1.0",
+    "sha256": "bd5cc55f7e12655a090d9100e9730a96849d63c4cf18ea266c7f47ab4bdab0d4"
   },
   "product-plan.role": {
     "version": "1.11.0",

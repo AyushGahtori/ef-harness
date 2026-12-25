@@ -88,6 +88,9 @@ export async function exposureProblems(baseUrl: string, checkout: string, exposu
     if (answer?.status !== 200 || /^\s*<|"ok"\s*:\s*false/.test(answer.body)) continue;
     out.push({ code: `open-route:${route}`, detail: `lost_or_wrong: GET ${route} answers 200 without a sign-in, so a stranger sees what only the owner may. Its handler must answer 401 without a signed-in session.` });
   }
+  // A router from before the setup code cannot check one: that is said, not passed over.
+  const without = exposure.setupCode && fs.existsSync(path.join(checkout, "src/http/router.ts")) && !fs.readFileSync(path.join(checkout, "src/http/router.ts"), "utf8").includes("isSetupCode");
+  if (without) out.push({ code: "open-first-password", detail: "lost_or_wrong: the first password can be set by anyone who finds the page: this app is hosted and src/http/router.ts has no setup code. Add one there (made when the server starts, printed in its log), answer 403 unless the typed code is it, and have the setup page ask for it and say to look in the server's log." });
   // The starter's router says where a request came from and what the setup code is; a handler has to ask it.
   const router = path.join(checkout, "src/http/router.ts");
   const starter = fs.existsSync(router) ? fs.readFileSync(router, "utf8") : "";
