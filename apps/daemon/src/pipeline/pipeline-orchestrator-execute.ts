@@ -16,7 +16,7 @@ import {
 } from "./architecture-stage.js";
 import { adaptiveLeafTaskBudget, PlanningStage } from "./planning-stage.js";
 import { addReviewLaterItems, makeProductPlan, readProductPlan, retireMatrixRecords, settleProductPlan } from "./product-plan-stage.js";
-import { architectProductLines, fitOwnerWords, NEWEST_CHANGE } from "@ef-harness/planner";
+import { architectProductLines, consistencyPlanOf, findInconsistencies, fitOwnerWords, NEWEST_CHANGE } from "@ef-harness/planner";
 import { ResearchStage } from "./research-stage.js";
 import { SpecExpansionStage, type SpecExpansionResult } from "./spec-expansion-stage.js";
 import type {
@@ -1036,7 +1036,7 @@ export async function executePipeline(
       // Notes are written on a delay; this one must be on disk now.
       flushCheckpointWrites();
       planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
-    }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }) });
+    }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }), findings: () => (planningStage.planInput === null ? null : findInconsistencies(consistencyPlanOf(planningStage.planInput))) });
   } catch (error) {
     if (!self.stopRequested && !walking.signal.aborted) {
       self.noteDevFailure(dev, "planning", error);
