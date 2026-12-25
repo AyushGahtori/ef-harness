@@ -40,6 +40,31 @@ What you should know about these numbers:
 - **Which app proves which code:** the first to-do app and the bakery were built before the large planning
   changes of 25 December. The second to-do list was built after them, and only it proves the newest planning code in a build.
 
+## The plan, which is the heart of EF
+
+The bakery was planned once more from zero on the newest code, with the same small test model. It was not built.
+
+| Checked | Result |
+|---|---|
+| Answers of the owner the plan contradicts | 0 (by code for two rules, the rest read by me) |
+| Points that block the build | 0 |
+| Things in version 1 without a task | 0 of 5 |
+| Pages nobody can reach | 0 of 7 |
+| Features / tasks | 3 / 30 (7 are setup, 1 connects everything) |
+| Cost of the interview and the plan | 80 AI calls, 594,939 / 83,494 tokens, $10.12 by EF's estimate |
+
+The plan says what version 1 does, what comes later, what it will not do and why, who may do what, and what EF assumed.
+The owner's pages have a password, and customers order without an account.
+
+What is still weak in it:
+
+- Three rules that forbid something ("nothing is paid in the app") are shown as "no task yet (open point)". That reads
+  like a gap, but there is nothing to build for them.
+- One line under "Comes later" says other devices cannot reach the app. The same page says correctly that they can.
+- The page "order placed" is not opened by any automatic check of the plan.
+- Two cases disagree: the product page says a double tap makes two orders, the design says one. The design is right.
+- The facts about "apps of this kind" are general knowledge. This test model has no web search.
+
 ## Tests
 
 | Group | Linux | GitHub's Windows machine |
@@ -66,14 +91,17 @@ correct apps broken. So about one fault in fourteen of these kinds can still sli
 - Code written by the AI runs with your own rights on your PC. EF says so on screen.
 - The installer is not signed. Windows will warn people.
 - Package installs see EF's environment variables; install scripts are switched off.
+- With only one AI model, "Try again" on a failed task asks for a stronger one. "Start build" tries it again.
 - A worker cannot ask for a package that is not installed.
-- For a to-do list for one person EF suggested user accounts, which is more than such an app needs.
+- For a to-do list for one person, and for a shop open to anyone, EF suggested user accounts, which is more than such an app needs.
 - "Undo" in chat does not undo a small fix you already kept. The button in EF Center does.
 - If EF cannot tell who manages an app, no page gets a password. The plan says so before you build.
 - "No password wanted" is only understood in English and German. In other languages the password stays.
 - There is no way back in after a forgotten owner password, except with access to the computer the app runs on.
 - With this test model EF found no real web sources for its feature research.
-- The first start after an install or update is slower: about 2.6 seconds until EF's backend answers, about 0.8 after that.
+- The first start after an install or update is slower: about 2.6 seconds until EF's backend answers, then about 0.8 to 1 on GitHub's
+  machine. Our own limit is 0.8, so this test is red.
+- A crash report of EF can still name no file when the browser does not say where it happened.
 - Apps built before 25 December do not get the new protection of the database on the Wi-Fi by themselves.
 - Older versions in the public git history contain personal folder paths.
 - Lint shows 485 old findings, nearly all unused names. None is a proven fault.
