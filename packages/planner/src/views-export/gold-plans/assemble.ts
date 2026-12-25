@@ -1,3 +1,4 @@
+import { NODE_NEEDED } from "@ef-harness/shared-contracts";
 import { withRouteUse } from "./route-use.js";
 import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
@@ -99,7 +100,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const env = mergeEnv(active, draft.env_manifest);
   const risks = mergeRisks(active, draft.risks);
   const architect = architectKeys(active);
-  const stack = arrayOf(draft.stack).flatMap(stackRow);
+  const stack = realStack(arrayOf(draft.stack).flatMap(stackRow), input.testCommand !== undefined);
   const topology = isRecord(draft.topology) && Array.isArray(draft.topology.directories)
     ? draft.topology.directories.filter((item): item is string => typeof item === "string")
     : [];
@@ -697,6 +698,26 @@ function featureIds(input: GoldPlanInput): string[] {
 function stackRow(value: unknown): AssembledPlan["stack"] {
   if (!isRecord(value) || typeof value.name !== "string") return [];
   return [{ name: value.name, version: typeof value.version === "string" ? value.version : "", boundary: typeof value.boundary === "string" ? value.boundary : "" }];
+}
+
+const OTHER_TEST_TOOL = /^(?:vitest|jest|mocha|jasmine|ava|playwright|cypress)\b/i;
+const NODE = /^node(?:\.?js)?$/i;
+
+/**
+ * For a new app the stack says what EF really uses, whatever was drafted: the Node version a build demands, and one
+ * test runner, Node's own. An existing repository keeps its own.
+ */
+function realStack(stack: AssembledPlan["stack"], existing: boolean): AssembledPlan["stack"] {
+  if (existing) return stack;
+  const [major, minor] = NODE_NEEDED;
+  const out = stack.flatMap((row) => {
+    if (OTHER_TEST_TOOL.test(row.name)) return [];
+    if (!NODE.test(row.name)) return [row];
+    const [asked = 0, part = 0] = row.version.split(".").map((item) => Number.parseInt(item, 10) || 0);
+    return asked > major || (asked === major && part >= minor) ? [row] : [{ ...row, version: `${String(major)}.${String(minor)} or newer` }];
+  });
+  if (out.length === stack.length) return out;
+  return [...out, { name: "node:test", version: "part of Node.js", boundary: "The tests, started with tests/ef-run.cjs" }];
 }
 
 function diagramSlug(id: string, kind: string): string {

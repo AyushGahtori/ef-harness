@@ -35,9 +35,21 @@ describe("Q05 task author (deterministic)", () => {
   const md = render();
   const tasks = parseTaskMarkdown(md);
 
+  /** The setup tasks EF writes itself say what the starter holds, and nothing is made up to fill them. */
+  const planned = tasks.filter((task) => !task.lines.some((line) => /wave 0 \(P0\./.test(line)));
+
+  it("says of a setup task what the starter holds, with no made-up answers or ids", () => {
+    const setup = tasks.filter((task) => !planned.includes(task));
+    expect(setup.length).toBeGreaterThan(0);
+    const body = setup.flatMap((task) => task.lines).join("\n");
+    expect(body).toContain("EF writes this task from its starter");
+    expect(body).toContain("This does not show that any feature works.");
+    expect(body).not.toMatch(/Answer 40\d|does not exist|idempotency key|Implement /);
+  });
+
   it("gives every task non-empty scope, edge case, invariant, handoff and verification sections", () => {
     expect(tasks.length).toBeGreaterThan(10);
-    for (const task of tasks) {
+    for (const task of planned) {
       expect(task.steps.length, `Task ${String(task.number)} steps`).toBeGreaterThanOrEqual(5);
       expect(task.edgeCases.length, `Task ${String(task.number)} edge cases`).toBeGreaterThanOrEqual(4);
       expect(task.invariants.length, `Task ${String(task.number)} invariants`).toBeGreaterThanOrEqual(3);
@@ -69,7 +81,7 @@ describe("Q05 task author (deterministic)", () => {
     const counts = new Map<string, number>();
     let total = 0;
     for (const task of tasks) {
-      for (const line of new Set(task.lines.filter((l) => !l.startsWith("#") && l.length >= 24))) {
+      for (const line of new Set(task.lines.filter((l) => !l.startsWith("#") && !l.startsWith("Index:") && l.length >= 24))) {
         counts.set(line, (counts.get(line) ?? 0) + 1);
         total += 1;
       }
@@ -80,7 +92,7 @@ describe("Q05 task author (deterministic)", () => {
 
   it("derives a valid task-detail@1 marked derived, with a detail the validator accepts", () => {
     const plan = assembleGoldPlan(swipeFixture());
-    for (const task of plan.tasks) {
+    for (const task of plan.tasks.filter((item) => item.type !== "phase0")) {
       expect(task.detail?.basis).toBe("derived");
       expect(task.detail?.schema).toBe(TASK_DETAIL_SCHEMA);
       expect(parseTaskDetail(task.detail).errors).toEqual([]);

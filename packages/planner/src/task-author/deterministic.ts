@@ -249,8 +249,31 @@ function acceptance(packet: TaskContextPacket): string {
   return `Done when every step above is checked off, the owned files compile, and the behaviors named in ${task.title} hold.`;
 }
 
+/**
+ * A setup task is written by EF's own code from its starter: it says what the starter holds. No edge case, export or
+ * requirement is made up for it.
+ */
+function starterDetail(packet: TaskContextPacket): TaskDetail {
+  const { task } = packet.task;
+  const file = ownedFiles(packet.task)[0] ?? "";
+  return {
+    schema: TASK_DETAIL_SCHEMA,
+    basis: "derived",
+    scope_steps: task.seedSteps.map((seed) => {
+      const named = task.expectedOutputs.find((output) => seed.includes(output));
+      return { title: seed, file: named ?? file, detail: seed };
+    }),
+    edge_cases: [],
+    invariants: [{ name: "Owned files only", rule: `Only the files of ${task.id} change.`, source_id: "arch:topology" }],
+    exports: [],
+    handoff_to: handoffs(packet),
+    acceptance: "The files named here exist and EF's check of the whole starter passes.",
+  };
+}
+
 /** The offline author: a valid `task-detail@1` from the packet alone, marked `basis: derived`. */
 export function deterministicTaskDetail(packet: TaskContextPacket): TaskDetail {
+  if (packet.task.task.type === "phase0" && packet.task.task.seedSteps.length > 0) return starterDetail(packet);
   return {
     schema: TASK_DETAIL_SCHEMA,
     basis: "derived",

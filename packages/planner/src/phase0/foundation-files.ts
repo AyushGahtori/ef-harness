@@ -330,7 +330,6 @@ export function filesForTask(
         )}\n`,
         "eslint.config.mjs": "export default [];\n",
         ".env.example": envExample(stackOverview),
-        "vitest.config.ts": "export default { test: { environment: \"node\" } };\n",
         "tests/phase0/scaffold-smoke.mjs": script(`
           process.stdout.write("smoke_passed=1\\n");
         `),
@@ -437,7 +436,6 @@ export function filesForTask(
             }
             process.stdout.write("playwright_headless_ok=1\\n");
           `),
-          "playwright.config.ts": "export default { testDir: \"tests/e2e\", use: { headless: true } };\n",
           "test-env/manifest.json": `${JSON.stringify({ portRange: [41000, 48999] }, null, 2)}\n`,
           ".github/workflows/ci.yml": "name: ci\non: [push]\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node tests/phase0/scaffold-smoke.mjs\n",
         };
