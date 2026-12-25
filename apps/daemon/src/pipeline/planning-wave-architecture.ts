@@ -118,12 +118,10 @@ export async function synthesizeSingleWaveArchitecture(
     const seams: FeatureArchFeatureInput["seams"] =
       feature.seams && feature.seams.length > 0
         ? [...feature.seams]
-        : endpoints.length === 0
-          ? []
-          : [
+        : [
             {
               templateId: "S-02",
-              sharedName: `${endpoints[0]?.method ?? "GET"} ${endpoints[0]?.path ?? `/api/${slug}`}`,
+              sharedName: endpoints[0] ? `${endpoints[0].method} ${endpoints[0].path}` : `/${slug}`,
               peer: PHASE0_FOUNDATION,
             },
           ];
@@ -140,7 +138,7 @@ export async function synthesizeSingleWaveArchitecture(
     const screens: readonly unknown[] =
       feature.screens && feature.screens.length > 0
         ? [...feature.screens]
-        : surface === "web" && endpoints.length > 0
+        : surface === "web"
           ? [
               {
                 slug: `${slug}-view`,
@@ -169,14 +167,7 @@ export async function synthesizeSingleWaveArchitecture(
                 ],
                 copyConstraints: ["Empty copy is Nothing here yet."],
                 keyboardOrder: ["action"],
-                endpoints: [
-                  {
-                    id: `fetch-${slug}`,
-                    kind: "fetch",
-                    method: endpoints[0]?.method ?? "GET",
-                    path: endpoints[0]?.path ?? `/api/${slug}`,
-                  },
-                ],
+                endpoints: endpoints.slice(0, 1).map((endpoint) => ({ id: `fetch-${slug}`, kind: "fetch", method: endpoint.method, path: endpoint.path })),
                 tags,
               },
             ]
@@ -307,8 +298,8 @@ export function featureEndpoints(
   const mine = [...new Set([...named.filter((c) => c.featureId === feature.id), ...own])];
   const used = http.filter((c) => c.featureId !== feature.id && savedIds.has(c.id) && (named.includes(c) || (c.consumers ?? []).includes(feature.id)));
   return {
-    // Another feature's contract is read, never made again.
-    endpoints: [...mine.map((c) => declaredEndpoint(c, savedIds.has(c.id))), ...used.map((c) => declaredEndpoint(c, true))],
+    // Another feature's contract is called, never owned or made again: the owner alone has its route.
+    endpoints: [...mine.map((c) => declaredEndpoint(c, savedIds.has(c.id))), ...used.map((c) => ({ ...declaredEndpoint(c, true), consumed: true as const }))],
     noOwnEndpoint: mine.length === 0,
   };
 }

@@ -63,7 +63,7 @@ export function serverEnv(port: number): Record<string, string> {
     if (value === undefined || /^EF_HARNESS_|API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(key)) continue;
     env[key] = value;
   }
-  return { ...env, PORT: String(port), HOSTNAME: "127.0.0.1", BROWSER: "none", FORCE_COLOR: "0", CI: "1" };
+  return { ...env, PORT: String(port), HOSTNAME: "127.0.0.1", HOST: "127.0.0.1", BROWSER: "none", FORCE_COLOR: "0", CI: "1" };
 }
 
 export function shellLine(line: string): { readonly command: string; readonly args: readonly string[] } {

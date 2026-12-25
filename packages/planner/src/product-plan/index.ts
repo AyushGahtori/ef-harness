@@ -1,6 +1,6 @@
 export * from "./types.js";
 export { inVersionOne, isUsableProductPlan, parseProductPlan } from "./parse.js";
-export { ownerSaid, validateProductPlan, type ProductPlanFacts } from "./validate.js";
+export { ownerSaid, validateProductPlan, withoutEmptyPromises, type ProductPlanFacts } from "./validate.js";
 export { managers, ownerWantsNoPassword, protectManagers, runsAtHome, usedByOthers } from "./owner-pages.js";
 export {
   architectProductLines,

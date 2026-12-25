@@ -225,26 +225,13 @@ export async function exportPlanViews(
   for (const filePath of written) self.emitCreatedFile(filePath);
   emitPlanFileActivity(self, written, args.plansExportDir);
 
-  // The structured plan is already written. The model turns it into the design documents; on any miss the
-  // deterministic files above stay in place. Off by default for direct stage callers; the pipeline enables it.
+  // The structured plan is already written. The model turns it into the design documents, once, when the plan is
+  // final (writeDesignDocuments): a plan that is walked and repaired after this is not paid for twice.
   if (self.authorDesignDocs && !needsAuthoredDocuments(savedPlans.length, args.compiledTasks.length)) {
     self.onLog?.("info", "planning.docs.skipped", { reason: "small app: the documents rendered from the plan are kept" });
+    self.designDocsDue = null;
   } else if (self.authorDesignDocs) {
-    const projectTitle = self.stateDb.getMeta("project_title");
-    await authorDesignDocuments({
-      stateDb: self.stateDb,
-      modelGateway: self.modelGateway,
-      now: self.now,
-      plansDir: args.plansExportDir,
-      input: goldInput,
-      revision: args.masterPlan.planId,
-      projectTitle: projectTitle ?? undefined,
-      signal: self.planningAbort?.signal,
-      onLog: self.onLog,
-      onPipelineActivity: self.onPipelineActivity,
-    });
-    // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
-    linkProductDoc(args.plansExportDir);
+    self.designDocsDue = { plansDir: args.plansExportDir, input: goldInput, revision: args.masterPlan.planId };
   }
 
   const markdownFiles: string[] = [];
@@ -271,6 +258,25 @@ export async function exportPlanViews(
     mermaid: uniqueMmd,
     all: [...uniqueMd, ...uniqueMmd],
   };
+}
+
+/** The design documents of the last plan written, by the model. Nothing to do when none is due. */
+export async function writeDesignDocuments(self: PlanningStage, signal?: AbortSignal): Promise<void> {
+  const due = self.designDocsDue;
+  if (!due) return;
+  self.designDocsDue = null;
+  await authorDesignDocuments({
+    stateDb: self.stateDb,
+    modelGateway: self.modelGateway,
+    now: self.now,
+    ...due,
+    projectTitle: self.stateDb.getMeta("project_title") ?? undefined,
+    signal,
+    onLog: self.onLog,
+    onPipelineActivity: self.onPipelineActivity,
+  });
+  // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
+  linkProductDoc(due.plansDir);
 }
 
 /**
@@ -371,5 +377,5 @@ function removeDroppedFeatureFiles(workspaceDir: string, featureIds: readonly st
   const views = path.join(workspaceDir, ".harness", "views", "features");
   // The view export also writes features an earlier design had.
   const current = new Set(featureIds.map((id) => `${id.toLowerCase()}.md`));
-  for (const name of listed(views)) if (name.endsWith(".md") && !current.has(name.toLowerCase())) fs.rmSync(path.join(views, name));
+  for (const name of listed(views)) if (/^f-.*\.md$/i.test(name) && !current.has(name.toLowerCase())) fs.rmSync(path.join(views, name));
 }

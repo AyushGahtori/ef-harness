@@ -8,7 +8,7 @@ import { filesForTask } from "../../src/phase0/foundation-files.js";
 
 const DRIVE = `import http from "node:http";
 import { handleApi, routes } from "./src/server.ts";
-import { MAX_BODY_BYTES } from "./src/http/router.ts";
+import { fromThisComputer, MAX_BODY_BYTES } from "./src/http/router.ts";
 import { fail, ok } from "./src/http/envelope.ts";
 
 const server = http.createServer((request, response) => void handleApi(request, response));
@@ -30,6 +30,7 @@ routes.push(
     response.headers.append("set-cookie", "b=2; Path=/");
     return response;
   } },
+  { method: "GET", path: "/api/here", handler: (request) => ok({ here: fromThisComputer(request), elsewhere: fromThisComputer(new Request("http://x/")) }) },
   { method: "GET", path: "/api/broken", handler: () => { throw new Error("secret path /x/y"); } },
 );
 await call("GET", "/api/orders/a%20b?x=1", { headers: { cookie: "s=1" } });
@@ -38,7 +39,15 @@ await call("POST", "/api/orders", { body: JSON.stringify({ name: "Ann" }) });
 await call("DELETE", "/api/orders");
 await call("GET", "/api/broken");
 await call("POST", "/api/orders", { body: "x".repeat(MAX_BODY_BYTES + 1) });
+await call("GET", "/api/here", { headers: { "x-from-this-computer": "0" } });
 server.close();
+// A caller from another machine, whatever it claims: the address of the connection is what counts.
+const { serve } = await import("./src/http/router.ts");
+const { Readable } = await import("node:stream");
+let sent = "";
+const headers = {};
+await serve(routes, Object.assign(Readable.from([]), { method: "GET", url: "/api/here", headers: { host: "a", "x-from-this-computer": "1" }, socket: { remoteAddress: "192.168.1.20" } }), { setHeader: () => {}, end: (body) => { sent = String(body); }, statusCode: 0 });
+seen.push(["GET", "/api/here", 200, JSON.parse(sent), []]);
 process.stdout.write(JSON.stringify(seen));
 `;
 
@@ -65,6 +74,9 @@ describe.each([
       [405, error("METHOD_NOT_ALLOWED")],
       [500, error("INTERNAL", "Something went wrong.")],
       [413, error("TOO_LARGE")],
+      // Sent from this computer, and the same request from another machine that claims to be local.
+      [200, { ok: true, data: { here: true, elsewhere: false } }],
+      [200, { ok: true, data: { here: false, elsewhere: false } }],
     ]);
     expect(seen[3]![4]).toEqual(["a=1; Path=/", "b=2; Path=/"]);
     expect(run.stdout).not.toContain("secret path");

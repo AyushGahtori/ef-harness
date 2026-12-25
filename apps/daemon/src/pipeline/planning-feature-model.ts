@@ -766,6 +766,16 @@ export async function authorTaskDetails(
         basis: typeof node.fields.detail_basis === "string" ? node.fields.detail_basis : undefined,
       });
     }
+    // Every text the model wrote is kept by its hash too: a plan that goes back to an earlier one costs no call.
+    const remember = (result: { readonly detail: unknown; readonly basis: string; readonly hash: string }): void => {
+      if (result.basis === "model") self.stateDb.setMeta(`task_detail:${result.hash}`, JSON.stringify(result.detail));
+    };
+    const earlier = (hash: string): StoredTaskDetail | undefined => {
+      const saved = self.stateDb.getMeta(`task_detail:${hash}`);
+      return saved === null ? undefined : { detail: parseJsonRecord(saved), hash, basis: "model" };
+    };
+    // Projects planned before this have their texts on the tasks only.
+    for (const item of stored.values()) if (item.hash !== undefined && item.basis === "model") remember({ detail: item.detail, basis: item.basis, hash: item.hash });
     const kg = bindKnowledgeGraph(self.stateDb);
     const nodeById = new Map(nodes.map((node) => [node.id, node] as const));
     const worldTaskById = new Map(world.tasks.map((task) => [task.id, task] as const));
@@ -777,6 +787,7 @@ export async function authorTaskDetails(
       world,
       port: observedPort,
       stored,
+      earlier,
       parallelism: options.parallelism,
       onFallback: (taskId, reason) => {
         self.onLog?.("warn", "planning.task_author.fallback", { taskId, reason });
@@ -784,6 +795,7 @@ export async function authorTaskDetails(
       onAuthored: (task) => {
         // A cancelled run writes nothing: its late results are dropped, not stored.
         if (options.signal?.aborted) return;
+        remember(task);
         const node = nodeById.get(task.taskId);
         if (node !== undefined) {
           if (node.kind === "contract" || node.kind === "entity") return;
@@ -836,6 +848,7 @@ export async function authorTaskDetails(
     // One export, one signature: the tasks that hand a function on get what its writer gave.
     const settled = settleSignatures(world, new Map([...authored].map(([id, result]) => [id, result.detail] as const)));
     for (const [id, detail] of settled) authored.set(id, { ...authored.get(id)!, detail });
+    for (const result of authored.values()) remember(result);
     const mutations: Array<
       | {
           op: "update";

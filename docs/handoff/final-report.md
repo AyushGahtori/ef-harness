@@ -1,4 +1,4 @@
-# EF Harness: where things stand (24 Dec 2026)
+# EF Harness: where things stand (25 Dec 2026)
 
 **Draft. Lines marked OPEN are not finished yet.** All work is on `origin/feat/backend-plan`. Nothing is released,
 tagged or merged into `main`.

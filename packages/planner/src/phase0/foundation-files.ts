@@ -35,6 +35,35 @@ export async function handleApi(request: IncomingMessage, response: ServerRespon
 const VITE_CONFIG = `import { createServer, defineConfig, type Connect, type Plugin, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 
+/** Data files and server code are never sent to a browser, however the address is written. */
+const PRIVATE = /(?:^|\\/)db(?:\\/|$)|\\.(?:sqlite3?|db)(?:-[a-z]+)?$|-(?:wal|shm|journal)$|(?:^|\\/)src\\/(?:server\\.ts$|db(?:\\/|$))|(?:^|\\/)\\.env/;
+
+function asked(url: string): string {
+  let path = url.split(/[?#]/)[0] ?? "";
+  for (let i = 0; i < 3; i += 1) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      break;
+    }
+  }
+  return path.replace(/\\\\/g, "/").replace(/\\/+/g, "/").toLowerCase();
+}
+
+function privateFiles(): Plugin {
+  const refuse: Connect.NextHandleFunction = (request, response, next) => {
+    const path = asked(request.url ?? "");
+    if (/^\\/api(?:\\/|$)/.test(path) || !PRIVATE.test(path)) return next();
+    response.statusCode = 403;
+    response.end("Not sent");
+  };
+  return {
+    name: "private-files",
+    configureServer: (vite) => void vite.middlewares.use(refuse),
+    configurePreviewServer: (preview) => void preview.middlewares.use(refuse),
+  };
+}
+
 /** Sends every /api request to handleApi in src/server.ts, in \`dev\` and in \`preview\`. */
 function api(): Plugin {
   const answer = (load: () => Promise<ViteDevServer>): Connect.NextHandleFunction => (request, response, next) => {
@@ -51,7 +80,7 @@ function api(): Plugin {
     },
     configurePreviewServer: (preview) => {
       let loader: Promise<ViteDevServer> | undefined;
-      const start = () => createServer({ configFile: false, appType: "custom", server: { middlewareMode: true, hmr: false, ws: false } });
+      const start = () => createServer({ root: preview.config.root, configFile: false, appType: "custom", server: { middlewareMode: true, hmr: false, ws: false } });
       preview.middlewares.use(answer(() => (loader ??= start())));
       preview.httpServer.on("close", () => void loader?.then((vite) => vite.close()));
     },
@@ -59,7 +88,10 @@ function api(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), api()],
+  plugins: [privateFiles(), react(), api()],
+  server: {
+    fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/db/**", "*.{sqlite,sqlite3,db}", "*.{sqlite,sqlite3,db}-*", "*-{wal,shm,journal}", "**/src/server.ts", "**/src/db/**"] },
+  },
 });
 `;
 
@@ -174,6 +206,17 @@ function isPlainPageStack(stackOverview?: string): boolean {
 /** Said in the stack overview when others than the owner use the app: it listens on the local network. */
 export const USED_BY_OTHERS = "Other people open this app from their own devices.";
 
+/** How the owner starts what was built, in the app's own folder. */
+function readme(others: boolean): string {
+  return `# The app
+
+To use it: \`npm install\` once, then \`npm run start\`. It builds the app, serves it and prints the address to open.
+${others ? "Anyone on the same Wi-Fi as this computer can open the address printed as Network. Only the built pages and /api are sent to them." : "Only this computer can open it."}
+
+\`npm run dev\` is for changing the code. It stays on this computer.
+`;
+}
+
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
   const viteReact = isViteReactStack(stackOverview);
@@ -197,10 +240,12 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
     test: "node tests/phase0/scaffold-smoke.mjs",
   };
   if (viteReact) {
-    // Vite prints the network address at start when it listens on every interface.
+    // The dev server sends source files, so only this computer ever reaches it. `start` is how a person uses the
+    // app: the built files and /api, on the network where others use it (Vite prints the address then).
     const host = stack.includes(USED_BY_OTHERS.toLowerCase()) ? "0.0.0.0" : "127.0.0.1";
-    scripts.dev = `vite --host ${host} --port 3000`;
-    scripts.preview = `vite preview --host ${host} --port 3000`;
+    scripts.dev = "vite --host 127.0.0.1 --port 3000";
+    scripts.preview = "vite preview --host 127.0.0.1 --port 3000";
+    scripts.start = `vite build && vite preview --host ${host} --port 3000`;
   }
   return `${JSON.stringify(
     {
@@ -254,6 +299,7 @@ export function filesForTask(
             "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
             "src/styles/base.css": BASE_STYLES,
             "vite.config.ts": VITE_CONFIG,
+            "README.md": readme((stackOverview ?? "").includes(USED_BY_OTHERS)),
             "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
             "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
           }

@@ -384,6 +384,7 @@ export class JitFeatureArchitectureSynthesizer {
         featureSlug: feature.slug,
         surface: feature.surface,
         tags: feature.tags,
+        ...(feature.noInterface ? { noData: true } : {}),
       };
       if (observed) context.observedPrimitives = unique(observed.components.map((item) => item.name));
       const generated = this.screens.generate(feature.screens, context);
@@ -405,6 +406,7 @@ export class JitFeatureArchitectureSynthesizer {
       }
       for (const endpoint of feature.endpoints) {
         linked.push(endpoint.id);
+        if (endpoint.consumed) continue;
         registered.push({ kind: "http_route", name: `${endpoint.method} ${endpoint.path}` });
       }
       for (const delta of feature.schemaDeltas) {
@@ -504,6 +506,7 @@ export class JitFeatureArchitectureSynthesizer {
         link(id, "belongs_to", feature.id);
       }
       for (const endpoint of feature.endpoints) {
+        if (endpoint.consumed) link(feature.id, "consumes_contract", endpoint.id);
         if (endpoint.declared) continue;
         add(
           makeNode({

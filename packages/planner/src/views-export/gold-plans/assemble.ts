@@ -272,8 +272,9 @@ function assembleTasks(
   const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
   const others =
     input.product?.plan !== undefined && usedByOthers(input.product.plan)
-      ? " Other people use the app from their own devices, so the server listens on 0.0.0.0 port 3000, and at start it prints the address to open for each network address of this computer (os.networkInterfaces())."
+      ? " Other people use the app from their own devices, so the server listens on process.env.HOST, else 0.0.0.0, port 3000, and at start it prints the address to open for each network address of this computer (os.networkInterfaces())."
       : " It listens on 127.0.0.1 only.";
+  const onlyBuilt = " It sends the built page files and /api only: never a file of the project folder, of db/ or of the source.";
   const completion: GoldTask = {
     id: "FI-APP",
     title: "Full-application wiring, seed verification, and end-to-end journey",
@@ -282,7 +283,7 @@ function assembleTasks(
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
     goal: starterRoutes
-      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}`}`
+      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,

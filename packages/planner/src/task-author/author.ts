@@ -4,6 +4,7 @@ import { handlerMisfits, withHandlerForm } from "../phase0/handlers.js";
 import { checkMisfits } from "./check-fit.js";
 import { sideMisfits, withoutPagesInIndex } from "./sides.js";
 import { linkMisfits } from "../system-arch/nav.js";
+import { moveLine, repeatedMoves, saysOtherwise } from "./repeated-moves.js";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
@@ -61,6 +62,8 @@ export interface AuthorTasksInput {
   readonly world: AuthorWorld;
   readonly port: TaskAuthorPort | null;
   readonly stored?: ReadonlyMap<string, StoredTaskDetail>;
+  /** A text written for this hash before, when the task has since had another: going back to a plan costs nothing. */
+  readonly earlier?: (hash: string) => StoredTaskDetail | undefined;
   readonly parallelism?: number;
   readonly onFallback?: (taskId: string, reason: string) => void;
   /**
@@ -72,9 +75,45 @@ export interface AuthorTasksInput {
   readonly signal?: AbortSignal;
 }
 
-/** `sha256(packet + prompt_version)`: the cache key stored in `task.fields.detail_hash`. */
+/**
+ * What of the final checks concerns a task: those of its own feature, and what another feature's check does on a page or
+ * an address this task has. A task that joins the whole app uses them all.
+ */
+function finalChecksUsed(packet: TaskContextPacket): TaskContextPacket["shared"]["final_checks"] {
+  const { task, contracts } = packet.task;
+  const all = packet.shared.final_checks ?? [];
+  if (task.type !== "leaf" && task.type !== "feature_integration") return all;
+  const own = new Set(
+    [...task.checks.map((check) => check.entryPoint.trim().split(/\s+/).find((word) => word.startsWith("/")) ?? ""), ...contracts.map((contract) => contract.route.split(/\s+/).at(-1) ?? "")].filter(Boolean),
+  );
+  return all.flatMap((check) => {
+    if (check.feature === task.featureId) return [check];
+    let here = false;
+    const steps = check.steps.filter((step) => {
+      if (step.do === "goto") here = own.has(step.path);
+      return step.do === "request" ? own.has(step.path) : here;
+    });
+    return steps.length === 0 ? [] : [{ feature: check.feature, steps }];
+  });
+}
+
+/**
+ * `sha256(what the task uses + prompt_version)`: the cache key stored in `task.fields.detail_hash`. The model is shown
+ * the whole packet; only what the task builds on decides whether its text is written again. Of the tasks before it that
+ * is what they give and where, of the tasks after it only who they are.
+ */
 export function taskDetailHash(packet: TaskContextPacket, promptVersion: string = TASK_AUTHOR_PROMPT_VERSION): string {
-  return createHash("sha256").update(JSON.stringify(packet)).update("\n").update(promptVersion).digest("hex");
+  const { upstream, downstream, ...task } = packet.task;
+  const used = {
+    shared: { ...packet.shared, final_checks: finalChecksUsed(packet) },
+    feature: packet.feature,
+    task: {
+      ...task,
+      upstream: upstream.map((item) => ({ id: item.task.id, files: item.task.files, writeScope: item.task.writeScope, exports: item.exports })),
+      downstream: downstream.map((item) => item.id),
+    },
+  };
+  return createHash("sha256").update(JSON.stringify(used)).update("\n").update(promptVersion).digest("hex");
 }
 
 /**
@@ -199,7 +238,8 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
 }
 
 function reuse(input: AuthorTasksInput, taskId: string, hash: string, modelRun: boolean): TaskDetail | null {
-  const stored = input.stored?.get(taskId);
+  const current = input.stored?.get(taskId);
+  const stored = current?.hash === hash ? current : input.earlier?.(hash);
   if (stored === undefined || stored.hash !== hash) return null;
   // A derived detail does not stop a model run from trying; a model detail is always kept.
   if (modelRun && stored.basis !== "model") return null;
@@ -252,18 +292,30 @@ async function authorOne(
     return { ...rest, scope_steps: steps };
   };
   const checks = world.tasks.find((task) => task.id === taskId)?.checks ?? [];
+  // What a move made twice answers, for the contracts this task is given.
+  const cited = new Set(packet.task.contracts.map((contract) => contract.id));
+  const moves = repeatedMoves(
+    world.entities.flatMap((entity) => (entity.stateMachine ? [{ table: entity.table, states: entity.stateMachine.states }] : [])),
+    world.contracts.filter((contract) => cited.has(contract.id)),
+  );
+  const otherwise = (detail: TaskDetail): string[] => {
+    const texts = [...detail.scope_steps.map((step) => step.detail), ...detail.edge_cases.map((item) => `${item.case}: ${item.handling}`), ...detail.invariants.map((item) => item.rule)];
+    return moves.flatMap((move) => texts.filter((text) => saysOtherwise(text, move)).map((text) => `"${text.slice(0, 120)}" contradicts the contract: ${moveLine(move)}`));
+  };
   // A detail that is right but for a check that does not fit its signature: kept if no repair does better, and the
   // check is then changed by code.
   let usable: TaskDetail | undefined;
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
-    const detail = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
+    const fixed = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
+    // A handoff to a task that does not exist or does not build on this one says nothing: dropped, not asked again.
+    const detail = { ...fixed, handoff_to: fixed.handoff_to.filter((item) => context.downstreamTaskIds.has(item.task)) };
     const problems = validateTaskDetail(detail, context);
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps)];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };

@@ -372,6 +372,28 @@ describe("model-authored design documents", () => {
     ).toBe(true);
   });
 
+  it("asks only for the documents whose facts changed, and writes the others back", async () => {
+    const gateway = new FakeSessionGateway((initial) => goodDocumentFromInstruction(initial));
+    const db = stateDb();
+    const write = async (input: GoldPlanInput): Promise<string> => {
+      const dir = plansDir();
+      await authorDesignDocuments({
+        stateDb: db, modelGateway: modelGatewayFor(gateway), now: () => 1_000, plansDir: dir, input,
+        revision: "rev-1", projectTitle: "Test product", signal: undefined, onLog: undefined, onPipelineActivity: undefined,
+      });
+      return dir;
+    };
+    await write(planInput());
+    const same = await write(planInput());
+    expect(gateway.calls).toHaveLength(3);
+    expect(fs.readFileSync(path.join(same, "features", "F-Auth.md"), "utf8")).toContain("# Authentication");
+    const before = planInput();
+    await write({ ...before, draft: { ...(before.draft as object), product: { problem: "A user needs to sign in.", users: "Staff only.", non_goals: ["No public signup."] } } });
+    const again = gateway.calls.map((call) => initialParts(call.initial).path).slice(3);
+    expect(again).toContain("ARCHITECTURE.md");
+    expect(again).not.toContain("features/F-Auth.md");
+  });
+
   it("retries once with the validation problems and accepts the repaired Markdown", async () => {
     const seen = new Map<string, number>();
     const gateway = new FakeSessionGateway((initial) => {

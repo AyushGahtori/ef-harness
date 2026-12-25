@@ -37,7 +37,8 @@ function host(change: (taskId: string) => Record<string, unknown>) {
 
 /**
  * The repaired task's goal as the checkpoint and the plan file have it on disk: each time planning starts, and at the
- * end. The reading at a start is what a stop at that moment would leave behind.
+ * end. The reading at a start is what a stop at that moment would leave behind. A run that only checks a patch writes
+ * no plan, so it is counted apart from a real one.
  */
 async function onDisk(change: (taskId: string) => Record<string, unknown>) {
   const { seen, answer } = host(change);
@@ -55,9 +56,10 @@ async function onDisk(change: (taskId: string) => Record<string, unknown>) {
     return { checkpoint: goalIn(checkpoint.feature.featurePlan), file: goalIn(file) };
   };
   const starts: ReturnType<typeof read>[] = [];
+  const checks: ReturnType<typeof read>[] = [];
   const plan = PlanningStage.prototype.run;
   const spy = vi.spyOn(PlanningStage.prototype, "run").mockImplementation(function (this: PlanningStage, ...args) {
-    if (seen.repairs > 0) starts.push(read());
+    if (seen.repairs > 0) (args[0].checkOnly ? checks : starts).push(read());
     return plan.apply(this, args);
   });
   try {
@@ -65,7 +67,7 @@ async function onDisk(change: (taskId: string) => Record<string, unknown>) {
     await answerQuestions(run);
     const planned = await planEnd(run, 240_000);
     expect(planned, planned.error ?? "").toMatchObject({ available: true });
-    return { seen, starts, end: read(), tasks: (await planNow(run)).plan.tasks.length };
+    return { seen, starts, checks, end: read(), tasks: (await planNow(run)).plan.tasks.length };
   } finally {
     spy.mockRestore();
     await run.close();
@@ -84,8 +86,9 @@ describe("a task-walk repair on disk", () => {
     // Well formed, so it is applied; the task then does nothing its requirements ask for.
     const got = await onDisk(() => ({ goal: REPAIRED, requirementIds: [], checks: [] }));
     const original = { checkpoint: got.seen.goal, file: got.seen.goal };
-    // The repaired plan is tried, refused, and planning starts again from the original already on disk.
-    expect(got.starts).toEqual([{ checkpoint: REPAIRED, file: REPAIRED }, original]);
+    // The repaired plan is checked, refused, and never planned with; the original is back on disk.
+    expect(got.starts).toEqual([]);
+    expect(got.checks.at(-1)).toEqual(original);
     expect(got.end).toEqual(original);
     expect(got.tasks).toBeGreaterThan(0);
   });

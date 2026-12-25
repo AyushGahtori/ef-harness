@@ -490,6 +490,27 @@ export function deliveredSlice(
   return { nodes: base.nodes.map((node) => (node.id === taskId ? { ...node, text: `${node.text}\n${line}` } : node)), edges };
 }
 
+/**
+ * A task's own words are its goal. They were once the last brief, so the next brief held that one whole: each planning
+ * run made every brief longer, until a later run was refused as too big.
+ */
+export function withGoal(
+  base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
+  taskId: string,
+  goal: string,
+): { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] } {
+  return { nodes: base.nodes.map((node) => (node.id === taskId ? { ...node, text: goal } : node)), edges: base.edges };
+}
+
+/** The same task without the text written for it. */
+export function withoutDetail(
+  base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
+  taskId: string,
+): { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] } {
+  const bare = (node: SliceNode): SliceNode => ({ ...node, fields: Object.fromEntries(Object.entries(node.fields).filter(([key]) => key !== "detail")) });
+  return { nodes: base.nodes.map((node) => (node.id === taskId ? bare(node) : node)), edges: base.edges };
+}
+
 export async function compileBriefSafe(
   self: PlanningStage,
   base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
@@ -535,6 +556,7 @@ export function persistCompiledTaskBrief(
     readonly band: "phase0" | "wave1";
     readonly waveIndex?: number;
     readonly step: string | null;
+    readonly goal: string;
     readonly level: WorkerTier;
     readonly writeScope: readonly string[];
     readonly briefText: string;
@@ -577,7 +599,7 @@ export function persistCompiledTaskBrief(
           id: taskId,
           class: "compatible",
           title: existing.title,
-          text: info.briefText,
+          text: info.goal,
           fields: nextFields,
         },
       ],

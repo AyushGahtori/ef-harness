@@ -49,7 +49,7 @@ export function buildingBlocks(has: { readonly database: boolean; readonly route
       : []),
     ...(has.routes
       ? [
-          `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task).`,
+          `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task). It also exports fromThisComputer(request): boolean, true only for a request sent from the computer the app runs on (a test sets the header "x-from-this-computer": "1").`,
           `Error shape (${ENVELOPE_MODULE}): a handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
           "Clock: a function that depends on the present time takes it as a parameter nowUtc: string; the route handler passes new Date().toISOString().",
         ]
@@ -87,6 +87,12 @@ export interface Route {
 }
 
 export const MAX_BODY_BYTES = 1_000_000;
+
+/** Set by serve() from the connection itself; a value sent by the browser is thrown away. */
+const LOCAL_HEADER = "x-from-this-computer";
+
+/** Whether the request was sent from the computer the app runs on: only then may the first password be chosen. */
+export const fromThisComputer = (request: Request): boolean => request.headers.get(LOCAL_HEADER) === "1";
 
 function match(pattern: string, pathname: string): Record<string, string> | null {
   const wanted = pattern.split("/");
@@ -159,7 +165,10 @@ export async function serve(routes: readonly Route[], incoming: IncomingMessage,
     if (body === null) response = fail("TOO_LARGE", "The request is too large.", 413);
     else {
       const url = new URL(\`http://\${host}\${incoming.url ?? "/"}\`);
-      response = await answer(routes, new Request(url, { method, headers: headersOf(incoming), ...(body && body.length > 0 ? { body: new Uint8Array(body) } : {}) }));
+      const headers = headersOf(incoming);
+      headers.delete(LOCAL_HEADER);
+      if (/^(?:127\\.|::1$|::ffff:127\\.)/.test(incoming.socket.remoteAddress ?? "")) headers.set(LOCAL_HEADER, "1");
+      response = await answer(routes, new Request(url, { method, headers, ...(body && body.length > 0 ? { body: new Uint8Array(body) } : {}) }));
     }
   } catch (error) {
     console.error(error);

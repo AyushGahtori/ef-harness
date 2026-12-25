@@ -33,7 +33,8 @@ import {
   navScreens,
   sidesOf,
 } from "@ef-harness/planner";
-import { deliveredSlice } from "./planning-master-plan.js";
+import { settlePlanMoves } from "./plan-moves.js";
+import { deliveredSlice, withGoal, withoutDetail } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
 import type {
   CompiledTaskSummary,
@@ -808,6 +809,11 @@ export async function run(
       self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
     }
 
+    // A move made twice has one answer, the contract's, whatever a task said of it.
+    const moved = settlePlanMoves(self.stateDb, featurePlans, input.contracts ?? []);
+    featurePlans.splice(0, featurePlans.length, ...moved.plans);
+    if (moved.changed.length > 0) self.onLog?.("info", "planning.repeated_moves.settled", { tasks: moved.changed });
+
     // Every task that writes logic gets its own test file, before the plans are saved, recorded and described.
     // An existing repository keeps its own way of testing.
     if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb))) {
@@ -1016,6 +1022,54 @@ export async function run(
     };
   }
 
+  // Everything that can refuse the plan without reading a task's text is asked first, so a refused plan costs no text.
+  const sliceRefusal = (reason: "oversized_must_task" | "feature_plan_rejected", errors: readonly string[]): PlanningStageResult => ({
+    ok: false,
+    status: "rejected",
+    projectId,
+    reason,
+    message: errors.join("; "),
+    masterPlan,
+    phase0Recipes,
+    featureArchitectures: wave1ArchResult,
+    traceability: traceabilitySummary,
+    compilation,
+    errors: [...errors],
+  });
+  const projectPrefix = {
+    projectId,
+    stackOverview: input.stackOverview ?? `${projectKind} web application`,
+    universalRules: [...(input.universalRules ?? []), ...blocks],
+  };
+  const crossWaveErrors = verifyCrossWaveConsistency({
+    plannedWaves,
+    plannedSpecs: wave1Specs,
+    featurePlans,
+    sealReceipts,
+    compiledTasks: [
+      ...featurePlans.flatMap((plan) => [...plan.tasks, plan.integration].map((task) => ({ taskId: task.id, featureId: plan.featureId, band: "wave1", writeScope: task.writeScope }) as CompiledTaskSummary)),
+    ],
+    waveIndexByFeature,
+  });
+  if (crossWaveErrors.length > 0) return sliceRefusal("feature_plan_rejected", crossWaveErrors);
+  const planFacts = self.readSliceGraphBase(planEpoch);
+  // An earlier run's text is not part of this plan.
+  const factsOnly = (taskId: string, goal: string): ReturnType<typeof withGoal> => withoutDetail(withGoal(planFacts, taskId, goal), taskId);
+  const sized = [
+    ...phase0Recipes.map((recipe) => ({ id: recipe.id, base: () => factsOnly(recipe.id, recipe.title), level: recipe.level, writeScope: recipe.writeScope })),
+    ...featurePlans.flatMap((plan) =>
+      [...plan.tasks, plan.integration].map((task) => ({ id: task.id, base: () => deliveredSlice(factsOnly(task.id, task.goal), task.id, task.delivers), level: task.level, writeScope: task.writeScope })),
+    ),
+  ];
+  for (const item of sized) {
+    const brief = await self.compileBriefSafe(item.base(), projectPrefix, item.id, item.level, item.writeScope);
+    if (isOversizeRefusal(brief)) return sliceRefusal("oversized_must_task", [`${item.id}: ${brief.summary}`]);
+  }
+  if (signal.aborted) return cancelled();
+  if (input.checkOnly === true) {
+    return { ...sliceRefusal("feature_plan_rejected", []), reason: "checks_passed", message: "The checks of this plan pass." } as PlanningStageResult;
+  }
+
   // Task author: runs ONLY AFTER the traceability, compiler, and completeness gates pass on the canonical
   // normalized graph. Rejected or repair-pass runs spend zero task-author tokens.
   if (input.skipTaskAuthor !== true) {
@@ -1030,12 +1084,6 @@ export async function run(
   }
 
   const sliceGraphBase = self.readSliceGraphBase(planEpoch);
-  const projectPrefix = {
-    projectId,
-    stackOverview: input.stackOverview ?? `${projectKind} web application`,
-    universalRules: [...(input.universalRules ?? []), ...blocks],
-  };
-
   const compiledTasks: CompiledTaskSummary[] = [];
   const stampByTask = new Map(compilation.snapshot.tasks.map((stamp) => [stamp.taskId, stamp]));
   // Time-box: once the deadline is reached, stop expanding briefs. Tasks, checks and traceability
@@ -1052,39 +1100,29 @@ export async function run(
     return true;
   };
 
+  /** A written text too long for its brief is left out of it; the plan itself passed the size check above. */
+  const briefOf = async (base: ReturnType<typeof withGoal>, taskId: string, level: CompiledTaskSummary["level"], writeScope: readonly string[]): Promise<Exclude<Awaited<ReturnType<PlanningStage["compileBriefSafe"]>>, { code: string }>> => {
+    let brief = await self.compileBriefSafe(base, projectPrefix, taskId, level, writeScope);
+    if (isOversizeRefusal(brief)) {
+      self.onLog?.("warn", "planning.brief.without_text", { taskId, why: brief.summary });
+      brief = await self.compileBriefSafe(withoutDetail(base, taskId), projectPrefix, taskId, level, writeScope);
+    }
+    return isOversizeRefusal(brief) ? null : brief;
+  };
+
   for (const recipe of phase0Recipes) {
     const expandBrief = allowBriefExpansion();
     if (!expandBrief) fallbackBriefCount += 1;
     const sliceBrief = expandBrief
-      ? await self.compileBriefSafe(
-          sliceGraphBase,
-          projectPrefix,
-          recipe.id,
-          recipe.level,
-          recipe.writeScope,
-        )
+      ? await briefOf(withGoal(sliceGraphBase, recipe.id, recipe.title), recipe.id, recipe.level, recipe.writeScope)
       : null;
-    if (isOversizeRefusal(sliceBrief)) {
-      return {
-        ok: false,
-        status: "rejected",
-        projectId,
-        reason: "oversized_must_task",
-        message: sliceBrief.summary,
-        masterPlan,
-        phase0Recipes,
-        featureArchitectures: wave1ArchResult,
-        traceability: traceabilitySummary,
-        compilation,
-        errors: [sliceBrief.summary],
-      };
-    }
     if (signal.aborted) return cancelled();
     const sliceSha = sliceBrief ? sliceBrief.brief.manifest.sliceSha256 : sha256Hex(recipe.id);
     const briefText = sliceBrief ? sliceBrief.text : recipe.steps.join("\n");
     self.persistCompiledTaskBrief(recipe.id, {
       band: "phase0",
       step: recipe.id,
+      goal: recipe.title,
       level: recipe.level,
       writeScope: recipe.writeScope,
       briefText,
@@ -1119,23 +1157,8 @@ export async function run(
       const expandBrief = allowBriefExpansion();
       if (!expandBrief) fallbackBriefCount += 1;
       const sliceBrief = expandBrief
-        ? await self.compileBriefSafe(deliveredSlice(sliceGraphBase, task.id, task.delivers), projectPrefix, task.id, task.level, task.writeScope)
+        ? await briefOf(deliveredSlice(withGoal(sliceGraphBase, task.id, task.goal), task.id, task.delivers), task.id, task.level, task.writeScope)
         : null;
-      if (isOversizeRefusal(sliceBrief)) {
-        return {
-          ok: false,
-          status: "rejected",
-          projectId,
-          reason: "oversized_must_task",
-          message: sliceBrief.summary,
-          masterPlan,
-          phase0Recipes,
-          featureArchitectures: wave1ArchResult,
-          traceability: traceabilitySummary,
-          compilation,
-          errors: [sliceBrief.summary],
-        };
-      }
       const stamp = stampByTask.get(task.id);
       const sliceSha =
         stamp?.compiledSliceSha256 ?? sliceBrief?.brief.manifest.sliceSha256 ?? sha256Hex(task.id);
@@ -1144,6 +1167,7 @@ export async function run(
         band: "wave1",
         waveIndex,
         step: null,
+        goal: task.goal,
         level: task.level,
         writeScope: task.writeScope,
         briefText,
@@ -1174,30 +1198,6 @@ export async function run(
         compiledBrief: sliceBrief,
       });
     }
-  }
-
-  const crossWaveErrors = verifyCrossWaveConsistency({
-    plannedWaves,
-    plannedSpecs: wave1Specs,
-    featurePlans,
-    sealReceipts,
-    compiledTasks,
-    waveIndexByFeature,
-  });
-  if (crossWaveErrors.length > 0) {
-    return {
-      ok: false,
-      status: "rejected",
-      projectId,
-      reason: "feature_plan_rejected",
-      message: crossWaveErrors.join("; "),
-      masterPlan,
-      phase0Recipes,
-      featureArchitectures: wave1ArchResult,
-      traceability: traceabilitySummary,
-      compilation,
-      errors: crossWaveErrors,
-    };
   }
 
   const planningElapsedMs = self.now() - createdAt;

@@ -15,9 +15,12 @@ const plan = {
   journeyCheck: {}, journey: [],
 };
 const FINDING = { case: "REQ-lend", step: "send the loan", section: "loan-form", problem: "The form and the server call the tool by different names.", change: "Send toolId.", severity: "blocks" };
-const PATCH = { addTasks: [], changeTasks: [{ id: "loan-form", goal: "Send toolId to POST /api/loans." }], removeTaskIds: [], reasons: ["name"] };
+const formId = (feature: string): string => (feature === "F-Loans" ? "loan-form" : `${feature.slice(2).toLowerCase()}-form`);
+const planFor = (feature: string) =>
+  feature === "F-Loans" ? plan : { ...plan, featureId: feature, tasks: [task(formId(feature), form.goal)], integration: task(`${formId(feature)}-done`, "Join the parts.", { taskType: "integration", dependsOn: [formId(feature)] }) };
+const patchFor = (feature: string) => ({ addTasks: [], changeTasks: [{ id: formId(feature), goal: `Send toolId to POST /api/${feature === "F-Loans" ? "loans" : feature.slice(2).toLowerCase()}.` }], removeTaskIds: [], reasons: ["name"] });
 
-async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails?: boolean; configured?: boolean } = {}) {
+async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails?: boolean; configured?: boolean; features?: readonly string[]; refuses?: (goals: readonly string[]) => string | null; patches?: unknown[] } = {}) {
   const meta = new Map<string, string>();
   const stateDb = { writer: { all: () => [] }, getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) } as never;
   const asked: { label: string; text: string }[] = [];
@@ -26,11 +29,14 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
     adapterForRole: () => ({
       completeJson: async (call: { activityLabel: string; messages: { text: string }[] }) => {
         asked.push({ label: call.activityLabel, text: call.messages[0]!.text });
-        return { parsed: call.activityLabel.endsWith("repair") ? (options.patch ?? PATCH) : walks.shift() };
+        const feature = call.activityLabel.split(" ")[0]!;
+        return { parsed: call.activityLabel.endsWith("repair") ? (options.patches?.shift() ?? options.patch ?? patchFor(feature)) : walks.shift() };
       },
     }),
   } as unknown as ModelGateway;
-  const completedFeatures = { "F-Loans": { completedAt: 1, featurePlan: plan, sealReceipt: {}, workerBriefs: [["loan-form", {}]] } } as never;
+  const completedFeatures = Object.fromEntries((options.features ?? ["F-Loans"]).map((id) => [id, { completedAt: 1, featurePlan: planFor(id), sealReceipt: {}, workerBriefs: [[formId(id), {}]] }])) as never;
+  const goals = (): string[] => Object.values(completedFeatures as any).map((feature: any) => feature.featurePlan.tasks[0].goal as string);
+  const checked: string[][] = [];
   const seen: string[] = [];
   const first = { ok: true, planId: "first" } as never;
   const kept: string[] = [];
@@ -39,16 +45,19 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
     stateDb,
     result: first,
     completedFeatures,
-    requirements: [{ id: "REQ-lend", featureId: "F-Loans", title: "Lend", ears: "When a tool is lent, the app shall keep the loan.", oracleSketch: "" }],
+    requirements: (options.features ?? ["F-Loans"]).map((id) => ({ id: "REQ-lend", featureId: id, title: "Lend", ears: "When a tool is lent, the app shall keep the loan.", oracleSketch: "" })),
     contracts: [],
     keep: (_featureId, feature) => void kept.push((feature.featurePlan.tasks[0] as { goal: string }).goal),
+    check: async () => {
+      checked.push(goals());
+      return options.refuses?.(goals()) ?? (options.rerunFails === true && goals().some((goal) => goal.includes("toolId")) ? "traceability_gate_failed: no task keeps the loan" : null);
+    },
     rerun: async () => {
-      const goal = (completedFeatures as any)["F-Loans"].featurePlan.tasks[0].goal as string;
-      seen.push(goal);
-      return (options.rerunFails === true && goal.includes("toolId") ? { ok: false } : { ok: true, planId: goal }) as never;
+      seen.push(goals().join(" | "));
+      return { ok: true, planId: goals().join(" | ") } as never;
     },
   });
-  return { asked, seen, kept, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"] };
+  return { asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -70,12 +79,27 @@ describe("the walk through a feature's tasks", () => {
     expect(run.result.planId).toBe("first");
   });
 
-  it("goes back when the repaired plan fails a check, and keeps the finding", async () => {
+  it("keeps the plan as it was when the repaired one fails a check, says why, and asks for one more patch", async () => {
     const run = await reviewed([{ findings: [FINDING] }], { rerunFails: true });
-    expect(run.seen).toEqual(["Send toolId to POST /api/loans.", form.goal]);
+    // Refused plans are only checked: nothing is planned in full, so no task text is written for them.
+    expect(run.seen).toEqual([]);
     expect(run.feature.featurePlan).toBe(plan);
-    expect(run.kept).toEqual(["Send toolId to POST /api/loans.", form.goal]);
-    expect(run.record).toMatchObject({ repaired: 0, open: [expect.objectContaining({ case: "REQ-lend" })] });
+    expect(run.asked.filter((call) => call.label.endsWith("repair"))).toHaveLength(2);
+    expect(run.asked.at(-1)!.text).toContain("no task keeps the loan");
+    // The last check is of the plan as it was, so what is recorded matches it again.
+    expect(run.checked.at(-1)).toEqual([form.goal]);
+    expect(run.record).toMatchObject({ repaired: 0, open: [expect.objectContaining({ case: "REQ-lend" })], refused: [expect.stringContaining("no task keeps the loan")] });
+  });
+
+  it("keeps the good patch of one feature when the patch of another is refused", async () => {
+    const refuses = (goals: readonly string[]): string | null => (goals.some((goal) => goal.includes("/api/returns")) ? "feature_plan_rejected: two tasks write one file" : null);
+    const run = await reviewed(
+      [{ findings: [FINDING] }, { findings: [{ ...FINDING, section: "returns-form" }] }, { findings: [] }],
+      { features: ["F-Loans", "F-Returns"], refuses },
+    );
+    expect(run.goals).toEqual(["Send toolId to POST /api/loans.", form.goal]);
+    expect(run.seen).toEqual([`Send toolId to POST /api/loans. | ${form.goal}`]);
+    expect(run.record).toMatchObject({ repaired: 1, open: [expect.objectContaining({ section: "returns-form" })], refused: [expect.stringContaining("F-Returns")] });
   });
 
   it("never repairs what needs a new feature, and says when it could not run", async () => {

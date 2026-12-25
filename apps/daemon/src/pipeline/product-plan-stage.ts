@@ -11,6 +11,7 @@ import {
   inVersionOne,
   ownerSaid,
   protectManagers,
+  withoutEmptyPromises,
   isUsableProductPlan,
   keepBuilt,
   keepCapabilities,
@@ -294,7 +295,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const complete = keepBuilt(restored, built);
   const reviewed = before ? keepReviewLater(before, complete, keptFacts) : complete;
   // Told and told again: what the model still leaves open to strangers is closed by code.
-  const whole = protectManagers(reviewed, ownerSaid(facts));
+  const whole = withoutEmptyPromises(protectManagers(reviewed, ownerSaid(facts)));
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   // Built features and what a review put off, added by code where the model left them out.
   const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));

@@ -845,6 +845,7 @@ export async function executePipeline(
     return guardPlanning();
   };
   let repairLeft: readonly RepairGap[] = [];
+  let checkOnly = false;
   const planOnce = (): ReturnType<PlanningStage["run"]> => planningStage.run({
       projectId,
       workItemId,
@@ -858,6 +859,7 @@ export async function executePipeline(
       entities: planningInputs.entities,
       // False: a G5 leftover is reported, so the repair loop sees it. True: it becomes a warning and planning goes on.
       finalGateRepair: acceptSoftGaps,
+      ...(checkOnly ? { checkOnly } : {}),
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
         ...workerRuleLines(
@@ -1019,7 +1021,15 @@ export async function executePipeline(
     cancelPlanning();
   };
   try {
-    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, keep: (featureId, feature) => {
+    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, check: async () => {
+      checkOnly = true;
+      try {
+        const checked = await guardPlanning();
+        return checked.ok || checked.reason === "checks_passed" ? null : `${checked.reason}: ${checked.message}`;
+      } finally {
+        checkOnly = false;
+      }
+    }, log: (event, data) => self.onLog?.("warn", event, { projectId, ...data }), keep: (featureId, feature) => {
       self.noteDevFeature(dev, featureId, feature);
       // Notes are written on a delay; this one must be on disk now.
       flushCheckpointWrites();
@@ -1031,6 +1041,8 @@ export async function executePipeline(
       return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
     }
   }
+  if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
+  await planningStage.writeDesignDocuments(walking.signal);
   if (self.stopRequested || walking.signal.aborted) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
 
   const walked = readPlanReview(stateDb);

@@ -60,7 +60,8 @@ const SAYS_OPEN = /\b(?:no|without) (?:sign[ -]?in|log[ -]?in|password)|\bneed(?
  */
 export function protectManagers(plan: ProductPlan, said: readonly string[]): ProductPlan {
   const found = managers(plan);
-  if (found.length === 0 || ownerWantsNoPassword(said)) return plan;
+  if (found.length === 0) return plan;
+  if (ownerWantsNoPassword(said)) return plan;
   let next = plan;
   for (const { actor } of found) {
     const password = /\b(?:password|passwort|sign(?:s|ed|ing)?[ -]?in|log(?:s|ged|ging)?[ -]?in)\b/i;
@@ -72,6 +73,14 @@ export function protectManagers(plan: ProductPlan, said: readonly string[]): Pro
         rules: next.rules.some((rule) => same(rule.id, id))
           ? next.rules
           : [...next.rules, { id, text: `The pages of the ${actor.name} ask for a password first: without it nothing on them is shown or changed. The ${actor.name} chooses it when the app is first set up.`, basis: ["proposed"] }],
+      };
+    }
+    // On a shared network the first visitor could otherwise choose the password before the owner does.
+    const first = `RULE-${slugOf(actor.name)}-first-password`;
+    if (usedByOthers(next) && runsAtHome(said) && !next.rules.some((rule) => same(rule.id, first))) {
+      next = {
+        ...next,
+        rules: [...next.rules, { id: first, text: `The first password of the ${actor.name} is accepted only from the computer the app runs on (checked with fromThisComputer), and the page says so.`, basis: ["proposed"] }],
       };
     }
     // Asked for by the owner: their own words, not an assumption.
@@ -108,7 +117,8 @@ export const shutsOthersOut = (text: string): boolean => ONE_MACHINE.test(text);
 
 /** Who can open an app that runs on the owner's computer, in the owner's words. */
 export function reachLine(plan: ProductPlan): string {
+  const start = "To use it, run \"npm run start\" in the app's folder.";
   return usedByOthers(plan)
-    ? "Anyone on the same Wi-Fi as the computer it runs on can open it, at the address printed when it starts. From the internet nobody can: for that it has to be put on a hosting service."
-    : "Only the computer it runs on can open it.";
+    ? `${start} Anyone on the same Wi-Fi as that computer can open it, at the address printed as Network; only the built pages and /api are sent to them. From the internet nobody can: for that it has to be put on a hosting service. EF's Preview shows it on this computer only.`
+    : `${start} Only the computer it runs on can open it.`;
 }
