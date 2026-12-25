@@ -366,6 +366,7 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
         entityIds: stringList(row.entityIds),
         requirementIds: stringList(row.requirementIds),
         ...(stringList(row.delivers).length > 0 ? { delivers: stringList(row.delivers) } : {}),
+        ...(typeof row.reviewNote === "string" ? { reviewNote: row.reviewNote } : {}),
         touches: stringList(row.touches),
         exports: stringList(row.exports),
       });
@@ -760,7 +761,7 @@ function authorWorld(input: {
     writeScope: task.writeScope,
     files: task.files ?? [],
     dependsOn: task.dependsOn,
-    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
+    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, ...(check.exportName ? { exportName: check.exportName } : {}), entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
     behaviors: task.behaviors ?? [],
     contractIds: task.contractIds ?? [],
     entityIds: task.entityIds ?? [],

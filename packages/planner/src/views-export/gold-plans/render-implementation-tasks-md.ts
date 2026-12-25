@@ -168,7 +168,7 @@ function hasRealCheck(task: GoldTask): boolean {
 
 function deliversLine(context: Context, task: GoldTask): string[] {
   const titles = (task.delivers ?? []).flatMap((id) => context.plan.asked?.find((item) => item.id === id)?.title ?? []);
-  return titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`];
+  return [...(titles.length === 0 ? [] : [`- Delivers: ${titles.join("; ")}`]), ...(task.reviewNote ? [`- Review note: ${task.reviewNote}`] : [])];
 }
 
 function renderTaskFile(context: Context, task: GoldTask): string {

@@ -93,6 +93,8 @@ export interface GoldTask {
   readonly requirementIds?: readonly string[];
   /** What the task says it delivers. */
   readonly delivers?: readonly string[];
+  /** What was changed about the task after it was planned, said to the person. */
+  readonly reviewNote?: string;
   readonly touches?: readonly string[];
   readonly exports?: readonly string[];
   /** The six authored sections. Stored in `task.fields.detail`, or derived offline by the renderer. */

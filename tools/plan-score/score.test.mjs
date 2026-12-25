@@ -19,7 +19,10 @@ function soundPlan() {
     product: "# Plan\n\n## Version 1\n\n### See the teas\n\n## Comes later\n\n- **Gift cards**: nobody asked for them yet (proposed by EF)\n",
     features: {
       "F-Teas": {
-        tasks: [task("teas-route", { contractIds: ["list"], goal: "Answer GET /api/teas." }), task("teas-page", { files: ["src/teas.tsx"] })],
+        tasks: [
+          task("teas-route", { contractIds: ["list"], goal: "Answer GET /api/teas.", checks: [{ id: "check-name", kind: "unit", exportName: "teaName", example: { input: '["green"]', expected: '"Green"', assertion: "" } }] }),
+          task("teas-page", { files: ["src/teas.tsx"] }),
+        ],
         journey: [{ do: "goto", path: "/" }],
         requirementGroups: [{ groupId: "REQ-1", members: [{ id: "R1", text: "A visitor sees the teas." }] }],
       },
@@ -28,7 +31,7 @@ function soundPlan() {
     pages: [{ kind: "route", path: "/", featureId: "F-Teas", files: ["src/teas.tsx"] }],
     docs: [
       { id: "P0.1", wave: 0, goal: "Project scaffold" },
-      { id: "teas-route", wave: 1, goal: "Answer GET /api/teas." },
+      { id: "teas-route", wave: 1, goal: "Answer GET /api/teas.", exports: ["- Exports `teaName` (function): teaName(db: DatabaseSync, id: string): string"] },
       { id: "teas-page", wave: 1, goal: "Show the teas from GET /api/teas.", depends: ["teas-route"] },
     ],
     answers: [],
@@ -51,7 +54,7 @@ function write(plan) {
     const depends = (doc.depends ?? []).map((id) => `Task 001 (${id})`).join(", ") || "none";
     const writes = (doc.writes ?? []).map((file) => `\`${file}\``).join(", ");
     const steps = (doc.steps ?? []).map((file) => `- [ ] Do it (\`${file}\`)`).join("\n");
-    put(`tasks/${String(i)}.md`, `## Task ${String(i)}\n\n- Task ID & Wave: Task ${String(i)} / wave ${String(doc.wave)} (${doc.id})\n- Depends On: ${depends}\n- Owned Write Scope: ${writes}\n\n#### Goal\n\n${doc.goal}\n\n#### Scope And Implementation Requirements\n\n${steps}\n`);
+    put(`tasks/${String(i)}.md`, `## Task ${String(i)}\n\n- Task ID & Wave: Task ${String(i)} / wave ${String(doc.wave)} (${doc.id})\n- Depends On: ${depends}\n- Owned Write Scope: ${writes}\n\n#### Goal\n\n${doc.goal}\n\n#### Scope And Implementation Requirements\n\n${steps}\n\n#### Interfaces And Handoffs\n\n${(doc.exports ?? []).join("\n")}\n`);
   });
   const dbPath = path.join(root, "state.db");
   const db = new DatabaseSync(dbPath);
@@ -97,6 +100,7 @@ const FAULTS = [
     p.features["F-Orders"] = { tasks: [{ id: "orders-page", goal: "Order a tea.", requirementIds: ["REQ-1"], files: ["src/order.tsx"] }] };
     p.docs.push({ id: "orders-page", wave: 2, goal: "Load GET /api/teas." });
   }],
+  ["unfit_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.expected = "true")],
   ["setup_tasks", (p) => {
     p.docs[0].goal = "Auth and tenant middleware";
     p.decisions.push("| Who | single_space | explicit |");

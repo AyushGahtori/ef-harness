@@ -1306,6 +1306,12 @@ export {
   parseTaskDetail,
   validateTaskDetail,
   validationContextFor,
+  callOf,
+  checkMisfits,
+  fitCheck,
+  misfits,
+  parseSignature,
+  signatureFor,
 } from "./task-author/index.js";
 export type {
   AuthoredTask,

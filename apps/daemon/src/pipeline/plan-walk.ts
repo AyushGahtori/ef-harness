@@ -76,6 +76,7 @@ export function walkAsk(
 export interface PlanReviewRecord {
   readonly architecture?: WalkRecord;
   readonly tasks?: WalkRecord;
+  readonly checks?: readonly string[];
 }
 
 export function readPlanReview(stateDb: ProjectStateDb): PlanReviewRecord {
@@ -90,6 +91,11 @@ export function savePlanReview(stateDb: ProjectStateDb, part: keyof PlanReviewRe
   stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), [part]: record }));
 }
 
+/** Checks that were changed because they did not fit their function. */
+export function saveCheckNotes(stateDb: ProjectStateDb, checks: readonly string[]): void {
+  stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), checks }));
+}
+
 /** What the plan preview says about the two walks, in plain words. */
 export function reviewNotes(record: PlanReviewRecord): string[] {
   const notes: string[] = [];
@@ -100,5 +106,6 @@ export function reviewNotes(record: PlanReviewRecord): string[] {
     for (const item of walk.open) notes.push(`${item.problem} Suggested change: ${item.change}`);
     for (const item of walk.later) notes.push(`Left for after version 1: ${item.problem}`);
   }
+  notes.push(...(record.checks ?? []));
   return notes.slice(0, 40).map((note) => note.slice(0, 500));
 }
