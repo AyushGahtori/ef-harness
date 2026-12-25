@@ -102,7 +102,8 @@ describe("a project planned twice", () => {
       const built = await buildEnd(run, from, 800_000);
       expect(built.status, built.detail + run.events.slice(from).filter((event) => /merge|land|journey|refused|check_executed/.test(event.type) && JSON.stringify(event.payload).includes("Delta")).map((event) => `\n${event.type} ${JSON.stringify(event.payload).slice(0, 900)}`).join("")).toBe("completed");
       await settled(run);
-      expect(landedSince(run, from)).toEqual(SECOND.features.map(featureId).sort());
+      // The last wiring task lands under the foundation.
+      expect(landedSince(run, from)).toEqual([...SECOND.features.map(featureId).sort(), "phase0-foundation"]);
       expectOnlySecondPlan(run);
     } finally {
       await run.close();

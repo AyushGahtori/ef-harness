@@ -69,7 +69,7 @@ const source = (file: string, brief: string): string => {
   if (name === "index") {
     return [...plannedSteps].sort().map((step) => `export * from "./${step}.ts";`).join("\n") + '\nexport * from "./contracts/auth-session.ts";\n';
   }
-  if (file.startsWith("tests/")) return 'import { test } from "node:test";\n\ntest("the task has a test of its own", () => {});\n';
+  if (file.startsWith("tests/") || file.startsWith("e2e/")) return 'import { test } from "node:test";\n\ntest("the task has a test of its own", () => {});\n';
   const exported = name.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
   // A check the planner added itself: the brief's assertion is the only place the expected value is said.
   if (file.includes("/contracts/")) {
@@ -83,7 +83,9 @@ const source = (file: string, brief: string): string => {
 function worker(text: string) {
   const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
   const scope = [...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "";
-  const files = scope.split(/[,\s]+/).filter((file) => file.endsWith(".ts"));
+  // The last wiring task may change the app's entry files, which exist: a real worker edits those or adds its end to
+  // end test. This one adds the test, a new file.
+  const files = scope.includes("e2e/**") ? ["e2e/journey.test.ts"] : scope.split(/[,\s]+/).filter((file) => file.endsWith(".ts"));
   const calls =
     step === 1 && files.length > 0
       ? files.map((file) => ({ name: "write_new_file", arguments: { path: file, content: source(file, text) } }))

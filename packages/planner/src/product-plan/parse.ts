@@ -21,6 +21,9 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
   return {
     problem: text(raw["problem"]),
     success: text(raw["success"]),
+    ...(records(raw["access"]).length > 0 ? { access: records(raw["access"]).map((item) => ({ actor: text(item["actor"]), open_by: text(item["open_by"]) })) } : {}),
+    ...(records(raw["removed"]).length > 0 ? { removed: records(raw["removed"]).map((item) => ({ id: text(item["id"]), by: text(item["by"]) })) } : {}),
+    ...(["local_machine", "managed_host", "own_servers"].includes(text(raw["runs_on"])) ? { runs_on: text(raw["runs_on"]) as "local_machine" } : {}),
     nothing_left_out: text(raw["nothing_left_out"]),
     actors: records(raw["actors"]).map((item) => ({
       name: text(item["name"]),
@@ -54,6 +57,7 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       object: text(item["object"]),
       // Only a clear yes allows: "False", "denied" or a missing value must not open anything.
       allowed: item["allowed"] === true || /^(?:true|yes)$/i.test(text(item["allowed"])),
+      ...(["own", "shared_view", "shared_change", "others"].includes(text(item["reaches"])) ? { reaches: text(item["reaches"]) as "own" } : {}),
       basis: texts(item["basis"]),
     })),
     lifecycles: records(raw["lifecycles"]).map((item) => ({
@@ -62,11 +66,12 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
       moves: records(item["moves"]).map((one) => ({ from: text(one["from"]), to: text(one["to"]), actor: text(one["actor"]) })),
       basis: texts(item["basis"]),
     })),
-    rules: records(raw["rules"]).map((item) => ({ id: text(item["id"]), text: text(item["text"]), basis: texts(item["basis"]) })),
+    rules: records(raw["rules"]).map((item) => ({ id: text(item["id"]), text: text(item["text"]), basis: texts(item["basis"]), ...(text(item["holds_by"]) === "leaving_out" ? { holds_by: "leaving_out" as const } : {}) })),
     assumptions: records(raw["assumptions"]).map((item) => ({
       text: text(item["text"] ?? item["assumption"]),
       why: text(item["why"]),
       if_wrong: text(item["if_wrong"]),
+      ...(text(item["offers"]) === "" ? {} : { offers: text(item["offers"]) }),
     })),
     settled_conflicts: records(raw["settled_conflicts"]).map((item) => ({
       inputs: texts(item["inputs"] ?? item["basis"]),

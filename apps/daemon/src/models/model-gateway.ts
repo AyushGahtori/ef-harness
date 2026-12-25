@@ -2667,18 +2667,14 @@ export class ModelGateway {
    * Reads the saved provider key once. The key is not logged or stored. Callers retry a failure themselves.
    */
   probeSavedProviderKey(): Promise<void> {
-    const routing = readConnectionRouting(this.connectionsCtx?.broker);
-    if (
-      routing.activeBackend &&
-      (routing.activeBackend.kind === "cli" ||
-        routing.activeBackend.kind === "oauth" ||
-        routing.activeBackend.kind === "local")
-    ) {
+    // Asked the way a task-writer call is routed: a subscription, a local model and one of OpenCode's own models need
+    // no saved key. A key (with its own address or not) is read.
+    const route = this.resolveConfiguredRouteForRole("taskAuthor");
+    if (route && route.kind !== "api") return Promise.resolve();
+    if (!route && parseOpenCodeHostModel(this.roleModelsOverride.taskAuthor ?? this.settingsRoleModel("taskAuthor"))) {
       return Promise.resolve();
     }
-    const preferred =
-      routing.activeBackend?.kind === "api" ? (routing.activeBackend.id as ApiKeyProviderId) : undefined;
-    return this.resolveCredentials(preferred).then(() => undefined);
+    return this.resolveCredentials(route ? (route.id as ApiKeyProviderId) : undefined).then(() => undefined);
   }
 
   private async resolveCredentials(preferredProvider?: ApiKeyProviderId): Promise<ProviderResolved> {

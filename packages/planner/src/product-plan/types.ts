@@ -39,6 +39,8 @@ export interface ProductPermission {
   readonly action: string;
   readonly object: string;
   readonly allowed: boolean;
+  /** Whose things this touches, as the model says it; anything else counts as `others`. */
+  readonly reaches?: "own" | "shared_view" | "shared_change" | "others";
   readonly basis: readonly string[];
 }
 
@@ -53,6 +55,8 @@ export interface ProductLifecycle {
 export interface ProductRule {
   readonly id: string;
   readonly text: string;
+  /** "leaving_out": kept by building nothing. Without it the rule is built. */
+  readonly holds_by?: "leaving_out";
   readonly basis: readonly string[];
 }
 
@@ -67,7 +71,13 @@ export interface ProductPlan {
   readonly permissions: readonly ProductPermission[];
   readonly lifecycles: readonly ProductLifecycle[];
   readonly rules: readonly ProductRule[];
-  readonly assumptions: readonly { readonly text: string; readonly why: string; readonly if_wrong: string }[];
+  /** `offers`: the capability of version 1 that lets the owner do what the assumption says they can. */
+  readonly assumptions: readonly { readonly text: string; readonly why: string; readonly if_wrong: string; readonly offers?: string }[];
+  /** Pages the owner wants open: the actor ("all" for every page) and the owner's exact words. */
+  readonly access?: readonly { readonly actor: string; readonly open_by: string }[];
+  /** What a change takes out of the plan before: the item's id (a lifecycle's thing) and the decision that does it. */
+  readonly removed?: readonly { readonly id: string; readonly by: string }[] | undefined;
+  readonly runs_on?: "local_machine" | "managed_host" | "own_servers";
   readonly settled_conflicts: readonly { readonly inputs: readonly string[]; readonly winner: string; readonly reason: string }[];
 }
 
@@ -94,6 +104,8 @@ export interface ProductPlanRecord {
   /** Facts looked up on the web; absent or empty when no source was looked up. */
   readonly research?: readonly ResearchFact[];
   readonly noSource?: NoSourceReason;
+  /** False for an app without screens (command line, API only): nothing is said about opening it. */
+  readonly screens?: boolean;
   readonly plan: ProductPlan;
   readonly problems: readonly string[];
   readonly sources: Readonly<Record<string, string>>;

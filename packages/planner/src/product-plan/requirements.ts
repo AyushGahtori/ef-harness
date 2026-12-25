@@ -1,6 +1,6 @@
 /** How the rest of planning reads the product plan: requirements, worker rules, the architect and the feature planner. */
 import { fitOwnerWords } from "./owner-words.js";
-import { runsAtHome, usedByOthers } from "./owner-pages.js";
+import { hosted, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPermission, ProductPlan } from "./types.js";
 import { sameName } from "./validate.js";
@@ -49,13 +49,14 @@ function quality(screens: boolean): readonly (readonly [string, string, string])
   return screens ? [...onScreen, ...always] : always;
 }
 
-const ABSENT = /\b(?:never|no|not|nothing|keine?)\b[^.]{0,40}?\b(?:payments?|e-?mails?|sms|messages?|notifications?|(?:other|outside|paid|external) services?|tracking|advertis\w*)\b|\bcosts? nothing\b|\bfree to (?:run|use)\b|\bworks on its own\b|\bruns? on [^.]*\bown computer\b/i;
+/** A rule with a condition or a second clause asks for something to happen, whatever its mark says. */
+const MORE_THAN_ONE = /[,;:]|[.!?]\s+\S|\b(?:and|but|if|when|unless|until|after|before|who|whose|which|und|aber|wenn|falls|nachdem|bevor|wer)\b/i;
 
 /**
- * A rule about the whole app that holds by leaving something out, or by where the app runs. There is nothing to build
- * for it: a task given one writes a function that always answers no.
+ * A rule about the whole app that is kept by building nothing: the model says so, and code only accepts it for one
+ * plain clause. Anything else is built.
  */
-export const holdsByAbsence = (rule: { readonly text: string }): boolean => ABSENT.test(rule.text);
+export const holdsByAbsence = (rule: { readonly text: string; readonly holds_by?: string }): boolean => rule.holds_by === "leaving_out" && !MORE_THAN_ONE.test(rule.text.trim());
 
 /** One per capability of the first version, rule, lifecycle and actor, and the quality requirements, each once. */
 export function productRequirements(
@@ -160,7 +161,7 @@ function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly stri
           ["QUAL-own-records", "A person sees and changes only what their permissions allow; asking for another person's record by its address is answered as not found."],
         ] as [string, string][])
       : []),
-    ...(screens && usedByOthers(plan) && runsAtHome([settled])
+    ...(screens && usedByOthers(plan) && !hosted(plan, answers)
       ? ([["QUAL-reachable", "Others use the app from their own devices: the start command serves the built pages and /api on the local network and prints the address to open. A development server stays on 127.0.0.1, and no file of the project or its data is ever sent."]] as [string, string][])
       : []),
     ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],

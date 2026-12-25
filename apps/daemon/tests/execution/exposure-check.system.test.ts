@@ -47,16 +47,16 @@ describe("what a stranger gets from the running app", () => {
     expect(await exposureProblems(url, built, exposure)).toEqual([]);
   });
 
-  it("takes as protected what only signed-in pages read, or what refuses by its own statuses", () => {
-    const screens = [{ signed_in: false, calls: ["contract:list-products"] }, { signed_in: true, calls: ["contract:list-products", "contract:list-orders"] }];
+  it("is every read whose contract says it refuses, whichever page calls it", () => {
     const contracts = [
-      { id: "contract:list-products", method: "GET", route: "/api/products" },
-      { id: "contract:list-orders", method: "GET", route: "/api/orders" },
-      { id: "contract:summary", method: "GET", route: "/api/summary", statuses: [{ code: 401 }] },
+      { id: "contract:session", method: "GET", route: "/api/session", statuses: [{ code: 200 }] },
+      { id: "contract:orders", method: "GET", route: "/api/orders", statuses: [{ code: 200 }, { code: 401 }] },
+      { id: "contract:summary", method: "GET", route: "/api/summary", statuses: [{ code: 403 }] },
       { id: "contract:one", method: "GET", route: "/api/orders/:id", statuses: [{ code: 401 }] },
     ];
-    expect(protectedReads(screens, contracts)).toEqual(["/api/orders", "/api/summary"]);
+    expect(protectedReads(contracts)).toEqual(["/api/orders", "/api/summary"]);
   });
+
 });
 
 describe("the app EF itself starts", () => {

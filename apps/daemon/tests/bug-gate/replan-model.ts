@@ -26,7 +26,9 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
     const { text, role } = request;
     if (role === "worker") {
       if (state.silentWorkers) return "silent";
-      const scope = ([...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "").split(/[,\s]+/).filter((file) => file.endsWith(".ts"));
+      const listed = ([...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "").split(/[,\s]+/).filter((file) => file.endsWith(".ts"));
+      // The last wiring task adds its end to end test: the entry files it may change exist already.
+      const scope = /e2e\/\*\*/.test([...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "") ? ["e2e/journey.test.ts"] : listed;
       const failing = options.fail?.() ?? null;
       if (failing !== null && scope.some((file) => file.endsWith(`/${failing}.ts`))) return reply({ say: "no", tool_calls: [{ name: "harness.submit_candidate", arguments: {} }] });
       const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
@@ -74,7 +76,7 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
   };
 
   function source(file: string, brief: string): string {
-    if (file.startsWith("tests/")) return 'import { test } from "node:test";\n\ntest("the task has a test of its own", () => {});\n';
+    if (file.startsWith("tests/") || file.startsWith("e2e/")) return 'import { test } from "node:test";\n\ntest("the task has a test of its own", () => {});\n';
     const [, slug, name] = /src\/([^/]+)\/(?:.*\/)?([^/]+)\.ts$/.exec(file) ?? [];
     if (name === "index") return `${[...(steps.get(slug!) ?? [])].sort().map((step) => `export * from "./${step}.ts";`).join("\n")}\n`;
     const exported = (name ?? "value").replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
