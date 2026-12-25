@@ -4,6 +4,7 @@ import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../sys
 import { fileSides } from "../../task-author/sides.js";
 import { ENVELOPE_MODULE, ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
 import { withOwnRisks } from "../../system-arch/risk-cover.js";
+import { journeyEnd } from "./journey-end.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
 import { hosted, usedByOthers } from "../../product-plan/owner-pages.js";
@@ -312,6 +313,14 @@ function assembleTasks(
     : primaryFlow
       ? `"${primaryFlow.title}" completes with visible result`
       : "the primary end-to-end journey completes with visible result";
+  // The result the last steps of a feature's own journey show: the feature whose address ends the main flow first.
+  const lastContract = [...(primaryFlow?.steps ?? [])].reverse().find((step) => step.contract !== undefined)?.contract;
+  const ownerFirst = input.nodes.find((node) => node.id === lastContract)?.fields.producer;
+  const end = [...input.featurePlans]
+    .filter(isRecord)
+    .sort((a, b) => Number(b.featureId === ownerFirst) - Number(a.featureId === ownerFirst))
+    .map((feature) => journeyEnd(feature.journey))
+    .find((found) => found !== null);
   const stackNames = arrayOf(draftWithNodes(input).stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`);
   // The starter's vite.config.ts already hands /api to this file (see phase0/foundation-files.ts).
   const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
@@ -331,7 +340,7 @@ function assembleTasks(
     // A file the setup wrote first is changed after it, never beside it.
     dependsOn: [...integrationIds, ...phase0.filter((task) => task.id === "P0.1" ? appFiles.length > 0 : task.writeScope.some((file) => appFiles.includes(file))).map((task) => task.id)],
     goal: `${starterRoutes
-      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
+      ? `List every feature\'s handler in the routes table of src/server.ts, one entry { method, path, handler } each, where handler is that file\'s export named after the method (GET, POST and so on), imported under its own name, import each page from its own file (never from a feature's index.ts), and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : `Start a server that hands every /api request to handleApi.${others}${onlyBuilt}`}`
       : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`}${pages === null ? "" : ` ${pages} is yours: it shows each page, imported from the page's own file.`}`,
@@ -341,9 +350,10 @@ function assembleTasks(
         kind: "ui",
         entryPoint: "e2e/journey.spec.ts",
         exportName: "",
-        input: e2eInput,
-        expected: e2eExpected,
-        assertion: "expect(page.getByRole('main')).toBeVisible()",
+        input: end?.input ?? e2eInput,
+        expected: end?.expected || e2eExpected,
+        // Only a plan whose journeys show nothing keeps the look at the page; the plan check reports that.
+        assertion: end?.assertion ?? "expect(page.getByRole('main')).toBeVisible()",
       },
     ],
     wave: master?.completionWave.index ?? maxWave + 1,

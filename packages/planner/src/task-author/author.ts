@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
-import { handlerMisfits, withHandlerForm } from "../phase0/handlers.js";
+import { handlerMisfits, unnamedHandlers, withHandlerForm } from "../phase0/handlers.js";
 import { checkMisfits } from "./check-fit.js";
 import { sideMisfits, withoutPagesInIndex } from "./sides.js";
 import { linkMisfits } from "../system-arch/nav.js";
@@ -292,7 +292,8 @@ async function authorOne(
     const { steps, ...rest } = raw;
     return { ...rest, scope_steps: steps };
   };
-  const checks = world.tasks.find((task) => task.id === taskId)?.checks ?? [];
+  const own = world.tasks.find((task) => task.id === taskId);
+  const checks = own?.checks ?? [];
   // What a move made twice answers, for the contracts this task is given.
   const cited = new Set(packet.task.contracts.map((contract) => contract.id));
   const moves = repeatedMoves(
@@ -323,7 +324,7 @@ async function authorOne(
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail), ...worded(detail).map((misfit) => `the task's text "${misfit.said}" disagrees with the contract (${misfit.why}). The contract is the truth: ${misfit.truth}`)];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? [...handlerMisfits(detail.exports, detail.scope_steps), ...(own ? unnamedHandlers(own, world.contracts, detail.exports) : [])] : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail), ...worded(detail).map((misfit) => `the task's text "${misfit.said}" disagrees with the contract (${misfit.why}). The contract is the truth: ${misfit.truth}`)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };

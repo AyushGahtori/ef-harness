@@ -231,6 +231,24 @@ interface Named {
 /** Reads that a real Request does not have. */
 const OTHER_READ = /\breq\.(?:body|cookies?|params|query|headers|url)\b|\brequest\.(?:cookies?|params|query)\b|\brequest\.body\.\w/;
 
+/**
+ * A task that writes a handler file and exports no handler at all, such as postOrder(db, input): the route table has
+ * nothing of it to list. One message that names the exports to make.
+ */
+export function unnamedHandlers(
+  task: { readonly featureId: string; readonly writeScope: readonly string[]; readonly contractIds: readonly string[] },
+  contracts: readonly { readonly id: string; readonly producer: string; readonly method?: string; readonly route: string }[],
+  exports: readonly Named[],
+): string[] {
+  if (!task.writeScope.some((file) => /\/(?:handlers?|api|routes)\//.test(file)) || exports.some((item) => HTTP_METHODS.test(item.name))) return [];
+  const served = contracts.filter((one) => task.contractIds.includes(one.id) && one.producer === task.featureId && HTTP_METHODS.test(one.method ?? ""));
+  if (served.length === 0) return [];
+  const wanted = [...new Set(served.map((one) => one.method!))].map((method) => handlerSignature(method)).join(" and ");
+  return [
+    `This task serves ${served.map((one) => `${one.method!} ${one.route}`).join(", ")}, and none of its exports is a route handler. The route table calls an export named after the method: export ${wanted}, and let it call your other functions.`,
+  ];
+}
+
 /** A sentence for each route handler of a task that the router could not call, and one for steps that read it so. */
 export function handlerMisfits(exports: readonly Named[], steps: readonly { readonly detail: string }[] = []): string[] {
   const handlers = exports.filter((item) => HTTP_METHODS.test(item.name));
