@@ -17,6 +17,8 @@ export interface UiLocator {
   readonly name?: string;
   /** The check says this must not be there. */
   readonly absent?: boolean;
+  /** The check may need something done first: seen counts, not seen is named and is no failure. */
+  readonly unsure?: boolean;
 }
 
 export interface UiCheckSpec {
@@ -31,22 +33,47 @@ const STEP_WORDS = /\b(?:add|adds|type|types|enter|press|click|tap|submit|fill|t
 const SAVED_FIRST = /\bwith (?!no\b|nothing\b|an empty\b).*\b(?:saved|stored|added|existing)\b/i;
 const ONLY_OPENED = /^\s*(?:$|[[{/#]|(?:a |the )?(?:person |user |visitor |guest )?(?:opens?|visits?|loads?|views?|looks?|goes to|go to|first visit|page|screen)\b|(?:no|none|nothing|without)\b|empty (?:list|page|database|store|table|input)\b)/i;
 
+const ENTERED = /\b(?:empty|blank|invalid|wrong|missing|duplicate)\s+(?!list\b|page\b|database\b|store\b|table\b|input\b|state\b)\p{L}|\S@\S|\bpassword\b/iu;
+/** Data the input says is there: "one placed order", "a bread named Rye", "... is available". */
+const DATA_FIRST = [
+  /^\s*(?:\d+|one|two|three|four|five|several)\s+(?!visit|time)\p{L}/iu,
+  /\b(?:[Nn]amed|[Cc]alled)\s+["'“]?[\p{Lu}\d]/u,
+  /\b(?:is|are)\s+(?:already\s+)?(?:available|placed|saved|listed|booked|sold out|in stock|published)\b/i,
+  /\b(?:a|an)\s+(?:placed|saved|stored|existing|booked|published|created)\s+\p{L}/iu,
+];
+const NOTHING = /\b(?:no|none|nothing|without)\b/i;
+const PLAIN_PAGE = /^\s*(?:GET\s+\/\S*|(?:(?:a|the|person|user|visitor|guest)\s+)*(?:(?:on|at)\s+)?(?:the\s+)?(?:(?:home|front|start|landing|main|fresh|new)\s*)+(?:page|screen|app)?\s*)$/i;
+/** In an input that says neither, what could still explain that the words are not there. */
+const MAY_EXPLAIN = /\d|["“”@]|(?<=\s)\p{Lu}\p{Ll}|\b(?:[Ss]igned|[Ll]ogged|for|with|by|after|existing|own|their|his|her|returning|sold|full|already|has|have|one|two)\b/u;
+
 /**
- * Whether what the check looks for shows only after somebody did something: "type Buy milk and press Add", or
- * "one placed order for Ann". The check only opens the page of a fresh app, so it can see neither: the feature's
- * journey does the typing, clicking and signing in.
+ * Whether what the check looks for shows only after somebody did something ("type Buy milk and press Add", "one
+ * placed order for Ann"), on a page that was merely opened, or whether the input does not tell. The check only opens
+ * the page of a fresh app; the feature's journey does the typing, clicking and signing in.
  */
-export function needsSteps(spec: Pick<UiCheckSpec, "input">): boolean {
-  return typeof spec.input === "string" && (STEP_WORDS.test(spec.input) || SAVED_FIRST.test(spec.input) || !ONLY_OPENED.test(spec.input));
+function before(input: unknown): "steps" | "opened" | "unclear" {
+  if (typeof input !== "string") return "opened";
+  if (STEP_WORDS.test(input) || SAVED_FIRST.test(input) || ENTERED.test(input)) return "steps";
+  if (!NOTHING.test(input) && DATA_FIRST.some((pattern) => pattern.test(input))) return "steps";
+  return ONLY_OPENED.test(input) || PLAIN_PAGE.test(input) ? "opened" : "unclear";
 }
+
+export const needsSteps = (spec: Pick<UiCheckSpec, "input">): boolean => before(spec.input) === "steps";
 
 /** Plans write the expected words with or without quotes around them. */
 export const expectedWords = (spec: Pick<UiCheckSpec, "expected">): string =>
   typeof spec.expected === "string" ? spec.expected.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").trim() : "";
 
-/** "Mark ready for Ann" is there only once Ann's order is: a name the check's own input brings in. Steps ("press Add task") name the controls. */
+/**
+ * "Mark ready for Ann" is there only once Ann's order is. A word comes in as data after "for", "by" or "named", or
+ * as a quoted value; a control that a step presses ("press 'Add'") is not data.
+ */
 function namesGivenData(locator: UiLocator, input: unknown): boolean {
-  const given = typeof input === "string" && !STEP_WORDS.test(input) ? [...input.matchAll(/(?<=[\s"'(])\p{Lu}[\p{L}\d]+/gu)].map((match) => match[0]) : [];
+  if (typeof input !== "string") return false;
+  const given = [...input.matchAll(/\b(?:[Ff]or|[Bb]y|[Nn]amed|[Cc]alled)\s+(?:(?:a|an|the)\s+)?["'“]?(\p{Lu}[\p{L}\d]*)/gu)].map((match) => match[1]!);
+  for (const match of input.matchAll(/(?<=^|[\s(:=])["'“]([^"'”]+)["'”](?!\p{L})/gu)) {
+    if (!/\b(?:press(?:es)?|clicks?|taps?)\s+(?:the\s+)?$/i.test(input.slice(0, match.index))) given.push(...match[1]!.split(/[^\p{L}\d]+/u).filter(Boolean));
+  }
   const words = new Set((locator.name ?? locator.value).split(/[^\p{L}\d]+/u));
   return given.some((word) => words.has(word));
 }
@@ -107,11 +134,14 @@ export function uiLocators(spec: UiCheckSpec): UiLocator[] {
     const absent = /\.not\.|\.toBeNull\(|toHaveLength\(\s*0\s*\)|toHaveCount\(\s*0\s*\)/.test(statement);
     for (const locator of locatorsIn(statement)) keep(absent ? { ...locator, absent: true } : locator);
   }
-  // With nothing to look for, the expected words must be on the page: a page that only renders proves nothing.
-  if (!stepped && found.size === 0 && routeOf(entry) === "/" && expectedWords(spec) !== "") {
-    keep({ by: "text", value: expectedWords(spec) });
-  }
-  return [...found.values()];
+  // With nothing to look for, the expected words must be on the page: a page that only renders proves nothing. When it
+  // is unclear what came first, they are looked for beside whatever else the check names.
+  const words = expectedWords(spec);
+  const unclear = before(spec.input) === "unclear";
+  const named = [...found.values()].some((locator) => (locator.name ?? locator.value).toLowerCase() === words.toLowerCase());
+  if (words !== "" && !stepped && (unclear ? !named : found.size === 0 && routeOf(entry) === "/")) keep({ by: "text", value: words });
+  const unsure = unclear && MAY_EXPLAIN.test(String(spec.input));
+  return [...found.values()].map((locator) => (unsure ? { ...locator, unsure: true } : locator));
 }
 
 export function describeLocator(locator: UiLocator): string {
@@ -185,10 +215,12 @@ export async function problemsOnPage(
   route: string,
   locators: readonly UiLocator[],
   /** Off for one task's check: the parts its page calls may belong to a task that is not built yet. */
-  { requests = true, behindSignIn }: {
+  { requests = true, behindSignIn, unseen }: {
     readonly requests?: boolean;
     /** Asked when something is missing and the page wants a password. True: a signed-out visitor cannot judge this page. */
     readonly behindSignIn?: (sentElsewhere: boolean) => boolean;
+    /** Told what was not seen and may rightly be missing. */
+    readonly unseen?: (what: string) => void;
   } = {},
 ): Promise<string[]> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -219,17 +251,19 @@ export async function problemsOnPage(
       if (isBlank) problems.push(`${route} rendered a blank page (no visible text or controls)`);
     }
     const missing: string[] = [];
+    const unsure: string[] = [];
     for (const locator of locators) {
       const target = findOnPage(page, locator).first();
       await target.waitFor({ state: locator.absent ? "hidden" : "visible", timeout: 5_000 }).catch(() => {
-        missing.push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
+        (locator.unsure === true ? unsure : missing).push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
       });
     }
-    if (missing.length > 0 && behindSignIn !== undefined && typeof page.evaluate === "function") {
+    if (missing.length + unsure.length > 0 && behindSignIn !== undefined && typeof page.evaluate === "function") {
       const seen = await page.evaluate<{ password?: boolean; at?: string } | null>(SIGN_IN_SCRIPT).catch(() => null);
       const place = (address: string): string => address.replace(/[?].*$/, "").replace(/\/+$/, "");
       if (seen?.password === true && behindSignIn(place(seen.at ?? "") !== place(route))) return problems;
     }
+    for (const what of unsure) unseen?.(what);
     return [...problems, ...missing];
   } finally {
     await context.close();
@@ -278,9 +312,13 @@ export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promi
     try {
       const route = routeOf(spec.entryPoint);
       let sentToSignIn = false;
+      const notSeen: string[] = [];
       // Sent to the sign-in page is what the app should do with a visitor: the finished app is used signed in.
-      const problems = await problemsOnPage(browser, app.baseUrl!, route, uiLocators(spec), { requests: false, behindSignIn: (elsewhere) => (sentToSignIn = elsewhere) });
-      return { pass: problems.length === 0, blocked: false, detail: problems.length === 0 && sentToSignIn ? `${route} sends a visitor to the sign-in page; what it shows after signing in was not looked at here` : problems.join("; ") };
+      const problems = await problemsOnPage(browser, app.baseUrl!, route, uiLocators(spec), { requests: false, behindSignIn: (elsewhere) => (sentToSignIn = elsewhere), unseen: (what) => notSeen.push(what) });
+      const passed = problems.length === 0;
+      const signIn = passed && sentToSignIn ? `${route} sends a visitor to the sign-in page; what it shows after signing in was not looked at here` : "";
+      const unchecked = notSeen.length === 0 ? "" : `not checked, because the check does not say what comes first: ${notSeen.join("; ")}`;
+      return { pass: passed, blocked: false, detail: [...problems, signIn, unchecked].filter(Boolean).join("; ") };
     } finally {
       await app.stop();
     }

@@ -13,7 +13,7 @@ Yes, for both test apps. A Claude model (small, low or medium effort) played the
 | "Change the button text to Save" | Kept after your yes | Works | 4 | in the total | in the total |
 | "Add due dates to the tasks" | Yes | Works, tasks from before are kept | in the total | in the total | in the total |
 | **Total for the to-do project** | | | **383** | **1,700,243 / 99,773** | **$10.63** |
-| An app for my shop (a bakery), last plan and build | Yes, after EF repaired the app itself | 26 of 26 checks, all features | 464 | 3,340,871 / 329,582 | see below |
+| An app for my shop (a bakery), last plan and build | Yes, after EF repaired the app itself | 26 of 26 checks, all features | 357 | 2,429,844 / 189,013 | see below |
 | **Total for the bakery project**, with two older plans that were thrown away | | | **827** | **6,453,549 / 795,218** | **$88.47** |
 
 What you should know about these numbers:

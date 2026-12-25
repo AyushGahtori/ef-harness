@@ -140,6 +140,8 @@ export function unsentText(reason: string): string {
 export class EfTurns {
   /** Outcomes prepared by slash commands; the next brain call for that session says them verbatim. */
   readonly scripted = new Map<string, TurnOutcome>();
+  /** Sessions whose latest message is a line EF posted itself. */
+  readonly ownLast = new Set<string>();
   private openStreams = 0;
   private readonly streamWaiters: Array<() => void> = [];
   private readonly cardKeys = new Set<string>();

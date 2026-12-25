@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
 import { AGENT_ID, PROVIDER_ID, registerBrainProvider, registerEfAgent } from "./agent.js";
-import { BRAIN_PACKAGE, HarnessdBrainModel } from "./brain-model.js";
+import { BRAIN_PACKAGE, HarnessdBrainModel, noteOwnLine } from "./brain-model.js";
 import { EfChatActions } from "./chat-actions.js";
 import { CoexistenceGuard } from "./coexistence.js";
 import { registerCommands, statusText } from "./commands.js";
@@ -304,6 +304,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       for (const kind of ["context", "generate"] as const) {
         await hostStep(log, `${kind}_hook`, () =>
           ctx.session.hook(kind, (event) => {
+            if (kind === "context") noteOwnLine(turns.ownLast, event.sessionID, event.messages);
             hostModels.applyContext(event as never);
           }),
         );

@@ -33,3 +33,22 @@ it("accepts a menu drawn from a list, a router link and a hash address", () => {
   const router = app({ "src/App.tsx": `<Link to="/order?new=1">Order</Link>; <Route path="/about" />; <a href="#/help">Help</a>` });
   expect(pagesNobodyFinds(router, ["/order", "/about", "/#/help"])).toEqual(["/about"]);
 });
+
+it("accepts one mention in code whose links are computed, outside the page itself and the page table", () => {
+  const code: Record<string, string> = {
+    ternary: 'export const N = ({ u }) => <a href={u ? "/order" : "/login"}>Go</a>;',
+    tuple: 'export const N = () => <>{[["/order", "Order"]].map(([to, label]) => <a key={to} href={to}>{label}</a>)}</>;',
+    pushState: 'export const go = () => history.pushState(null, "", "/order");',
+    constant: 'const R = { order: "/order" }; export const N = () => <a href={R.order}>Order</a>;',
+  };
+  for (const [name, text] of Object.entries(code)) expect(pagesNobodyFinds(app({ "src/Nav.tsx": text }), ["/order"]), name).toEqual([]);
+});
+
+it("still names a page whose only mentions are its own file and the page table", () => {
+  const root = app({
+    "src/App.tsx": `const pages = { "/": Shop, "/order": Order }; <Route path="/order" element={<Order />} />; app.get("/order", page); if (location.pathname === "/order") draw();`,
+    "src/pages/order.tsx": `const here = "/order";`,
+    "src/Menu.tsx": `menu.map((item) => <a href={item.path}>{item.label}</a>);`,
+  });
+  expect(pagesNobodyFinds(root, ["/order"])).toEqual(["/order"]);
+});

@@ -77,7 +77,40 @@ describe("UI checks have no stub file", () => {
   it("knows which pages a journey opens signed in", () => {
     const journeys = [{ steps: [{ do: "goto", path: "/open" }, { do: "fill", target: "label=Password", value: "x" }, { do: "goto", path: "/owner/products" }, { do: "click", target: "role=button[name=Add product]" }] }];
     expect(stepsSignedInOn("/owner/products", journeys)).toContain("add product");
-    expect(stepsSignedInOn("/open", journeys)).toBe("");
-    expect(stepsSignedInOn("/other", journeys)).toBe("");
+    expect(stepsSignedInOn("/open", journeys)).toBeNull();
+    expect(stepsSignedInOn("/other", journeys)).toBeNull();
+  });
+  it("looks for the expected words when it cannot tell whether something had to happen first", () => {
+    const check = (input: string) => ({ entryPoint: "/", input, expected: "Fresh bread every day", assertion: "visible" });
+    const words = { by: "text", value: "Fresh bread every day" };
+    for (const input of ["open the page", "the home page", "Visitor on the front page", "a fresh app", "GET /"]) {
+      expect(needsSteps({ input }), input).toBe(false);
+      expect(uiLocators(check(input)), input).toEqual([words]);
+    }
+    // Nothing explains why the words would be missing: not seeing them fails.
+    expect(uiLocators(check("Startseite öffnen"))).toEqual([words]);
+    // Something might: the words are looked for, and not seeing them is named instead.
+    expect(uiLocators(check("a returning customer of the Corner Bakery"))).toEqual([{ ...words, unsure: true }]);
+    for (const input of ["a bread named Sourdough at 4.50 euros is available", "one placed order for Ann", "empty name", "ann@example.org and her password", "two products"]) {
+      expect(needsSteps({ input }), input).toBe(true);
+    }
+  });
+
+  it("drops a named control only when the word of the name comes in as data", () => {
+    const locators = (entry: string, input: string) => uiLocators({ entryPoint: `/ ${entry}`, input, expected: "x" });
+    expect(locators("role=button[name=Order]", "one placed order, with the Order button shown")).toHaveLength(1);
+    expect(locators("role=button[name=Mark ready for Ann]", "one placed order for Ann")).toEqual([]);
+    expect(locators("role=link[name=Sourdough]", "a bread named Sourdough is available")).toEqual([]);
+    expect(locators("role=link[name=Rye]", 'one saved bread "Rye"')).toEqual([]);
+  });
+
+  it("counts a part as seen only when a journey clicks it or expects it, not when its name stands anywhere", () => {
+    const steps = [{ do: "goto", path: "/login" }, { do: "fill", target: "label=Password", value: "x" }, { do: "goto", path: "/owner/orders" }, { do: "expectText", text: "No orders yet" }];
+    const seen = stepsSignedInOn("/owner/orders", [{ steps }])!;
+    expect(seen).toContain("no orders yet");
+    for (const name of ["orders\"", "goto", "path", "password", "target"]) expect(seen, name).not.toContain(name);
+    expect(stepsSignedInOn("/owner/orders", [{ steps: steps.slice(0, 3) }])).toBe("");
+    const check = { entryPoint: "/owner/orders", input: "one placed order", expected: "Orders" };
+    expect(unseenAfterSteps([check], [{ featureId: "F", steps: steps.slice(0, 3) }], [{ featureId: "F", status: "passed" }])).toHaveLength(1);
   });
 });

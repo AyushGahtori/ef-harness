@@ -374,6 +374,8 @@ export interface ScreenSpec {
   readonly signed_in?: boolean;
   /** Links and buttons inside other pages that lead here; menus are added by code. */
   readonly reached_from?: readonly { readonly from: string; readonly words: string }[];
+  /** The page's own short title, in the brief's language. */
+  readonly title?: string;
 }
 
 /** WP14 operations: where it runs and how it is deployed, logged, backed up and rolled back. */

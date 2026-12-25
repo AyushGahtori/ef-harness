@@ -9,8 +9,8 @@ import path from "node:path";
 const FROM_OUTSIDE = /reset|verif|confirm|invit|callback|unsubscribe|activate|webhook/i;
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function sources(root: string): string[] {
-  const out: string[] = [];
+function sources(root: string): { readonly file: string; readonly text: string }[] {
+  const out: { file: string; text: string }[] = [];
   const walk = (dir: string): void => {
     let entries: fs.Dirent[];
     try {
@@ -23,7 +23,7 @@ function sources(root: string): string[] {
       if (entry.isDirectory()) {
         if (!/^(?:node_modules|dist|build|out|coverage|tests?|e2e|scripts|__tests__|test-env|\..*)$/.test(entry.name)) walk(file);
       } else if (/\.(?:[cm]?[jt]sx?|html|vue|svelte)$/.test(entry.name) && !/\.(?:test|spec|d|config)\.[cm]?[jt]sx?$/.test(entry.name)) {
-        out.push(fs.readFileSync(path.join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""));
+        out.push({ file, text: fs.readFileSync(path.join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "") });
       }
     }
   };
@@ -31,17 +31,34 @@ function sources(root: string): string[] {
   return out;
 }
 
+/** The file that draws the page: `pages/order.tsx`, `app/order/page.tsx`, `order.html`. */
+function isOwnFile(file: string, address: string): boolean {
+  const name = escape(address.replace(/^#?\/+|\/+$/g, ""));
+  return name !== "" && new RegExp(`(?:^|/)(?:(?:pages|app|routes|views|screens)/(?:\\([^/]*\\)/)*${name}(?:/(?:page|index|\\+page))?|${name})\\.(?:[cm]?[jt]sx?|html|vue|svelte)$`, "i").test(file);
+}
+
+/** Where a page is declared, not led to: a route table, a `<Route>`, a server route, a test of the address. */
+function inPageTable(quoted: string): RegExp {
+  return new RegExp(
+    `<Route\\b[^>]*?\\bpath=\\{?\\s*${quoted}|\\.(?:get|all|use|route)\\(\\s*${quoted}|(?:\\bcase\\s+|[=!]==?\\s*)${quoted}|${quoted}\\s*:\\s*(?:\\(\\s*\\)\\s*=>\\s*)?<?[A-Z]|\\bpath\\s*:\\s*${quoted}\\s*,\\s*(?:component|element|page|render)\\b`,
+    "g",
+  );
+}
+
 /** The pages in `routes` no link, button or redirect in the code leads to. The front page is where people start. */
 export function pagesNobodyFinds(root: string, routes: readonly string[]): string[] {
-  const text = sources(root).join("\n");
-  // `items.map((item) => <a href={item.path}>)`: the addresses stand in a list, away from the link.
-  const listed = /\b(?:href|to)=\{(?!\s*["'`])/.test(text);
+  const files = sources(root);
+  const text = files.map((source) => source.text).join("\n");
+  // Links put together while running: `href={item.path}`, `pushState`, `{ order: "/order" }`. One mention is then enough.
+  const computed = /\b(?:href|to)=\{(?!\s*["'`])|\b(?:pushState|replaceState)\(|[\w$]["']?\s*:\s*["'`]#?\/[\w-]/.test(text);
   return routes.filter((route) => {
     const address = route.replace(/^\/#/, "#").replace(/[?].*$/, "");
     if (address === "/" || address === "#/" || FROM_OUTSIDE.test(address)) return false;
     const quoted = `["'\`]${escape(address)}/?(?:[?#][^"'\`]*)?["'\`]`;
     const led = new RegExp(`(?:\\b(?:href|to|action|location|redirect(?:To)?)["']?\\s*[=:]\\s*\\{?\\s*|\\b(?:navigate|push|replace|assign|open|redirect|go(?:To)?|setRoute|setPage)\\(\\s*(?:\\d+\\s*,\\s*)?)${quoted}`, "i");
     if (led.test(text)) return false;
-    return !(listed && [...text.matchAll(new RegExp(quoted, "g"))].length > 1);
+    if (!computed) return true;
+    const mention = new RegExp(quoted);
+    return !files.some((source) => !isOwnFile(source.file, address) && mention.test(source.text.replace(inPageTable(quoted), "")));
   });
 }

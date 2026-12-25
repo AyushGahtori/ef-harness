@@ -233,7 +233,7 @@ export function readScreensByFeature(db: { readonly writer: { all: (sql: string)
   const screens = new Map<string, ScreenInput[]>();
   const rows = db.writer.all("SELECT fields FROM nodes WHERE id LIKE 'screen:%' AND kind = 'arch_node' AND status = 'active' ORDER BY id") as readonly { fields?: unknown }[];
   for (const row of rows) {
-    const fields = JSON.parse(String(row.fields ?? "{}")) as { route?: unknown; purpose?: unknown; screen_owner?: unknown; calls?: unknown; signed_in?: unknown; reached_from?: unknown };
+    const fields = JSON.parse(String(row.fields ?? "{}")) as { route?: unknown; purpose?: unknown; screen_owner?: unknown; calls?: unknown; signed_in?: unknown; reached_from?: unknown; page_title?: unknown };
     if (typeof fields.route !== "string" || typeof fields.screen_owner !== "string") continue;
     const list = screens.get(fields.screen_owner) ?? [];
     list.push({ route: fields.route, purpose: String(fields.purpose ?? ""), calls: Array.isArray(fields.calls) ? fields.calls.map(String) : [], ...(navScreens([fields])[0] ?? {}) });

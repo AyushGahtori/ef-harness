@@ -15,13 +15,23 @@ export interface ResolvedFile {
   readonly root: string;
 }
 
+function isSettingsExample(file: string): boolean {
+  return /(?:^|[\\/])\.env\.(?:example|sample|template)$/i.test(file);
+}
+
+/** People do paste real keys into the example of their settings: a model sees the names and the notes, never a value. */
+export function withoutValues(file: string, lines: readonly string[]): readonly string[] {
+  if (!isSettingsExample(file)) return lines;
+  return lines.map((line) => /^\s*(?:#\s*)?(?:export\s+)?[\w.-]+\s*=/.exec(line)?.[0] ?? (/^\s*#[^=:]*$/.test(line) ? line : ""));
+}
+
 export function isSecretFile(filePath: string): boolean {
   const normalized = filePath.replaceAll("\\", "/");
   const segments = normalized.split("/");
   if (segments.some((segment) => segment.toLowerCase() === ".git")) return true;
   const base = path.basename(normalized).toLowerCase();
-  // The example lists names without values, and is in git for everybody to read.
-  if (/^\.env\.(?:example|sample|template)$/.test(base)) return false;
+  // Readable for its names; its values are taken out by `withoutValues`.
+  if (isSettingsExample(base)) return false;
   if (base.startsWith(".env")) return true;
   if (base.endsWith(".pem") || base.endsWith(".key")) return true;
   return false;

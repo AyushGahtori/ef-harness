@@ -32,11 +32,12 @@ describe("how people get around", () => {
   });
 
   it("finds a page nobody can reach, a link from no page, and no way in or out", () => {
-    const broken = navPlan([screen("/"), screen("/orders/:id"), screen("/about", { reached_from: [{ from: "/nowhere", words: "About" }] }), screen("/owner/orders", { signed_in: true })], []);
+    const broken = navPlan([screen("/"), screen("/orders/:id"), screen("/about", { reached_from: [{ from: "/nowhere", words: "About" }] }), screen("/owner/orders", { signed_in: true })], [{ route: "POST /api/session", method: "POST", request_type: "{ password: string }", statuses: [{ code: 200 }, { code: 401 }] }]);
     expect(broken.problems.join(" ")).toContain("/orders/:id");
     expect(broken.problems.join(" ")).toContain("/nowhere");
-    expect(broken.problems.join(" ")).toContain("no sign-in page");
-    expect(broken.problems.join(" ")).toContain("no way to sign out");
+    expect(broken.problems.join(" ")).toContain("Add the sign-in page");
+    const open_ = navPlan([screen("/"), screen("/login"), screen("/owner", { signed_in: true })], []);
+    expect(open_.problems.join(" ")).toContain("no way to sign out");
   });
 
   it("writes the exact words for whoever draws the menu", () => {
@@ -55,5 +56,50 @@ describe("how people get around", () => {
     const [first, second] = linkedJourneys(journeys, nav);
     expect(first).toEqual([{ do: "goto", path: "/" }, { do: "click", target: "role=link[name=Order for pickup]" }, { do: "expectText", text: "a" }]);
     expect(second).toEqual(journeys[1]);
+  });
+});
+
+describe("a journey that is signed in", () => {
+  const nav = navPlan([screen("/"), screen("/order"), screen("/login"), screen("/owner", { signed_in: true })], [{ route: "/api/logout", method: "POST" }]);
+  const signIn = [{ do: "goto", path: "/login" }, { do: "fill", target: "label=Password", value: "secret12" }, { do: "click", target: "role=button[name=Sign in]" }] as const;
+
+  it("keeps typed addresses until it signs out", () => {
+    const journey = [...signIn, { do: "goto", path: "/order" }] as const;
+    // Signed out, the link to the sign-in page is clicked; signed in, the public menu is not there.
+    expect(linkedJourneys([journey], nav)[0]!.at(-1)).toEqual({ do: "goto", path: "/order" });
+    const after = [...signIn, { do: "click", target: "role=button[name=Sign out]" }, { do: "goto", path: "/order" }] as const;
+    expect(linkedJourneys([after], nav)[0]!.at(-1)).toEqual({ do: "click", target: "role=link[name=Order]" });
+  });
+});
+
+describe("pages known by what they do", () => {
+  const contracts = [
+    { id: "c-in", method: "POST", route: "/api/sitzung", request_type: "{ email: string; password: string }", statuses: [{ code: 200 }, { code: 401 }] },
+    { id: "c-out", method: "DELETE", route: "/api/sitzung" },
+    { id: "c-new", method: "POST", route: "/api/konto", request_type: "{ email: string; password: string }", statuses: [{ code: 201 }, { code: 409, error_code: "EMAIL_TAKEN" }] },
+    { id: "c-first", method: "POST", route: "/api/einrichten", request_type: "{ password: string }", statuses: [{ code: 201 }, { code: 409, error_code: "OWNER_EXISTS" }] },
+  ];
+  const german = [screen("/"), screen("/bestellen", { title: "Bestellen" }), screen("/anmelden", { calls: ["c-in"] }), screen("/konto-anlegen", { calls: ["c-new"] }), screen("/start", { calls: ["c-first"] }), screen("/verwaltung", { signed_in: true })];
+
+  it("finds sign-in, sign-up, first-run setup and sign-out without English addresses", () => {
+    const nav = navPlan(german, contracts);
+    const page = (route: string) => nav.pages.find((item) => item.route === route)!;
+    expect(nav.publicMenu).toEqual([{ route: "/", words: "Home" }, { route: "/bestellen", words: "Bestellen" }, { route: "/anmelden", words: "Anmelden" }]);
+    expect(nav.signOut).toBe(true);
+    expect(page("/konto-anlegen").from.join()).toContain('"Konto anlegen" on /anmelden');
+    expect(page("/start").from.join()).toContain("while no account exists");
+    expect(nav.problems).toEqual([]);
+    expect(navLines(nav, "src/App.tsx")[0]).not.toContain('"Sign out"');
+  });
+
+  it("links sign-up from sign-in", () => {
+    const nav = navPlan([screen("/"), screen("/login"), screen("/register"), screen("/account", { signed_in: true })], [{ route: "/api/logout", method: "POST" }]);
+    expect(navLines(nav, "src/App.tsx")).toContain('The page /login has a link "Register" to /register.');
+    expect(nav.pages.find((item) => item.route === "/register")!.from.join()).not.toContain("no account exists");
+  });
+
+  it("says nothing about a sign-in it cannot recognise", () => {
+    const nav = navPlan([screen("/"), screen("/anmelden"), screen("/verwaltung", { signed_in: true })], []);
+    expect(nav.problems).toEqual([]);
   });
 });

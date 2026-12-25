@@ -135,7 +135,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
   const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule });
   // How people get from page to page, from the screens of the design. An existing repository has its own menus.
-  const nav = rule === null ? null : navPlan(navScreens(active.filter((node) => node.fields.arch_role === "screen").map((node) => node.fields)), contracts.map((item) => ({ route: item.route ?? "", ...(item.method !== undefined ? { method: item.method } : {}) })));
+  const nav = rule === null ? null : navPlan(navScreens(active.filter((node) => node.fields.arch_role === "screen").map((node) => node.fields)), contracts);
   const menu = nav === null || rule === null ? [] : navLines(nav, menuFile(rule));
   // With the starter's router there is one error shape, whatever was drafted.
   const errorEnvelope = starterRoutes ? "{ ok: false, error: { code: string; message: string } }" : typeof draft.error_envelope === "string" ? draft.error_envelope : "";

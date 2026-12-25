@@ -56,7 +56,8 @@ export type BrainInput =
   | { readonly kind: "answers"; readonly toolCallId: string; readonly resultText: string }
   | { readonly kind: "empty" };
 
-export function latestInput(prompt: readonly PromptMessage[]): BrainInput {
+/** `own`: the latest message is a line EF posted, which the context hook saw from the message's metadata. */
+export function latestInput(prompt: readonly PromptMessage[], own = false): BrainInput {
   for (let index = prompt.length - 1; index >= 0; index -= 1) {
     const message = prompt[index];
     if (!message || message.role === "system") continue;
@@ -75,7 +76,7 @@ export function latestInput(prompt: readonly PromptMessage[]): BrainInput {
       const { files, skipped } = messageFiles(parts(message));
       const said = [text, ...skipped].filter(Boolean).join("\n") || (files.length > 0 ? "I attached these files." : "");
       // A turn the host runs again after a restart can end in a line EF posted itself: nobody said it, so nothing is asked.
-      if (said.length === 0 || (files.length === 0 && ownLines(message))) return { kind: "empty" };
+      if (said.length === 0 || (files.length === 0 && own)) return { kind: "empty" };
       return { kind: "text", text: said, messageCount: index + 1, ...(files.length > 0 ? { files } : {}) };
     }
     return { kind: "empty" };
@@ -83,10 +84,15 @@ export function latestInput(prompt: readonly PromptMessage[]): BrainInput {
   return { kind: "empty" };
 }
 
-const ownLines = (message: PromptMessage): boolean =>
-  parts(message)
-    .filter((part) => part.type === "text")
-    .every((part) => (part.text ?? "").startsWith("[EF] "));
+/**
+ * Notes whether the message a turn answers is one EF posted. Only the host's context hook gets the stored metadata (it
+ * is not sent to the model), and a person may paste a line of EF's to ask about it, so the words do not tell.
+ */
+export function noteOwnLine(own: Set<string>, sessionID: string, messages: readonly unknown[]): void {
+  const last = (messages as readonly { readonly role?: string; readonly metadata?: { readonly ef?: unknown } }[]).filter((message) => message.role !== "system").at(-1);
+  if (last?.role === "user" && last.metadata?.ef) own.add(sessionID);
+  else own.delete(sessionID);
+}
 
 /** Stable across OpenCode's retries of the same model call, different for a repeated sentence later on. */
 export function opIdFor(sessionID: string, input: Extract<BrainInput, { kind: "text" }>): string {
@@ -142,7 +148,7 @@ export class HarnessdBrainModel {
         ? { turnId: resumeTurnId, offset: resumeOffset }
         : undefined;
     const workItemId = headerOf(options.headers, "x-ef-work-item-id");
-    const input = latestInput(options.prompt);
+    const input = latestInput(options.prompt, this.turns.ownLast?.has(sessionID) === true);
     const turns = this.turns;
     const client = this.client;
     const log = this.log;

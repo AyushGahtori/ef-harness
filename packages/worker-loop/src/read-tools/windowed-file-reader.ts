@@ -19,6 +19,7 @@ import {
   relativePosix,
   resolvePackageFile,
   resolveReadableFile,
+  withoutValues,
 } from "./path-guard.js";
 import { wrapData } from "./provenance.js";
 import { compileSafeRegex } from "./safe-regex.js";
@@ -200,7 +201,7 @@ export class WindowedFileReader {
       const relative = relativePosix(this.worktreeReal, full);
       const buffer = fs.readFileSync(full);
       if (containsNul(buffer)) continue;
-      const lines = splitLines(buffer.toString("utf8"));
+      const lines = withoutValues(relative, splitLines(buffer.toString("utf8")));
       for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index] ?? "";
         const found = expression.execAll(line);
@@ -271,7 +272,7 @@ export class WindowedFileReader {
       range === undefined && allLines.length > this.readLineCap
         ? this.outlineExtractor.extract(resolved.relativePath, source)
         : [];
-    const numbered = selected.map((line, offset) =>
+    const numbered = withoutValues(resolved.relativePath, selected).map((line, offset) =>
       renderNumberedLine(line, window.startIndex + offset + 1, allLines.length, this.redactor),
     );
     const omittedLineCount = Math.max(0, requestedCount - numbered.length);
