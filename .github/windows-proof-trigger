@@ -1,3 +1,2 @@
-Change this number and push to run the Windows proof again: 30
+Change this number and push to run the Windows proof again: 31
 # A line "only: <group>" runs that group alone; without it, every group.
-only: desktop-smoke
