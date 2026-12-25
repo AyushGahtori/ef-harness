@@ -27,6 +27,8 @@ export interface GoldFeature {
 }
 
 export interface AssembledPlan {
+  /** See GoldPlanInput.testCommand. */
+  readonly testCommand?: string | null;
   readonly entities: readonly GoldEntity[];
   readonly contracts: readonly GoldContract[];
   readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
@@ -140,6 +142,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     flows,
     conventions: [...conventions, ...blocks],
     handlers: starterRoutes,
+    ownTests: input.testCommand !== undefined,
     browser: rule === "vite",
     errorEnvelope,
     stack,
@@ -151,7 +154,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
@@ -763,6 +766,7 @@ function readRequirementGroups(value: unknown): {
 function authorWorld(input: {
   readonly browser: boolean;
   readonly handlers: boolean;
+  readonly ownTests: boolean;
   readonly tasks: readonly GoldTask[];
   readonly contracts: readonly GoldContract[];
   readonly entities: readonly GoldEntity[];
@@ -848,6 +852,7 @@ function authorWorld(input: {
     conventions: input.conventions,
     ...(input.handlers ? { handlers: true } : {}),
     ...(input.browser ? { browser: true } : {}),
+    ...(input.ownTests ? { efRunner: false } : {}),
     errorEnvelope: input.errorEnvelope,
     finalChecks: input.active.flatMap((node) => {
       const steps = node.kind === "check" && node.fields.gate === "feature_journey" ? parseJourneySteps(node.fields.journey_steps) : [];

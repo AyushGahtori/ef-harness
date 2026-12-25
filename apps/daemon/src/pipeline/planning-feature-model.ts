@@ -1,5 +1,6 @@
 /** PlanningStage: the feature-model port (model guard, feature sessions, task author). */
 
+import { ownTestCommand } from "./own-test-command.js";
 import { fitPlanChecks } from "./check-fitting.js";
 import { saveCheckNotes } from "./plan-walk.js";
 import { isTransientNetworkError, networkRetryDelaysWithin, withNetworkRetry } from "./network-retry.js";
@@ -743,6 +744,7 @@ export async function authorTaskDetails(
       featurePlans,
       tasks: [],
       masterPlan,
+      ...ownTestCommand(self.stateDb, self.workspaceDir),
     });
     // The first model call for a task is that task's start: "Writing task 12 of 70: <title>". Derived details make no call, so they print no line.
     const taskTotal = world.tasks.length;
