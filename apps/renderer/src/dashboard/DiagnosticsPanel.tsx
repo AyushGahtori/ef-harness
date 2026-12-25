@@ -1,4 +1,5 @@
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { CodingToolCard } from "./CodingToolCard.js";
 import { ActionButton } from "./ActionButton.js";
 import { codingToolStatus } from "./runtime-status.js";
 import { modelCallStats } from "./diagnostics-stats.js";
@@ -84,6 +85,8 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
             </ul>
             <div className="ef-muted-line">{report?.checkedAt ? `Last checked ${clock(report.checkedAt)}` : "Not checked yet"}</div>
           </section>
+
+          <CodingToolCard view={view} />
 
           <section className="ef-card">
             <h3 className="ef-section-title">Model calls</h3>

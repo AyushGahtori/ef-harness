@@ -2375,6 +2375,16 @@ export class HarnessDaemon {
 
   /** Plain-words history of each project, kept beside its database. */
   private readonly activityFeed = new ActivityFeed({
+    namesFor: (projectId) =>
+      runInProject(projectId, () => {
+        const project = this.projectRuntime?.activeProject();
+        if (!project || project.projectId !== projectId) return null;
+        const plan = readPersistedPlan(project.stateDb);
+        return {
+          task: (id) => plan.tasks.find((task) => task.taskId === id)?.title,
+          feature: (id) => plan.features.find((feature) => feature.id === id)?.title,
+        };
+      }),
     fileFor: (projectId) =>
       runInProject(projectId, () => {
         const summary = this.projectRuntime?.activeProjectSummary();

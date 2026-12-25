@@ -675,6 +675,10 @@ export class SingleAppShell {
       this.approvePlanStart(body.planPreview?.preset ?? this.planPreset, command === "plan-approve-start");
       return;
     }
+    if (command === "land:mine") {
+      this.putInFolder();
+      return;
+    }
     if (command === "plan:forecast") {
       if (this.connection !== "live") return;
       const id = this.requestPlanRpc("plan.get", {});
@@ -1130,6 +1134,33 @@ export class SingleAppShell {
         ? { ok: true, message: "Saved. You can now start the build." }
         : { ok: false, message: "The choice was not saved." },
     );
+  }
+
+  /**
+   * "Put it in my folder", the same two calls as the chat's card: look first, and touch nothing when the person's own
+   * edits and the build changed the same files. The screen then offers a new branch instead.
+   */
+  private putInFolder(): void {
+    const projectId = this.projectId();
+    this.runAction("land:mine", "landing.preflight", { projectId }, "Looking at your folder…", (body) => {
+      const look = replyRecord(body);
+      if (typeof look.unlandedCommits !== "number") return { ok: false, message: typeof look.reason === "string" ? look.reason : "Your folder could not be read. Nothing was changed." };
+      this.store.setReply("landing.preflight", projectId, look);
+      this.refresh();
+      if (look.unlandedCommits === 0) return { ok: true, message: "Your app is already in your folder." };
+      if (look.path === "C" && look.detachedHead !== true) return { ok: false, message: "Nothing was changed yet. Choose what to do below." };
+      // After this answer is settled, so the next one reports on the same button.
+      queueMicrotask(() =>
+        this.runAction("land:mine", "landing.execute", { projectId, commit: look.harnessIntegrationSha }, "Putting it in your folder…", (done) => {
+          const result = replyRecord(done);
+          queueMicrotask(() => this.activate(control("landing.status", { projectId })));
+          return result.ok === true
+            ? { ok: true, message: "Done. Your app is in your folder." }
+            : { ok: false, message: typeof result.reason === "string" ? result.reason : "Nothing in your folder was changed." };
+        }),
+      );
+      return { ok: true, message: "Putting it in your folder…" };
+    });
   }
 
   notePlanRpcResult(method: string, body: unknown): void {

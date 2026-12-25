@@ -167,6 +167,7 @@ export function DashboardShell(props: DashboardProps) {
     [onDispatchCanvasRpc],
   );
   const handleSwitchBoard = useCallback(() => onSelectTab("board"), [onSelectTab]);
+  const handleOpenPreview = useCallback(() => onSelectTab("preview"), [onSelectTab]);
   const handleSwitchCanvas = useCallback(() => onSelectTab("canvas"), [onSelectTab]);
 
   return (
@@ -220,7 +221,7 @@ export function DashboardShell(props: DashboardProps) {
         ) : activeTab === "preview" ? (
           <PreviewPanel view={view} onSendPointToFix={onSendPointToFix} onCommand={onCommand} />
         ) : activeTab === "ship" ? (
-          <ShipPanel view={view} onCommand={onCommand} />
+          <ShipPanel view={view} onCommand={onCommand} onOpenApp={handleOpenPreview} />
         ) : activeTab === "diagnostics" ? (
           <DiagnosticsPanel view={view} projectCount={projects.length} activity={activity} onCommand={onCommand} />
         ) : activeTab === "models" ? (
