@@ -374,7 +374,9 @@ export function applyAskValueDelegation(
   for (const decision of runtime.discovery.repo.listDecisions()) {
     if (decision.fields.status !== "settled" || decision.fields.basis !== "delegated") continue;
     const wasNoMoney = decision.fields.value === "no_money" && MONEY_SIGNAL_RE.test(said);
-    if (decision.fields.delegation?.scope !== ROUTINE_SCOPE || !(raised(decision.fields.criterion) || wasNoMoney)) continue;
+    // "Nothing about people" was chosen before the person said the app keeps names or phone numbers: it is chosen again.
+    const untrue = decision.fields.value === "no_personal_data" && raisedGate(decision.fields.criterion, said)?.plain === "basic_contact_data";
+    if (decision.fields.delegation?.scope !== ROUTINE_SCOPE || !(raised(decision.fields.criterion) || wasNoMoney || untrue)) continue;
     reopen(runtime, decision, `Ask ${decision.fields.criterion}; a later message raised it`);
   }
 
@@ -450,7 +452,7 @@ export function applyAskValueDelegation(
       runtime,
       decision,
       usePlain ? plain : rec.optionId,
-      usePlain ? "Your description does not mention this, so nothing is added for it." : `${rec.rationale} (Chosen for you. You can change it at any time.)`,
+      usePlain ? (plain === "basic_contact_data" ? "You said the app keeps names or ways to reach people." : "Your description does not mention this, so nothing is added for it.") : `${rec.rationale} (Chosen for you. You can change it at any time.)`,
       depth.stages.profile().stage,
       {
         scope: ROUTINE_SCOPE,
