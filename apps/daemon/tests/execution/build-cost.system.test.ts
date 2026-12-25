@@ -10,6 +10,7 @@ import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { readFeatureJourneys } from "../../src/execution/journey-check.js";
 import { BuildCoordinator } from "../../src/execution/build-coordinator.js";
+import { saveWalkFixes } from "../../src/pipeline/plan-walk.js";
 import { proveRedOnce } from "../../src/execution/build-coordinator-task.js";
 import { wireSharedFiles } from "../../src/execution/merge-agent.js";
 import { typeErrors } from "../../src/execution/project-setup.js";
@@ -121,6 +122,19 @@ describe("the final check's model calls", () => {
     expect(readFeatureJourneys(db).map((journey) => journey.featureId)).toEqual(["feat-books", "feat-lists"]);
     db.setMeta("build_left_out_tasks", JSON.stringify(["task-books"]));
     expect(readFeatureJourneys(db).map((journey) => journey.featureId)).toEqual(["feat-lists"]);
+  });
+
+  it("reviews what the walk-through left to a task, and not for a task left out", async () => {
+    const made = await project();
+    const db = made.runtime.stateDb;
+    db.writer.prepare("UPDATE nodes SET status = 'retired', version = version + 1 WHERE kind = 'rule'").run([]);
+    saveWalkFixes(db, new Map([["task-books", ["Cancelling never frees the book. Free it on cancel."]], ["task-lists", ["The list is never sorted."]]]));
+    const review = async () => planShards(await shardsOf(made)).find((shard) => shard.id === "feature:walk")?.requirements.map((item) => item.id);
+    expect(await review()).toEqual(["walk-task-books-1", "walk-task-lists-1"]);
+    expect(made.coordinator.readCanonicalCatalog(db).requirementIds).toEqual(expect.arrayContaining(["walk-task-books-1", "walk-task-lists-1"]));
+    db.setMeta("build_left_out_tasks", JSON.stringify(["task-books"]));
+    expect(await review()).toEqual(["walk-task-lists-1"]);
+    expect(made.coordinator.readCanonicalCatalog(db).requirementIds).not.toContain("walk-task-books-1");
   });
 
   it("does not ask the same question about the same code twice", async () => {
