@@ -243,11 +243,14 @@ const LocatedFindingSchema = z
   })
   .strict();
 
+/** What an unhandled case does to the person: only then can code tell a lost order from a small annoyance. */
+const EdgeCaseSchema = LocatedFindingSchema.extend({ effect: z.enum(["lost_or_wrong", "blocked", "minor"]).optional() }).strict();
+
 const FinalProjectAuditorSuccessSchema = z
   .object({
     missing: z.array(LocatedFindingSchema),
     stubbed: z.array(LocatedFindingSchema),
-    unhandled_edge_cases: z.array(LocatedFindingSchema),
+    unhandled_edge_cases: z.array(EdgeCaseSchema),
     weak_checks: z.array(
       z
         .object({
