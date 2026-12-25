@@ -342,9 +342,21 @@ describe("fused app smoke journey", () => {
       // The header says where the project stands. The chat opens at its end, so a person scrolls up for the rest.
       // With a side panel open the header is drawn short, and the whole line is what pointing at it shows.
       let header = "";
-      for (const until = Date.now() + 60_000; !/Complete/.test(header); await pause(1_000)) {
-        header = (await fused.window.locator("[data-ef-status]").first().getAttribute("title", { timeout: 2_000 }).catch(() => "")) ?? "";
-        if (Date.now() > until) throw new Error(`the header never said the project is complete (${header || "no header"})`);
+      const opened = Date.now();
+      const line = async (): Promise<string> =>
+        (await fused.window.locator("[data-ef-status]").first().getAttribute("title", { timeout: 2_000 }).catch(() => "")) ?? "";
+      // Every change of the header is logged. After the bound it is watched a little longer only to say, in the failure,
+      // whether it was late or stuck: the step fails either way.
+      for (let shown = ""; !/Complete/.test(header); await pause(1_000)) {
+        header = await line();
+        if (header !== shown) console.log(`step 7: header after ${String(Date.now() - opened)}ms: ${(shown = header) || "no header"}`);
+        if (Date.now() - opened > 60_000) break;
+      }
+      if (!/Complete/.test(header)) {
+        const first = header;
+        for (const until = Date.now() + 60_000; !/Complete/.test(header) && Date.now() < until; await pause(1_000)) header = await line();
+        const after = /Complete/.test(header) ? `it did ${String(Date.now() - opened)}ms after reopening` : "it still had not 2 minutes after reopening";
+        throw new Error(`the header did not say the project is complete within 60s (${first || "no header"}); ${after}`);
       }
       const seen = [await screen()];
       // The wheel goes to whatever is under the pointer: just above the message box is the chat, side panel or not.
@@ -364,5 +376,5 @@ describe("fused app smoke journey", () => {
       if (missing.length > 0) throw new Error(`files gone after reopening: ${missing.slice(0, 5).join(", ")}`);
       return `the chat from the description to the build start, "${header}" and ${String(before.length)} files; ready ${fused.readyMs}ms`;
     });
-  }, 120_000);
+  }, 200_000);
 });
