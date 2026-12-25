@@ -605,4 +605,16 @@ export const SHOP_WORDING: Readonly<Record<string, ShopWording>> = {
     "Easy reading and use without a mouse are always built in.",
     { wcag_aa_evergreen: "People with up to date phones and computers", wcag_aa_pinned_legacy: "Also people with an old one", wcag_aa_keyboard_first: "Also people who only use a keyboard" },
   ),
+  "money.how_paid": wording(
+    "How people pay",
+    "How do people pay?",
+    "Taking money inside the app needs much more work and an account with a payment company.",
+    { in_person: "They pay in person, for example when they pick it up", online: "They pay online, in the app", nothing_paid: "Nothing is paid" },
+  ),
+  "time.opening_hours": wording(
+    "When people can book",
+    "When can people book?",
+    "It decides which times are offered, and whether you need a screen to set them.",
+    { opening_hours: "Only in my opening hours, which I set myself", own_slots: "Only at the free times I add one by one", any_time: "At any time" },
+  ),
 };

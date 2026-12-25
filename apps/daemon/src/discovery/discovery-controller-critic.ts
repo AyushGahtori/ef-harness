@@ -32,7 +32,7 @@ import {
   selectHighSignalCorpusQuestions,
 } from "./discovery-catalog.js";
 import { discoverySignals } from "./owner-language.js";
-import { HOW_PAID, delegatesTheRest, onlinePaymentStance } from "./topic-signals.js";
+import { HOW_PAID, OPENING_HOURS, asksOpeningHours, delegatesTheRest, onlinePaymentStance } from "./topic-signals.js";
 
 export async function activateCorpusAndSeamsAndCritic(
   self: DiscoveryController,
@@ -58,6 +58,7 @@ export async function activateCorpusAndSeamsAndCritic(
 
   const modelSawMoney = openingReview?.ok === true && [...openingReview.certainDomains, ...openingReview.uncertainDomains].some((d) => d.pack === "payments");
   keepHowPaidQuestion(self, runtime, heard, signals.english, modelSawMoney);
+  if (signals.english && asksOpeningHours(heard)) addQuestion(runtime, OPENING_HOURS, "When can people book?", "People book something");
 
   const corpus = tryLoadCorpusBundle();
   if (corpus) {
@@ -154,12 +155,18 @@ function keepHowPaidQuestion(
   }
   if (!asksHowPaid(heard, readable, modelSawMoney)) return;
   if (runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, "billing.activation")) return;
+  addQuestion(runtime, HOW_PAID, "How do people pay?", "The app sells or charges something");
+}
+
+/** Adds one of EF's own plain questions, once. */
+function addQuestion(runtime: ActiveProjectRuntime, criterionId: string, title: string, reason: string): void {
+  if (runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId)) return;
   runtime.discovery.reviseScope({
     workItemId: runtime.workItemId,
-    reason: "The app sells or charges something",
-    added: [{ decisionId: "D-money-how-paid", criterionId: HOW_PAID, title: "How do people pay?", neededForPlanning: true, critical: true }],
+    reason,
+    added: [{ decisionId: `D-${criterionId.replace(/[._]/g, "-")}`, criterionId, title, neededForPlanning: true, critical: true }],
   });
-  const added = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, HOW_PAID);
+  const added = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
   if (added) patchRawJsonField(runtime.stateDb, added.id, { must_ask: true });
 }
 

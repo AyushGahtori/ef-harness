@@ -92,6 +92,26 @@ export const PROGRAMMER_POINTS: ReadonlySet<string> = new Set([
 export const NAMES_TECHNOLOGY_RE =
   /\b(?:postgres\w*|mysql|sqlite|mongo\w*|firebase|supabase|prisma|drizzle|redis|next\.?js|react|vue|svelte|angular|django|fastapi|rails|laravel|express)\b/i;
 
+export const OPENING_HOURS = "time.opening_hours";
+
+const TAKES_BOOKINGS_RE = /\b(?:bookings?|appointments?|reservations?|reserv(?:e|es|ing)|book(?:s|ing)? (?:a|an|in|their|my|the|us|me)\b)/i;
+const NAMES_HOURS_RE =
+  /\bopen(?:ing)? (?:hours?|times?)\b|\bopen (?:from|on|every|daily)\b|\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b\d{1,2}(?::\d{2})? ?(?:am|pm|o['’]clock)\b|\bfrom \d{1,2}(?::\d{2})? (?:to|until|till) \d{1,2}\b/i;
+
+/** People book something and nobody has said when the place is open: that changes which times can be picked. */
+export function asksOpeningHours(said: string): boolean {
+  const words = ownWords(said);
+  return TAKES_BOOKINGS_RE.test(words) && !NAMES_HOURS_RE.test(words);
+}
+
+/** People in other places, so their clocks differ. */
+const FAR_APART_RE = /\b(?:time ?zones?|abroad|overseas|world ?wide|international\w*|(?:other|several|different|many) countries|around the world)\b/i;
+
+/** An app for one place runs on that place's clock: nobody has to be asked about time zones. */
+export function runsOnOneClock(said: string): boolean {
+  return isSmallLocalApp(said) && !FAR_APART_RE.test(ownWords(said));
+}
+
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 

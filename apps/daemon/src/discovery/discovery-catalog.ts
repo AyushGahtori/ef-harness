@@ -30,6 +30,7 @@ import {
   isUpkeepPointNotRaised,
   messagingStance,
   ownWords,
+  runsOnOneClock,
   onlinePaymentStance,
 } from "./topic-signals.js";
 import { SHOP_WORDING } from "@ef-harness/shared-contracts";
@@ -477,6 +478,9 @@ export function raisedGate(
       raised: REGULATED_DATA_RE.test(said),
       plain: PERSONAL_DETAILS_RE.test(said) ? "basic_contact_data" : "no_personal_data",
     };
+  }
+  if (criterionId === "time.jobs_and_zones" && runsOnOneClock(said)) {
+    return { raised: false, plain: gate.words.test(said) ? "one_zone_cutoffs" : "no_clock_rules" };
   }
   const raised = gate.words.test(said) || (gate.alsoWhenMessaging === true && messagingStance(said) === "raised");
   return { raised, plain: gate.plain };
