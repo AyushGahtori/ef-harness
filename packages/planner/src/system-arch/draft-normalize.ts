@@ -65,7 +65,7 @@ const ROOT: Shape = {
     flows: { keys: ["id", "title", "steps", "failure_modes"], children: { steps: leaf("actor", "action", "contract", "entity") } },
     product: leaf("problem", "users", "non_goals"),
     quality_targets: leaf("name", "value", "proved_by"),
-    screens: leaf("route", "purpose", "states", "calls", "owner"),
+    screens: { keys: ["route", "purpose", "states", "calls", "owner", "signed_in", "reached_from"], children: { reached_from: leaf("from", "words") } },
     operations: leaf("environments", "deploy", "logging", "backup", "rollback"),
     open_questions: leaf("question", "default"),
   },

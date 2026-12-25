@@ -9,6 +9,7 @@ import { quoteSkeletonDiagrams } from "./mermaid-syntax.js";
 import { skeletonDraft } from "./persist-skeleton.js";
 import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
+import { navPlan, navScreens } from "./nav.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
 import {
@@ -123,7 +124,10 @@ export class SystemArchitectureSynthesizer {
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
-        blocking = await this.persistAndCheck(skeleton, input);
+        const found = await this.persistAndCheck(skeleton, input);
+        // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
+        const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
+        blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
         return;
       }
       blocking = fatal;

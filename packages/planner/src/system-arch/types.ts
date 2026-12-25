@@ -32,6 +32,7 @@ export const VIOLATION_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "pages_unreachable",
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
@@ -74,6 +75,7 @@ export const REPAIRABLE_CODES = [
   "missing_open_questions",
   "screen_call_unresolved",
   "account_never_created",
+  "pages_unreachable",
   "session_not_kept",
   "protected_routes_unchecked",
   "route_method_disagrees",
@@ -368,6 +370,10 @@ export interface ScreenSpec {
   readonly states: readonly string[];
   readonly calls: readonly string[];
   readonly owner: string;
+  /** True when a person must be signed in to see it. */
+  readonly signed_in?: boolean;
+  /** Links and buttons inside other pages that lead here; menus are added by code. */
+  readonly reached_from?: readonly { readonly from: string; readonly words: string }[];
 }
 
 /** WP14 operations: where it runs and how it is deployed, logged, backed up and rolled back. */

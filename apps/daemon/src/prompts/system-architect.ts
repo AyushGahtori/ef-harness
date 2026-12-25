@@ -20,11 +20,12 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Every text column a person types into has max_length, and a request that carries an idempotency key is stored in a unique column.",
   "Include both context and data_flow Mermaid diagrams.",
   "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
+  'A screen may say how people get to it: "signed_in": true when it needs sign-in, and "reached_from": [{"from": "/", "words": "Order for pickup"}] for each link or button inside another page that leads to it. Name such a link wherever a person would look for it; menus and the way to sign in and out are added by code.',
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
   "When the input has a product section, it is the agreed first version. Design that version and nothing more: what is listed as later gets no table, route, screen or feature, but the design must not block it.",
   "Every feature serves at least one capability requirement, and the permissions in the requirements are the only authority on who may do what.",
   "A question that a contract, table or task depends on is decided, with its reason in an adr, and not left in open_questions.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.4.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.5.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 
