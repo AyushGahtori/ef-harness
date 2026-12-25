@@ -3,7 +3,7 @@
  * only talk? Talk is answered in the same call. It needs no project, writes nothing and plans nothing.
  */
 import type { ModelGateway } from "../models/model-gateway.js";
-import { failureKind } from "../pipeline/failure-kind.js";
+import { CONNECTIONS_PLACE, connectionTrouble, connectionTroubleText } from "@ef-harness/shared-contracts";
 
 export interface TriageInput {
   readonly text: string;
@@ -59,15 +59,11 @@ export function greetingReply(phase: string, openQuestion: string | null, planOn
  */
 function connectionProblem(error: unknown): string | null {
   if (!(error instanceof Error)) return null;
-  const again = "Then send your message again. Nothing was started.";
-  if (error.name === "BudgetExceededError" || error.name === "ModelUnavailableError") return `${error.message} Nothing was started.`;
-  if (error.name === "SavedProviderKeyUnavailableError") return `EF cannot read your saved AI key. Add it again in Connections. ${again}`;
-  const said = `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`;
-  if (/\b429\b|rate.?limit/i.test(said)) return `Your AI provider says there are too many requests. Wait a minute. ${again}`;
-  const kind = failureKind(said);
-  if (kind === "account") return `Your AI provider refused the request: the key is wrong or has no credit left. Check it in Connections. ${again}`;
-  if (kind === "transient") return `EF could not reach your AI connection. Check your internet and the connection. ${again}`;
-  return null;
+  if (error.name === "SavedProviderKeyUnavailableError") {
+    return `EF cannot read your saved AI key. Add it again under ${CONNECTIONS_PLACE}. Then send your message again. Nothing was started.`;
+  }
+  const trouble = connectionTrouble(error);
+  return trouble === null ? null : `${connectionTroubleText(trouble)} Nothing was started.`;
 }
 
 export async function triageMessage(gateway: ModelGateway, input: TriageInput): Promise<Triage> {

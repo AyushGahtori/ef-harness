@@ -90,8 +90,8 @@ function limitReached(view: DaemonView): string | null {
   const budget = view.budget && view.budget.projectId === view.projectInfo?.projectId ? view.budget : null;
   if (!budget) return null;
   const { dailySpentMicroUsd: today, dailyCapMicroUsd: daily, spentMicroUsd: spent, capMicroUsd: cap } = budget;
-  if (daily !== null && daily > 0 && today !== null && today >= daily) return "Today's spending limit is reached. Raise it on the System tab, or resume tomorrow.";
-  if (cap !== null && cap > 0 && spent >= cap) return "This project's spending limit is reached. Raise it on the System tab, then resume.";
+  if (daily !== null && daily > 0 && today !== null && today >= daily) return "Today's spending limit is reached. Raise it under System, Models & Budget, or resume tomorrow.";
+  if (cap !== null && cap > 0 && spent >= cap) return "This project's spending limit is reached. Raise it under System, Models & Budget, then resume.";
   return null;
 }
 
@@ -103,7 +103,7 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
   }
   // Nothing can plan or build without a model, so say that before suggesting either.
   if (view.projectInfo && view.models?.configured === false && ["not-started", "paused", "stopped", "failed"].includes(status.key)) {
-    return "No AI connection yet. Add one on the System tab first.";
+    return "No AI connection yet. Add one under System, Connections first.";
   }
   switch (status.key) {
     case "plan-ready":
@@ -111,6 +111,9 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
     case "complete":
       return "The build is complete. Open Preview to try it, or Ship to merge it.";
     case "failed":
+      if (view.work?.lastChange === "failed" && view.work.lastBuild !== "failed" && view.plan?.status !== "rejected") {
+        return "Your last change did not go through. The chat says why.";
+      }
       return view.plan?.status === "rejected" ? "Planning stopped with a problem. See what went wrong below." : "The build stopped with a problem. See what went wrong below.";
     case "paused":
       return "The build is paused. Resume it when you are ready.";

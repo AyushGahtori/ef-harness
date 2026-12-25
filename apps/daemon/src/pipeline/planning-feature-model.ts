@@ -45,6 +45,7 @@ import {
 } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
 import { askAgainForUnrunnable, unrunnableChecks, unrunnableNote } from "./unrunnable-checks.js";
+import { saveWeakParts } from "./plan-walk.js";
 import { readProductPlan } from "./product-plan-stage.js";
 import { plannerPromptInput } from "./planner-prompt-input.js";
 import {
@@ -860,6 +861,11 @@ export async function authorTaskDetails(
       },
     };
     const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);
+    // Set-up steps are fixed texts on purpose. Any other fixed text in a run with a model means the model failed.
+    if (modelPort !== undefined) {
+      const fixed = world.tasks.filter((task) => task.type !== "phase0" && authored.get(task.id)?.basis === "derived");
+      saveWeakParts(self.stateDb, { fixedTaskTexts: fixed.length });
+    }
     // One export, one signature: the tasks that hand a function on get what its writer gave.
     const settled = settleSignatures(world, new Map([...authored].map(([id, result]) => [id, result.detail] as const)));
     for (const [id, detail] of settled) authored.set(id, { ...authored.get(id)!, detail });
@@ -941,6 +947,10 @@ export async function authorTaskDetails(
       nodes: mutations,
     });
   } catch (error) {
+    // The writer stopped altogether, so no step got a text of its own.
+    if (options.useModel && !options.signal?.aborted) {
+      saveWeakParts(self.stateDb, { fixedTaskTexts: featurePlans.reduce((sum, plan) => sum + plan.tasks.length + 1, 0) });
+    }
     // The renderer derives the same detail offline, so a failed store only costs the cache.
     self.onLog?.("warn", "planning.task_author.failed", {
       error: error instanceof Error ? error.message : String(error),

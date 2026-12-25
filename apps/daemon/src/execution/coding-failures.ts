@@ -68,7 +68,7 @@ export function codingStop(
   }
   const Name = connection.charAt(0).toUpperCase() + connection.slice(1);
   if (reason === "usage_limit") return build(`${Name} has reached its usage limit. Resume the build when the limit resets, or choose another connection for Workers.`);
-  if (reason === "auth") return build(`${Name} refused the sign-in or API key. Fix it in Connections, then resume the build.`);
+  if (reason === "auth") return build(`${Name} refused the sign-in or API key. Fix it under System, Connections, then resume the build.`);
   if (reason === "billing") return build(`${Name} has no credit left. Add credit or choose another connection, then resume the build.`);
   if (reason === "rate_limit") {
     const wait = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;

@@ -5,28 +5,28 @@ import { SavedProviderKeyUnavailableError } from "../../src/connections/usage-an
 
 describe("chatNoReplyError", () => {
   it("asks for a provider key when no key is saved", () => {
-    expect(chatNoReplyError(null).message).toBe("Add a provider key in Settings under EF Harness to get a reply.");
+    expect(chatNoReplyError(null).message).toBe("Add a provider key under System, Connections to get a reply.");
   });
 
   it("asks for a provider key when the model gateway reports no_provider_key", () => {
-    const cause = Object.assign(new Error("No enabled provider key is configured in Settings under EF Harness."), {
+    const cause = Object.assign(new Error("No enabled provider key is configured under System, Connections."), {
       code: "no_provider_key",
     });
-    expect(chatNoReplyError(cause).message).toBe("Add a provider key in Settings under EF Harness to get a reply.");
+    expect(chatNoReplyError(cause).message).toBe("Add a provider key under System, Connections to get a reply.");
   });
 
   it("names an unreadable saved key and its reason, instead of saying no key is saved", () => {
     const cause = new SavedProviderKeyUnavailableError("win32=8 Not enough memory resources");
     const message = chatNoReplyError(cause).message;
     expect(message).toContain("Could not read your saved provider key: win32=8 Not enough memory resources");
-    expect(message).toContain("Re-enter the key in Settings under EF Harness");
+    expect(message).toContain("Add the key again under System, Connections");
     expect(message).not.toContain("Add a provider key");
   });
 
   it("reports any other failure with its message, flattened and short", () => {
     const message = chatNoReplyError(new Error(`model\n   gateway\t${"x".repeat(400)}`)).message;
     expect(message.startsWith("Could not get a reply: model gateway ")).toBe(true);
-    expect(message.endsWith("Check the provider key in Settings under EF Harness.")).toBe(true);
+    expect(message.endsWith("Check the provider key under System, Connections.")).toBe(true);
     expect(message.length).toBeLessThanOrEqual(290);
   });
 });
@@ -43,7 +43,7 @@ describe("no-reply causes", () => {
     const missing = chatNoReplyError(null);
     expect(missing).toBeInstanceOf(ChatNoReplyError);
     expect(missing.code).toBe("no_provider_key");
-    expect(missing.transcriptText).toBe("The message is saved. Add a provider key in Settings under EF Harness for a reply.");
+    expect(missing.transcriptText).toBe("The message is saved. Add a provider key under System, Connections for a reply.");
     const unreadable = chatNoReplyError(new SavedProviderKeyUnavailableError("win32=8 Not enough memory"));
     expect(unreadable.code).toBe("provider_key_unreadable");
     expect(unreadable.transcriptText).toContain("win32=8 Not enough memory");

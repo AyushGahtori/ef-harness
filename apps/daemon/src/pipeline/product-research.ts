@@ -12,7 +12,7 @@ type Outline = Pick<DomainExpansionOutline, "projectTitle" | "productKind" | "ro
 
 const MAX_SEARCHES = 3;
 const MAX_FACTS = 8;
-const FIRST_TIME_LINE = "Looking up apps like yours on the web through your AI provider. Only the kind of product is sent, never your own text. You can turn this off in Settings.";
+const FIRST_TIME_LINE = "Looking up apps like yours on the web through your AI provider. Only the kind of product is sent, never your own text. You can turn this off under System, Models & Budget.";
 
 /** Web and model text, kept to one short line that cannot open a tag or a link of its own. */
 const oneLine = (value: unknown, limit: number): string =>

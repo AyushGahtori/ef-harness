@@ -1,3 +1,5 @@
+import { connectionTrouble, connectionTroubleText } from "@ef-harness/shared-contracts";
+
 import { PROVIDER_DEFAULTS } from "../models/model-catalog.js";
 
 export interface ChatTurn {
@@ -89,6 +91,12 @@ export function safeChatFailure(error: unknown): string {
   if (/read-?only|SQLITE_READONLY/i.test(detail) || (error instanceof Error && error.name === "ReadOnlyDatabaseError")) {
     return "Local project storage is read-only. Restart EF Harness or close stale background daemon processes.";
   }
+  // EF's own spending limit already says what to do.
+  if (error instanceof Error && error.name === "BudgetExceededError") return detail;
+  const trouble = connectionTrouble(error);
+  if (trouble !== null) return connectionTroubleText(trouble);
+  // What follows "It said:" is the provider's raw answer.
+  if (detail.includes(" It said:")) return detail.split(" It said:")[0]!.replace(/ \(HTTP \d+\)$/, "");
   if (
     detail.startsWith("The provider") ||
     detail.startsWith("This provider") ||
@@ -105,7 +113,9 @@ export function isLocalChatNotice(text: string): boolean {
     text.startsWith("The message is saved.") ||
     text.startsWith("The provider") ||
     text.startsWith("This provider") ||
-    text.startsWith("The chat endpoint")
+    text.startsWith("The chat endpoint") ||
+    text.startsWith("Your AI ") ||
+    text.startsWith("EF could not reach your AI")
   );
 }
 

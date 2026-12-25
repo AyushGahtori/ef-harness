@@ -24,11 +24,13 @@ import type {
   DiscoverySnapshotSection,
   OpeningReviewSnapshot,
 } from "@ef-harness/shared-contracts";
+import { connectionTrouble, connectionTroubleText } from "@ef-harness/shared-contracts";
+import { redactChatText } from "../chat/send-chat.js";
 import { type ActiveProjectRuntime, type PersistedChatTurn } from "../project/project-runtime.js";
 import type { DiscoveryChatLine } from "./discovery-controller.js";
 
 export const NO_PROVIDER_KEY_NOTICE =
-  "The message is saved. Add a provider key in Settings under EF Harness for a reply.";
+  "The message is saved. Add a provider key under System, Connections for a reply.";
 
 /**
  * The error `chat.send` answers with when it cannot reply. The renderer shows an RPC failure's message in the composer,
@@ -38,14 +40,20 @@ export const NO_PROVIDER_KEY_NOTICE =
 export function chatNoReplyError(cause: unknown): ChatNoReplyError {
   if (cause instanceof ChatNoReplyError) return cause;
   if (cause instanceof Error && cause.name === "SavedProviderKeyUnavailableError") {
-    const message = `${cause.message}. Re-enter the key in Settings under EF Harness to get a reply.`;
+    const message = `${cause.message}. Add the key again under System, Connections to get a reply.`;
     return new ChatNoReplyError(message, "provider_key_unreadable", `${message} The message is saved.`);
   }
   if (cause === null || cause === undefined || (cause instanceof Error && "code" in cause && cause.code === "no_provider_key")) {
-    return new ChatNoReplyError("Add a provider key in Settings under EF Harness to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
+    return new ChatNoReplyError("Add a provider key under System, Connections to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
   }
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key in Settings under EF Harness.`;
+  const trouble = connectionTrouble(cause);
+  if (trouble !== null) {
+    const said = connectionTroubleText(trouble);
+    return new ChatNoReplyError(said, "chat_no_reply", `${said} The message is saved.`);
+  }
+  // What follows "It said:" is the provider's raw answer.
+  const detail = redactChatText((cause instanceof Error ? cause.message : String(cause)).split(" It said:")[0]!);
+  const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key under System, Connections.`;
   return new ChatNoReplyError(message, "chat_no_reply", `${message} The message is saved.`);
 }
 

@@ -28,7 +28,27 @@ interface Crew {
   levels?: Partial<Record<(typeof LEVELS)[number], { model?: string; effort?: string }>>;
 }
 
-/** Warnings left by planning, who builds, and where to restart from. */
+/** Planning stopped on warnings: the owner has to decide, so this is never folded away. */
+export function PlanWarnings({ view, onCommand }: PlanControlsProps) {
+  const warnings = view.plan?.acceptWarnings ?? [];
+  return warnings.length > 0 ? (
+    <section className="ef-card" style={{ marginBottom: 14 }}>
+      <h3 className="ef-section-title">Planning stopped on warnings ({warnings.length})</h3>
+      <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+      <ConfirmButton
+        view={view}
+        command={control("plan.acceptWarnings")}
+        onCommand={onCommand}
+        question={`Go on to the plan review with ${String(warnings.length)} warning(s) left open? Planning is not run again.`}
+        confirmLabel="Accept the warnings"
+      >
+        Accept and continue
+      </ConfirmButton>
+    </section>
+  ) : null;
+}
+
+/** Who builds, and where to restart from. */
 export function PlanControls({ view, onCommand }: PlanControlsProps) {
   const projectId = view.projectInfo?.projectId ?? "";
   const offline = view.link?.offline === true;
@@ -41,7 +61,6 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
     onCommand(control("resume.status"));
   }, [projectId, offline, busy, onCommand]);
 
-  const warnings = view.plan?.acceptWarnings ?? [];
   const saved = replyOf(view, "crew.get")?.crew as Crew | undefined;
   const crew = draft ?? saved ?? null;
   const resume = replyOf(view, "resume.status");
@@ -57,22 +76,6 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
 
   return (
     <>
-      {warnings.length > 0 ? (
-        <section className="ef-card" style={{ marginTop: 14 }}>
-          <h3 className="ef-section-title">Planning stopped on warnings ({warnings.length})</h3>
-          <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
-          <ConfirmButton
-            view={view}
-            command={control("plan.acceptWarnings")}
-            onCommand={onCommand}
-            question={`Go on to the plan review with ${String(warnings.length)} warning(s) left open? Planning is not run again.`}
-            confirmLabel="Accept the warnings"
-          >
-            Accept and continue
-          </ConfirmButton>
-        </section>
-      ) : null}
-
       <section className="ef-card" style={{ marginTop: 14 }}>
         <h3 className="ef-section-title">Who builds</h3>
         {crew === null ? (

@@ -157,7 +157,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
                       {!auth ? "Sign-in not checked yet" : auth.signedIn ? (auth.provider ?? "Connected provider") : "No provider signed in"}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--efd-text-muted)" }}>
-                      {auth?.signedIn ? "Key provided by EF Harness" : "Add or check a connection in Connections"}
+                      {auth?.signedIn ? "Key provided by EF Harness" : "Add or check a connection under System, Connections"}
                     </div>
                   </div>
                   <span className={`ef-pill-badge ${auth?.signedIn ? "emerald" : auth ? "amber" : ""}`}>
@@ -206,7 +206,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
             <div className="ef-section-kicker">AI TEAM ROLES &amp; MODEL CONFIGURATION</div>
             <h3 className="ef-section-title">Configured Roles</h3>
             {!models?.configured ? (
-              <p role="status" style={{ fontSize: 12.5, color: "var(--efd-text-muted)" }}>No AI connection yet. Add one in Connections.</p>
+              <p role="status" style={{ fontSize: 12.5, color: "var(--efd-text-muted)" }}>No AI connection yet. Add one under System, Connections.</p>
             ) : null}
             <table className="ef-table">
               <thead>

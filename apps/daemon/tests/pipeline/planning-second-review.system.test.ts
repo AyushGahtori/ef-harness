@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeOpenProjectStateDbs } from "@ef-harness/db";
+import { readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
 
@@ -47,6 +48,11 @@ function twoFeatureSpecs() {
   };
 }
 
+function oneRequirementEach() {
+  const { features, requirements } = twoFeatureSpecs();
+  return { features, requirements: requirements.filter((item) => item.id.endsWith("001")) };
+}
+
 async function runPlanning(secondModelReview: boolean | undefined) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-review-"));
   dirs.push(rootDir);
@@ -85,4 +91,20 @@ describe("second-model review (WP17)", () => {
     expect(blockers).toEqual([]);
     expect(calls).toEqual([{ role: "architect", systemPrompt: "review" }]);
   });
+});
+
+describe("weaker parts of a plan", () => {
+  it("says how many build steps got only a fixed text because the model gave none that could be used", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-weak-"));
+    dirs.push(rootDir);
+    const { stateDb, projectId } = stateDbPool.open();
+    const planning = new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace"), now: () => 1_700_000_000_000, allowDeterministicFallback: true });
+    const result = await planning.run({ projectId, projectKind: "mobile_web", ...oneRequirementEach(), parallelism: FAST_PLANNING.parallelism });
+    if (!result.ok) throw new Error(result.message);
+
+    const node = { fork: () => node, prime: () => {}, ask: async () => ({ nonsense: true }), repair: async () => ({ nonsense: true }) };
+    vi.spyOn(PlanningStage.prototype, "taskAuthorPort").mockReturnValue({ open: () => node });
+    await planning.authorTaskDetails(result.featurePlans, result.masterPlan, { useModel: true, parallelism: 1 });
+    expect(reviewNotes(readPlanReview(stateDb)).join("\n")).toMatch(/[1-9]\d* build steps have only a general description/);
+  }, 120_000);
 });

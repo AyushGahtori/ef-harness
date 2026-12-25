@@ -1,5 +1,6 @@
 /** PlanningStage: the main planning run. */
 
+import { saveWeakParts } from "./plan-walk.js";
 import { repoProfile } from "@ef-harness/brownfield";
 import { featureWorkLanded } from "../execution/project-setup.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
@@ -629,7 +630,7 @@ export async function run(
         status: "rejected",
         projectId,
         reason: "provider_key_unavailable",
-        message: `${cause}. Add or repair your provider key in Settings → EF Harness, then press Retry.`,
+        message: `${cause}. Add or repair your provider key under System, Connections, then press Retry.`,
         masterPlan,
         phase0Recipes,
         featureArchitectures: wave1ArchResult,
@@ -1219,6 +1220,7 @@ export async function run(
       `Leaf ceiling ${String(maxLeafTasksTotal)} could not be enforced because every one of the ${String(wave1Specs.length)} feature(s) keeps at least one leaf; emitting ${String(leafSynthesis.leafTaskCount)} leaves.`,
     );
   }
+  saveWeakParts(self.stateDb, { standardFeatures: self.featureFallbackIds.size });
   const leafPlan: LeafTaskPlanSummary = {
     maxLeafTasksTotal,
     maxLeafTasksPerFeature: perFeatureLeafBound,

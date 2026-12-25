@@ -205,9 +205,9 @@ describe("provider chat completion", () => {
 
   it("hides provider failures that contain a key", () => {
     expect(safeChatFailure(new Error("Bearer sk-test-key failed"))).toBe("The provider did not answer.");
-    expect(safeChatFailure(new Error("The provider did not answer (401)."))).toBe("The provider did not answer (401).");
+    expect(safeChatFailure(new Error("The provider did not answer (500)."))).toBe("The provider did not answer (500).");
     expect(safeChatFailure(new Error("attempt to write a readonly database"))).toContain("read-only");
-    expect(isLocalChatNotice("The message is saved. Add a provider key in Settings under EF Harness for a reply.")).toBe(true);
+    expect(isLocalChatNotice("The message is saved. Add a provider key under System, Connections for a reply.")).toBe(true);
     expect(isLocalChatNotice("Hello")).toBe(false);
   });
 });

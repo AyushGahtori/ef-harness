@@ -1,5 +1,6 @@
 /** DiscoveryController: the opening step, the silent batch loop and the visible question card. */
 
+import { connectionTrouble } from "@ef-harness/shared-contracts";
 import crypto from "node:crypto";
 import {
   AntiNagGuard,
@@ -74,6 +75,7 @@ export async function runOpeningStep(
         stack: error instanceof Error ? error.stack : undefined,
       }) ?? null;
     self.connectionDown = /fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(message);
+    self.connectionTroubleFound = connectionTrouble(error);
     self.onLog?.("error", "discovery.opening_review.failed", {
       turnId,
       errorMessage: message,
@@ -435,6 +437,7 @@ export async function runSilentBatchLoop(
         round,
         errorMessage: error instanceof Error ? error.message : String(error),
       });
+      self.connectionTroubleFound = connectionTrouble(error);
       self.answersUnusable = true;
       break;
     }

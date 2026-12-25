@@ -71,10 +71,10 @@ describe("what the side panel reads", () => {
 });
 
 describe("the plan view", () => {
-  it("shows version 1, what comes later, what was assumed and what the review still sees", () => {
+  it("shows version 1, what comes later, what was assumed and weaker parts of this plan", () => {
     const product = { version1: ["Order for pickup"], later: [{ title: "Older orders", reason: "Not needed to start" }], assumptions: [{ text: "One owner account", ifWrong: "" }], openPoints: [] };
     const { details } = readPlanSummary({ planPreview: { ...planGet.planPreview, product, reviewNotes: ["Two orders can get one number."] } });
-    for (const part of ["Version 1 does this:\n- Order for pickup", "This comes later:\n- Older orders: Not needed to start", "I assumed:\n- One owner account", "Tell me if one of these is wrong.", "What the review still sees:\n- Two orders can get one number."]) {
+    for (const part of ["Version 1 does this:\n- Order for pickup", "This comes later:\n- Older orders: Not needed to start", "I assumed:\n- One owner account", "Tell me if one of these is wrong.", "Weaker parts of this plan:\n- Two orders can get one number."]) {
       expect(details).toContain(part);
     }
     expect(readPlanSummary(planGet).details).toBe("");

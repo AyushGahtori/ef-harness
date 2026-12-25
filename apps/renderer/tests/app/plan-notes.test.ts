@@ -89,11 +89,11 @@ describe("the product plan", () => {
   });
 });
 
-describe("what the review still sees", () => {
+describe("weaker parts of this plan", () => {
   it("is shown only when there is something", () => {
     const connected = createConnectedShell({ snapshot: createDaemonSnapshot({ projectInfo, discovery, planPreview: { ...planPreview, reviewNotes: ["Two orders can get one number."] } } as never) });
-    expect(words("spec-plan", connected.shell.daemon.store.view())).toContain("What the review still sees Two orders can get one number.");
-    expect(words("spec-plan")).not.toContain("What the review still sees");
+    expect(words("spec-plan", connected.shell.daemon.store.view())).toContain("Weaker parts of this plan Two orders can get one number.");
+    expect(words("spec-plan")).not.toContain("Weaker parts of this plan");
   });
 });
 
@@ -116,5 +116,33 @@ describe("reading a long text", () => {
   it("says which part and how long the text is", () => {
     const view = { ...setup().view(), discoveryActivity: { active: true, stage: "reading_text", label: "Thinking — Reading your text: part 2 of 3", detail: "48,120 characters", startedAt: 1 } };
     expect(headline(view as DaemonView)).toBe("Reading your text: part 2 of 3 (48,120 characters)");
+  });
+});
+
+describe("the plan screen", () => {
+  const product = { version1: ["Order for pickup"], later: [{ title: "Older orders", reason: "Not needed to start" }], assumptions: [], openPoints: [] };
+  const plan = { status: "ready", stage: "plan_preview", approved: false, error: null, features: [{ id: "F-ORDER", title: "Orders", dependsOn: [] }], tasks: [{ taskId: "F-ORDER-T1", featureId: "F-ORDER", title: "Order form", band: 1, level: "L1", writeScope: ["src/order/form.ts"], dependsOn: [], implementsRequirementIds: [] }], exportedFiles: ["plans/master-plan.md"] };
+
+  it("starts with version 1, one cost line, the weaker parts and Start build, and folds the rest under Details", () => {
+    const budget = { projectId: "p1", spentMicroUsd: 970_000, capMicroUsd: 10_000_000, dailySpentMicroUsd: null, dailyCapMicroUsd: null };
+    const connected = createConnectedShell({ snapshot: createDaemonSnapshot({ projectInfo, discovery: { ...discovery, planOnly: false }, plan, planPreview: { ...planPreview, product, plannedCostLabel: "~$1.22", reviewNotes: ["Two orders can get one number."] } } as never) });
+    const text = words("spec-plan", { ...connected.shell.daemon.store.view(), budget } as never);
+    const at = (part: string): number => {
+      expect(text).toContain(part);
+      return text.indexOf(part);
+    };
+    const order = [at("What version 1 does"), at("Comes later"), at("Spent so far $0.97 · The build about $1.22 · Your limit $10.00"), at("Weaker parts of this plan"), at("▶ Start build"), at("Details")];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const first = text.slice(0, at("Details"));
+    expect(first).not.toMatch(/work units|Workers|WI-PROJECT|\bw1\b|L1|src\/|master-plan|Crew/);
+  });
+});
+
+describe("the cost line of the plan screen", () => {
+  it("reads the money spent once the estimate is in", () => {
+    const { shell, requests } = setup();
+    shell.activate("plan:forecast");
+    shell.notePlanRpcResult("plan.get", { plan: null, planPreview: null, forecast: { estimatedBuildCostLowUsd: 1, estimatedBuildCostHighUsd: 2 } });
+    expect(requests().at(-1)!.method).toBe("budget.status");
   });
 });

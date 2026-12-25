@@ -6,7 +6,7 @@ import { failureKind } from "../../src/pipeline/failure-kind.js";
 describe("provider failure text", () => {
   it("says a key was refused, and planning treats it as an account problem, not a passing one", () => {
     const text = `${providerFailureLead({ kind: "auth", httpStatus: 401 }, "anthropic")}invalid x-api-key`;
-    expect(text).toBe("Anthropic refused the key. Check or replace it in Connections. (HTTP 401) It said: invalid x-api-key");
+    expect(text).toBe("Anthropic refused the key. Check or replace it under System, Connections. (HTTP 401) It said: invalid x-api-key");
     expect(failureKind(text)).toBe("account");
   });
 

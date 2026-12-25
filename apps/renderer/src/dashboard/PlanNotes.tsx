@@ -58,11 +58,19 @@ function TakenAnswer({ view, onCommand, item }: Props & { readonly item: Taken }
 }
 
 export function PlanNotes({ view, onCommand }: Props) {
+  return (
+    <>
+      <PlanProduct view={view} />
+      <OwnerNotes view={view} onCommand={onCommand} />
+    </>
+  );
+}
+
+export function OwnerNotes({ view, onCommand }: Props) {
   const changes = view.discovery?.planChanges ?? [];
   const taken = view.discovery?.takenFromText ?? [];
   return (
     <>
-      <PlanProduct view={view} />
       {changes.length > 0 ? (
         <section className="ef-card ef-notes" aria-label="Your changes to the plan">
           <h3 className="ef-section-title">Your changes to the plan</h3>

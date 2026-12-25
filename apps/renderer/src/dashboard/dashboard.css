@@ -1445,3 +1445,4 @@
 .ef-note-quote blockquote { margin: 6px 0 0; padding: 4px 0 4px 10px; border-left: 2px solid var(--efd-border-strong); color: var(--efd-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The plan-only status is a sentence: it wraps where a one-word status never needed to. */
 .ef-pill-badge.ef-status { white-space: normal; text-align: left; }
+.ef-plan-details > summary { cursor: pointer; font-weight: 600; margin: 4px 0 12px; }

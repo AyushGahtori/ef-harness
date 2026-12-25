@@ -171,7 +171,7 @@ export class ModelUnavailableError extends ModelGatewayError {
     provider: string,
     readonly substitute: string | null,
   ) {
-    super(`The model "${model}" is not available on your ${provider} account. Choose another model in Connections.`, "provider_error");
+    super(`The model "${model}" is not available on your ${provider} account. Choose another model under System, Connections.`, "provider_error");
     this.name = "ModelUnavailableError";
   }
 }
@@ -2696,7 +2696,7 @@ export class ModelGateway {
       throw new ModelGatewayError(
         preferredProvider
           ? `Selected API backend "${preferredProvider}" has no enabled API key in EF Center → Connections.`
-          : "No enabled provider key is configured in Settings under EF Harness.",
+          : "No enabled provider key is configured under System, Connections.",
         "no_provider_key",
       );
     }
@@ -3278,7 +3278,7 @@ export function providerFailureLead(error: unknown, provider?: string): string {
   const who = provider ? (PROVIDER_NAMES[provider] ?? provider) : "The provider";
   const what =
     kind === "auth"
-      ? `${who} refused the key. Check or replace it in Connections.`
+      ? `${who} refused the key. Check or replace it under System, Connections.`
       : kind === "billing"
         ? `${who} says the account has no credit left. Add credit there, then retry.`
         : kind === "usage_limit"
