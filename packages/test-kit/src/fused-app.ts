@@ -143,12 +143,38 @@ function findBun(): string {
  * stays empty until the smoke test types the fake key. Without the plugin entry the EF UI never mounts.
  */
 function openCodeConfig(pluginDir: string): Record<string, unknown> {
-  return {
+  const config = {
     $schema: "https://opencode.ai/config.json",
     default_agent: "ef-company",
     plugin: [pluginDir],
-    enabled_providers: [],
+    enabled_providers: [] as string[],
   };
+  if (standIn === null) return config;
+  // A model server on this computer is the one connected model, as a person's own local server would be.
+  return {
+    ...config,
+    // EF's own provider too: the default agent is pinned to it, and leaving it out leaves the composer with no model.
+    enabled_providers: [STAND_IN_PROVIDER, "ef-harness"],
+    small_model: `${STAND_IN_PROVIDER}/${STAND_IN_MODEL}`,
+    provider: {
+      [STAND_IN_PROVIDER]: {
+        name: "Stand-in",
+        npm: "@ai-sdk/openai-compatible",
+        options: { baseURL: standIn, apiKey: "not-a-key" },
+        models: { [STAND_IN_MODEL]: { name: "Scripted stand-in", tool_call: true, limit: { context: 200_000, output: 32_000 } } },
+      },
+    },
+  };
+}
+
+export const STAND_IN_PROVIDER = "standin";
+export const STAND_IN_MODEL = "scripted";
+let standIn: string | null = null;
+
+/** Before the first fusedApp(): the app's one model is the server at this loopback address (undefined: no model at all). */
+export function useStandInModel(baseURL: string | undefined): void {
+  if (baseURL !== undefined && !/^http:\/\/127\.0\.0\.1:\d+\//.test(baseURL)) throw new Error("a stand-in model is served from 127.0.0.1 only");
+  standIn = baseURL ?? null;
 }
 
 function writeOpenCodeConfig(dir: string, pluginDir: string): string {
