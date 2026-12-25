@@ -53,11 +53,16 @@ describe("Phase0RecipeGenerator", () => {
 
   it("has no shared access task where a feature builds sign-in and the starter has the error shape", () => {
     const made = (extra: object) => new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack: ["TypeScript", "Node.js"], ...extra });
-    expect(made({ featureSignIn: true }).recipes.map((recipe) => recipe.id)).not.toContain("P0.3");
-    expect(made({ featureSignIn: true }).recipes.map((recipe) => recipe.title).join(" ")).not.toMatch(/session|auth/i);
+    const one = made({ featureSignIn: true, oneSpace: true });
+    expect(one.recipes.map((recipe) => recipe.id)).not.toContain("P0.3");
+    expect(one.recipes.map((recipe) => recipe.title).join(" ")).not.toMatch(/session|auth/i);
+    // Separate organisations: what keeps one's data from another's stays in the setup.
+    const many = made({ featureSignIn: true }).recipes.find((recipe) => recipe.id === "P0.3");
+    expect(many?.title).not.toMatch(/session|auth/i);
+    expect(many?.steps[0]).toContain("tenant");
     expect(made({}).recipes.map((recipe) => recipe.id)).toContain("P0.3");
     // Another server framework: the error shape is still this task's to write, the sessions are not.
-    const own = new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack: ["Next.js"], featureSignIn: true }).recipes.find((recipe) => recipe.id === "P0.3");
+    const own = new Phase0RecipeGenerator().generate({ projectKind: "web_saas", stack: ["Next.js"], featureSignIn: true, oneSpace: true }).recipes.find((recipe) => recipe.id === "P0.3");
     expect(own?.title).toBe("Shared request checks and the error envelope");
     expect(own?.writeScope).toEqual(["src/http/**"]);
   });
