@@ -1,3 +1,4 @@
+import { withRouteUse } from "./route-use.js";
 import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
@@ -160,10 +161,12 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   });
   const tasks = withDetails(withMenu(assembled.tasks, menu), world, active);
   const sides = rule === "vite" ? sidesByFeature(tasks, features) : [];
+  // What is printed names who really calls a route; the task author keeps the design's own words, so its texts stay.
+  const used = withRouteUse(contracts, architect.screens, tasks);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), nav, sides, blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), nav, sides, blocks, asked, entities, contracts: used, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
