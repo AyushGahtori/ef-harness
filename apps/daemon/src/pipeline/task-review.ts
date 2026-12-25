@@ -3,7 +3,7 @@
  * existing task repair, the plan is checked and compiled again, and only those cases are walked again.
  * Each feature's repair stands or falls on its own, and one that is not used is said. It never stops planning.
  */
-import type { FeaturePlanDocument, PlannedTask } from "@ef-harness/planner";
+import { openForOwner, type ConsistencyFinding, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
@@ -12,7 +12,7 @@ import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
 import type { PlanningContractSpec, PlanningRequirementSpec, PlanningStageResult, PlanningStageSuccess } from "./planning-stage.js";
 import { readUnsettledMoves } from "./plan-moves.js";
-import { saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
+import { saveConsistency, saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 const AT_ONCE = 3;
 const MAX_ROUNDS = 3;
@@ -63,6 +63,8 @@ export interface TaskReviewInput {
   readonly log?: (event: string, data: Record<string, unknown>) => void;
   readonly signal?: AbortSignal;
   readonly say?: (text: string) => void;
+  /** The contradictions code finds in the plan as last written; null when there is no written plan to read. */
+  readonly findings?: () => readonly ConsistencyFinding[] | null;
 }
 
 const tasksOf = (plan: FeaturePlanDocument): readonly PlannedTask[] => [...plan.tasks, plan.integration];
@@ -169,6 +171,38 @@ function spent(gateway: ModelGateway | undefined): boolean {
   return (summary?.capMicroUsd ?? 0) > 0 && (summary?.spentMicroUsd ?? 0) + (summary?.reservedMicroUsd ?? 0) >= summary!.capMicroUsd!;
 }
 
+/** The trusted contradictions, or null when the plan could not be checked. It never stops planning. */
+function contradictions(input: TaskReviewInput): readonly ConsistencyFinding[] | null {
+  try {
+    return input.findings?.()?.filter((item) => item.trust === "block") ?? null;
+  } catch (error) {
+    input.log?.("planning.consistency.failed", { why: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
+/** What a feature's repair can set right, said the way a walk says it. */
+function fromCheck(input: TaskReviewInput, found: readonly ConsistencyFinding[]): Found[] {
+  // No model, or no money: nothing is repaired, and what is open is still said.
+  if (input.gateway?.routingSummary?.().configured !== true || spent(input.gateway)) return [];
+  return found.flatMap((finding): Found[] => {
+    if (finding.part.kind !== "feature") return [];
+    const { featureId, taskId } = finding.part;
+    const plan = input.completedFeatures[featureId]?.featurePlan;
+    if (plan === undefined) return [];
+    const item: WalkFinding = {
+      case: `plan check ${finding.check}`,
+      step: finding.place,
+      section: taskId === "" ? plan.integration.id : taskId,
+      problem: `${finding.place}: ${finding.sides[0]}, but ${finding.sides[1]}.`,
+      change: finding.change,
+      severity: "blocks",
+      needsNewFeature: false,
+    };
+    return [{ walked: featureId, owner: featureId, item }];
+  });
+}
+
 /** Walks every feature's tasks and returns the plan to show: the repaired one, or the one given. */
 export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStageSuccess> {
   const ask = walkAsk(input.gateway, TASK_WALK_PROMPT, "planning", input.signal);
@@ -226,8 +260,13 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   for (const { item } of now) if (item.severity === "blocks" && forTheApp(item)) hand(APP_TASK, item);
   saveWalkFixes(input.stateDb, fixes);
 
+  // What code found contradicting itself is repaired with the walk's findings, once: no second walk judges it.
+  const checked = contradictions(input);
+  const coded = fromCheck(input, checked ?? []);
+  const byCheck = new Set(coded.map(({ item }) => item));
+  const walkedOnly = <T extends Found>(items: readonly T[]): T[] => items.filter((one) => !byCheck.has(one.item));
   // By the feature that owns the named task, over all walks, each fault once. FI-APP itself has no patch.
-  const patchable = now.filter(({ item }) => item.section !== APP_TASK);
+  const patchable = [...coded, ...now.filter(({ item }) => item.section !== APP_TASK)];
   const wanted = new Set(patchable.filter(({ item }) => item.severity === "blocks" || disagrees(item)).map(({ owner }) => owner));
   let remaining = patchable.filter(({ owner }) => wanted.has(owner));
   const stuck: Found[] = [];
@@ -247,7 +286,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       solved.push(...gone);
       if (blocking.length === 0 || gone.length === 0 || back || spent(input.gateway)) break;
     }
-    previous = blocking;
+    previous = blocking.filter((item) => !byCheck.has(item));
     const groups = new Map<string, Found[]>();
     for (const one of remaining) groups.set(one.owner, [...(groups.get(one.owner) ?? []), one]);
     const faults = (owner: string): WalkFinding[] => once(groups.get(owner)!.map((one) => one.item));
@@ -310,6 +349,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     }
     result = again;
     planned = true;
+    remaining = walkedOnly(remaining);
     const after = detailsOf(input.stateDb);
     const tasks = new Map(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => [task.id, task] as const)));
     const rechecked = await inBatches([...new Set(remaining.map(({ walked }) => walked))], async (walked) => {
@@ -341,11 +381,18 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     everBlocking.push(...remaining.map(({ item }) => item).filter((item) => item.severity === "blocks"));
   }
 
-  const left = [...stuck, ...remaining];
+  const left = walkedOnly([...stuck, ...remaining]);
   const untouched = now.filter((one) => one.item.section === APP_TASK || !wanted.has(one.owner));
   open = once([...left, ...untouched].map((one) => one.item));
   // Every blocker that was ever found and is not there any more.
   repaired = once(everBlocking).filter((item) => !open.some((one) => sameFault(one, item))).length;
+  const still = checked === null ? null : contradictions(input);
+  // What the plan could not settle is said in the task that has to solve it.
+  for (const one of fromCheck(input, still ?? [])) hand(one.item.section, one.item);
+  if (input.findings !== undefined) {
+    saveConsistency(input.stateDb, still === null ? ["The plan was not checked for contradictions."] : openForOwner(still));
+    input.log?.("planning.consistency.done", { found: checked?.length ?? null, open: still?.length ?? null });
+  }
   // What still stops a case is put into the brief of the task it names, or of the walked feature's last task.
   for (const one of [...left, ...untouched]) {
     if (one.item.severity !== "blocks" || forTheApp(one.item)) continue;

@@ -3,7 +3,7 @@ import { byCode, needs, partOfTask, quote, taskText } from "./shared.js";
 import type { ConsistencyPlan, Finding, PlanTask } from "./types.js";
 
 /** `name(params): Result`, which is how a form is stated. A call has no result after it. */
-const FORM = /\b([a-z][A-Za-z0-9]*)\(((?:[^()]|\([^()]*\))*)\)\s*:\s*(?=[A-Z{]|boolean\b|void\b|string\b|number\b)/g;
+const FORM = /\b([A-Za-z][A-Za-z0-9]*)\(((?:[^()]|\([^()]*\))*)\)\s*:\s*(?=[A-Z{]|boolean\b|void\b|string\b|number\b)/g;
 
 interface Param {
   readonly name: string;
@@ -75,6 +75,7 @@ function forms(plan: ConsistencyPlan): Finding[] {
         place: `${name} (${first.where} and ${where})`,
         sides: [`${first.where} gives it the form ${written(name, first.params)}`, `${where} gives it ${written(name, params)}`],
         change: `Use one form in every file${first.task === undefined ? ": the shared rule's" : ""}.`,
+        plain: `Two parts of the plan expect the same piece of code (${name}) to work in different ways.`,
         part: change === undefined ? { kind: "ef" } : partOfTask(change),
       });
     }
@@ -105,6 +106,7 @@ function handlers(plan: ConsistencyPlan): Finding[] {
     place: items.map((item) => item.task.id).join(", "),
     sides: ["The shared rules give every route handler the form METHOD(request: Request, context): Promise<Response>", `${items.length === 1 ? "this task has" : "these tasks have"} another, such as ${quote(items[0]!.form, 120)}`],
     change: "Each task has to export its handlers in the shared form, with its own logic behind them.",
+    plain: "Parts of the server are planned in a different shape from the shared rules, so they may not fit together.",
     part: partOfTask(items[0]!.task),
   }));
 }
@@ -145,6 +147,7 @@ function stack(plan: ConsistencyPlan): Finding[] {
         place: task.id,
         sides: [`The task says ${quote(match[0])}`, `the stack is ${plan.stack.join(", ")}`],
         change: "Use what the stack has, or add the library to the stack.",
+        plain: `A step uses ${library}, which is not among the chosen tools.`,
         part: partOfTask(task),
       });
     }
@@ -155,8 +158,9 @@ function stack(plan: ConsistencyPlan): Finding[] {
       check: "g",
       trust: "block",
       place: `${first![1].id} and ${second![1].id}`,
-      sides: [`${first![1].id} tests with ${first![0]}`, `${second![1].id} tests with ${second![0]}`],
+      sides: [`${first![1].id} tests with ${first![0]}`, [...runners].slice(1).map(([runner, task]) => `${task.id} tests with ${runner}`).join(" and ")],
       change: "One test runner for the whole plan.",
+      plain: "The plan uses two different test tools.",
       part: byCode(first![1]) || byCode(second![1]) ? { kind: "ef" } : partOfTask(second![1]),
     });
   }
@@ -179,6 +183,7 @@ function order(plan: ConsistencyPlan): Finding[] {
         place: task.id,
         sides: [`It uses ${use.export}, which ${owners[0]!.id} makes`, `it does not wait for ${owners[0]!.id}`],
         change: "Add the dependency.",
+        plain: "A step uses something before the step that builds it is finished.",
         part: partOfTask(task),
       });
     }
@@ -194,6 +199,7 @@ function order(plan: ConsistencyPlan): Finding[] {
         place: `${task.id} and ${other.id}`,
         sides: [`${task.id} writes ${file}`, `${other.id} writes it too, and neither waits for the other`],
         change: "Give the file to one task, or make one wait for the other.",
+        plain: "Two steps that can run at the same time change the same file.",
         part: partOfTask(byCode(task) ? other : task),
       });
     }
@@ -226,6 +232,7 @@ function copied(plan: ConsistencyPlan): Finding[] {
         place: tasks.map((task) => task.id).join(", "),
         sides: [`${String(tasks.length)} tasks carry the same edge cases, such as ${quote(mine.at(-1)!.text)}`, "a case that fits every task says nothing about any of them"],
         change: "Give each task only the cases that can happen to what it builds.",
+        plain: "Several tasks carry the same general cases, which say nothing about any of them.",
         // EF's own template, when its own tasks carry it too.
         part: tasks.some(byCode) ? { kind: "ef" } : partOfTask(tasks[0]!),
       },

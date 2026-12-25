@@ -19,5 +19,11 @@ export function findingText(finding: Finding): string {
   return `${finding.place}: ${finding.sides[0]}, but ${finding.sides[1]}. ${finding.change}`;
 }
 
+/** What stays open, for the owner: the trusted findings in plain words, each sentence once. */
+export function openForOwner(findings: readonly Finding[]): string[] {
+  return [...new Set(findings.filter((finding) => finding.trust === "block").map((finding) => finding.plain))];
+}
+
 export { consistencyPlanOf } from "./from-gold.js";
+export { consistencyPlanOfDesign, withCalledConsumers } from "./design.js";
 export type * from "./types.js";

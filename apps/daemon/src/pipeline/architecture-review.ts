@@ -2,7 +2,7 @@
  * The walk through the accepted design (PRODUCT-PLAN-STAGE.md, section 5): a reviewer walks every case, what it
  * finds is patched by section once, and only those cases are walked again. It never stops planning.
  */
-import { applyRepairResponse, buildRepairInstruction, fitOwnerWords, inVersionOne, violation, type ProductPlan } from "@ef-harness/planner";
+import { applyRepairResponse, buildRepairInstruction, consistencyPlanOfDesign, findInconsistencies, fitOwnerWords, inVersionOne, violation, withCalledConsumers, type ProductPlan } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { ARCHITECTURE_WALK_PROMPT } from "../prompts/plan-review.js";
@@ -81,6 +81,27 @@ function split(findings: readonly WalkFinding[], plan: ProductPlan | undefined):
   return { now: findings.filter((item) => !isLater(item)), later: findings.filter(isLater) };
 }
 
+/** The sign-in rules the design contradicts itself about. The check needs no model and no tasks. */
+function signInFaults(draft: string): WalkFinding[] {
+  try {
+    return findInconsistencies(consistencyPlanOfDesign(JSON.parse(draft)))
+      .filter((item) => item.check === "e" && item.trust === "block" && item.part.kind === "design")
+      .map((item) => ({ case: "sign-in", step: item.place, section: "contracts", problem: `${item.place}: ${item.sides[0]}, but ${item.sides[1]}.`, change: item.change, severity: "blocks" as const, needsNewFeature: false }));
+  } catch {
+    return [];
+  }
+}
+
+/** A patched design goes back with each address's users as its pages call it: code knows that, so no model is asked. */
+function withUsers(draft: string): string {
+  try {
+    const fixed = withCalledConsumers(JSON.parse(draft));
+    return fixed === null ? draft : JSON.stringify(fixed);
+  } catch {
+    return draft;
+  }
+}
+
 /** Runs the design stage, then walks what it accepted. Returns the repaired design when the repair passes every check. */
 export async function runReviewedArchitecture(
   stage: ArchitectureStage,
@@ -107,17 +128,23 @@ export async function runReviewedArchitecture(
     return first;
   }
   const { now, later } = split(found, deps.plan);
-  if (now.length === 0) {
+  const coded = signInFaults(draft);
+  if (now.length + coded.length === 0) {
     save({ later });
     return first;
   }
 
   // What only works badly is repaired too: a design is cheap to change now and dear to change once it is built.
-  deps.say?.(`Repairing ${String(now.length)} ${now.length === 1 ? "thing" : "things"} the walk found`);
-  const repaired = await repair(stage, deps, input, draft, now);
+  const count = now.length + coded.length;
+  deps.say?.(`Repairing ${String(count)} ${count === 1 ? "thing" : "things"} the walk found`);
+  const repaired = await repair(stage, deps, input, draft, [...now, ...coded]);
   if (repaired === null) {
     save({ open: now, later });
     return first;
+  }
+  if (now.length === 0) {
+    save({ later });
+    return repaired.result;
   }
   // The second walk is for the cases with a finding only.
   const named = new Set(now.map((item) => item.case));
@@ -149,15 +176,16 @@ async function repair(
     });
     const outcome = applyRepairResponse(reply.text, draft);
     if (outcome.kind !== "draft") return null;
+    const text = withUsers(outcome.draft);
     // The patched draft stands in for the model: the stage checks it, and keeps the first design when it fails.
     const { initialDraftRaw: _seed, initialViolations: _found, ...clean } = input;
     const result = await stage.run({
       ...clean,
       revisionId: `${input.revisionId ?? "arch"}-walk`,
-      model: { complete: () => outcome.draft },
+      model: { complete: () => text },
       keepExistingFeatures: true,
     });
-    return result.status === "accepted" ? { draft: outcome.draft, result } : null;
+    return result.status === "accepted" ? { draft: text, result } : null;
   } catch (error) {
     if (deps.signal?.aborted) throw error;
     return null;

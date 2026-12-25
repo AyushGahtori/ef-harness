@@ -93,6 +93,8 @@ export interface Finding {
   readonly place: string;
   /** Both sides of the contradiction, in plain words. */
   readonly sides: readonly [string, string];
+  /** One sentence for the owner, with none of EF's own names. */
+  readonly plain: string;
   /** Which part must change, and how. */
   readonly change: string;
   readonly part: Part;

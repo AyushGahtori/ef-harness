@@ -220,6 +220,7 @@ export async function exportPlanViews(
     masterPlan: args.masterPlan,
     ...(productPlan ? { product: productPlan } : {}),
   };
+  self.planInput = goldInput;
   removeDroppedFeatureFiles(self.workspaceDir, args.compiledTasks.map((task) => task.featureId));
   const written = renderGoldPlanPack(args.plansExportDir, goldInput);
   for (const filePath of written) self.emitCreatedFile(filePath);

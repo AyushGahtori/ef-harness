@@ -21,6 +21,7 @@ export function checkProof(plan: ConsistencyPlan): Finding[] {
           place: `${task.id}, check ${check.id}`,
           sides: [`The check is meant to show ${quote(check.expected || check.input)}`, "it only asks whether part of the page is visible, which is also true when nothing works"],
           change: "The check has to look at what the action changes.",
+          plain: "A final check only looks whether the page is there, so it would pass even if nothing worked.",
           part: partOfTask(task),
         });
       }
@@ -51,6 +52,7 @@ export function checkProof(plan: ConsistencyPlan): Finding[] {
         `${String(open.length)} of its ${String(capability.acceptance.length)} such cases do not count as shown${unshown.length > 0 ? `: its journey does not show ${unshown.join(", ")}` : ": no journey names them"}`,
       ],
       change: `The journey of the feature has to do each of these and look at the result: ${open.map((one) => one.then).join("; ").slice(0, 300)}.`,
+      plain: `Nothing tries out all of "${capability.title}", for example: ${open[0]!.then}.`,
       part,
     });
   }
@@ -65,6 +67,7 @@ export function checkProof(plan: ConsistencyPlan): Finding[] {
         place: `${task.id}, check ${check.id}`,
         sides: [`${check.entryPoint} changes data`, "the check only reads the status, so it passes when nothing is saved"],
         change: "Read the data back after the change.",
+        plain: "A check would pass even if the change it makes were never saved.",
         part: partOfTask(task),
       });
     }
@@ -107,6 +110,7 @@ export function checkOneResult(plan: ConsistencyPlan): Finding[] {
         place: `${one.check.entryPoint} (${first.place} and ${one.place})`,
         sides: [`${first.place} expects ${quote(bare(first.check.expected))}`, `${one.place} expects ${quote(bare(one.check.expected))} from the same action`],
         change: "Both have to expect what the app shows after this action.",
+        plain: `Two checks expect different things after the same action: "${bare(first.check.expected)}" and "${bare(one.check.expected)}".`,
         part: first.part.kind === "feature" ? first.part : one.part,
       });
     }

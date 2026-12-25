@@ -22,6 +22,7 @@ function risks(plan: ConsistencyPlan): Finding[] {
         place: `risk ${risk.id.replace(/^risk:/, "")}`,
         sides: [`The plan meets the risk with ${quote(clause)}`, "no task does it and it is not called the owner's own step"],
         change: "Add it to a task, or say that the owner does it.",
+        plain: `The plan promises "${clause.trim().replace(/\.$/, "")}", but no step does it.`,
         part: { kind: "design" },
       });
     }
@@ -44,6 +45,7 @@ function innerNames(plan: ConsistencyPlan): Finding[] {
       place,
       sides: ["The owner reads this page", `it has names only EF uses: ${some.slice(0, 5).join(", ")}${some.length > 5 ? ` and ${String(some.length - 5)} more` : ""}`],
       change: "Say it in words.",
+      plain: "Some pages of the plan use code words.",
       part: { kind: "ef" },
     });
   };
@@ -64,6 +66,7 @@ function innerNames(plan: ConsistencyPlan): Finding[] {
       place: `"Comes later" in PRODUCT.md`,
       sides: [`A title reads ${quote(item.title.slice(-60))}`, "it was cut off in the middle of the sentence"],
       change: "Give it a short whole title.",
+      plain: "A point under Comes later is cut off in the middle of a sentence.",
       part: { kind: "product" },
     });
   }
@@ -87,6 +90,7 @@ function personal(plan: ConsistencyPlan): Finding[] {
       place: "DECISIONS.md and the tables",
       sides: ['A decision says the app keeps "no personal data"', `it stores ${stored.join(", ")}`],
       change: "The decision has to say which details about people are kept.",
+      plain: `The decisions say no details about people are kept, but the app stores ${stored.map((one) => one.slice(one.indexOf(".") + 1).replace(/_/g, " ")).join(", ")}.`,
       part: { kind: "product" },
     },
   ];
@@ -123,6 +127,7 @@ function cases(plan: ConsistencyPlan): Finding[] {
         place: `${capability.title}: ${item.goes_wrong}`,
         sides: [`The product plan says ${quote(item.sees)}`, `the design says ${quote(rule)}`],
         change: "The case in the product plan has to say what the design does.",
+        plain: `For the case that ${item.goes_wrong}, the plan says two different things: "${item.sees}" and "${rule.replace(/^[^:]*: /, "")}".`,
         part: { kind: "product" },
       });
     }
@@ -137,6 +142,7 @@ function cases(plan: ConsistencyPlan): Finding[] {
         place: `"Comes later" in PRODUCT.md`,
         sides: [`It says ${quote(claim[0])}`, `the design says ${quote(plan.operations.match(/[^.]*(?:local network|same network|same wi-?fi)[^.]*/i)![0])}`],
         change: "Take the item out, or change how the app is run.",
+        plain: "The plan says other devices cannot reach the app, but it is set up so that they can.",
         part: { kind: "product" },
       });
     }

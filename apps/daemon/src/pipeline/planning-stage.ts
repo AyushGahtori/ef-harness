@@ -30,6 +30,7 @@ import {
   type SliceEdge,
   type SliceNode,
   type WorkerTier,
+  type GoldPlanInput,
 } from "@ef-harness/planner";
 
 export type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
@@ -452,6 +453,9 @@ export class PlanningStage {
   readonly authorDesignDocs: boolean;
   /** What writeDesignDocuments has to write: set by the last plan that reached its files. */
   designDocsDue: Pick<AuthorDesignDocumentsInput, "plansDir" | "input" | "revision"> | null = null;
+
+  /** What the last written plan was rendered from: the check for contradictions reads it. */
+  planInput: GoldPlanInput | null = null;
   /** Features of the current run whose plan is a deterministic stand-in (only with the flag). Never checkpointed. */
   readonly featureFallbackIds = new Set<string>();
   /** Set per run from the input: the completeness messages each feature must fix. */

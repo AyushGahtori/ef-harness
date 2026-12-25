@@ -27,6 +27,7 @@ function consumers(plan: ConsistencyPlan): Finding[] {
       place: "the users of the server addresses",
       sides: ["The design lists who uses each address", `the pages that call them are others: ${wrongLists.slice(0, 4).join("; ")}${wrongLists.length > 4 ? ` and ${String(wrongLists.length - 4)} more` : ""}`],
       change: "The users of each address have to be the features whose pages and tasks call it.",
+      plain: "The design names the wrong parts of the app as the users of some server addresses.",
       part: { kind: "design" },
     },
   ];
@@ -47,6 +48,7 @@ function statuses(plan: ConsistencyPlan): Finding[] {
         place: `${task.id}, check ${check.id}`,
         sides: [`The check expects ${status}`, `${routeOf(contract)} answers ${contract.statuses.map((one) => String(one.code)).join(", ")}`],
         change: "Use a status the address has, or add the status to the address.",
+        plain: "A test expects an answer that the planned server never gives.",
         part: partOfTask(task),
       });
     }
@@ -75,6 +77,7 @@ function limits(plan: ConsistencyPlan): Finding[] {
         place: `${routeOf(contract)} and ${task.id}`,
         sides: [`The address says ${quote(said.match(NO_CUT)![0])}`, `the task says ${quote(limit[0])}`],
         change: "State one limit in both, or none.",
+        plain: `One part of the plan says a list is never cut short, another says "${limit[0]}".`,
         part: partOfTask(task),
       });
       break;
@@ -181,6 +184,7 @@ function examples(plan: ConsistencyPlan): Finding[] {
       place,
       sides: [`The example is sent to ${routeOf(contract)} and expected to succeed`, `by the address's own shape ${wrong.join(", ")}`],
       change: "Send what the address asks for, or change what it asks for.",
+      plain: "A test sends incomplete or wrong data and expects it to work, so a correct app would fail it.",
       part,
     });
   };
@@ -222,6 +226,7 @@ function signIn(plan: ConsistencyPlan): Finding[] {
         place: routeOf(contract),
         sides: ["Only pages behind the sign-in call this address, and it changes data", "it has no rule that asks for a sign-in"],
         change: "Say that it needs a session and answer 401 without one.",
+        plain: "Something only the signed-in person should do is not planned to ask for a sign-in.",
         part: { kind: "design" },
       });
     } else if (guarded && !wayIn && publicOnly) {
@@ -231,6 +236,7 @@ function signIn(plan: ConsistencyPlan): Finding[] {
         place: routeOf(contract),
         sides: ["Only pages open to everyone call this address", "it asks for a sign-in"],
         change: "Open the address, or put the page behind the sign-in.",
+        plain: "A page that is open to everyone needs something that asks for a sign-in.",
         part: { kind: "design" },
       });
     }
@@ -243,6 +249,7 @@ function signIn(plan: ConsistencyPlan): Finding[] {
       place: "the table of server addresses",
       sides: ["The security part says which actions need a sign-in", `the table says "not recorded" for ${String(unsaid.length)} addresses`],
       change: "EF's table has to state each address's rule.",
+      plain: "The design does not list which server actions need a sign-in.",
       part: { kind: "ef" },
     });
   }
