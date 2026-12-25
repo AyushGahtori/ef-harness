@@ -28,7 +28,7 @@ describe("starting a task in a build", () => {
 
   it("says why a task is on hold, and stays quiet about an ordinary queue", () => {
     const held = describeActivity("build.task_debug", { taskId: "T1", reason: "global_daily_spend_cap_exceeded" });
-    expect(held?.text).toBe("Task T1 is on hold: today's spending limit is reached.");
+    expect(held?.text).toBe("A build step is on hold: today's spending limit is reached.");
     expect(describeActivity("build.task_debug", { taskId: "T1", reason: "queued_for_agent_slot" })).toBeNull();
     expect(describeActivity("build.task_debug", { taskId: "T1", reason: "dependency_pool_miss" })).toBeNull();
     // A payload with no reason at all (the task's list of checks) is not a hold.

@@ -839,6 +839,7 @@ export { PATCH_SECTIONS, STATE_PATCH_EVENT, StatePatchSchema, GovernorSectionSch
 export type { PatchSection, StatePatch, GovernorSection, NeedsSection, NeedsPermission, NeedsQuestion } from "./packets/index.js";
 
 // Plain words for a run.
+export { type ActivityNames, plainCallName } from "./activity-text.js";
 export { activityLine, describeActivity, failureHint, formatElapsed, stepName, IGNORED_ACTIVITY_EVENTS } from "./activity-text.js";
 export { appTrial, builtAppState, type BuiltAppState } from "./built-app.js";
 export { CONNECTIONS_PLACE, connectionTrouble, connectionTroubleText, type ConnectionTrouble } from "./connection-trouble.js";

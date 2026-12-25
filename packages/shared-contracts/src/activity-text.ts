@@ -130,9 +130,57 @@ const TASK_NOT_STARTED: Readonly<Record<string, string>> = {
   interactive_slot_busy: "the AI service is already busy with other tasks",
 };
 
-function sentence(type: string, p: Payload): Line | null {
-  const task = str(p.taskId) ? `Task ${str(p.taskId)}` : "A task";
-  const feature = str(p.featureId) ? `Feature ${str(p.featureId)}` : "A feature";
+/** The titles the plan gave to steps and features. Without one a line says "a build step", never the id. */
+export interface ActivityNames {
+  readonly task?: (id: string) => string | null | undefined;
+  readonly feature?: (id: string) => string | null | undefined;
+}
+
+/** The two steps every plan has, whose titles are written for programmers. */
+const FIXED_NAMES: Readonly<Record<string, string>> = { "FI-APP": "Putting the whole app together", "phase0-foundation": "The project set-up" };
+
+function named(id: string, look: ((id: string) => string | null | undefined) | undefined, otherwise: string): string {
+  const title = FIXED_NAMES[id] ?? (id === "" ? null : look?.(id));
+  return title ? `"${title}"` : otherwise;
+}
+
+/** What a model call is for, from the label the code gave it. */
+const CALL_WORDS: readonly (readonly [RegExp, string])[] = [
+  [/repair/i, "correcting its last answer"],
+  [/walk-?through/i, "looking for gaps"],
+  [/opening-review/i, "reading your idea"],
+  [/batch-resolve/i, "reading your answers"],
+  [/critic/i, "looking for missing questions"],
+  [/clarify/i, "wording a question for you"],
+  [/spec expansion/i, "working out the details"],
+  [/product plan/i, "deciding what version 1 does"],
+  [/oracle-author/i, "writing the checks"],
+  [/feature-planner/i, "planning a feature"],
+  [/task-author/i, "writing a build step"],
+  [/architect/i, "designing the app"],
+  [/final-audit/i, "checking the finished app"],
+  // A feature's answer is checked under the feature's id alone.
+  [/^F-[\w-]+$/, "planning a feature"],
+];
+
+export function plainCallName(raw: string): string {
+  // The start, the answer and the repeat of one call read the same, so the screen can group them.
+  const label = raw.replace(/ \u00b7 fix \d+ problems?$/, "");
+  const known = CALL_WORDS.find(([pattern]) => pattern.test(label))?.[1];
+  if (known) return known;
+  // A label that is already a few plain words is kept.
+  return /^[A-Za-z]+( [a-z]+)*$/.test(label) ? `${label.charAt(0).toLowerCase()}${label.slice(1)}` : "the next step";
+}
+
+const outcome = (status: string): string => (/fail/i.test(status) ? "failed" : /held/i.test(status) ? "on hold" : /pass/i.test(status) ? "passed" : "finished");
+
+function sentence(type: string, p: Payload, names: ActivityNames): Line | null {
+  const task = named(str(p.taskId), names.task, "A build step");
+  const feature = named(str(p.featureId), names.feature, "A feature");
+  const stepNames = (ids: readonly string[]): string => {
+    const found = ids.map((id) => named(id, names.task, ""));
+    return ids.length <= 2 && found.every(Boolean) ? found.join(" and ") : `${String(ids.length)} ${ids.length === 1 ? "earlier step" : "earlier steps"}`;
+  };
   const reason = words(p.reason);
   const files = list(p.files);
   switch (type) {
@@ -185,14 +233,14 @@ function sentence(type: string, p: Payload): Line | null {
         typeof p.partIndex === "number" && typeof p.partTotal === "number" ? `part ${String(p.partIndex)} of ${String(p.partTotal)}` : "",
         typeof p.attempt === "number" && p.attempt > 1 ? `attempt ${String(p.attempt)}` : "",
       ].filter(Boolean);
-      return line(stageOf(str(p.stage)), "model", "started", `Asking the model: ${str(p.label) || str(p.role) || "next step"}${which.length > 0 ? ` (${which.join(", ")})` : ""}`);
+      return line(stageOf(str(p.stage)), "model", "started", `Asking the AI: ${plainCallName(str(p.label) || str(p.role))}${which.length > 0 ? ` (${which.join(", ")})` : ""}`);
     }
     case "model.thinking.completed": {
       const failed = p.status === "failed";
       const took = typeof p.elapsedMs === "number" ? ` in ${formatElapsed(p.elapsedMs)}` : "";
       const label = str(p.label) || str(p.feature);
-      const about = label ? ` (${label})` : "";
-      return line(stageOf(str(p.stage)), "model", failed ? "failed" : "done", failed ? `The model call failed${about}.` : `The model replied${took}${about}.`, failed ? str(p.error) || undefined : undefined);
+      const about = label ? ` (${plainCallName(label)})` : "";
+      return line(stageOf(str(p.stage)), "model", failed ? "failed" : "done", failed ? `The AI call failed${about}.` : `The AI answered${took}${about}.`, failed ? str(p.error) || undefined : undefined);
     }
     case "steering.paused":
       return line("coding", "step", "info", "The build was paused from the chat.");
@@ -206,23 +254,24 @@ function sentence(type: string, p: Payload): Line | null {
       return line("system", "step", "info", "Picked up where the project left off.");
     case "model.answer.checked": {
       const problems = Number(p.problemCount) || 0;
-      const label = str(p.label) ? ` (${str(p.label)})` : "";
+      const label = str(p.label) ? ` (${plainCallName(str(p.label))})` : "";
       return p.accepted === true
         ? line(stageOf(str(p.stage)), "check", "done", `The answer was accepted${label}.`)
         : line(stageOf(str(p.stage)), "check", "rejected", `The answer was rejected: ${count(problems, "problem")}${label}. Asking again.`, list(p.firstProblems)[0], list(p.firstProblems).join("\n"));
     }
     case "build.phase0":
-      return line("setup", "check", p.status === "failed" || p.status === "held" ? "failed" : "done", `Setup checks: ${words(p.status) || "finished"}.`);
+      return line("setup", "check", p.status === "failed" || p.status === "held" ? "failed" : "done", `Setup checks: ${outcome(str(p.status))}.`);
     case "build.project_prepared":
       return line("setup", "file", "done", `Prepared the project (${count(files.length, "file")}).`);
     case "build.wave_scheduled": {
       const tasks = list(p.waveTaskIds);
-      return line("coding", "step", "started", `Starting ${count(tasks.length, "task")}: ${tasks.join(", ")}`);
+      const titled = tasks.map((id) => named(id, names.task, "")).filter(Boolean);
+      return line("coding", "step", "started", `Starting ${count(tasks.length, "build step")}${titled.length > 0 ? `: ${titled.join(", ")}` : ""}.`);
     }
     case "build.task_started":
-      return line("coding", "task", "started", `${task} started${typeof p.attemptNumber === "number" && p.attemptNumber > 1 ? ` (attempt ${String(p.attemptNumber)})` : ""}.`);
+      return line("coding", "task", "started", `${task}: started${typeof p.attemptNumber === "number" && p.attemptNumber > 1 ? ` (attempt ${String(p.attemptNumber)})` : ""}.`);
     case "build.task_blocked":
-      return line("coding", "task", "waiting", `${task} is waiting for ${list(p.blockedBy).join(", ") || "another task"}.`);
+      return line("coding", "task", "waiting", `${task} waits for ${list(p.blockedBy).length > 0 ? stepNames(list(p.blockedBy)) : "another step"}.`);
     case "build.task_debug": {
       // This event carries many kinds of debugging data. Only a known reason for not starting a task becomes a line.
       const code = str(p.reason);
@@ -235,14 +284,14 @@ function sentence(type: string, p: Payload): Line | null {
       return line("checking", "check", "done", `${task}: the new checks fail before the code is written, as they should.`);
     case "build.check_executed": {
       const passed = p.status === "pass";
-      return line("checking", "check", passed ? "done" : "failed", `${task}: check ${str(p.checkId)} ${passed ? "passed" : p.status === "fail" ? "failed" : words(p.status) || "failed"}.`, passed ? undefined : str(p.failure) === "assertion" ? "The result was not what the check expected." : words(p.failure) || undefined, passed ? undefined : str(p.detail) || undefined);
+      return line("checking", "check", passed ? "done" : "failed", `${task}: a check ${passed ? "passed" : p.status === "fail" ? "failed" : words(p.status) || "failed"}.`, passed ? undefined : str(p.failure) === "assertion" ? "The result was not what the check expected." : words(p.failure) || undefined, passed ? undefined : str(p.detail) || undefined);
     }
     case "build.task_audit":
       return line("checking", "check", p.passed === true ? "done" : "failed", p.passed === true ? `${task}: code review passed.` : `${task}: code review found ${count(Number(p.findingsCount) || 0, "problem")}.`);
     case "build.task_verified":
       return line("checking", "check", p.accepted === true ? "done" : "rejected", p.accepted === true ? `${task} passed its checks.` : `${task} did not pass its checks.`);
     case "build.task_accepted":
-      return line("coding", "task", "done", `${task} is done.`);
+      return line("coding", "task", "done", `${task}: done.`);
     case "build.task_failed":
       return line("coding", "task", "failed", `${task} failed.`, reason || undefined);
     case "build.typecheck_failed":
@@ -318,7 +367,7 @@ function sentence(type: string, p: Payload): Line | null {
     case "build.completed": {
       if (p.status === "failed") return line("coding", "step", "failed", "The build finished with failures.");
       const held = Array.isArray(p.heldTaskIds) ? p.heldTaskIds.length : 0;
-      if (p.status === "paused" && held > 0) return line("coding", "step", "waiting", `The build stopped early: ${count(held, "task")} waiting.`);
+      if (p.status === "paused" && held > 0) return line("coding", "step", "waiting", `The build stopped early: ${count(held, "build step")} waiting.`);
       if (p.status === "paused") return line("coding", "step", "info", "The build is paused.");
       if (p.status === "stopped") return line("coding", "step", "info", "The build stopped.");
       return line("coding", "step", "done", "The build finished.");
@@ -405,10 +454,10 @@ function sentence(type: string, p: Payload): Line | null {
  * The feed entry for one event. Null when there is nothing to show. An event with no sentence comes back hidden, so it
  * is kept and can be noticed instead of silently lost.
  */
-export function describeActivity(type: string, payload: unknown): ActivityDraft | null {
+export function describeActivity(type: string, payload: unknown, names: ActivityNames = {}): ActivityDraft | null {
   if (IGNORED_ACTIVITY_EVENTS.includes(type)) return null;
   const p = (typeof payload === "object" && payload !== null ? payload : {}) as Payload;
-  const found = sentence(type, p);
+  const found = sentence(type, p, names);
   if (!found) {
     const silent = type === "pipeline.stage" || type === "pipeline.activity" || type === "discovery.card" || type === "build.task_debug" || type.startsWith("chat.") || type.startsWith("discovery.");
     return silent ? null : { stage: "system", kind: "step", status: "info", text: type, hidden: true };
