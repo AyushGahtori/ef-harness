@@ -39,7 +39,7 @@ export function scanSwallowedErrors(
       const callback = node.arguments[0];
       if (callback && isHandlerFunction(callback)) {
         const outcome = handlerOutcome(callback);
-        const allowed = swallowAllowed(node, conventions, produces);
+        const allowed = swallowAllowed(node, conventions, produces) || (outcome === "null" && isUnreadableBodyHandled(node));
         if (!allowed && (outcome === "empty" || outcome === "null")) {
           findings.push(swallowedFinding(file, sourceFile, node, "Promise catch swallows the rejection."));
         } else if (!allowed && outcome === "log-only" && structured) {
@@ -90,6 +90,29 @@ function enclosingFunctionName(node: ts.Node): string | undefined {
     current = current.parent;
   }
   return undefined;
+}
+
+/**
+ * `const body = await response.json().catch(() => null)`: an answer without readable JSON becomes null, and the code
+ * after it decides what that means. Only a value that is looked at later counts.
+ */
+function isUnreadableBodyHandled(node: ts.CallExpression): boolean {
+  const target = ts.isPropertyAccessExpression(node.expression) ? unwrapExpression(node.expression.expression) : node;
+  if (!ts.isCallExpression(target) || target.arguments.length > 0) return false;
+  if (!ts.isPropertyAccessExpression(target.expression) || target.expression.name.text !== "json") return false;
+  let holder: ts.Node = node.parent;
+  while (ts.isAwaitExpression(holder) || ts.isParenthesizedExpression(holder) || ts.isAsExpression(holder)) holder = holder.parent;
+  if (!ts.isVariableDeclaration(holder) || !ts.isIdentifier(holder.name)) return false;
+  const own = holder.name;
+  let scope: ts.Node = holder;
+  while (!ts.isBlock(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
+  let used = false;
+  const look = (child: ts.Node): void => {
+    if (ts.isIdentifier(child) && child !== own && child.text === own.text) used = true;
+    if (!used) ts.forEachChild(child, look);
+  };
+  look(scope);
+  return used;
 }
 
 function isPromiseCatch(node: ts.CallExpression): boolean {
