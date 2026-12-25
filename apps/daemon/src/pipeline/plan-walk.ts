@@ -25,6 +25,8 @@ export interface WalkRecord {
   readonly later: readonly WalkFinding[];
   /** Repairs that were not used, each with why. */
   readonly refused?: readonly string[];
+  /** One plain line when something was put into the briefs. */
+  readonly handed?: string;
 }
 
 export type WalkAsk = (input: unknown, label: string) => Promise<WalkFinding[] | { readonly failed: string }>;
@@ -93,6 +95,27 @@ export function savePlanReview(stateDb: ProjectStateDb, part: keyof PlanReviewRe
   stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), [part]: record }));
 }
 
+const FIXES = "plan_review_fixes";
+
+/** What the walk found and the plan could not change, by the task that has to solve it while it is built. */
+export function readWalkFixes(stateDb: ProjectStateDb): Record<string, string[]> {
+  try {
+    return JSON.parse(stateDb.getMeta(FIXES) ?? "{}") as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveWalkFixes(stateDb: ProjectStateDb, fixes: ReadonlyMap<string, readonly string[]>): void {
+  stateDb.setMeta(FIXES, JSON.stringify(Object.fromEntries(fixes)));
+}
+
+/** The lines added to the brief of a task the walk left something for. */
+export function fixesForWorker(stateDb: ProjectStateDb, taskId: string): string {
+  const lines = readWalkFixes(stateDb)[taskId] ?? [];
+  return lines.length === 0 ? "" : `\n\n## Solve this here\n${lines.map((line) => `- ${line}`).join("\n")}`;
+}
+
 /** Checks that were changed because they did not fit their function. */
 export function saveCheckNotes(stateDb: ProjectStateDb, checks: readonly string[]): void {
   stateDb.setMeta(META, JSON.stringify({ ...readPlanReview(stateDb), checks }));
@@ -105,6 +128,7 @@ export function reviewNotes(record: PlanReviewRecord): string[] {
     const walk = record[part];
     if (walk === undefined) continue;
     if (!walk.ran) notes.push(`The walk-through of the ${name} did not run: ${walk.reason ?? "unknown reason"}.`);
+    if (walk.handed !== undefined) notes.push(walk.handed);
     for (const item of walk.open) notes.push(`${item.problem} Suggested change: ${item.change}`);
     for (const item of walk.later) notes.push(`Left for after version 1: ${item.problem}`);
     notes.push(...(walk.refused ?? []));

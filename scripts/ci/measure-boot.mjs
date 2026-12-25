@@ -68,15 +68,21 @@ function connect(pipe) {
         const message = JSON.parse(Buffer.from(frame.payload).toString("utf8"));
         if (message.error) waiting.get(message.id)?.[1](new Error(message.error.message));
         else waiting.get(message.id)?.[0](message.result);
+        waiting.delete(message.id);
       }
     });
     socket.once("error", reject);
+    socket.on("close", () => {
+      for (const [, fail] of waiting.values()) fail(new Error("the pipe closed before the answer"));
+      waiting.clear();
+    });
     socket.once("connect", () =>
       resolve({
         request: (method, params) =>
           new Promise((done, fail) => {
             next += 1;
-            waiting.set(next, [done, fail]);
+            const limit = setTimeout(() => fail(new Error(`no answer to ${method} within 30 s`)), 30_000);
+            waiting.set(next, [(value) => (clearTimeout(limit), done(value)), (error) => (clearTimeout(limit), fail(error))]);
             socket.write(FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: next, method, params }))));
           }),
         end: () => socket.destroy(),
@@ -94,6 +100,14 @@ async function backend(profile, label, extra = {}, quiet = false, stderr = "igno
     env: { ...process.env, EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: pipe, EF_HARNESS_IDLE_MS: "600000", EF_STARTUP_TRACE: "1", ...extra },
     windowsHide: true,
     stdio: ["ignore", "ignore", stderr],
+  });
+  // A backend that ends by itself here is a finding: say how it ended and what it wrote.
+  let stopping = false;
+  child.once("exit", (code, signal) => {
+    if (stopping) return;
+    const log = path.join(profile, "logs", "harnessd.jsonl");
+    console.log(`BOOT ${label}: the backend ended by itself, code ${String(code)}, signal ${String(signal)}`);
+    if (fs.existsSync(log)) for (const line of fs.readFileSync(log, "utf8").split("\n").slice(-6)) console.log(`BOOT   ${line.slice(0, 600)}`);
   });
   let answered;
   try {
@@ -122,9 +136,11 @@ async function backend(profile, label, extra = {}, quiet = false, stderr = "igno
     await channel.end();
   } finally {
     // Stopped the way Windows stops it, on every system, after what it does once it listens has had time to happen.
-    await sleep(1_500);
+    // Long enough for the databases to open and for the write a second after listening.
+    await sleep(4_000);
+    stopping = child.exitCode === null;
     child.kill("SIGKILL");
-    await new Promise((done) => child.once("exit", done));
+    if (child.exitCode === null && child.signalCode === null) await new Promise((done) => child.once("exit", done));
   }
   if (quiet) return answered;
   const log = path.join(profile, "logs", "harnessd.jsonl");
