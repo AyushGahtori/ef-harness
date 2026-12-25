@@ -461,7 +461,7 @@ describe("UiInteractionContractVerifier", () => {
 
 describe("a missing browser", () => {
   it("says what to do, not the name of an error", () => {
-    expect(new HumanStepRequired("install_playwright_chromium").message).toContain("npx playwright install chromium");
+    expect(new HumanStepRequired("install_playwright_chromium").message).toContain("Install Microsoft Edge or Google Chrome");
     expect(new HumanStepRequired("install_playwright_chromium").message).not.toContain("HumanStepRequired");
   });
 });

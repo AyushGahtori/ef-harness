@@ -141,7 +141,7 @@ export interface PwBrowser {
 }
 
 export interface PwBrowserType {
-  launch(options?: { readonly headless?: boolean; readonly args?: readonly string[] }): Promise<PwBrowser>;
+  launch(options?: { readonly headless?: boolean; readonly args?: readonly string[]; readonly channel?: string }): Promise<PwBrowser>;
 }
 
 /** Structural subset of the root `playwright` package. */
