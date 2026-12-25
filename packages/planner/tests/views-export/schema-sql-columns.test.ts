@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
-import { renderSchemaSql } from "../../src/views-export/gold-plans/render-schema-sql.js";
+import { renderSchemaSql, renderSchemaSqlWithReport } from "../../src/views-export/gold-plans/render-schema-sql.js";
 import type { GoldEntity } from "../../src/views-export/gold-plans/types.js";
 
 const columns = [
@@ -73,8 +73,8 @@ describe("schema.sql columns", () => {
         relations: [],
         columns: [
           { name: "id", type: "text", nullable: false },
-          column("shop_name", "text", "My Bakery"),
-          column("title", "text", "Untitled list"),
+          column("shop_name", "text", "'My Bakery'"),
+          column("title", "text", "\"Untitled list\""),
           column("opens_at", "text", "09:00"),
           column("closes_at", "time", "18:00"),
           column("first_day", "date", "2026-01-01"),
@@ -94,5 +94,17 @@ describe("schema.sql columns", () => {
       saved_at: null, share_code: null, made_on: null, total: null,
     });
     db.close();
+  });
+});
+
+describe("a default written in words", () => {
+  const sql = (value: string) => renderSchemaSqlWithReport([{ id: "ENT-o", table: "orders", owner: "f", columns: [{ name: "id", type: "text", nullable: false }, { name: "c", type: "text", nullable: false, default: value }] }] as readonly GoldEntity[]).sql;
+
+  it.each(["the current date", "the signed-in user", "id of the signed-in user", "6 random letters", "the shop's opening time", "a new id"])("is a note, not a stored value: %s", (value) => {
+    expect(sql(value)).not.toContain("DEFAULT");
+  });
+
+  it.each([["'open'", "DEFAULT 'open'"], ["\"not yet\"", "DEFAULT 'not yet'"], ["open", "DEFAULT 'open'"]])("%s is the value", (value, expected) => {
+    expect(sql(value)).toContain(expected);
   });
 });
