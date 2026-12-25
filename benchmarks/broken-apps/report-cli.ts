@@ -1,4 +1,4 @@
-// Joins the records of the parts into one report under test-results. Only --update writes the file kept in git.
+// Joins the records of the parts into one report under test-results. Only --update writes results-latest.json beside the sources.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
