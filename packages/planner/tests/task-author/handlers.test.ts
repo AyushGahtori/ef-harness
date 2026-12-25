@@ -1,0 +1,93 @@
+// covers: AREA-PLAN — one form for route handlers and one signature for each export
+import { describe, expect, it } from "vitest";
+import { buildingBlocks, isRequestHandler, usesStarterRoutes } from "../../src/phase0/handlers.js";
+import { MAX_TASK_AUTHOR_REPAIRS, authorTasks, settleSignatures, type AuthorWorld, type TaskAuthorNode, type TaskDetail } from "../../src/task-author/index.js";
+
+const OWNER = "requireOwner(db: DatabaseSync, token: string | undefined, nowUtc: string)";
+
+describe("which apps get the form", () => {
+  it.each([
+    ["web_saas", "Vite React SQLite", true],
+    ["web_saas", "Node, SQLite", true],
+    ["web_saas", "Next.js 15 React", false],
+    ["web_saas", "Express", false],
+    ["web_saas", "plain HTML and JavaScript", false],
+    ["headless_cli", "Node", false],
+    ["brownfield", "Vite React", false],
+  ])("%s with %s", (kind, stack, expected) => {
+    expect(usesStarterRoutes(kind, stack)).toBe(expected);
+  });
+
+  it("says nothing about routes or a database an app does not get", () => {
+    expect(buildingBlocks({ database: false, routes: false })).toEqual([]);
+    expect(buildingBlocks({ database: true, routes: true }).join("\n")).toContain("GET(request".replace("GET", "METHOD"));
+  });
+});
+
+describe("what the router can call", () => {
+  it.each([
+    ["GET(request: Request): Promise<Response>", true],
+    ["PATCH(request: Request, context: { params: { orderId: string } }): Promise<Response>", true],
+    ["GET(req: { cookie: string | undefined }): { status: 200; body: unknown }", false],
+    ["POST(req: { body: string; nowUtc: string }): { status: number }", false],
+    ["exported from src/a.ts", true],
+  ])("%s", (signature, expected) => {
+    expect(isRequestHandler(signature)).toBe(expected);
+  });
+});
+
+const task = (id: string, dependsOn: readonly string[]) => ({ id, title: id, featureId: "F-App", level: "Mid", type: "leaf", goal: id, writeScope: ["src/a.ts"], files: ["src/a.ts"], dependsOn, checks: [], behaviors: [], contractIds: [], entityIds: [], requirementIds: [], touches: [], exports: [], seedSteps: [], expectedOutputs: [] });
+const world = (tasks: ReturnType<typeof task>[], more: Partial<AuthorWorld> = {}): AuthorWorld => ({ tasks, contracts: [], entities: [], rules: [], adrs: [], decisions: [], flows: [], conventions: [], errorEnvelope: "", stack: [], featureRootOf: () => "src", ...more });
+const exporting = (name: string, signature: string) => ({ exports: [{ name, kind: "function", signature }] }) as unknown as TaskDetail;
+
+describe("one export, one signature", () => {
+  it("gives the tasks that build on a function the signature of its writer", () => {
+    const changed = settleSignatures(
+      world([task("index", ["guard"]), task("guard", []), task("other", [])]),
+      new Map([
+        ["index", exporting("requireOwner", `${OWNER}: void`)],
+        ["guard", exporting("requireOwner", `${OWNER}: { owner: { email: string } }`)],
+        // Nothing to do with the other two: its own function of that name stays.
+        ["other", exporting("requireOwner", "requireOwner(): void")],
+      ]),
+    );
+    expect([...changed.keys()]).toEqual(["index"]);
+    expect(changed.get("index")!.exports[0]!.signature).toBe(`${OWNER}: { owner: { email: string } }`);
+  });
+
+  it("leaves route handlers to their own files", () => {
+    const changed = settleSignatures(world([task("a", []), task("b", ["a"])]), new Map([["a", exporting("GET", "GET(request: Request): Response")], ["b", exporting("GET", "GET(): Response")]]));
+    expect(changed.size).toBe(0);
+  });
+});
+
+describe("a handler in another shape", () => {
+  const five = [1, 2, 3, 4, 5];
+  const answer = {
+    schema: "task-detail@1",
+    basis: "model",
+    scope_steps: five.map((n) => ({ title: `Step ${String(n)}`, file: "src/a.ts", detail: `Write part ${String(n)} of the handler.` })),
+    edge_cases: five.map((n) => ({ case: `input ${String(n)} is empty`, handling: "Refuse it with INVALID_INPUT." })),
+    invariants: five.slice(0, 3).map((n) => ({ name: `Rule ${String(n)}`, rule: `Part ${String(n)} keeps what it was given.`, source_id: "arch:conventions" })),
+    exports: [{ name: "GET", kind: "function", signature: "GET(req: { cookie: string }): { status: number }" }],
+    handoff_to: [],
+    acceptance: "Running the test of the file shows the answer.",
+  };
+
+  it("is named in the repair and, if nothing changes it, corrected by code", async () => {
+    const told: string[] = [];
+    const node: TaskAuthorNode = {
+      fork: () => node,
+      prime: () => undefined,
+      ask: async () => structuredClone(answer),
+      repair: async (violations) => {
+        told.push(...violations);
+        return { patch: [] };
+      },
+    };
+    const out = await authorTasks({ world: world([task("route", [])], { handlers: true }), port: { open: () => node } });
+    expect(told).toHaveLength(MAX_TASK_AUTHOR_REPAIRS);
+    expect(told[0]).toContain("a route handler is GET(request: Request");
+    expect(out.get("route")!.detail.exports[0]!.signature).toBe("GET(request: Request, context: { params: Record<string, string> }): Promise<Response>");
+  });
+});

@@ -31,7 +31,7 @@ function soundPlan() {
     pages: [{ kind: "route", path: "/", featureId: "F-Teas", files: ["src/teas.tsx"] }],
     docs: [
       { id: "P0.1", wave: 0, goal: "Project scaffold" },
-      { id: "teas-route", wave: 1, goal: "Answer GET /api/teas.", exports: ["- Exports `teaName` (function): teaName(db: DatabaseSync, id: string): string"] },
+      { id: "teas-route", wave: 1, goal: "Answer GET /api/teas.", exports: ["- Exports `teaName` (function): teaName(db: DatabaseSync, id: string): string", "- Exports `GET` (function): GET(request: Request): Promise<Response>"] },
       { id: "teas-page", wave: 1, goal: "Show the teas from GET /api/teas.", depends: ["teas-route"] },
     ],
     answers: [],
@@ -101,6 +101,7 @@ const FAULTS = [
     p.docs.push({ id: "orders-page", wave: 2, goal: "Load GET /api/teas." });
   }],
   ["unfit_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.expected = "true")],
+  ["handler_shapes", (p) => void p.docs.push({ id: "orders-route", wave: 1, goal: "Orders.", exports: ["- Exports `POST` (function): POST(req: { body: string }): { status: number }", "- Exports `GET` (function): GET(request: Request): Promise<Response>", "- Exports `PUT` (function): PUT(request: Request): Promise<Response>"] })],
   ["setup_tasks", (p) => {
     p.docs[0].goal = "Auth and tenant middleware";
     p.decisions.push("| Who | single_space | explicit |");

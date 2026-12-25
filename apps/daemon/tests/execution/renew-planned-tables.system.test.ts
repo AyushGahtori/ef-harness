@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { EARLIER_API_ENTRY } from "../../../../packages/planner/src/phase0/foundation-files.js";
 import { execGit } from "../../src/execution/git-exec.js";
-import { featureWorkLanded, renewPlannedTables } from "../../src/execution/project-setup.js";
+import { featureWorkLanded, renewPlannedTables, renewStarter } from "../../src/execution/project-setup.js";
 
 const table = (name: string, column: string): string =>
   `PRAGMA foreign_keys = ON;\n\nCREATE TABLE IF NOT EXISTS ${name} (\n  id TEXT PRIMARY KEY NOT NULL,\n  ${column} INTEGER NOT NULL\n);\n`;
@@ -75,5 +76,25 @@ describe("the tables of a changed plan", () => {
     expect(await renewPlannedTables(repo)).toBe(true);
     expect(await branchFile("src/db/database.ts")).toContain("export function getDatabase()");
     expect(await renewPlannedTables(repo)).toBe(false);
+  });
+});
+
+describe("the router of an app set up without one", () => {
+  it("comes to an untouched starter, once", async () => {
+    write("src/server.ts", EARLIER_API_ENTRY);
+    await commit("phase0: P0.1 Scaffold");
+    expect(await renewStarter(repo)).toBe(true);
+    expect(await branchFile("src/server.ts")).toContain("export const routes");
+    expect(await branchFile("src/http/router.ts")).toContain("export async function serve");
+    expect(await renewStarter(repo)).toBe(false);
+  });
+
+  it("is not put over a changed server, or once a feature has landed", async () => {
+    write("src/server.ts", `${EARLIER_API_ENTRY}// mine\n`);
+    await commit("my own change");
+    expect(await renewStarter(repo)).toBe(false);
+    write("src/server.ts", EARLIER_API_ENTRY);
+    await commit("Integrate F-Ordering");
+    expect(await renewStarter(repo)).toBe(false);
   });
 });
