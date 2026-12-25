@@ -72,6 +72,7 @@ export function runStatus(view: DaemonView): RunStatus {
   if (!running) {
     if (view.plan?.status === "rejected") return { key: "failed", label: "Planning failed", tone: "red" };
     if (view.work?.lastBuild === "failed") return { key: "failed", label: "Build failed", tone: "red" };
+    if (view.work?.lastChange === "failed") return { key: "failed", label: "Change failed", tone: "red" };
   }
 
   // Before the first build and after the last one there is nothing to pause or stop, so a /pause or /stop pressed then changes no status.

@@ -24,6 +24,8 @@ import type {
   DiscoverySnapshotSection,
   OpeningReviewSnapshot,
 } from "@ef-harness/shared-contracts";
+import { connectionTrouble, connectionTroubleText } from "@ef-harness/shared-contracts";
+import { redactChatText } from "../chat/send-chat.js";
 import { type ActiveProjectRuntime, type PersistedChatTurn } from "../project/project-runtime.js";
 import type { DiscoveryChatLine } from "./discovery-controller.js";
 
@@ -44,7 +46,13 @@ export function chatNoReplyError(cause: unknown): ChatNoReplyError {
   if (cause === null || cause === undefined || (cause instanceof Error && "code" in cause && cause.code === "no_provider_key")) {
     return new ChatNoReplyError("Add a provider key in Settings under EF Harness to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
   }
-  const detail = cause instanceof Error ? cause.message : String(cause);
+  const trouble = connectionTrouble(cause);
+  if (trouble !== null) {
+    const said = connectionTroubleText(trouble);
+    return new ChatNoReplyError(said, "chat_no_reply", `${said} The message is saved.`);
+  }
+  // What follows "It said:" is the provider's raw answer.
+  const detail = redactChatText((cause instanceof Error ? cause.message : String(cause)).split(" It said:")[0]!);
   const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key in Settings under EF Harness.`;
   return new ChatNoReplyError(message, "chat_no_reply", `${message} The message is saved.`);
 }

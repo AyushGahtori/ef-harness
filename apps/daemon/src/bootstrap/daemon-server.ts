@@ -101,7 +101,7 @@ import { explainCockpit } from "../cockpit/explain.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
 import { ACTIVITY_ITEM_EVENT, PATCH_SECTIONS, STATE_PATCH_EVENT, type PatchSection } from "@ef-harness/shared-contracts";
 import { SectionPublisher, sectionsForEvent } from "./section-publisher.js";
-import { buildPatchSection, governorSection, needsSection, projectSection, workSection, type SectionSources } from "./snapshot-sections.js";
+import { buildPatchSection, governorSection, META_LAST_CHANGE_FAILED, needsSection, projectSection, workSection, type SectionSources } from "./snapshot-sections.js";
 import { readCombinationSnapshot } from "../rpc/combination-snapshot.js";
 import { ActivityFeed } from "../diagnostics/activity-feed.js";
 import {
@@ -2443,7 +2443,7 @@ export class HarnessDaemon {
         plan: orchestrator.planSnapshotSection(runtime),
         planPreview: orchestrator.planPreviewSnapshotSection(runtime),
         runtime: coordinator.runtimeSnapshotSection(runtime),
-        work: workSection(orchestrator, coordinator),
+        work: workSection(orchestrator, coordinator, runtime.stateDb),
         governor: governorSection(coordinator),
         inbox: needsSection(runtime, coordinator),
         combination: readCombinationSnapshot(asSqlDb(runtime.stateDb), runtime.projectId),
@@ -3732,6 +3732,7 @@ export class HarnessDaemon {
       payload: { text: effectiveText, target, mode, threadId },
     });
     this.liveOps.add(opId);
+    this.markLastChange(runtime, false);
     this.thinkingCheckpointer?.begin(runtime.projectId, opId);
     try {
       let result: Record<string, unknown>;
@@ -3778,6 +3779,7 @@ export class HarnessDaemon {
       return result;
     } catch (error) {
       if (this.stopped) throw error;
+      if (mode !== "discovery" && projectRuntime.activeProject()?.phase === "complete") this.markLastChange(runtime, true);
       if (isNoReplyCause(error)) {
         // No usable key: the turn keeps its saved notice, and the RPC fails so the composer shows the reason.
         const noReply = chatNoReplyError(error);
@@ -3804,6 +3806,12 @@ export class HarnessDaemon {
       this.thinkingCheckpointer?.end(runtime.projectId, opId);
       this.liveOps.delete(opId);
     }
+  }
+
+  private markLastChange(runtime: ActiveProjectRuntime, failed: boolean): void {
+    if ((runtime.stateDb.getMeta(META_LAST_CHANGE_FAILED) === "true") === failed) return;
+    runtime.stateDb.setMeta(META_LAST_CHANGE_FAILED, String(failed));
+    this.sectionPublisher.mark(runtime.projectId, ["work"]);
   }
 
   private releaseClaim(claims: RunClaimStore, claim: RunClaim, outcome: "complete" | "failed"): void {

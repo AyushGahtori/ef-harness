@@ -19,7 +19,7 @@ describe("a sorting call that fails", () => {
   it("says what is wrong with the connection and what to do", async () => {
     for (const [error, words] of [
       [new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND api.example.com") }), "could not reach your AI connection"],
-      [new Error("The provider did not answer (401)."), "the key is wrong or has no credit"],
+      [new Error("The provider did not answer (401)."), "refused the key"],
       [new Error("The provider did not answer (429)."), "too many requests"],
     ] as const) {
       const sorted = await failing(error);

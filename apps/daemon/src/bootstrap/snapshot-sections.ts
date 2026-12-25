@@ -1,3 +1,4 @@
+import type { ProjectStateDb } from "@ef-harness/db";
 import fs from "node:fs";
 import type { PatchSection } from "@ef-harness/shared-contracts";
 import type { GovernorSection, NeedsSection } from "@ef-harness/shared-contracts";
@@ -39,8 +40,12 @@ export function projectSection(summary: ActiveProjectSummary | null): unknown {
   };
 }
 
-export function workSection(orchestrator: PipelineOrchestrator, coordinator: BuildCoordinator): unknown {
+/** Set when a message asking for a change of a built app failed, so no screen keeps saying the build is complete. */
+export const META_LAST_CHANGE_FAILED = "last_change_failed";
+
+export function workSection(orchestrator: PipelineOrchestrator, coordinator: BuildCoordinator, stateDb: Pick<ProjectStateDb, "getMeta">): unknown {
   return {
+    ...(!coordinator.isRunning && stateDb.getMeta(META_LAST_CHANGE_FAILED) === "true" ? { lastChange: "failed" } : {}),
     planning: orchestrator.isRunning(),
     building: coordinator.isRunning,
     lastBuild: coordinator.lastRunResult?.status ?? null,
@@ -82,7 +87,7 @@ export async function buildPatchSection(sources: SectionSources, section: PatchS
     case "board":
       return readBoardProjection(sources.boardDb, coordinator.boardLive(runtime.projectId));
     case "work":
-      return workSection(orchestrator, coordinator);
+      return workSection(orchestrator, coordinator, runtime.stateDb);
     case "runtime":
       return coordinator.runtimeSnapshotSection(runtime);
     case "governor":

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { planIsRevisable, readPlanChanges } from "../../src/chat/plan-revision.js";
+import { SteeringHandler } from "../../src/steering/steering-handler.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 import { closeOpenProjectStateDbs } from "@ef-harness/db";
@@ -59,7 +60,7 @@ async function boot(profileDir: string, workspaceDir: string): Promise<PipeClien
   return client;
 }
 
-async function seed(phase: "architecture" | "planning" | "plan_preview" | "stopped"): Promise<{ profile: string; workspace: string }> {
+async function seed(phase: "architecture" | "planning" | "plan_preview" | "stopped" | "complete"): Promise<{ profile: string; workspace: string }> {
   const profile = tempDir("revise-profile");
   const workspace = tempDir("revise-ws");
   const opened = openHarnessDatabases(globalDatabasePath(profile), stateDatabasePath(profile), "0.0.0");
@@ -138,5 +139,26 @@ describe("a change typed before the build", () => {
     expect(planIsRevisable("stopped", true)).toBe(false);
     expect(planIsRevisable("building", true)).toBe(false);
     expect(planIsRevisable("complete", true)).toBe(false);
+  });
+});
+
+describe("a change of a built app that fails", () => {
+  it("is said plainly and no longer counts as a complete build", async () => {
+    vi.spyOn(SteeringHandler.prototype, "classify").mockResolvedValue({ kind: "change", byWords: true } as never);
+    const change = vi.spyOn(SteeringHandler.prototype, "handleChatMessage").mockRejectedValue(new Error("429 Too Many Requests: rate limit exceeded"));
+    const { profile, workspace } = await seed("complete");
+    const client = await boot(profile, workspace);
+    const work = async () => ((await client.request("snapshot.get", {})) as { sections: { work: { lastChange?: string } } }).sections.work;
+    expect((await work()).lastChange).toBeUndefined();
+
+    const failed = (await client.request("chat.send", { text: "please add a dark mode" })) as { messages: { text: string }[] };
+    expect(failed.messages.at(-1)!.text).toBe(
+      "Your AI provider says there are too many requests. Wait a minute. Then send your message again. The message is saved.",
+    );
+    expect((await work()).lastChange).toBe("failed");
+
+    change.mockResolvedValue({ routed: "note", reply: "Noted.", turnId: null } as never);
+    await client.request("chat.send", { text: "please add a dark mode" });
+    expect((await work()).lastChange).toBeUndefined();
   });
 });

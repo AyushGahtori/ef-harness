@@ -840,6 +840,7 @@ export type { PatchSection, StatePatch, GovernorSection, NeedsSection, NeedsPerm
 
 // Plain words for a run.
 export { activityLine, describeActivity, failureHint, formatElapsed, stepName, IGNORED_ACTIVITY_EVENTS } from "./activity-text.js";
+export { CONNECTIONS_PLACE, connectionTrouble, connectionTroubleText, type ConnectionTrouble } from "./connection-trouble.js";
 export { ACTIVITY_ITEM_EVENT, ActivityItemSchema, ACTIVITY_STAGES, ACTIVITY_KINDS, ACTIVITY_STATUSES } from "./packets/index.js";
 export type { ActivityItem, ActivityDraft } from "./packets/index.js";
 export {
