@@ -5,7 +5,7 @@ tagged or merged into `main`.
 
 ## The most important question: does it build a working app?
 
-Yes for the first app. A Claude model (small, low or medium effort) played the AI behind EF. It saw only what EF sent it.
+Yes, for both test apps. A Claude model (small, low or medium effort) played the AI behind EF. It saw only what EF sent it.
 
 | Request | EF said "completed" | Used in a real browser | AI calls | Tokens in / out | EF's cost estimate |
 |---|---|---|---|---|---|
@@ -13,13 +13,20 @@ Yes for the first app. A Claude model (small, low or medium effort) played the A
 | "Change the button text to Save" | Kept after your yes | Works | 4 | in the total | in the total |
 | "Add due dates to the tasks" | Yes | Works, tasks from before are kept | in the total | in the total | in the total |
 | **Total for the to-do project** | | | **383** | **1,700,243 / 99,773** | **$10.63** |
-| An app for my shop (a bakery) | OPEN | OPEN | OPEN | OPEN | OPEN |
+| An app for my shop (a bakery), last plan and build | Yes, after EF repaired the app itself | 26 of 26 checks, all features | 464 | 3,340,871 / 329,582 | see below |
+| **Total for the bakery project**, with two older plans that were thrown away | | | **827** | **6,453,549 / 795,218** | **$88.47** |
 
 What you should know about these numbers:
 
 - Nobody edited the app's files by hand in this run. An earlier run was patched by hand and does not count.
 - The build was restarted several times to load fixes to EF. That made some calls happen twice, so a normal run costs less.
-- The spending cap ($10) stopped the build, as it should. I raised it in the test project.
+- The spending cap ($10) stopped the build, as it should. I raised it in both test projects, to $100 for the bakery.
+- The test model has no price list, so EF assumed a high price ($10 and $50 per million tokens in and out). With a known
+  model EF uses that model's own price.
+- EF said "completed" for the bakery once too early: a second order from the same page was lost, and the shop page had no
+  link to the order page. I found both by hand. EF's final check was made stricter, and EF then found and repaired both
+  by itself. Before that, false alarms of EF's own checks had to be fixed in EF, and stored checks of the plan were
+  corrected by EF's code. Nobody edited the bakery's files by hand.
 - One check of the to-do app was rewritten once by a script, because "Save" was kept before EF could do that itself.
 - No real provider bill was seen. The estimate is EF's own.
 - **No paid account has been used from start to finish yet.** Only you can do that.
