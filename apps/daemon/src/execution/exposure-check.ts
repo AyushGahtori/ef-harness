@@ -14,11 +14,6 @@ export interface Exposure {
   readonly localSetup: boolean;
 }
 
-interface Screen {
-  readonly signed_in?: unknown;
-  readonly calls?: unknown;
-}
-
 interface Contract {
   readonly id: string;
   readonly method?: unknown;
@@ -26,16 +21,13 @@ interface Contract {
   readonly statuses?: unknown;
 }
 
-/** GET contracts that refuse a stranger by their own statuses, or that only signed-in pages call. */
-export function protectedReads(screens: readonly Screen[], contracts: readonly Contract[]): string[] {
-  const calls = (signedIn: boolean): Set<string> =>
-    new Set(screens.filter((screen) => (screen.signed_in === true) === signedIn).flatMap((screen) => (Array.isArray(screen.calls) ? screen.calls.map(String) : [])));
-  const [inside, outside] = [calls(true), calls(false)];
+/** GET contracts that say themselves that a stranger is refused (401 or 403). Which page calls one says nothing. */
+export function protectedReads(contracts: readonly Contract[]): string[] {
   return contracts.flatMap((contract) => {
     const refuses = Array.isArray(contract.statuses) && contract.statuses.some((status) => [401, 403].includes(Number((status as { code?: unknown } | null)?.code)));
     const route = typeof contract.route === "string" ? contract.route : "";
     const read = String(contract.method).toUpperCase() === "GET" && route.startsWith("/") && !route.includes(":");
-    return read && (refuses || (inside.has(contract.id) && !outside.has(contract.id))) ? [route] : [];
+    return read && refuses ? [route] : [];
   });
 }
 
@@ -43,7 +35,7 @@ export function plannedExposure(stateDb: ProjectStateDb): Exposure {
   const rows = <T>(where: string): T[] =>
     (stateDb.writer.all(`SELECT id, fields FROM nodes WHERE status = 'active' AND ${where}`) as { id: string; fields: string }[]).map((row) => ({ ...(JSON.parse(row.fields) as Record<string, unknown>), id: row.id }) as T);
   return {
-    protectedReads: protectedReads(rows<Screen>("json_extract(fields, '$.arch_role') = 'screen'"), rows<Contract>("kind = 'contract'")),
+    protectedReads: protectedReads(rows<Contract>("kind = 'contract'")),
     localSetup: readProductPlan(stateDb)?.plan.rules.some((rule) => rule.id.endsWith("-first-password")) === true,
   };
 }
