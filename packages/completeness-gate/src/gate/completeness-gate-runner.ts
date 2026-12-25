@@ -40,6 +40,9 @@ interface PreparedFile {
   readonly lines: readonly string[];
 }
 
+/** EF's own notes in the project: plans quote example data and code, and are no part of the app. Scope and secrets still count. */
+const EF_FILES = [".ef-harness/**", ".harness/**", ".agent-handoffs/**"];
+
 /**
  * Unified STATIC_AUDIT gate for leaf tasks, feature completion, integrator
  * commits, and developer "I fixed it myself" candidates.
@@ -65,10 +68,11 @@ export class CompletenessGateRunner {
 
   private execute(
     level: AuditLevel,
-    input: LeafAuditInput,
+    given: LeafAuditInput,
     corpus: readonly WorkspaceFile[],
     featureClosed: boolean,
   ): StaticAuditReport {
+    const input: LeafAuditInput = { ...given, excludedGeneratedPaths: [...given.excludedGeneratedPaths, ...EF_FILES] };
     const diffFiles = input.files.map(prepareFile);
     const textFiles = level === "feature" ? corpus.map(asText) : diffFiles
       .filter((file) => file.status !== "deleted")
