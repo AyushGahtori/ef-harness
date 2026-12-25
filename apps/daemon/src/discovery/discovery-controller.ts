@@ -945,6 +945,7 @@ export class DiscoveryController {
     openingReview: OpeningReviewResult | null,
     startedAt = this.now(),
     sourceTurnIds: readonly string[] = [],
+    onlyPack: string | null = null,
   ): Promise<void> {
     return activateCorpusAndSeamsAndCritic(
       this,
@@ -953,6 +954,7 @@ export class DiscoveryController {
       openingReview,
       startedAt,
       sourceTurnIds,
+      onlyPack,
     );
   }
 

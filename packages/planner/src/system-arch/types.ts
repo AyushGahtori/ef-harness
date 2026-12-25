@@ -35,6 +35,7 @@ export const VIOLATION_CODES = [
   "pages_unreachable",
   "unasked_by_itself",
   "session_not_kept",
+  "first_row_missing",
   "protected_routes_unchecked",
   "protected_read_open",
   "route_method_disagrees",
@@ -83,6 +84,7 @@ export const REPAIRABLE_CODES = [
   "pages_unreachable",
   "unasked_by_itself",
   "session_not_kept",
+  "first_row_missing",
   "protected_routes_unchecked",
   "protected_read_open",
   "route_method_disagrees",
@@ -236,6 +238,8 @@ export interface EntitySpec {
   readonly unique_together?: readonly (readonly string[])[];
   /** Rows are never updated or deleted, only appended. */
   readonly append_only?: boolean;
+  /** How the first row comes to exist: the id of the contract that adds it, or "start: ..." for rows the first start saves. */
+  readonly first_row?: string;
   readonly state_machine?: StateMachineSpec;
 }
 

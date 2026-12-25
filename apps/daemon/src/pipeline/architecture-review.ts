@@ -8,7 +8,7 @@ import type { ModelGateway } from "../models/model-gateway.js";
 import { ARCHITECTURE_WALK_PROMPT } from "../prompts/plan-review.js";
 import { SYSTEM_ARCHITECT_PROMPT_ENTRY } from "../prompts/system-architect.js";
 import type { ArchitectureStage, ArchitectureStageInput, ArchitectureStageResult } from "./architecture-stage.js";
-import { savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
+import { putOff, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 export interface ArchitectureReviewDeps {
   readonly gateway: ModelGateway | undefined;
@@ -53,7 +53,7 @@ export function designForWalk(draftRaw: string): Json | null {
       ...pick(contract, "id", "method", "route", "request_type", "response_type"),
       statuses: list(contract.statuses).map((status) => `${String(status.code)} ${String(status.when ?? "")}`),
     })),
-    entities: list(draft.entities).map((entity) => ({ ...pick(entity, "table", "unique_together", "state_machine", "append_only"), columns: list(entity.fields).map(column) })),
+    entities: list(draft.entities).map((entity) => ({ ...pick(entity, "table", "unique_together", "state_machine", "append_only", "first_row"), columns: list(entity.fields).map(column) })),
     rules: list(draft.rules).map((rule) => rule.text),
     conventions: draft.conventions,
   };
@@ -77,7 +77,8 @@ export function casesForWalk(deps: Pick<ArchitectureReviewDeps, "plan" | "brief"
 /** A finding about something the product plan left out is not repaired, whatever the reviewer says. */
 function split(findings: readonly WalkFinding[], plan: ProductPlan | undefined): { now: WalkFinding[]; later: WalkFinding[] } {
   const left = new Set((plan?.capabilities ?? []).filter((item) => !inVersionOne(item.priority)).map((item) => item.id));
-  const isLater = (item: WalkFinding): boolean => item.needsNewFeature || left.has(item.case);
+  const now = new Set((plan?.capabilities ?? []).filter((item) => inVersionOne(item.priority)).map((item) => item.id));
+  const isLater = (item: WalkFinding): boolean => left.has(item.case) || putOff(item, now);
   return { now: findings.filter((item) => !isLater(item)), later: findings.filter(isLater) };
 }
 

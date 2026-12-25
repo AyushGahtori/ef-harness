@@ -164,6 +164,7 @@ export function skeletonDraft(
         ...(entity.indexes !== undefined ? { indexes: entity.indexes } : {}),
         ...(entity.unique_together !== undefined ? { unique_together: entity.unique_together } : {}),
         ...(entity.append_only !== undefined ? { append_only: entity.append_only } : {}),
+        ...(entity.first_row !== undefined ? { first_row: entity.first_row } : {}),
         ...(entity.state_machine !== undefined ? { state_machine: entity.state_machine } : {}),
         names: [
           { kind: "db_table", value: entity.table },

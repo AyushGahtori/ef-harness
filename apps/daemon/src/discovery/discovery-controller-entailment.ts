@@ -29,8 +29,8 @@ import {
   stripBasisIfOpen,
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
-import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
-import { NEVER_DEFAULTED, onlinePaymentStance, ownWords } from "./topic-signals.js";
+import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, paysInApp, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
+import { HOW_PAID, NAMES_TECHNOLOGY_RE, NEVER_DEFAULTED, OPENING_HOURS, PROGRAMMER_POINTS, onlinePaymentStance, ownWords } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -315,6 +315,19 @@ export function reconcileDelegatedDefaultsFromText(
 
 const ROUTINE_SCOPE = "Routine convention default";
 
+const DECIDED_BY_PAYING_IN_APP: Readonly<Record<string, { readonly option: string; readonly why: string }>> = {
+  "deploy.target": { option: "managed_host", why: "People pay in the app, so it has to be on the internet." },
+  "actors.roles": { option: "owner_and_admin", why: "People pay in the app, so only you may change what is sold." },
+  "integrations.external": { option: "one_named_service", why: "People pay in the app, so it is connected to a payment company." },
+};
+
+/** Another service named besides paying: then which services is still the person's to say. */
+const OTHER_SERVICE_RE = /\b(?:google|calendar|slack|sms|whatsapp|weather|maps|openai|firebase|supabase)\b/i;
+
+/** Others order or book with the person: what they see about it is not for everyone, so that is not asked. */
+const OTHERS_ORDER_RE = /\b(?:people|customers?|clients?|visitors?|guests?)\b[^.!?]{0,80}\b(?:order|book|reserve|buy)(?:s|ing)?\b/i;
+const OWNER_KEEPS_THEIR_LIST = { option: "owner_and_admin", why: "Others order or book with you, so the full list is only for you." };
+
 export function applyAskValueDelegation(
   self: DiscoveryController,
   runtime: ActiveProjectRuntime,
@@ -342,6 +355,8 @@ export function applyAskValueDelegation(
     "product.purpose",
     "product.audience",
     "workflows.primary",
+    HOW_PAID,
+    OPENING_HOURS,
   ]);
   if (mentionsAuth) {
     protectedFromAutoDefault.add("actors.roles");
@@ -376,28 +391,32 @@ export function applyAskValueDelegation(
     const wasNoMoney = decision.fields.value === "no_money" && MONEY_SIGNAL_RE.test(said);
     // "Nothing about people" was chosen before the person said the app keeps names or phone numbers: it is chosen again.
     const untrue = decision.fields.value === "no_personal_data" && raisedGate(decision.fields.criterion, said)?.plain === "basic_contact_data";
-    if (decision.fields.delegation?.scope !== ROUTINE_SCOPE || !(raised(decision.fields.criterion) || wasNoMoney || untrue)) continue;
+    // "No clock rules" was chosen before the person named bookings or reminders: it is chosen again.
+    const nowTimed = decision.fields.value === "no_clock_rules" && raisedGate(decision.fields.criterion, said)?.plain === "one_zone_cutoffs";
+    if (decision.fields.delegation?.scope !== ROUTINE_SCOPE || !(raised(decision.fields.criterion) || wasNoMoney || untrue || nowTimed)) continue;
     reopen(runtime, decision, `Ask ${decision.fields.criterion}; a later message raised it`);
   }
 
   // Run AskValueInterrogationGuard to score impact x uncertainty on eligible non-must-ask items.
   try {
+    // EF's own plain questions are left out: once answered or handed to EF they are not put back to the person.
+    const scored = catalogData.depthCatalog.filter((entry) => entry.criterionId !== HOW_PAID && entry.criterionId !== OPENING_HOURS);
     const store = new StateDbDepthDecisionStore(
       runtime,
-      catalogData.depthCatalog,
+      scored,
       depth.stages.profile().stage,
       self.now,
     ) as unknown as ConstructorParameters<typeof StageDepthController>[0];
     const guard = new AskValueInterrogationGuard(
       store,
       depth.floor,
-      new CatalogIndex(catalogData.depthCatalog),
+      new CatalogIndex(scored),
       { now: self.now },
     );
     // A very short opening says too little to score the rest by.
     const result = heard.trim().length < 80 ? { defaulted: [] } : guard.reconcile(depth.stages.profile().stage);
     for (const criterionId of result.defaulted) {
-      if (!protectedFromAutoDefault.has(criterionId) && !raised(criterionId)) {
+      if ((!protectedFromAutoDefault.has(criterionId) && !raised(criterionId)) || (PROGRAMMER_POINTS.has(criterionId) && !NAMES_TECHNOLOGY_RE.test(said))) {
         delegated.push(criterionId);
         continue;
       }
@@ -425,14 +444,24 @@ export function applyAskValueDelegation(
     ...(!requiresFullStack ? ["constraints.stack_preferences"] : []),
     ...(!isMultiTenantB2B ? ["auth.tenant_isolation"] : []),
   ]);
+  const inApp = paysInApp(said, runtime.discovery.repo.listDecisions());
   for (const decision of runtime.discovery.repo.listDecisions()) {
     const criterionId = decision.fields.criterion;
-    if (protectedFromAutoDefault.has(criterionId)) continue;
+    const follows =
+      (inApp && !(criterionId === "integrations.external" && OTHER_SERVICE_RE.test(said)) ? DECIDED_BY_PAYING_IN_APP[criterionId] : undefined) ??
+      (criterionId === "actors.roles" && OTHERS_ORDER_RE.test(said) ? OWNER_KEEPS_THEIR_LIST : undefined);
+    const technical = follows !== undefined || (PROGRAMMER_POINTS.has(criterionId) && !NAMES_TECHNOLOGY_RE.test(said));
     const onlyWhenRaised = ASKED_ONLY_WHEN_RAISED[criterionId];
-    if (onlyWhenRaised ? raised(criterionId) : !routineIds.has(criterionId)) continue;
-    if (decision.fields.status === "settled" || decision.fields.status === "conflict") continue;
+    if (!technical) {
+      if (protectedFromAutoDefault.has(criterionId)) continue;
+      if (onlyWhenRaised ? raised(criterionId) : !routineIds.has(criterionId)) continue;
+    }
+    // EF's own earlier choice gives way to what follows from the person's words; their answer never does.
+    const outdated = follows !== undefined && decision.fields.basis === "delegated" && decision.fields.value !== follows.option;
+    if ((decision.fields.status === "settled" && !outdated) || decision.fields.status === "conflict") continue;
     const entry = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
     const bypassMustAskForRoutineConvention =
+      technical ||
       onlyWhenRaised !== undefined ||
       criterionId === "data.money_storage" ||
       criterionId === "data.ownership" ||
@@ -446,13 +475,13 @@ export function applyAskValueDelegation(
     const rec = depth.stages.recommendationFor(criterionId);
     if (rec.kind !== "option") continue;
     // Where the usual recommendation would add work nobody asked for, the plain choice is taken instead.
-    const plain = criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : raisedGate(criterionId, said)?.plain;
+    const plain = follows?.option ?? (criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : raisedGate(criterionId, said)?.plain);
     const usePlain = plain !== undefined && entry.options.some((option) => option.id === plain);
     self.applyDelegatedSettlement(
       runtime,
       decision,
       usePlain ? plain : rec.optionId,
-      usePlain ? (plain === "basic_contact_data" ? "You said the app keeps names or ways to reach people." : "Your description does not mention this, so nothing is added for it.") : `${rec.rationale} (Chosen for you. You can change it at any time.)`,
+      follows && usePlain ? follows.why : plain === "one_zone_cutoffs" && usePlain ? "Times follow the clock where the app runs." : usePlain ? (plain === "basic_contact_data" ? "You said the app keeps names or ways to reach people." : "Your description does not mention this, so nothing is added for it.") : `${rec.rationale} (Chosen for you. You can change it at any time.)`,
       depth.stages.profile().stage,
       {
         scope: ROUTINE_SCOPE,

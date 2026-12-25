@@ -18,14 +18,19 @@ import {
 import { BUILTIN_CRITERIA } from "./discovery-readiness.js";
 import {
   API_RE,
+  GUESS_NEEDS_WORDS,
+  HOW_PAID,
+  SELLS_RE,
   AUTH_RE,
   PERSONAL_DETAILS_RE,
   PRIVACY_RE,
+  PROGRAMMER_POINTS,
   REGULATED_DATA_RE,
   isSmallLocalApp,
   isUpkeepPointNotRaised,
   messagingStance,
   ownWords,
+  runsOnOneClock,
   onlinePaymentStance,
 } from "./topic-signals.js";
 import { SHOP_WORDING } from "@ef-harness/shared-contracts";
@@ -168,6 +173,8 @@ export function buildCatalogPack(
           },
         ]);
 
+    // What is shown under a chosen answer is the same plain line as under its question.
+    const plainly = shop ? recommendations.map((r) => ({ ...r, rationale: shop.why })) : recommendations;
     const mustAsk =
       fromCorpus?.must_ask ??
       builtin?.mustAsk ??
@@ -184,7 +191,7 @@ export function buildCatalogPack(
 
     depthCatalog.push({
       criterionId,
-      label: builtin?.label ?? shop?.label ?? fromCorpus?.title ?? criterionId,
+      label: shop?.label ?? builtin?.label ?? fromCorpus?.title ?? criterionId,
       riskTier: fromCorpus?.risk_tier ?? builtin?.riskTier ?? "medium",
       reworkCost:
         fromCorpus !== undefined
@@ -197,7 +204,7 @@ export function buildCatalogPack(
       downstreamTaskCount:
         builtin?.downstreamTaskCount ?? (fromCorpus?.impact === "critical" ? 4 : 2),
       options,
-      recommendations,
+      recommendations: plainly,
       stageApplicability: fromCorpus?.stage_applicability ??
         builtin?.stageApplicability ?? { prototype: true, mvp: true, production: true },
       strongConventionStages: ["prototype", "mvp"],
@@ -322,6 +329,8 @@ export function resolveActivatedPackIds(
   decisions: readonly DecisionRecord[],
   openingReview: OpeningReviewResult | null,
   negativeConstraints: readonly string[],
+  /** False for a description in another language that was never put into English: the word rules see nothing in it. */
+  readable = !writtenInAnotherLanguage(transcript),
 ): string[] {
   // Every app keeps some data: the data points are always there, and the routine ones are chosen silently.
   const packs = new Set<string>(["core", "data"]);
@@ -333,21 +342,12 @@ export function resolveActivatedPackIds(
   const addDomain = (pack: string): void => {
     const p = pack.trim().toLowerCase();
     if (!p) return;
-    if (p === "payments" && negativeConstraints.includes("no_payments")) return;
+    // A model's guess never opens the points about paying: only the person's own words do (below).
+    if (p === "payments") return;
     if (p === "notifications" && (messaging === "denied" || negativeConstraints.includes("no_messaging"))) return;
-    if (
-      (p === "mobile" || p === "native_mobile") &&
-      !/\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i.test(combined)
-    ) {
-      return;
-    }
-    if (p === "desktop" && !/\b(?:electron|tauri|desktop app)\b/i.test(combined)) return;
-    if (
-      p === "browser-extension" &&
-      !/\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(combined)
-    )
-      return;
-    packs.add(p === "privacy" ? "privacy-scale-obs" : p);
+    const name = p === "privacy" ? "privacy-scale-obs" : p;
+    if (readable && GUESS_NEEDS_WORDS[name]?.(combined) === false) return;
+    packs.add(name);
   };
 
   if (openingReview?.ok) {
@@ -375,15 +375,29 @@ export function resolveActivatedPackIds(
   if (API_RE.test(combined)) {
     packs.add("api");
   }
-  if (
-    /\b(?:payment(?:s| processing)?|buy now|purchase|stripe|billing|subscription|checkout|paid plan|credit card)\b/i.test(
-      combined,
-    ) &&
-    !negativeConstraints.includes("no_payments")
-  ) {
+  if (paysInApp(combined, decisions) && !negativeConstraints.includes("no_payments")) {
     packs.add("payments");
   }
   return [...packs];
+}
+
+/** True once the person said that people pay inside the app, in their own words or by answering "how do people pay". */
+export function paysInApp(said: string, decisions: readonly DecisionRecord[]): boolean {
+  const stance = onlinePaymentStance(said);
+  if (stance !== "none") return stance === "raised";
+  const answer = decisions.find((d) => d.fields.criterion === HOW_PAID && d.fields.status === "settled");
+  if (answer?.fields.basis !== "explicit") return false;
+  return /\b(?:online|in[- ](?:the )?app|website|both)\b/i.test(String(answer.fields.value ?? ""));
+}
+
+/**
+ * Whether to ask how people pay: the app sells or charges something and the person has not said how. In a language EF
+ * cannot read, the model's opening review is the only sign that money is involved.
+ */
+export function asksHowPaid(said: string, readable: boolean, modelSawMoney: boolean): boolean {
+  if (onlinePaymentStance(said) !== "none") return false;
+  if (/\b(?:free and local only|no payments?|no billing|without payment)\b/i.test(said)) return false;
+  return SELLS_RE.test(said) || (!readable && modelSawMoney);
 }
 
 const DOMAIN_RETRIGGER_KEYWORD_RE =
@@ -428,6 +442,13 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
   "actors.roles": {
     words: /\b(?:admins?|owners?|staff|managers?|roles?|permissions?|customers?|clients?|members?|teams?|employees?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|users)\b/i,
   },
+  // Signing in: asked when the words name it, or people who see or do different things. A model's guess is not enough.
+  "auth.needed": {
+    words: new RegExp(`${AUTH_RE.source}|\\b(?:members?|clients?|students?|trainers?|staff|employees?|patients?|parents?|their own|pay(?:s|ing)? (?:online|in the app)|online payments?)\\b`, "i"),
+    plain: "public_anonymous",
+  },
+  // Stopping a regular payment only matters where there is one.
+  "billing.lifecycle": { words: /\b(?:subscri\w*|monthly|yearly|every (?:month|week|year)|memberships?|recurring)\b/i, plain: "cancel_at_period_end" },
   // What the app costs to run: a shop that sells things has not raised it, paying online or naming a budget has.
   "constraints.deadline_budget": {
     words: /\b(?:budget|running costs?|cost(?:s|ing)? (?:me|us|nothing|money)|(?:for|keep it|stay) free|free to (?:use|run)|cheap(?:ly|er)?|paid (?:services?|plans?|apis?)|monthly (?:fees?|charges?|bill)|online payments?|pay(?:s|ing|ment)? online|card payments?|stripe|paypal)\b/i,
@@ -458,6 +479,9 @@ export function raisedGate(
       plain: PERSONAL_DETAILS_RE.test(said) ? "basic_contact_data" : "no_personal_data",
     };
   }
+  if (criterionId === "time.jobs_and_zones" && runsOnOneClock(said)) {
+    return { raised: false, plain: gate.words.test(said) ? "one_zone_cutoffs" : "no_clock_rules" };
+  }
   const raised = gate.words.test(said) || (gate.alsoWhenMessaging === true && messagingStance(said) === "raised");
   return { raised, plain: gate.plain };
 }
@@ -482,7 +506,7 @@ export function writtenInAnotherLanguage(text: string): boolean {
 }
 
 /** The same point under two names: the built-in question is asked, not both. */
-const SAME_POINT: Readonly<Record<string, string>> = { "delivery.platforms": "delivery.platform" };
+const SAME_POINT: Readonly<Record<string, string>> = { "delivery.platforms": "delivery.platform", "auth.roles": "actors.roles" };
 
 export function shouldReevaluateDiscoveryForAnswer(freeText: string): boolean {
   const trimmed = freeText.trim();
@@ -496,10 +520,7 @@ function corpusAppliesWhenMatches(
   combinedContext: string,
   denyPayments: boolean,
 ): boolean {
-  const billingActive =
-    !denyPayments &&
-    (activatedPacks.has("payments") ||
-      /\b(?:stripe|billing|subscription|checkout|buy now|payment|paid)\b/i.test(combinedContext));
+  const billingActive = !denyPayments && activatedPacks.has("payments");
   const isB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(combinedContext);
 
   for (const clause of question.applies_when) {
@@ -558,6 +579,7 @@ export function selectHighSignalCorpusQuestions(
 
   const candidatesByPack = new Map<string, LoadedQuestion[]>();
   const seenCriteria = new Set<string>(existingCriteria);
+  const technical: LoadedQuestion[] = [];
 
   for (const q of questions) {
     if (q.status !== "active") continue;
@@ -577,6 +599,11 @@ export function selectHighSignalCorpusQuestions(
     if (!corpusAppliesWhenMatches(q, packSet, combinedContext, denyPayments)) continue;
     if (!q.must_ask && q.risk_tier !== "critical" && q.risk_tier !== "high") continue;
     seenCriteria.add(primaryCriterion);
+    // A technical point is chosen, not asked: it takes no place among the questions.
+    if (PROGRAMMER_POINTS.has(primaryCriterion)) {
+      technical.push(q);
+      continue;
+    }
     const list = candidatesByPack.get(pack) ?? [];
     list.push(q);
     candidatesByPack.set(pack, list);
@@ -587,7 +614,7 @@ export function selectHighSignalCorpusQuestions(
   }
 
   const perPackQuota = new Map<string, number>([
-    ["payments", 2],
+    ["payments", 4],
     ["web", 2],
     ["auth", 2],
     ["data", 1],
@@ -636,7 +663,7 @@ export function selectHighSignalCorpusQuestions(
       selectedIds.add(q.id);
     }
   }
-  return selected;
+  return [...selected, ...technical];
 }
 
 export function selectActiveSeams(

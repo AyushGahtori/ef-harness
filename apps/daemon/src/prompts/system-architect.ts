@@ -19,6 +19,7 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Required top-level keys: product, quality_targets, screens, operations, open_questions, components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites (plus optional flows).",
   "An env_manifest entry is required only when the owner alone can give its value, such as a key of another service; paths, ports and lifetimes are optional and their description names the default used.",
   "Every text column a person types into has max_length, and a request that carries an idempotency key is stored in a unique column.",
+  'Every entity has "first_row": the contract that adds its first row, or "start: " and the rows the first start saves. A list nobody can fill is a dead end.',
   "Include both context and data_flow Mermaid diagrams.",
   "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
   'A screen may say how people get to it: "title": its short name in the language of the brief, "signed_in": true when it needs sign-in, and "reached_from": [{"from": "/", "words": "Order for pickup"}] for each link or button inside another page that leads to it. Name such a link wherever a person would look for it; menus and the way to sign in and out are added by code.',
@@ -29,5 +30,5 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "What people see is what they pay and get: a saved value they saw earlier is sent along and refused if changed; a contract with an idempotency key says what the same key with other content does.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.9.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.10.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 

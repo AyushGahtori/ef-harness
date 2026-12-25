@@ -42,8 +42,8 @@ export function messagingStance(text: string): TopicStance {
 }
 
 const NO_ONLINE_PAYMENT_RE =
-  /\b(?:no|without|not? (?:need|want|take|use)|don['’]?t (?:need|want|take|use)|do not (?:need|want|take|use)) (?:any )?(?:online |card |digital |in-app )?(?:payments?|checkout|billing)\b|\b(?:pay(?:s|ing|ment)?|paid)\b[^.!?;]{0,30}\b(?:in (?:the|our|my) (?:shop|store|bakery|caf[eé]|restaurant|salon)|at the (?:counter|till|shop|door)|in cash|in person|on (?:pick-?up|collection|delivery)|when (?:they|you|i|we|he|she|people|customers) (?:pick|collect|come))\b|\bcash only\b/i;
-const ONLINE_PAYMENT_RE = /\b(?:pay(?:s|ing|ments?)? online|online payments?|card payments?|credit cards?|stripe|paypal|subscriptions?|buy now)\b/i;
+  /\b(?:no|without|not? (?:need|want|take|use)|don['’]?t (?:need|want|take|use)|do not (?:need|want|take|use)) (?:any )?(?:online |card |digital |in-app )?(?:payments?|checkout|billing)\b|\b(?:pay(?:s|ing|ment)?|paid)\b[^.!?;]{0,30}\b(?:in (?:the|our|my) (?:shop|store|bakery|caf[eé]|restaurant|salon)|at the (?:counter|till|shop|door)|in cash|in person|on (?:pick-?up|collection|delivery)|when (?:they|you|i|we|he|she|people|customers) (?:pick|collect|come))\b|\bcash only\b|\bnothing is (?:paid|sold)\b/i;
+const ONLINE_PAYMENT_RE = /\b(?:pay(?:s|ing|ments?)? (?:directly |right )?(?:in|inside|through|via|within) (?:the |my |our )?(?:app|website|site|web page)|in-app payments?|pay(?:s|ing|ments?)? online|online payments?|card payments?|credit cards?|stripe|paypal|subscriptions?|buy now)\b/i;
 
 /** Paying inside the app: "they pay in the shop" and "no online payment" end every point about cards and refunds. */
 export function onlinePaymentStance(text: string): TopicStance {
@@ -53,6 +53,63 @@ export function onlinePaymentStance(text: string): TopicStance {
     else if (ONLINE_PAYMENT_RE.test(clause)) stance = "raised";
   }
   return stance;
+}
+
+/** The app sells or charges something: only then is the person asked how people pay. */
+export const SELLS_RE =
+  /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|sell(?:s|ing)?|for sale|buy(?:s|ing|er|ers)?|purchas\w*|(?<!in )orders?(?! (?:by|of)\b)|charg(?:e|es|ing)(?! (?:my|the|a) (?:phone|battery))|checkout|invoic\w*|billing|subscri\w*|fees?|tickets? (?:for|to)|donat\w*|deposits?)\b/i;
+
+/** The one plain question about money: how people pay. Only "online" opens the points about paying in the app. */
+export const HOW_PAID = "money.how_paid";
+
+/**
+ * Topics whose questions the model's guess alone must not open: the person's words have to name them too. Read only when
+ * the words can be read; for another language that could not be translated the guess stands.
+ */
+export const GUESS_NEEDS_WORDS: Readonly<Record<string, (said: string) => boolean>> = {
+  api: (said) => API_RE.test(said),
+  "ai-llm": (said) => /\b(?:ai|a\.i\.|artificial intelligence|chat ?gpt|llm|chat ?bot|assistant that|summari[sz]\w*|transcri\w*|recogni[sz]\w*|generat\w* (?:text|images?|pictures?|descriptions?)|writes? (?:it|them|texts?|descriptions?) for (?:me|us))\b/i.test(said),
+  cli: (said) => /\b(?:cli|command[- ]line|terminal|console (?:app|tool)|shell script)\b/i.test(said),
+  "privacy-scale-obs": (said) => PRIVACY_RE.test(said) || !isSmallLocalApp(said),
+  notifications: (said) => messagingStance(said) === "raised" || /\b(?:let(?:s|ting)? (?:\w+ ){1,2}know|tell(?:s|ing)? (?:me|us|them|people|customers?)|inform\w*|alerts?)\b/i.test(said),
+  mobile: (said) => NATIVE_RE.test(said),
+  native_mobile: (said) => NATIVE_RE.test(said),
+  desktop: (said) => /\b(?:electron|tauri|desktop app)\b/i.test(said),
+  "browser-extension": (said) => /\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(said),
+};
+
+const NATIVE_RE = /\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i;
+
+/** Points only a programmer can decide: EF chooses them and lists them in plain words, it never asks. */
+export const PROGRAMMER_POINTS: ReadonlySet<string> = new Set([
+  "auth.session", "auth.tenant_isolation", "data.seed", "data.storage.engine", "constraints.stack_preferences",
+  "ai.output_ux", "ai.eval_fallback", "privacy.audit_log", "privacy.cache_freshness", "privacy.worker_retries",
+  "privacy.region_latency", "privacy.telemetry", "billing.checkout_flow", "billing.fulfillment_authority",
+  "billing.currency_rounding", "billing.key_isolation",
+]);
+
+/** Someone who names the technology can decide it, so those words put the point back to them. */
+export const NAMES_TECHNOLOGY_RE =
+  /\b(?:postgres\w*|mysql|sqlite|mongo\w*|firebase|supabase|prisma|drizzle|redis|next\.?js|react|vue|svelte|angular|django|fastapi|rails|laravel|express)\b/i;
+
+export const OPENING_HOURS = "time.opening_hours";
+
+const TAKES_BOOKINGS_RE = /\b(?:bookings?|appointments?|reservations?|reserv(?:e|es|ing)|book(?:s|ing)? (?:a|an|in|their|my|the|us|me)\b)/i;
+const NAMES_HOURS_RE =
+  /\bopen(?:ing)? (?:hours?|times?)\b|\bopen (?:from|on|every|daily)\b|\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b\d{1,2}(?::\d{2})? ?(?:am|pm|o['’]clock)\b|\bfrom \d{1,2}(?::\d{2})? (?:to|until|till) \d{1,2}\b/i;
+
+/** People book something and nobody has said when the place is open: that changes which times can be picked. */
+export function asksOpeningHours(said: string): boolean {
+  const words = ownWords(said);
+  return TAKES_BOOKINGS_RE.test(words) && !NAMES_HOURS_RE.test(words);
+}
+
+/** People in other places, so their clocks differ. */
+const FAR_APART_RE = /\b(?:time ?zones?|abroad|overseas|world ?wide|international\w*|(?:other|several|different|many) countries|around the world)\b/i;
+
+/** An app for one place runs on that place's clock: nobody has to be asked about time zones. */
+export function runsOnOneClock(said: string): boolean {
+  return isSmallLocalApp(said) && !FAR_APART_RE.test(ownWords(said));
 }
 
 export const AUTH_RE =
