@@ -347,8 +347,11 @@ describe("fused app smoke journey", () => {
         if (Date.now() > until) throw new Error(`the header never said the project is complete (${header || "no header"})`);
       }
       const seen = [await screen()];
-      await fused.window.mouse.move(640, 300);
-      for (let turn = 0; turn < 40 && !seen.at(-1)?.includes(IDEA); turn += 1) {
+      // The wheel goes to whatever is under the pointer: just above the message box is the chat, side panel or not.
+      const box = await composer().boundingBox({ timeout: 10_000 });
+      if (!box) throw new Error("the message box is not on screen");
+      await fused.window.mouse.move(box.x + box.width / 2, box.y - 200);
+      for (let turn = 0; turn < 80 && !seen.at(-1)?.includes(IDEA); turn += 1) {
         await fused.window.mouse.wheel(0, -600);
         await pause(500);
         seen.push(await screen());
