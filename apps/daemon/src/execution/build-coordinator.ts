@@ -1,7 +1,7 @@
 import type { proveRedBeforeGreen } from "./acceptance-checks.js";
 import type { BuildCrew } from "./build-crew.js";
 import { prepareProject } from "./project-setup.js";
-import { credentialProblem } from "./required-tools.js";
+import { credentialProblem, nodeProblem } from "./required-tools.js";
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
@@ -156,6 +156,7 @@ export interface BuildCoordinatorEvent {
     | "build.task_verified"
     | "build.task_red_before_green"
     | "build.check_executed"
+    | "build.task_test_dropped"
     | "build.feature_landed"
     | "build.feature_refused"
     | "build.project_prepared"
@@ -366,6 +367,7 @@ export function preflightPorts(self: BuildCoordinator, runtime: ActiveProjectRun
   // A run that brings its own worker needs no connected model.
   const needsModel = !options.taskExecutor && !options.fallbackWorker && !self.opts.fallbackWorker;
   return {
+    nodeCheck: () => nodeProblem(),
     // Nor does it start agent processes, so the memory floor does not apply to it.
     ...(needsModel ? {} : { freeMemoryBytes: () => Number.POSITIVE_INFINITY }),
     // A connected model means a saved key or sign-in has to be read.
@@ -391,6 +393,8 @@ export class BuildCoordinator {
   readonly retryFeedback = new Map<string, string>();
   /** Task id to the commit of its rejected work, put back for the first retry (S5), and the files it put back. */
   readonly retryCandidates = new Map<string, string>();
+  /** What a worker named when it was blocked and then got more files: later tries must not have to find it again. */
+  readonly foundWhenBlocked = new Map<string, string>();
   readonly carriedFiles = new Map<string, readonly string[]>();
   /** A retired or unlisted model id to the one used instead, for the rest of this run. */
   readonly modelSubstitutes = new Map<string, string>();

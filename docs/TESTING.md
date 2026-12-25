@@ -2,7 +2,7 @@
 
 This repo uses **one root Vitest config** (`vitest.config.ts`) and **one runner** (`scripts/run-tests.mjs`). Tests are grouped into three **tiers** by file name only. Shared setup lives in `@ef-harness/test-kit`.
 
-Run everything from the repo root. Node ≥ 22.13, pnpm ≥ 10.
+Run everything from the repo root. Node ≥ 22.15, pnpm ≥ 10.
 
 ## Draft lane facts (L7; proof not run)
 

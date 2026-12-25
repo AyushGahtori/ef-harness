@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { TEST_RUNNER_SOURCE } from "./test-reminder.js";
-import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
+import { DATABASE_MODULE, dependencyStoreRootOf, featureJourneyTestPath, isCanonicalLockfile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -350,8 +350,8 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
   });
 };
 
-/** `parent` plus `files`, as a new commit, without checking anything out: a temporary index, then `commit-tree`. */
-async function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, string>, message: string): Promise<string> {
+/** `parent` plus `files` (null removes one), as a new commit, without checking anything out: a temporary index, then `commit-tree`. */
+async function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, string | null>, message: string): Promise<string> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ef-index-"));
   const env = {
     ...process.env,
@@ -369,6 +369,10 @@ async function commitFiles(repo: string, parent: string, files: ReadonlyMap<stri
   try {
     await git(["read-tree", parent]);
     for (const [file, text] of files) {
+      if (text === null) {
+        await git(["update-index", "--force-remove", "--", file]);
+        continue;
+      }
       const blob = await git(["hash-object", "-w", "--stdin"], text);
       await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     }
@@ -379,7 +383,7 @@ async function commitFiles(repo: string, parent: string, files: ReadonlyMap<stri
 }
 
 /** Adds files to `harness/integration` without checking it out. */
-async function commitToIntegration(repo: string, files: ReadonlyMap<string, string>, message = "chore: project setup"): Promise<void> {
+async function commitToIntegration(repo: string, files: ReadonlyMap<string, string | null>, message = "chore: project setup"): Promise<void> {
   const tip = (await execGit(["-C", repo, "rev-parse", BRANCH])).stdout.trim();
   const commit = await commitFiles(repo, tip, files, message);
   const moved = await execGit(["-C", repo, "update-ref", `refs/heads/${BRANCH}`, commit, tip]);
@@ -419,6 +423,31 @@ export async function renewStarter(repo: string): Promise<boolean> {
   const files = server.status === 0 ? renewedStarterFiles(server.stdout.replaceAll("\r\n", "\n")) : null;
   if (files === null || (await featureWorkLanded(repo))) return false;
   await commitToIntegration(repo, new Map(Object.entries(files)), "chore: the router of the app");
+  return true;
+}
+
+/**
+ * The journey of each feature is in the branch from the first setup on, and landing a feature runs the journeys of the
+ * ones before it. A changed plan has other features: their journeys come in, and those of features it dropped go.
+ */
+export async function renewJourneys(repo: string, featureIds: readonly string[]): Promise<boolean> {
+  const listed = await execGit(["-C", repo, "ls-tree", "-r", "-z", "--name-only", BRANCH, "--", "features/"]);
+  if (listed.status !== 0 || featureIds.length === 0) return false;
+  const changes = new Map<string, string | null>();
+  for (const featureId of new Set(featureIds)) {
+    const file = featureJourneyTestPath(featureId);
+    const planned = path.join(repo, file);
+    if (!fs.existsSync(planned)) continue;
+    const text = fs.readFileSync(planned, "utf8").replaceAll("\r\n", "\n");
+    const now = await execGit(["-C", repo, "show", `${BRANCH}:${file}`]);
+    if (now.status !== 0 || now.stdout.replaceAll("\r\n", "\n").trimEnd() !== text.trimEnd()) changes.set(file, text);
+  }
+  const wanted = new Set(featureIds.map(featureJourneyTestPath));
+  for (const file of listed.stdout.split("\0")) {
+    if (/^features\/[^/]+\/journey\.test\.mjs$/.test(file) && !wanted.has(file)) changes.set(file, null);
+  }
+  if (changes.size === 0) return false;
+  await commitToIntegration(repo, changes, "chore: the journeys of the changed plan");
   return true;
 }
 

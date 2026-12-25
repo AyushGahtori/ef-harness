@@ -3,7 +3,7 @@
 import { noteCheck } from "./known-failing.js";
 import { markFeatureLanded } from "./build-coordinator-records.js";
 import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
-import { composeAttemptBase, git as harnessGit, landingOrder } from "./attempt-base.js";
+import { composeAttemptBase, featuresBefore, git as harnessGit, landingOrder } from "./attempt-base.js";
 import { BuildBlockedError } from "./build-preflight.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
@@ -23,7 +23,7 @@ import {
   type FeatureIntegrationResult,
   type LeafCommitInput,
 } from "@ef-harness/integrator";
-import { GitWorkspace } from "@ef-harness/planner";
+import { featureJourneyTestPath, GitWorkspace } from "@ef-harness/planner";
 import { setUpGit } from "../project/workspace-inspect.js";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
@@ -256,6 +256,13 @@ export async function landAcceptedFeatures(
       const featureTasks = tasks.filter((task) => task.featureId === featureId);
       if (featureTasks.length === 0) continue;
       if (!featureTasks.every((task) => accepted.has(task.taskId))) continue;
+      const waitsFor = featuresBefore(tasks, featureId).filter((other) => refused[other] !== undefined);
+      if (waitsFor.length > 0) {
+        // Its branch carries the refused feature's code, so judging it now would blame it for the other one.
+        refused[featureId] = `waits for ${waitsFor.join(", ")}`;
+        self.emit([{ type: "build.feature_refused", payload: { featureId, reason: "waits_for_feature", waitsFor } }]);
+        continue;
+      }
       const request = await self.buildMergeRequest(
         runtime,
         git,
@@ -546,7 +553,7 @@ export async function buildMergeRequest(
       screenBearing,
       openCcrIds: [],
       // The queue can only re-run regressions stored as test files under features/<id>/. The rest were re-run above.
-      earlierDoneFeatureIds: earlierDone.filter((id) => fs.existsSync(path.join(runtime.workspaceDir, "features", id))),
+      earlierDoneFeatureIds: await withJourneyFiles(git.repo, merged, earlierDone),
     },
     taskIds: featureTasks.map((task) => task.taskId),
     requirementIds,
@@ -558,6 +565,13 @@ export async function buildMergeRequest(
         : await self.diffPaths(runtime.workspaceDir, integrationBase, merged),
     seriousFindingIds: [],
   };
+}
+
+/** The features whose journey file is in the tree the queue will judge. The person's folder can hold a newer plan. */
+async function withJourneyFiles(repo: string, ref: string, featureIds: readonly string[]): Promise<string[]> {
+  const listed = await execGit(["-C", repo, "ls-tree", "-r", "-z", "--name-only", ref, "--", "features/"]);
+  const files = new Set(listed.status === 0 ? listed.stdout.split("\0") : []);
+  return featureIds.filter((id) => files.has(featureJourneyTestPath(id)));
 }
 
 /** Existing files on the merged tip that a declared write scope names or covers. */
