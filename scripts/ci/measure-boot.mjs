@@ -111,27 +111,25 @@ async function backend(profile, label, extra = {}, quiet = false, stderr = "igno
   });
   let answered;
   try {
+    // As the window does it: one connection for one hello, and a new one when that fails.
     let channel;
-    while (!channel) {
-      channel = await connect(pipe).catch(async (error) => {
-        if (Date.now() - startedAt > 60_000) throw error;
-        await sleep(20);
-        return undefined;
-      });
-    }
-    answered = Date.now() - startedAt;
-    note(`${label}: pipe answers after`, [answered]);
-    // A second start writes a new token; read it again until it is the running one's.
     for (;;) {
-      const token = fs.readFileSync(path.join(profile, "session.token"), "utf8").trim();
-      const refused = await channel.request("session.hello", { token, protocol: "1.1", client: { name: "boot", version: "0" } }).then(
-        () => undefined,
-        (error) => error,
-      );
-      if (!refused) break;
-      if (Date.now() - startedAt > 60_000) throw refused;
+      channel = await connect(pipe).catch(() => undefined);
+      if (channel) {
+        answered ??= Date.now() - startedAt;
+        const token = fs.readFileSync(path.join(profile, "session.token"), "utf8").trim();
+        const refused = await channel.request("session.hello", { token, protocol: "1.1", client: { name: "boot", version: "0" } }).then(
+          () => undefined,
+          (error) => error,
+        );
+        if (!refused) break;
+        console.log(`BOOT ${label}: a hello failed after ${String(Date.now() - startedAt)} ms: ${refused.message}`);
+        channel.end();
+      }
+      if (Date.now() - startedAt > 90_000) throw new Error(`${label}: the backend did not answer in 90 s`);
       await sleep(20);
     }
+    note(`${label}: pipe answers after`, [answered]);
     note(`${label}: first call answered after`, [Date.now() - startedAt]);
     await channel.end();
   } finally {
