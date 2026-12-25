@@ -1,7 +1,7 @@
 // covers: AREA-PLAN — each feature's tasks are walked, what blocks a case is patched once, and a bad patch is thrown away
 import { describe, expect, it } from "vitest";
 import type { ModelGateway } from "../../src/models/model-gateway.js";
-import { readPlanReview } from "../../src/pipeline/plan-walk.js";
+import { fixesForWorker, readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
 import { reviewTasks } from "../../src/pipeline/task-review.js";
 
 const task = (id: string, goal: string, extra: object = {}) => ({
@@ -57,7 +57,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
       return { ok: true, planId: goals().join(" | ") } as never;
     },
   });
-  return { asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
+  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -110,5 +110,46 @@ describe("the walk through a feature's tasks", () => {
     const off = await reviewed([], { configured: false });
     expect(off.asked).toEqual([]);
     expect(off.record).toMatchObject({ ran: false, reason: "no model is set up (1 of 1 features)" });
+  });
+});
+
+describe("a fault is repaired where it can be", () => {
+  const two = { features: ["F-Loans", "F-Returns"] };
+  const labels = (run: { asked: { label: string }[] }) => run.asked.map((call) => call.label);
+
+  it("patches the feature that owns the named task, once for what two walks saw", async () => {
+    const run = await reviewed([{ findings: [FINDING] }, { findings: [FINDING] }, { findings: [] }, { findings: [] }], two);
+    expect(labels(run).filter((label) => label.endsWith("repair"))).toEqual(["F-Loans · walk repair"]);
+    const gaps = JSON.parse(run.asked.find((call) => call.label.endsWith("repair"))!.text.replaceAll("&quot;", '"').replace(/^[^{]*/, "").replace(/[^}]*$/, "")) as { gaps: unknown[] };
+    expect(gaps.gaps).toHaveLength(1);
+    expect(run.record).toMatchObject({ repaired: 1, open: [] });
+  });
+
+  it("gives what only the app's wiring can do to FI-APP, and says one line", async () => {
+    const app = { ...FINDING, section: "FI-APP", problem: "No step reads the owner's cookie.", change: "Read it in the app entry." };
+    const run = await reviewed([{ findings: [app] }]);
+    expect(labels(run)).toEqual(["F-Loans · walk-through"]);
+    expect(run.fixes["FI-APP"]).toEqual(["No step reads the owner's cookie. Read it in the app entry."]);
+    expect(run.seen).toHaveLength(1);
+    expect(reviewNotes({ tasks: run.record })[0]).toContain("written into the task that has to solve it");
+  });
+
+  it("repairs weak findings in the same patch, and weak ones alone only when two parts disagree", async () => {
+    const weak = { ...FINDING, case: "REQ-lend", severity: "weak", problem: "The limit is 20 in the check but 30 in the message." };
+    const both = await reviewed([{ findings: [FINDING, weak] }, { findings: [] }]);
+    expect(labels(both).filter((label) => label.endsWith("repair"))).toHaveLength(1);
+    expect(both.asked[1]!.text).toContain("30 in the message");
+    const alone = await reviewed([{ findings: [weak] }, { findings: [] }]);
+    expect(labels(alone)).toContain("F-Loans · walk repair");
+    const plain = await reviewed([{ findings: [{ ...weak, problem: "The name is short." }] }]);
+    expect(labels(plain)).toEqual(["F-Loans · walk-through"]);
+  });
+
+  it("goes another round while blockers get fewer, and stops when they do not", async () => {
+    const second = { ...FINDING, section: "loans-done", problem: "Nothing joins the parts.", change: "Join them." };
+    const better = await reviewed([{ findings: [FINDING, second] }, { findings: [second] }, { findings: [second] }]);
+    expect(labels(better).filter((label) => label.endsWith("repair"))).toHaveLength(2);
+    expect(better.record.open).toHaveLength(1);
+    expect(fixesForWorker({ getMeta: () => JSON.stringify(better.fixes) } as never, "loans-done")).toContain("## Solve this here\n- Nothing joins the parts. Join them.");
   });
 });

@@ -1,5 +1,6 @@
 /** PlanningStage: the feature-model port (model guard, feature sessions, task author). */
 
+import { readWalkFixes } from "./plan-walk.js";
 import { ownTestCommand } from "./own-test-command.js";
 import { fitPlanChecks } from "./check-fitting.js";
 import { saveCheckNotes } from "./plan-walk.js";
@@ -743,7 +744,7 @@ export async function authorTaskDetails(
       status: String(row.status),
       fields: parseJsonRecord(row.fields),
     }));
-    const world = planAuthorWorld({
+    const planned = planAuthorWorld({
       nodes,
       draft: readCheckpointDraft(path.dirname(self.stateDb.databasePath), (event, error) =>
         self.warn(event, error),
@@ -753,6 +754,9 @@ export async function authorTaskDetails(
       masterPlan,
       ...ownTestCommand(self.stateDb, self.workspaceDir),
     });
+    // FI-APP is written from the plan, so no patch reaches it: what the walk left for it is something its text must do.
+    const fixes = readWalkFixes(self.stateDb)["FI-APP"];
+    const world = fixes === undefined ? planned : { ...planned, tasks: planned.tasks.map((task) => (task.id === "FI-APP" ? { ...task, alsoMust: fixes } : task)) };
     // The first model call for a task is that task's start: "Writing task 12 of 70: <title>". Derived details make no call, so they print no line.
     const taskTotal = world.tasks.length;
     const taskNumber = new Map(world.tasks.map((task, index) => [task.id, index + 1] as const));

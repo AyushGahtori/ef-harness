@@ -45,6 +45,7 @@ import {
   type AcceptancePlan,
 } from "./acceptance-checks.js";
 import { journeyForWorker } from "./journey-check.js";
+import { fixesForWorker } from "../pipeline/plan-walk.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator, BuildRunOptions, RuntimeProbeRecord } from "./build-coordinator.js";
 import {
@@ -1125,7 +1126,7 @@ export function compileNarrowBrief(
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
   // Seen before the first line of code: what will be done to the finished app, and what must show.
-  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId), self.foundWhenBlocked.get(task.taskId))}`;
+  const feedback = `${fixesForWorker(runtime.stateDb, task.taskId)}${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId), self.foundWhenBlocked.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   let detail: unknown;
   let planned = "";

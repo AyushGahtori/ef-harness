@@ -25,6 +25,8 @@ export interface AuthorCheck {
 }
 
 export interface AuthorTask {
+  /** Sentences the text must deal with beside the requirements (the walk-through's findings). */
+  readonly alsoMust?: readonly string[];
   readonly id: string;
   readonly title: string;
   readonly featureId: string;
@@ -250,6 +252,7 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
   const imports = (world.browser ? browserImports(world.tasks, stored.id) : []).map((one) =>
     one.side === "server" ? `${one.name}: server code (${one.from}), a page must not import it; ask its /api route` : `${one.name}: import from ${one.from}`,
   );
+  const also = (stored.alsoMust ?? []).map((text, index) => ({ id: `walk-${String(index + 1)}`, text }));
   const decisions = world.decisions.slice(0, 4);
   const citable = [
     ...ALWAYS_CITABLE,
@@ -280,7 +283,7 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
       downstream,
       featureRoot,
       citable: [...new Set(citable)],
-      ...(view.must.length > 0 ? { must: view.must } : {}),
+      ...(view.must.length + also.length > 0 ? { must: [...view.must, ...also] } : {}),
       ...(view.other !== null ? { other_requirements: view.other } : {}),
     },
   };

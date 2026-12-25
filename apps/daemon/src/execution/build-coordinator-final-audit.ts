@@ -1,5 +1,6 @@
 /** BuildCoordinator: the completion audit (final audit layers A, B and C). */
 
+import { readWalkFixes } from "../pipeline/plan-walk.js";
 import { createHash } from "node:crypto";
 import { leftOutScope, readLeftOut } from "./held-tasks.js";
 import { inScope } from "./audit-repair.js";
@@ -467,11 +468,15 @@ export async function buildShardInputs(
   }
 
   // All the general rules are judged against the same files, so they are asked about together: one call, not one each.
-  const general = ruleRows.flatMap((row) =>
+  const general: { id: string; text: string }[] = ruleRows.flatMap((row) =>
     typeof row.id === "string" && isCrossCuttingRuleId(row.id)
       ? [{ id: row.id, text: (typeof row.text === "string" && row.text.trim()) || (typeof row.title === "string" ? row.title : row.id) }]
       : [],
   );
+  // What the plan's walk-through left to the coder is judged the same way.
+  for (const [taskId, lines] of Object.entries(readWalkFixes(db))) {
+    lines.forEach((text, index) => general.push({ id: `walk-${taskId}-${String(index + 1)}`, text }));
+  }
   const rules: ShardSlice[] =
     general.length === 0 ? [] : [{ id: general[0]!.id, requirements: general, files: snapshot.files, diff: "", active: true }];
 
