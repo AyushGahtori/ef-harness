@@ -664,7 +664,7 @@ async function runClaimedBuild(
               ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
               : failedTaskIds.length === 0 && Object.keys(unlandedFeatures).length > 0
               ? mergeRefusedMessage(unlandedFeatures)
-              : `Build finished with ${failedTaskIds.length} failed task(s). Try each one again with a stronger model, or leave it out.`,
+              : `Build finished with ${failedTaskIds.length} failed task(s). Try each one again, or leave it out.`,
   };
   self.lastRunResult = summary;
   if (self.codingStartedAt !== null) {

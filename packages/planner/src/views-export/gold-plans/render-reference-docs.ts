@@ -1,3 +1,4 @@
+import { signInRule } from "./route-use.js";
 import type { AssembledPlan } from "./assemble.js";
 import type { DocFile } from "./render-implementation-tasks-md.js";
 import { taskSlug } from "./render-implementation-tasks-md.js";
@@ -142,10 +143,13 @@ export function contractDetail(contract: Contract): string[] {
     "",
     `Producer: ${contract.producer.length > 0 ? contract.producer : "unassigned"}`,
     "",
-    `Consumers: ${contract.consumers.length > 0 ? contract.consumers.join(", ") : "none recorded"}`,
+    contract.calledBy !== undefined
+      ? `Called by: ${contract.calledBy.join(", ") || "no page of this plan"}`
+      : `Consumers: ${contract.consumers.join(", ") || "none named"}`,
     "",
     contract.route.length > 0 ? `Route: \`${contract.method === undefined ? "" : `${contract.method} `}${contract.route}\`` : "Route: none (not an HTTP endpoint)",
     "",
+    ...(contract.route.length > 0 ? [`Sign-in: ${signInRule(contract)}`, ""] : []),
     ...(contract.requestType !== undefined ? ["Request:", "", "```ts", contract.requestType, "```", ""] : []),
     ...(contract.responseType !== undefined ? ["Response:", "", "```ts", contract.responseType, "```", ""] : []),
     ...(contract.statuses !== undefined && contract.statuses.length > 0

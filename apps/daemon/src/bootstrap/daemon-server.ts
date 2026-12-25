@@ -3266,10 +3266,7 @@ export class HarnessDaemon {
       return { applied: true, leftOut, ...(resume ? await this.tryContinueBuild(runtime) : { resumed: false }) };
     }
     const chosen = asked(() => retryTask(coordinator, runtime, taskId, model));
-    if (chosen === null) {
-      return { applied: false, resumed: false, needsModel: true, message: "No stronger model is set up for this task. Choose one." };
-    }
-    return { applied: true, model: chosen, ...(resume ? await this.tryContinueBuild(runtime) : { resumed: false }) };
+    return { applied: true, ...chosen, ...(resume ? await this.tryContinueBuild(runtime) : { resumed: false }) };
   }
 
   /** `budget.raiseAndResume {capMicroUsd}`: the new project cap, then the paused build carries on. */

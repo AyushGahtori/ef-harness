@@ -159,6 +159,13 @@ describe("the questions for a small app", () => {
     for (const text of ["Quiero una tienda para mi negocio", "Voglio un sito per il mio bar", "मेरी दुकान के लिए एक ऐप", "帮我做一个记账软件"]) expect(writtenInAnotherLanguage(text), text).toBe(true);
   });
 
+  it("do not keep 'nothing about people' once a later message says names and phones are stored", async () => {
+    const { end } = await interview("Build me a to-do list app", ["Each task also keeps the name and phone number of the customer it is for, so I can call them."]);
+
+    const privacy = end.chosenForYou.find((entry) => entry.criterionId === "privacy.class");
+    expect(privacy?.value).toContain("Names");
+  });
+
   it("still ask what the description raises", async () => {
     const { asked, end } = await interview("Build me an app where customers book appointments at my shop and pay online");
 

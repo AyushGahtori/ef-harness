@@ -28,7 +28,7 @@ import {
   ownWords,
   onlinePaymentStance,
 } from "./topic-signals.js";
-import { SHOP_WORDING } from "./shop-wording.js";
+import { SHOP_WORDING } from "@ef-harness/shared-contracts";
 
 export function buildCatalogPack(
   decisions: readonly DecisionRecord[],

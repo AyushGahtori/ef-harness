@@ -1,3 +1,4 @@
+import { signInRule } from "./route-use.js";
 import type { AssembledPlan } from "./assemble.js";
 import { findAudienceDecision, findPurposeDecision } from "../../system-arch/product-decisions.js";
 import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
@@ -192,7 +193,12 @@ function screensSection(screens: ArchitectureSectionData["screens"]): string[] {
   ];
 }
 
-/** Method, route, caller and auth first; the full request and response details follow. */
+function callers(contract: AssembledPlan["contracts"][number]): string {
+  if (contract.calledBy !== undefined) return contract.calledBy.join(", ") || "no page of this plan";
+  return contract.consumers.join(", ") || "none named";
+}
+
+/** Method, route, caller and sign-in rule first; the full request and response details follow. */
 function apiSection(plan: AssembledPlan): string[] {
   if (plan.contracts.length === 0) return [];
   const cell = (value: string): string => value.replaceAll("|", "/");
@@ -204,17 +210,17 @@ function apiSection(plan: AssembledPlan): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push(
-      `| ${contract.method ?? "-"} | ${cell(contract.route)} | ${cell(contract.consumers.length > 0 ? contract.consumers.join(", ") : "none recorded")} | not recorded |`,
+      `| ${contract.method ?? "-"} | ${cell(contract.route)} | ${cell(callers(contract))} | ${cell(signInRule(contract))} |`,
     );
   }
   return [
     "## API",
     "",
-    "| Method | Route | Called by | Auth |",
+    "| Method | Route | Called by | Sign-in |",
     "| --- | --- | --- | --- |",
     ...rows,
     "",
-    "Per-contract details (producer, consumers, request and response types, statuses, schema): [docs/api.md](docs/api.md).",
+    "Per-contract details (producer, callers, request and response types, statuses, schema): [docs/api.md](docs/api.md).",
     "",
   ];
 }

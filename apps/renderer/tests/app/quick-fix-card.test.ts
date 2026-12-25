@@ -56,7 +56,7 @@ describe("paused build card", () => {
       createElement(BuildWaitingCard, { view: view({ replies: { "build.waiting": { projectId: "p1", body } } }), onCommand: () => {}, now: 0 }),
     );
 
-  it("offers the ways out: a higher cap, a stronger model, leaving the task out, and a countdown", () => {
+  it("offers the ways out: a higher cap, another try, leaving the task out, and a countdown", () => {
     const html = waiting({
       running: false,
       retryAt: 90_000,
@@ -66,8 +66,8 @@ describe("paused build card", () => {
       failed: [{ taskId: "t1", title: "Login page" }],
       leftOut: [{ taskId: "t2", title: "Email" }],
     });
-    for (const words of ["1 min 30 s", "Raise the cap and resume", "Try a stronger model", "Leave it out", "Bring back", "Left out: Email."]) expect(html).toContain(words);
-    expect(html.match(/Try a stronger model/g)).toHaveLength(1);
+    for (const words of ["1 min 30 s", "Raise the cap and resume", "Try again", "Leave it out", "Bring back", "Left out: Email."]) expect(html).toContain(words);
+    expect(html.match(/Try again/g)).toHaveLength(1);
   });
 
   it("is not there when the build waits for nothing", () => {

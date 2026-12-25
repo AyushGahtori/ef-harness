@@ -42,6 +42,8 @@ export interface GoldContract {
   readonly id: string;
   readonly producer: string;
   readonly consumers: readonly string[];
+  /** The pages that call the route, from the screens and tasks; absent for a plan without screens. */
+  readonly calledBy?: readonly string[];
   readonly schema: string;
   readonly route: string;
   readonly method?: string;

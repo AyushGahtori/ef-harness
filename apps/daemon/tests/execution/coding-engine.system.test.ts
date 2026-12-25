@@ -379,11 +379,11 @@ describe("the ways out of a task the build cannot finish (B10, S5)", () => {
     const paused = await coordinator.startBuild(runtime, { skipPhase0: true });
     expect(paused, JSON.stringify(events.slice(-10))).toMatchObject({ status: "paused" });
     expect(waitingState(coordinator, runtime).held).toMatchObject([{ taskId: "task-alpha", reason: "refusal" }]);
-    // Nothing stronger is set up: the screen has to ask which model.
-    expect(retryTask(coordinator, runtime, "task-alpha")).toBeNull();
+    // Nothing stronger is set up: the same model tries again, and the person is told.
+    expect(retryTask(coordinator, runtime, "task-alpha")).toEqual({ model: "the same model", note: "No stronger model is set up, so this task is tried again with the same model." });
 
     broker.setSetting("build_crew", JSON.stringify({ levels: { L3: { model: "big-coder" } } }));
-    expect(retryTask(coordinator, runtime, "task-alpha")).toBe("big-coder");
+    expect(retryTask(coordinator, runtime, "task-alpha")).toEqual({ model: "big-coder" });
     const done = await coordinator.resumeBuild(runtime, { skipPhase0: true });
     expect(done, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
     expect(landed()).toContain("export function alpha");
