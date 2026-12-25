@@ -32,6 +32,8 @@ What you should know about these numbers:
 - **No paid account has been used from start to finish yet.** Only you can do that.
 - Known small fault in the to-do app: deleting two tasks very quickly can show the first again until a reload.
 
+- **OPEN: both apps were built before the large planning changes of 25 December.** One more app is built on the final code.
+
 ## Tests
 
 | Group | Linux | GitHub's Windows machine |
@@ -58,6 +60,12 @@ correct apps broken. So about one fault in fourteen of these kinds can still sli
 - A worker cannot ask for a package that is not installed.
 - For a to-do list for one person EF suggested user accounts, which is more than such an app needs.
 - "Undo" in chat does not undo a small fix you already kept. The button in EF Center does.
+- If EF cannot tell who manages an app, no page gets a password. The plan says so before you build.
+- "No password wanted" is only understood in English and German. In other languages the password stays.
+- There is no way back in after a forgotten owner password, except with access to the computer the app runs on.
+- With this test model EF found no real web sources for its feature research.
+- The first start after an install or update is slower: about 2.6 seconds until EF's backend answers, about 0.8 after that.
+- Apps built before 25 December do not get the new protection of the database on the Wi-Fi by themselves.
 - Older versions in the public git history contain personal folder paths.
 - Lint shows 485 old findings, nearly all unused names. None is a proven fault.
 - The desktop app itself could not be built in the cloud session, only on GitHub's machine.

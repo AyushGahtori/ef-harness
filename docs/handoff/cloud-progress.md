@@ -143,6 +143,16 @@ can show the first one again until a reload.
 80. Guessed addresses outlived the architect's contracts, and "no payment" became a task whose code only answers no.
 81. The risk plan promised a refresh and a backup by itself that the product plan never had.
 82. Each task brief held the brief before it, so a plan repaired after its own review was refused as too big. EF then dropped every repair without a word and wrote all task texts again, up to three times.
+83. The built app's development server gave the database and the project files to everyone on the same Wi-Fi.
+84. The model's rewrite of ARCHITECTURE.md replaced the parts EF had drawn itself (screens, menu, quality targets). A second cause, found with the real model: the finished plan reads its stack from a draft file that is already deleted.
+85. EF guessed the meaning of a sentence from single words ("nobody ... without a password" was read as "no password"). The model now states it in fields, code checks them, and in doubt the safe side wins.
+86. Without a saved key no task texts were written, so the last wiring task was missing and the build still said "completed".
+87. A fault found by the plan's own review went to the feature being walked, not to the one that owns the task, so it could not be repaired.
+88. HTML and CSS beside an API got no page framework, and so no menu.
+89. The document writer was told of a "shared project brief" that does not exist under that name, and wrote that no description was supplied.
+90. A plan repair could not change the steps of a journey, and it stopped when new blockers took the place of solved ones.
+91. On Windows a killed backend never saved its compiled code, so every start was slow (about 1.15 s, now about 0.8 s).
+92. The pipe was open before the new session token was written, so the first hello could be refused.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

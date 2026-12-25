@@ -103,3 +103,16 @@ describe("pages known by what they do", () => {
     expect(nav.problems).toEqual([]);
   });
 });
+
+describe("a note in the words of a link", () => {
+  const nav = navPlan([screen("/", {}), screen("/owner/setup", { reached_from: [{ from: "/", words: "Set the owner password (shown only before a password exists)" }] }), screen("/prices", { reached_from: [{ from: "/", words: "Prices (EUR)" }] })], []);
+
+  it("is not part of them, and a short bracket is", () => {
+    expect(nav.links.map((link) => link.words)).toEqual(["Set the owner password", "Prices (EUR)"]);
+  });
+
+  it("is taken out of a journey that carries it", () => {
+    const [journey] = linkedJourneys([[{ do: "click", target: "role=link[name=Set the owner password (shown only before a password exists)]" }]], nav);
+    expect(journey).toEqual([{ do: "click", target: "role=link[name=Set the owner password]" }]);
+  });
+});

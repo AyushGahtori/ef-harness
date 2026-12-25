@@ -42,6 +42,8 @@ describe("planning with a product plan", () => {
       expect(planner).toContain('"failure_cases"');
       expect(planner).toContain('"permissions"');
       expect(planner).not.toContain("ALL ea|");
+      // Others use this app, so no task text keeps its start to one computer.
+      expect(run.requests.map((item) => item.text).join("\n")).not.toContain("It listens on 127.0.0.1 only");
 
       const plans = path.join(projectDir(run), ".ef-harness", "plans");
       expect(fs.readFileSync(path.join(plans, "PRODUCT.md"), "utf8")).toContain("Order for pickup");
