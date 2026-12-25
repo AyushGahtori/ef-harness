@@ -87,15 +87,24 @@ export const databaseScope = (files: readonly string[]): readonly string[] => (f
 /** The address that answered with a server error, or null when the finding is about something else. */
 export const brokenAddress = (detail: string): string | null => /\bHTTP 5\d\d (?:on )?https?:\/\/[^/\s]+([^\s?]*)/.exec(detail)?.[1] ?? null;
 
+/** The crash a page reported ("TypeError: ... (reading 'length')"), or null when the finding is about something else. */
+export const pageCrash = (detail: string): string | null => /\bUncaught (\w*(?:Error|Exception): [^\n]+)/.exec(detail)?.[1]?.trim() ?? null;
+
+/** What React prints beside a crash. It names the part of the page, not the cause. */
+const beside = (detail: string): boolean => detail.includes("The above error occurred in ");
+
 /**
- * The server errors one round has already worked on. One cause makes every page that needs the server fail, and each
- * repair is a paid call: what is left after the first one is judged by the next check, not repaired blind.
+ * The server errors and page crashes one round has already worked on. One cause makes every page fail, at every width,
+ * and each repair is a paid call: what is left after the first one is judged by the next check, not repaired blind.
  */
 export class MendedErrors {
   private readonly addresses = new Set<string>();
+  private readonly crashes = new Set<string>();
   private anyAddress = false;
 
   add(detail: string): void {
+    const crash = pageCrash(detail);
+    if (crash !== null) this.crashes.add(crash);
     const address = brokenAddress(detail);
     if (address !== null) this.addresses.add(address);
     // "The answer was 500" does not say where, so it may be behind any of the others.
@@ -103,6 +112,9 @@ export class MendedErrors {
   }
 
   covers(detail: string): boolean {
+    const crash = pageCrash(detail);
+    if (crash !== null && this.crashes.has(crash)) return true;
+    if (beside(detail) && this.crashes.size > 0) return true;
     const address = brokenAddress(detail);
     return address !== null && (this.anyAddress || this.addresses.has(address));
   }

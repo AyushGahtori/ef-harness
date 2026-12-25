@@ -157,6 +157,8 @@ can show the first one again until a reload.
 94. The menu file belonged to no task, and the last wiring task was told to rewrite the starter's router.
 95. What the plan's walk left to a task was never audited, so "completed" could be said without it.
 96. Nothing said how big a feature is: adding, ticking and deleting a task became three features.
+97. After a crash EF could refuse to start: the lock held only the process number, and another program had it. Fixed in `process-lock.ts`, with a test.
+98. One page crash was repaired again for every page and width (about 25 calls in `todo5` after the first repair had fixed it). `MendedErrors` now knows page crashes, and a crash names the app's file.
 
 State on 25 December, evening: planning fixes are finished with number 96, then the code is frozen. Next: the to-do app from zero to "completed" on the frozen code, all tests once on Linux and Windows, the report.
 

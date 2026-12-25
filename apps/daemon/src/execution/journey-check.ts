@@ -21,7 +21,7 @@ import {
   type UiLocator,
 } from "./browser-check.js";
 import { leftOutScope } from "./held-tasks.js";
-import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
+import { crashText, launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
 import { collectAcceptancePlan, unrunExamples } from "./acceptance-checks.js";
 import { sqlAll, type PlannedTaskRow } from "./build-coordinator-support.js";
 
@@ -309,7 +309,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
   try {
     const page = context === null ? null : ((await context.newPage()) as unknown as JourneyPage);
     const errors: string[] = [];
-    page?.on("pageerror", (error) => errors.push(`Uncaught ${error.name}: ${error.message}`));
+    page?.on("pageerror", (error) => errors.push(crashText(error)));
     page?.on("console", (message) => {
       // An app may log a refused sign-in or a bad entry it then explains; only a crash fails the journey.
       const text = message.text();

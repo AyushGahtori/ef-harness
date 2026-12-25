@@ -80,6 +80,12 @@ const PAGE_FACTS = `(() => {
   };
 })()`;
 
+/** The crash and the app's own file it happened in, when the browser says so: without it a repair has to guess. */
+export function crashText(error: Error): string {
+  const file = /https?:\/\/[^/\s]+\/(src\/[^\s?:)]+)/.exec(error.stack ?? "")?.[1];
+  return `Uncaught ${error.name}: ${error.message}${file === undefined ? "" : `\nIt happened in ${file}`}`;
+}
+
 const slug = (route: string): string => route.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "home";
 
 export interface PlaywrightBrowserPort extends UiPlaywrightContractVerifierPort {
@@ -102,7 +108,7 @@ export function createPlaywrightBrowserPort(input: {
       const route = new URL(url).pathname;
       try {
         const page = await context.newPage();
-        page.on("pageerror", (error) => consoleErrors.push(`Uncaught ${error.name}: ${error.message}`));
+        page.on("pageerror", (error) => consoleErrors.push(crashText(error)));
         page.on("console", (message) => {
           const text = message.text();
           // A failed request is reported by its address below; React's development warnings are not failures.
