@@ -63,6 +63,9 @@ function usesModule(text: string, files: readonly string[]): boolean {
   return [...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].some((match) => from(match[1]!));
 }
 
+/** The file a feature's server addresses are connected in; the pages' shared files can never hold them. */
+const SERVER_ENTRY = /^(?:src\/)?server(?:\/(?:index|app|main))?\.[cm]?[jt]s$/;
+
 /** The needs `text` (the shared files together) does not yet meet. */
 export function missingWiring<T extends WiringNeed & { readonly files?: readonly string[] }>(text: string, needs: readonly T[]): T[] {
   return needs.filter((need) => {
@@ -86,15 +89,17 @@ export async function wireSharedFiles(
 ): Promise<string | null> {
   const wanted = needs.filter((need) => landedFeatureIds.includes(need.featureId));
   if (wanted.length === 0) return null;
+  const hasApi = wanted.some((need) => need.kind === "route" && need.path.startsWith("/api/"));
   const ref = "refs/heads/harness/integration";
   const base = git.head(ref);
-  const files = lines((await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out).filter(isSharedRegistryFile);
+  const files = lines((await runGit(git.repo, ["ls-tree", "-r", "--name-only", base])).out).filter((file) => isSharedRegistryFile(file) || (hasApi && SERVER_ENTRY.test(file)));
   if (files.length === 0) {
     self.emit([{ type: "build.wiring_skipped", payload: { reason: "the app has no shared layout, menu or route file" } }]);
     return null;
   }
   const before = new Map(await Promise.all(files.map(async (file) => [file, (await runGit(git.repo, ["show", `${base}:${file}`])).out] as const)));
-  if (missingWiring([...before.values()].join("\n"), wanted).length === 0) return null;
+  const open = missingWiring([...before.values()].join("\n"), wanted);
+  if (open.length === 0) return null;
 
   const related = self.loadWaveTasks(runtime.stateDb).filter((task) => DONE.has(task.state) && landedFeatureIds.includes(task.featureId));
   const owner = related[0];
@@ -106,8 +111,8 @@ export async function wireSharedFiles(
     const slot = await git.checkout(base, `wire-${attemptId}`);
     try {
       const handedOver = await snapshot(slot);
-      self.emit([{ type: "build.wiring_started", payload: { files, attempt, needs: wanted.length } }]);
-      const brief = [wiringBrief(files, wanted, problem), decisionSection(runtime.stateDb, owner.featureId)].filter(Boolean).join("\n\n");
+      self.emit([{ type: "build.wiring_started", payload: { files, attempt, needs: open.length } }]);
+      const brief = [wiringBrief(files, open, problem), decisionSection(runtime.stateDb, owner.featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
       // Adding a link or a route is a plain edit: the strongest model is kept for a second try.
       await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files, level: attempt === 1 ? "L2" : "L3" });
