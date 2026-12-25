@@ -67,7 +67,7 @@ describe("Context panel question and answer pairing", () => {
 
     const [entry] = section.entries;
     expect(entry?.source).toBe("asked");
-    expect(entry?.answer).toContain("sign-out everywhere");
+    expect(entry?.answer).toContain("sign out on all their devices");
   });
 
   it("turns a criterion id into a readable topic", () => {

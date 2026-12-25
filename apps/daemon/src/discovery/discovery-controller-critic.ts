@@ -41,6 +41,8 @@ export async function activateCorpusAndSeamsAndCritic(
   openingReview: OpeningReviewResult | null,
   startedAt = self.now(),
   sourceTurnIds: readonly string[] = [],
+  /** Null: every topic the words raise. A pack id: only that pack's questions are added. */
+  onlyPack: string | null = null,
 ): Promise<void> {
   const trimmed = userTranscript.trim();
   if (trimmed.length === 0) return;
@@ -90,7 +92,7 @@ export async function activateCorpusAndSeamsAndCritic(
       heard,
       existingDecisions,
       8,
-    );
+    ).filter((q) => onlyPack === null || q.source_file.endsWith(`${onlyPack}.yaml`));
     if (candidateQuestions.length > 0) {
       const added = candidateQuestions.map((q) => {
         const criterionId = q.criteria[0]!;
@@ -128,7 +130,7 @@ export async function activateCorpusAndSeamsAndCritic(
     }
   }
 
-  if (trimmed.length >= 100) {
+  if (trimmed.length >= 100 && onlyPack === null) {
     await self.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt, sourceTurnIds);
   }
 }

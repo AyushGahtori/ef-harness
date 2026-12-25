@@ -24,6 +24,7 @@ import {
   AUTH_RE,
   PERSONAL_DETAILS_RE,
   PRIVACY_RE,
+  PROGRAMMER_POINTS,
   REGULATED_DATA_RE,
   isSmallLocalApp,
   isUpkeepPointNotRaised,
@@ -171,6 +172,8 @@ export function buildCatalogPack(
           },
         ]);
 
+    // What is shown under a chosen answer is the same plain line as under its question.
+    const plainly = shop ? recommendations.map((r) => ({ ...r, rationale: shop.why })) : recommendations;
     const mustAsk =
       fromCorpus?.must_ask ??
       builtin?.mustAsk ??
@@ -187,7 +190,7 @@ export function buildCatalogPack(
 
     depthCatalog.push({
       criterionId,
-      label: builtin?.label ?? shop?.label ?? fromCorpus?.title ?? criterionId,
+      label: shop?.label ?? builtin?.label ?? fromCorpus?.title ?? criterionId,
       riskTier: fromCorpus?.risk_tier ?? builtin?.riskTier ?? "medium",
       reworkCost:
         fromCorpus !== undefined
@@ -200,7 +203,7 @@ export function buildCatalogPack(
       downstreamTaskCount:
         builtin?.downstreamTaskCount ?? (fromCorpus?.impact === "critical" ? 4 : 2),
       options,
-      recommendations,
+      recommendations: plainly,
       stageApplicability: fromCorpus?.stage_applicability ??
         builtin?.stageApplicability ?? { prototype: true, mvp: true, production: true },
       strongConventionStages: ["prototype", "mvp"],
@@ -443,6 +446,8 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
     words: new RegExp(`${AUTH_RE.source}|\\b(?:members?|clients?|students?|trainers?|staff|employees?|patients?|parents?|their own|pay(?:s|ing)? (?:online|in the app)|online payments?)\\b`, "i"),
     plain: "public_anonymous",
   },
+  // Stopping a regular payment only matters where there is one.
+  "billing.lifecycle": { words: /\b(?:subscri\w*|monthly|yearly|every (?:month|week|year)|memberships?|recurring)\b/i, plain: "cancel_at_period_end" },
   // What the app costs to run: a shop that sells things has not raised it, paying online or naming a budget has.
   "constraints.deadline_budget": {
     words: /\b(?:budget|running costs?|cost(?:s|ing)? (?:me|us|nothing|money)|(?:for|keep it|stay) free|free to (?:use|run)|cheap(?:ly|er)?|paid (?:services?|plans?|apis?)|monthly (?:fees?|charges?|bill)|online payments?|pay(?:s|ing|ment)? online|card payments?|stripe|paypal)\b/i,
@@ -497,7 +502,7 @@ export function writtenInAnotherLanguage(text: string): boolean {
 }
 
 /** The same point under two names: the built-in question is asked, not both. */
-const SAME_POINT: Readonly<Record<string, string>> = { "delivery.platforms": "delivery.platform" };
+const SAME_POINT: Readonly<Record<string, string>> = { "delivery.platforms": "delivery.platform", "auth.roles": "actors.roles" };
 
 export function shouldReevaluateDiscoveryForAnswer(freeText: string): boolean {
   const trimmed = freeText.trim();
@@ -570,6 +575,7 @@ export function selectHighSignalCorpusQuestions(
 
   const candidatesByPack = new Map<string, LoadedQuestion[]>();
   const seenCriteria = new Set<string>(existingCriteria);
+  const technical: LoadedQuestion[] = [];
 
   for (const q of questions) {
     if (q.status !== "active") continue;
@@ -589,6 +595,11 @@ export function selectHighSignalCorpusQuestions(
     if (!corpusAppliesWhenMatches(q, packSet, combinedContext, denyPayments)) continue;
     if (!q.must_ask && q.risk_tier !== "critical" && q.risk_tier !== "high") continue;
     seenCriteria.add(primaryCriterion);
+    // A technical point is chosen, not asked: it takes no place among the questions.
+    if (PROGRAMMER_POINTS.has(primaryCriterion)) {
+      technical.push(q);
+      continue;
+    }
     const list = candidatesByPack.get(pack) ?? [];
     list.push(q);
     candidatesByPack.set(pack, list);
@@ -599,7 +610,7 @@ export function selectHighSignalCorpusQuestions(
   }
 
   const perPackQuota = new Map<string, number>([
-    ["payments", 2],
+    ["payments", 4],
     ["web", 2],
     ["auth", 2],
     ["data", 1],
@@ -648,7 +659,7 @@ export function selectHighSignalCorpusQuestions(
       selectedIds.add(q.id);
     }
   }
-  return selected;
+  return [...selected, ...technical];
 }
 
 export function selectActiveSeams(

@@ -80,6 +80,18 @@ export const GUESS_NEEDS_WORDS: Readonly<Record<string, (said: string) => boolea
 
 const NATIVE_RE = /\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i;
 
+/** Points only a programmer can decide: EF chooses them and lists them in plain words, it never asks. */
+export const PROGRAMMER_POINTS: ReadonlySet<string> = new Set([
+  "auth.session", "auth.tenant_isolation", "data.seed", "data.storage.engine", "constraints.stack_preferences",
+  "ai.output_ux", "ai.eval_fallback", "privacy.audit_log", "privacy.cache_freshness", "privacy.worker_retries",
+  "privacy.region_latency", "privacy.telemetry", "billing.checkout_flow", "billing.fulfillment_authority",
+  "billing.currency_rounding", "billing.key_isolation",
+]);
+
+/** Someone who names the technology can decide it, so those words put the point back to them. */
+export const NAMES_TECHNOLOGY_RE =
+  /\b(?:postgres\w*|mysql|sqlite|mongo\w*|firebase|supabase|prisma|drizzle|redis|next\.?js|react|vue|svelte|angular|django|fastapi|rails|laravel|express)\b/i;
+
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 

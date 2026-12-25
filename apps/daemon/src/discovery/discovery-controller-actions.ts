@@ -242,7 +242,8 @@ export async function answer(
     try {
       self.advanceOrCloseOpenBatch(runtime, decision.id);
       // How people pay decides which points follow, whether it was picked or typed.
-      const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText) || decision.fields.criterion === HOW_PAID;
+      const describesMore = shouldReevaluateDiscoveryForAnswer(freeText);
+      const retriggerDiscovery = describesMore || decision.fields.criterion === HOW_PAID;
       if (retriggerDiscovery) {
         if (freeText.length > 0) await englishOf(runtime.stateDb, self.modelGateway, freeText);
         const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
@@ -252,6 +253,8 @@ export async function answer(
           null,
           startedAt,
           usableTurnIds(runtime, threadId),
+          // Picking how people pay brings in the points about paying and nothing else.
+          describesMore ? null : "payments",
         );
       }
       // Documents the owner said yes to between two cards are read before the next one; read text is not read again.
@@ -274,6 +277,8 @@ export async function answer(
           combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId })),
           threadId,
         );
+        // "Pick the rest" covers what this answer has only now brought up.
+        if (delegatesTheRest(freeText)) delegateTheRest(self, runtime, depth, catalogData, freeText, threadId);
       }
       self.emitActivity(runtime.workItemId, {
         active: true,
