@@ -67,6 +67,18 @@ export interface KeptFacts {
 // Only words that ask to take something out. "cancel" is something an app does, and "cannot" or "must not" state a rule.
 const REMOVES = /^\s*(?:no\b(?!\s+\S+\s+(?:can|may|should|must)\b)|(?:please\s+)?cancel the\b)|\b(?:remove|delete|drop|without|no longer|(?:not|don't|doesn't|do not|does not) (?:need|want)|take out|leave out|get rid|stop|no more|instead of|for now|(?:should|must) not be \w+(?:able|ible))\b/i;
 
+/** Words that make a "cannot" a limit on something that stays: "more than 8", "before noon", "without a phone". */
+const LIMIT = /\b(?:more than|less than|fewer than|at most|at least|before|after|until|without|unless|only|past|twice|other|others|own|same)\b|\d/i;
+const MODAL = /\b(?:cannot|can't|can not|must not|mustn't|should not|shouldn't|may not|won't|will not)\b/i;
+/** A "no more of this" said with such a verb: it takes something out. */
+const TAKEN_OUT = /(?:\bnot|n't|\bcannot)\b(?:.*\bany ?more\b|\s+(?:be able to|need|want|offer|take)\b)/i;
+
+/** Whether a sentence asks to take something out. A limit states a rule; when it is not clear, the wish is kept. */
+function asksOut(value: string): boolean {
+  if (MODAL.test(value) && LIMIT.test(value)) return false;
+  return REMOVES.test(value) || TAKEN_OUT.test(value);
+}
+
 /** A settled change that accounts for a capability of version 1 being gone or put off. */
 function explained(old: ProductCapability, now: ProductCapability | undefined, facts: KeptFacts): boolean {
   const known = new Set(facts.decisions.map((item) => item.id));
@@ -105,7 +117,7 @@ function asksToRemove(about: string, facts: KeptFacts): boolean {
   const items = [...(plan?.capabilities.map((item) => new Set(words(`${item.title} ${item.story}`))) ?? []), ...(plan?.rules.map((item) => new Set(words(item.text))) ?? [])];
   const common = (word: string): boolean => everywhere.has(word) || items.filter((have) => have.has(word)).length > 1;
   return facts.decisions.some((item) => {
-    if (!facts.changed.has(item.id) || !REMOVES.test(item.value)) return false;
+    if (!facts.changed.has(item.id) || !asksOut(item.value)) return false;
     const asked = new Set(words(item.value).filter((word) => !FILLER.has(word)));
     const narrower = [...asked].some((word) => named.has(word) && !everywhere.has(word));
     const own = [...new Set(words(about))];

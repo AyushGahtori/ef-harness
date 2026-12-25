@@ -50,3 +50,11 @@ describe("which side a planned file is on", () => {
     expect(buildingBlocks({ database: false, routes: false, sides: "next" }).join()).toContain("use client");
   });
 });
+
+describe("a step that does more than export a page", () => {
+  it("is kept, with the sentence added", () => {
+    const work = "Export POST which saves the order that ShopPage sends, and rejects an empty name with status 400.";
+    const detail = { exports: [{ name: "ShopPage", kind: "component", signature: "ShopPage()" }, { name: "POST", kind: "function", signature: "POST()" }], scope_steps: [{ title: "Handler", file: "f", detail: work }] } as unknown as TaskDetail;
+    expect(withoutPagesInIndex(PLAN, "catalog", detail).scope_steps[0]).toEqual({ title: "Handler", file: "f", detail: `${work} Export no page here: the page table imports each page from its own file.` });
+  });
+});

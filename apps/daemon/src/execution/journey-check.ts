@@ -30,8 +30,6 @@ export interface FeatureJourney {
   readonly title: string;
   /** Empty when the plan wrote no journey for the feature. */
   readonly steps: readonly JourneyStep[];
-  /** The day its dates were counted from when it was planned. */
-  readonly plannedOn?: string;
 }
 
 export interface JourneyResult {
@@ -90,16 +88,12 @@ const fieldsOf = (raw: unknown): Record<string, unknown> => {
 /** Every active feature of the plan, with the steps written for it. EF's own first setup is not one a person can use. */
 export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
   const steps = new Map<string, JourneyStep[]>();
-  const plannedOn = new Map<string, string>();
   for (const row of sqlAll(db, "SELECT n.fields, c.created_at FROM nodes n LEFT JOIN change_sets c ON c.id = n.change_set WHERE n.kind = 'check' AND n.status = 'active'")) {
     const fields = fieldsOf(row.fields);
     if (fields.gate !== "feature_journey" || typeof fields.feature !== "string") continue;
     const parsed = parseJourneySteps(fields.journey_steps);
     // A journey saved with a fixed date means it from the day it was planned. The file keeps what was written.
-    if (parsed.length === 0) continue;
-    const day = typeof row.created_at === "number" ? localDay(row.created_at) : undefined;
-    steps.set(fields.feature, day === undefined ? parsed : relativeDates(parsed, day));
-    if (day !== undefined) plannedOn.set(fields.feature, day);
+    if (parsed.length > 0) steps.set(fields.feature, typeof row.created_at === "number" ? relativeDates(parsed, localDay(row.created_at)) : parsed);
   }
   // A feature the person took back is not in the app, so nobody tries it.
   const gone = leftOutScope(db).featureIds;
@@ -108,14 +102,13 @@ export function readFeatureJourneys(db: ProjectStateDb): FeatureJourney[] {
     featureId: String(row.id),
     title: typeof row.title === "string" && row.title !== "" ? row.title : String(row.id),
     steps: steps.get(String(row.id)) ?? [],
-    ...(plannedOn.has(String(row.id)) ? { plannedOn: plannedOn.get(String(row.id))! } : {}),
   }));
 }
 
 /** The finished app's journey for a feature (or, with no feature, for all of them), as the worker reads it before writing code. */
 export function journeyForWorker(db: ProjectStateDb, featureId: string | null, now = Date.now()): string {
   const planned = readFeatureJourneys(db).filter((journey) => journey.steps.length > 0 && (featureId === null || journey.featureId === featureId));
-  const journeys = planned.map((journey) => ({ ...journey, steps: resolveDates(journey.steps, localDay(now), journey.plannedOn) }));
+  const journeys = resolveDates(planned, localDay(now));
   const counted = JSON.stringify(planned) === JSON.stringify(journeys) ? "" : " Its dates are counted from the day of the check: never write one into the code.";
   if (journeys.length === 0) return "";
   const line = (step: JourneyStep, index: number): string =>
@@ -630,7 +623,7 @@ export async function runJourneys(input: {
   });
   // One day for the whole run, also when it passes midnight.
   const today = localDay(input.now ?? Date.now());
-  let planned = input.journeys.filter((journey) => journey.steps.length > 0).map((journey) => ({ ...journey, steps: resolveDates(journey.steps, today, journey.plannedOn) }));
+  let planned = input.journeys.filter((journey) => journey.steps.length > 0).map((journey) => ({ ...journey, steps: resolveDates(journey.steps, today) }));
   const results = input.journeys.filter((journey) => journey.steps.length === 0).map((journey) => result(journey, "not_tested", "no journey was planned for it"));
   const all = (status: JourneyResult["status"], detail: string): JourneyResult[] => [...results, ...planned.map((journey) => result(journey, status, detail))];
 
