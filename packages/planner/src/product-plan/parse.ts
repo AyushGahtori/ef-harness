@@ -22,6 +22,8 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
     problem: text(raw["problem"]),
     success: text(raw["success"]),
     ...(records(raw["access"]).length > 0 ? { access: records(raw["access"]).map((item) => ({ actor: text(item["actor"]), open_by: text(item["open_by"]) })) } : {}),
+    ...(Array.isArray(raw["managed_by"]) ? { managed_by: texts(raw["managed_by"]) } : {}),
+    ...(text(raw["nobody_manages"]) === "" ? {} : { nobody_manages: text(raw["nobody_manages"]) }),
     ...(records(raw["removed"]).length > 0 ? { removed: records(raw["removed"]).map((item) => ({ id: text(item["id"]), by: text(item["by"]) })) } : {}),
     ...(["local_machine", "managed_host", "own_servers"].includes(text(raw["runs_on"])) ? { runs_on: text(raw["runs_on"]) as "local_machine" } : {}),
     nothing_left_out: text(raw["nothing_left_out"]),

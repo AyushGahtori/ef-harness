@@ -58,6 +58,8 @@ export interface ProductRule {
   /** "leaving_out": kept by building nothing. Without it the rule is built. */
   readonly holds_by?: "leaving_out";
   readonly basis: readonly string[];
+  /** Written by EF: removed before it is written again, and never given to the model as the owner's rule. */
+  readonly by_code?: true;
 }
 
 export interface ProductPlan {
@@ -72,9 +74,15 @@ export interface ProductPlan {
   readonly lifecycles: readonly ProductLifecycle[];
   readonly rules: readonly ProductRule[];
   /** `offers`: the capability of version 1 that lets the owner do what the assumption says they can. */
-  readonly assumptions: readonly { readonly text: string; readonly why: string; readonly if_wrong: string; readonly offers?: string }[];
-  /** Pages the owner wants open: the actor ("all" for every page) and the owner's exact words. */
-  readonly access?: readonly { readonly actor: string; readonly open_by: string }[];
+  readonly assumptions: readonly { readonly text: string; readonly why: string; readonly if_wrong: string; readonly offers?: string; readonly by_code?: true }[];
+  /** The actors who manage what others use or entered; empty only with `nobody_manages`. */
+  readonly managed_by?: readonly string[];
+  readonly nobody_manages?: string;
+  /**
+   * Pages the owner wants open: the actor ("all" for every page) and the owner's exact words. `confirmed` is set by code
+   * alone, from a second question to the model about that sentence.
+   */
+  readonly access?: readonly { readonly actor: string; readonly open_by: string; readonly confirmed?: boolean }[];
   /** What a change takes out of the plan before: the item's id (a lifecycle's thing) and the decision that does it. */
   readonly removed?: readonly { readonly id: string; readonly by: string }[] | undefined;
   readonly runs_on?: "local_machine" | "managed_host" | "own_servers";
