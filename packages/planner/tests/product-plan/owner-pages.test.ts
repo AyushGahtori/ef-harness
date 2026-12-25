@@ -1,6 +1,7 @@
 // covers: AREA-PLAN — strangers and a manager in one app: the manager's pages are not left open
 import { describe, expect, it } from "vitest";
-import { ownerWantsNoPassword, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
+import { architectProductLines, renderProductMd, workerQualityLines, ownerWantsNoPassword, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
+import { filesForTask, USED_BY_OTHERS } from "../../src/phase0/foundation-files.js";
 import { bakeryPlan } from "./bakery.js";
 
 const facts: ProductPlanFacts = { decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }], exclusions: ["no_payments"] };
@@ -44,5 +45,28 @@ describe("owner pages in an app strangers use", () => {
     expect(protectManagers(plan, [])).toEqual(plan);
     expect(usedByOthers(plan)).toBe(false);
     expect(usedByOthers(open())).toBe(true);
+  });
+});
+
+describe("an app others use on the owner's computer", () => {
+  const plan = () => parseProductPlan(bakeryPlan())!;
+  const home = ["Runs on the owner's own computer, for now."];
+
+  it("is told to listen on the network, and PRODUCT.md says who can reach it", () => {
+    expect(architectProductLines(plan(), { screens: true, answers: home }).join("\n")).toContain("0.0.0.0");
+    expect(workerQualityLines(plan(), { screens: true, answers: home }).join("\n")).toContain("QUAL-reachable");
+    expect(renderProductMd({ plan: plan(), problems: [], sources: { D1: home[0]! } })).toContain("same Wi-Fi");
+  });
+
+  it("is not kept to one computer by the plan's own words", () => {
+    const raw = bakeryPlan();
+    raw.rules.push({ id: "RULE-local", text: "The app is only reachable on this computer.", basis: ["D1"] });
+    expect(validateProductPlan(parseProductPlan(raw)!, facts).join(" ")).toContain("RULE-local");
+  });
+
+  it("starts on the network for others and on the computer alone otherwise", () => {
+    const scripts = (overview: string): string => filesForTask("P0.1", "web_saas", overview)["package.json"]!;
+    expect(scripts(`React, Vite\n${USED_BY_OTHERS}`)).toContain("vite --host 0.0.0.0");
+    expect(scripts("React, Vite")).toContain("vite --host 127.0.0.1");
   });
 });

@@ -1,5 +1,6 @@
 /** How the rest of planning reads the product plan: requirements, worker rules, the architect and the feature planner. */
 import { fitOwnerWords } from "./owner-words.js";
+import { runsAtHome, usedByOthers } from "./owner-pages.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPermission, ProductPlan } from "./types.js";
 import { sameName } from "./validate.js";
@@ -150,6 +151,9 @@ function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly stri
           ["QUAL-signed-in", "What needs a sign-in is refused without one, checked on the server, and repeated wrong sign-ins are slowed down."],
           ["QUAL-own-records", "A person sees and changes only what their permissions allow; asking for another person's record by its address is answered as not found."],
         ] as [string, string][])
+      : []),
+    ...(screens && usedByOthers(plan) && runsAtHome([settled])
+      ? ([["QUAL-reachable", "Others use the app from their own devices: the server listens on the local network (0.0.0.0, not only 127.0.0.1) and prints at start the address to open."]] as [string, string][])
       : []),
     ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
     ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),

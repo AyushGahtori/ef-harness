@@ -96,3 +96,19 @@ export function usedByOthers(plan: ProductPlan): boolean {
   return using.length > 1;
 }
 
+
+const AT_HOME = /\b(?:own (?:computer|machine|laptop|pc)|local_machine|(?:on )?this computer|runs? locally|eigene[nm] (?:computer|rechner|laptop))\b/i;
+const ONE_MACHINE = /\b(?:loopback|localhost|127\.0\.0\.1)\b|\bonly\b[^.]{0,30}\b(?:on|from) (?:this|that|the(?: owner's)?) (?:one )?computer\b/i;
+
+/** Whether the app runs on somebody's own computer, as far as the answers say. */
+export const runsAtHome = (said: readonly string[]): boolean => said.some((text) => AT_HOME.test(text));
+
+/** A line of the plan that would shut others out of an app they are meant to use. */
+export const shutsOthersOut = (text: string): boolean => ONE_MACHINE.test(text);
+
+/** Who can open an app that runs on the owner's computer, in the owner's words. */
+export function reachLine(plan: ProductPlan): string {
+  return usedByOthers(plan)
+    ? "Anyone on the same Wi-Fi as the computer it runs on can open it, at the address printed when it starts. From the internet nobody can: for that it has to be put on a hosting service."
+    : "Only the computer it runs on can open it.";
+}

@@ -171,6 +171,9 @@ function isPlainPageStack(stackOverview?: string): boolean {
   return /\b(?:html|vanilla)\b/.test(stack) && !isViteReactStack(stackOverview) && !/\b(?:next(?:\.js|js| \d+)|express|fastify|koa|hono|nestjs|server|vue|svelte|angular|django|flask|rails|laravel|php)\b/.test(stack);
 }
 
+/** Said in the stack overview when others than the owner use the app: it listens on the local network. */
+export const USED_BY_OTHERS = "Other people open this app from their own devices.";
+
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
   const viteReact = isViteReactStack(stackOverview);
@@ -194,8 +197,10 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
     test: "node tests/phase0/scaffold-smoke.mjs",
   };
   if (viteReact) {
-    scripts.dev = "vite --host 127.0.0.1 --port 3000";
-    scripts.preview = "vite preview --host 127.0.0.1 --port 3000";
+    // Vite prints the network address at start when it listens on every interface.
+    const host = stack.includes(USED_BY_OTHERS.toLowerCase()) ? "0.0.0.0" : "127.0.0.1";
+    scripts.dev = `vite --host ${host} --port 3000`;
+    scripts.preview = `vite preview --host ${host} --port 3000`;
   }
   return `${JSON.stringify(
     {
