@@ -322,6 +322,13 @@ describe("fused app smoke journey", () => {
 
   it("6. put the code in the project folder", async () => {
     await step(6, [5], "Put it in my folder, src/core/index.ts", async () => {
+      // The offer to install and try the app can be in front of it: a person who wants the code only leaves that one.
+      for (const until = Date.now() + 60_000; ; await pause(1_000)) {
+        const card = await cardText();
+        if (card.includes("Put it in my folder")) break;
+        if (card.includes("Leave it for now")) await answer("Leave it for now");
+        if (Date.now() > until) throw new Error("the card that puts the build in the folder never showed");
+      }
       await answer("Put it in my folder");
       const deadline = Date.now() + 60_000;
       while (!projectFiles().some((file) => file.endsWith("src/core/index.ts"))) {
@@ -337,6 +344,7 @@ describe("fused app smoke journey", () => {
       // Let the last reply finish before the app is closed.
       await pause(5_000);
       const before = projectFiles().sort();
+      const asked = model.seen.length;
       await fused.close({ keepProfile: true });
       fused = await fusedApp();
       // The header says where the project stands. The chat opens at its end, so a person scrolls up for the rest.
@@ -371,7 +379,11 @@ describe("fused app smoke journey", () => {
       const chat = seen.join("\n");
       if (!chat.includes(IDEA)) throw new Error("the description typed before closing is not in the chat");
       if (!/Build started/.test(chat)) throw new Error("the start of the build is not in the chat");
-      console.log(`step 7: the end-of-build report ${/tasks? accepted, 0 failed/.test(chat) ? "is" : "is NOT"} in the chat after reopening`);
+      // The report ends the build's own turn, so it is kept with the chat.
+      if (!/\d+ tasks? accepted, 0 failed\..{0,40}Final check/s.test(chat)) throw new Error("the end-of-build report is not in the chat");
+      // Opening the app is not a message: nothing may be asked of a model until the person says something.
+      await pause(10_000);
+      if (model.seen.length !== asked) throw new Error(`reopening asked the model ${String(model.seen.length - asked)} time(s) with nobody typing`);
       const missing = before.filter((file) => !projectFiles().includes(file));
       if (missing.length > 0) throw new Error(`files gone after reopening: ${missing.slice(0, 5).join(", ")}`);
       return `the chat from the description to the build start, "${header}" and ${String(before.length)} files; ready ${fused.readyMs}ms`;
