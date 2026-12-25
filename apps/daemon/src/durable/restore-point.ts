@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   APP_SUPPORTED_SCHEMA_VERSION,
   assertDatabaseFileHealthy,
+  codeFileOf,
   planCopyOf,
   PRODUCTION_SCHEMA_VERSION,
   restoreVacuumBackup,
@@ -257,6 +258,14 @@ export async function restorePoint(input: {
     await restoreVacuumBackup(input.dbPath, aside);
     if (hadPlans) fs.cpSync(asidePlans, planDir, { recursive: true, force: true });
     return { restored: input.id, planFiles: hadPlans, ...(await fitCode(input.dbPath, input.workspaceDir, recorded)) };
+  } catch (error) {
+    // Saving the current state may have pushed the chosen copy out; a restore that failed must be able to run again.
+    if (!fs.existsSync(source)) {
+      if (recorded) fs.writeFileSync(codeFileOf(source), JSON.stringify(recorded), "utf8");
+      if (hadPlans) fs.cpSync(asidePlans, planCopyOf(source), { recursive: true });
+      fs.copyFileSync(aside, source);
+    }
+    throw error;
   } finally {
     fs.rmSync(aside, { force: true });
     fs.rmSync(asidePlans, { recursive: true, force: true });

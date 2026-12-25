@@ -42,10 +42,10 @@ async function cutServer(body: Buffer, fraction: number, prefixFlushed: () => bo
     res.writeHead(200, { "content-length": String(body.length) });
     res.write(body.subarray(0, cut));
     // Reset only once the client has read the prefix: an early reset can discard unread bytes.
-    let polls = 0;
+    // The limit is in time, not in turns of the loop: a loaded machine uses up 400 turns before the prefix is read.
+    const giveUpAt = Date.now() + 3_000;
     const resetWhenFlushed = (): void => {
-      polls += 1;
-      if (prefixFlushed() || polls > 400) {
+      if (prefixFlushed() || Date.now() > giveUpAt) {
         res.destroy();
         return;
       }
