@@ -25,13 +25,20 @@ export type Phase0Input = Phase0SelectionInput;
 export class Phase0RecipeGenerator {
   generate(input: Phase0Input): Phase0Plan {
     const profile = planningProfile(input.projectKind, input.brownfield);
-    const capabilities = resolvePhase0Capabilities(input);
+    const starterRoutes = usesStarterRoutes(input.projectKind, (input.stack ?? []).join(", "));
+    const nextWeb = !profile.brownfield && isNextStack(input.stack);
+    const resolved = resolvePhase0Capabilities(input);
+    // The shared access task holds sessions and the error shape. The starter has the shape already (src/http), so
+    // where a feature builds the sign-in, nothing is left of it.
+    const nothingLeft = !profile.brownfield && starterRoutes && !nextWeb && input.featureSignIn === true;
+    const capabilities = nothingLeft ? { ...resolved, auth: false } : resolved;
     const ids = expectedPhase0Ids(profile, capabilities);
     const catalog = phase0Catalog(profile, {
-      nextWeb: !profile.brownfield && isNextStack(input.stack),
-      starterRoutes: usesStarterRoutes(input.projectKind, (input.stack ?? []).join(", ")),
+      nextWeb,
+      starterRoutes,
       ...(input.oneSpace === true ? { oneSpace: true } : {}),
       ...(input.noSignIn === true ? { noSignIn: true } : {}),
+      ...(input.featureSignIn === true ? { featureSignIn: true } : {}),
     });
     const recipes: Phase0Recipe[] = [];
     for (const id of ids) {

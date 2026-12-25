@@ -17,5 +17,9 @@ describe("what the settled answers say about access", () => {
     expect(settledAccess([], plan([false, false])).noSignIn).toBe(true);
     expect(settledAccess([], plan([false, true])).noSignIn).toBe(false);
     expect(settledAccess([]).noSignIn).toBe(false);
+    // A product plan with a sign-in: a feature builds it, so the setup does not.
+    expect(settledAccess([], plan([false, true])).featureSignIn).toBe(true);
+    expect(settledAccess([], plan([false, false])).featureSignIn).toBe(false);
+    expect(settledAccess([]).featureSignIn).toBe(false);
   });
 });

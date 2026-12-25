@@ -50,7 +50,7 @@ export function buildingBlocks(has: { readonly database: boolean; readonly route
     ...(has.routes
       ? [
           `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task). It also exports fromThisComputer(request): boolean, true only for a request sent from the computer the app runs on (a test sets the header "x-from-this-computer": "1"). And isSetupCode(typed): boolean, true for the setup code the server prints in its log: the only source of that code, asked for when the first password of a hosted app is chosen (a test reads setupCode()).`,
-          `Error shape (${ENVELOPE_MODULE}): a handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
+          `Error shape (${ENVELOPE_MODULE}): it is there already, so no task builds an error shape of its own. A handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
           "Clock: a function that depends on the present time takes it as a parameter nowUtc: string; the route handler passes new Date().toISOString().",
         ]
       : []),

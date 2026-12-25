@@ -40,13 +40,19 @@ const NEXT_SCAFFOLD_STEPS = [
 ];
 
 /** P0.3 says only what the settled answers need: a one-space app gets no tenant work, an app without sign-in no sessions. */
-function accessRecipe(oneSpace: boolean, noSignIn: boolean, router: boolean): Pick<Phase0Recipe, "title" | "steps"> {
+function accessRecipe(oneSpace: boolean, noSignIn: boolean, router: boolean, featureSignIn: boolean): Pick<Phase0Recipe, "title" | "steps"> {
   const envelope = router ? `The shared answer and error shape is in ${ENVELOPE_MODULE} already: add no other.` : "Add one shared error and response envelope that later routes must use.";
   const only = "Do not implement feature endpoints in this recipe.";
   if (noSignIn) {
     return {
       title: "Shared request checks and the error envelope",
       steps: ["Nobody signs in: add no accounts, sessions, roles or tenants.", envelope, only],
+    };
+  }
+  if (featureSignIn) {
+    return {
+      title: "Shared request checks and the error envelope",
+      steps: ["The feature that owns sign-in builds it: add no accounts, sessions or roles here.", envelope, only],
     };
   }
   if (oneSpace) {
@@ -67,7 +73,7 @@ function recipe(input: Phase0Recipe): Phase0Recipe {
 
 export function phase0Catalog(
   profile: PlanningProfile,
-  options: { readonly nextWeb?: boolean; readonly oneSpace?: boolean; readonly noSignIn?: boolean; readonly starterRoutes?: boolean } = {},
+  options: { readonly nextWeb?: boolean; readonly oneSpace?: boolean; readonly noSignIn?: boolean; readonly featureSignIn?: boolean; readonly starterRoutes?: boolean } = {},
 ): ReadonlyMap<string, Phase0Recipe> {
   const cli = profile.projectKind === "cli_tool" && !profile.brownfield;
   // Next.js owns its own entry (the root layout) and its scaffold files; other stacks keep src/server.ts or src/cli.ts.
@@ -136,13 +142,13 @@ export function phase0Catalog(
     }),
     recipe({
       id: "P0.3",
-      ...accessRecipe(options.oneSpace === true, options.noSignIn === true, router),
+      ...accessRecipe(options.oneSpace === true, options.noSignIn === true, router, options.featureSignIn === true),
       stage: "parallel",
       dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       // With the router, the first task owns src/http: the router needs the error shape also when this task is left out.
-      writeScope: router ? ["src/auth/**"] : ["src/auth/**", "src/http/**"],
-      expectedOutputs: router ? ["src/auth/**"] : ["src/auth/**", "src/http/**"],
+      writeScope: router ? ["src/auth/**"] : options.featureSignIn === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
+      expectedOutputs: router ? ["src/auth/**"] : options.featureSignIn === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
       refs: [],
     }),
     recipe({
