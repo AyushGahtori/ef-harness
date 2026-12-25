@@ -260,11 +260,29 @@ export async function exportPlanViews(
   };
 }
 
+/** What code draws from the plan itself: tables and lists a retelling loses. */
+const DRAWN = ["Screens", "How people get around", "Browser and server", "Shared building blocks", "Quality targets"];
+
+/** The model's ARCHITECTURE.md with the drawn sections it does not have, before its closing sections. */
+export function withDrawnSections(written: string, drawn: string): string {
+  const sections = (text: string): string[] => text.replaceAll("\r\n", "\n").split(/^(?=## )/m);
+  const titleOf = (section: string): string => /^## (.+)/.exec(section)?.[1]?.trim() ?? "";
+  const out = sections(written);
+  const has = new Set(out.map(titleOf));
+  const missing = sections(drawn).filter((section) => DRAWN.includes(titleOf(section)) && !has.has(titleOf(section)));
+  if (missing.length === 0) return written;
+  const end = out.findIndex((section) => /^(?:Open questions|Where to go next)/.test(titleOf(section)));
+  out.splice(end < 0 ? out.length : end, 0, ...missing);
+  return `${out.map((section) => section.trim()).join("\n\n")}\n`;
+}
+
 /** The design documents of the last plan written, by the model. Nothing to do when none is due. */
 export async function writeDesignDocuments(self: PlanningStage, signal?: AbortSignal): Promise<void> {
   const due = self.designDocsDue;
   if (!due) return;
   self.designDocsDue = null;
+  const file = path.join(due.plansDir, "ARCHITECTURE.md");
+  const drawn = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   await authorDesignDocuments({
     stateDb: self.stateDb,
     modelGateway: self.modelGateway,
@@ -275,6 +293,7 @@ export async function writeDesignDocuments(self: PlanningStage, signal?: AbortSi
     onLog: self.onLog,
     onPipelineActivity: self.onPipelineActivity,
   });
+  if (drawn !== "") fs.writeFileSync(file, withDrawnSections(fs.readFileSync(file, "utf8"), drawn), "utf8");
   // A rewritten ARCHITECTURE.md or master-plan.md keeps the link.
   linkProductDoc(due.plansDir);
 }
