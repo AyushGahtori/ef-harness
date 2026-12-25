@@ -47,6 +47,17 @@ describe("what a task is written again for", () => {
     expect(changed({ ...BASE, finalChecks: [...BASE.finalChecks!, onMenu] })).toEqual(["store", "menu"]);
   });
 
+  it("is not asked for again because of a handoff to a task that is not there", async () => {
+    const told: string[] = [];
+    const answer = { scope_steps: [1, 2, 3, 4, 5].map((n) => ({ title: `Step ${String(n)}`, file: "src/store.ts", detail: "Write this part of the store so that the list of orders is returned." })), acceptance: "The list of orders is returned.", edge_cases: [1, 2, 3, 4].map((n) => ({ case: `case ${String(n)}`, handling: "Return an empty list." })), invariants: [1, 2, 3].map((n) => ({ name: `Rule ${String(n)}`, rule: `Orders stay ${String(n)}.`, source_id: "arch:topology" })), exports: [{ kind: "function", name: "listOrders", signature: "listOrders(): string[]" }], handoff_to: [{ task: "e2e", what: "The end to end test lists the orders." }, { task: "board", what: "The board calls listOrders and shows the orders." }] };
+    const port: TaskAuthorPort = { open: () => { const node = { fork: () => node, prime: () => undefined, ask: async () => answer, repair: async (problems: readonly string[]) => { told.push(...problems); return null; } }; return node; } };
+    const world: AuthorWorld = { ...BASE, tasks: BASE.tasks.slice(0, 2), finalChecks: [] };
+    const written = (await authorTasks({ world, port })).get("store")!;
+    expect(written.fallbackReason ?? written.basis).toBe("model");
+    expect(written.detail.handoff_to.map((item) => item.task)).toEqual(["board"]);
+    expect(told.filter((line) => line.includes("handoff_to[0].task e2e"))).toEqual([]);
+  });
+
   it("is not written at all when the plan goes back to what it was", async () => {
     let calls = 0;
     const answer = { scope_steps: [1, 2, 3, 4, 5].map((n) => ({ title: `Step ${String(n)}`, file: "src/store.ts", detail: "Write this part of the store so that the list of orders is returned." })), acceptance: "The list of orders is returned.", edge_cases: [1, 2, 3, 4].map((n) => ({ case: `case ${String(n)}`, handling: "Return an empty list." })), invariants: [1, 2, 3].map((n) => ({ name: `Rule ${String(n)}`, rule: `Orders stay ${String(n)}.`, source_id: "arch:topology" })), exports: [{ kind: "function", name: "listOrders", signature: "listOrders(): string[]" }], handoff_to: [] };
