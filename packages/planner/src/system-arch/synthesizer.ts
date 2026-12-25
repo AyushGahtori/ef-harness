@@ -11,6 +11,7 @@ import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { navPlan, navScreens } from "./nav.js";
 import { withoutEmptyFeatures, withoutSignIn } from "./not-needed.js";
+import { STARTER_HAS } from "../phase0/handlers.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
 import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
@@ -788,6 +789,7 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     "Keep feature_map an acyclic depends_on graph that implements every supplied requirement ID.",
     SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
+    ...(input.mode === "greenfield" ? [STARTER_HAS] : []),
     ...(input.product ? ["product:", ...input.product] : []),
     ...(input.noSignIn
       ? ['auth: nobody signs in in this app. Give "auth": { "model": "none", "reason": "..." } and design no sign-in, session or account route, table, feature or screen.']

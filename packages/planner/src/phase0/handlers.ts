@@ -40,12 +40,16 @@ const SIDES = {
   next: 'Browser and server: a file that starts with "use client", and what it imports, runs in the browser: no node: module, database or secret in it (type imports are fine).',
 };
 
+/** Said to the architect, who plans before a stack is fixed. */
+export const STARTER_HAS =
+  "already there (a new TypeScript app on Node starts with these): one database, opened by getDatabase() in db/app.sqlite; the router; the one error shape of every answer; the setup code of a hosted app. Design no component, contract, rule or feature whose work is only to provide one of these.";
+
 /** The lines the architecture, the planners, the task author and the workers all get. */
 export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null }): string[] {
   return [
     ...(has.sides ? [SIDES[has.sides]] : []),
     ...(has.database
-      ? ['Database (src/db/database.ts): getDatabase() is the one open database. A route handler calls it and passes it to stores and services, which take it as their first parameter. A test opens its own with openDatabase(":memory:").']
+      ? ['Database (src/db/database.ts): getDatabase() is the one open database, in db/app.sqlite or the file DATABASE_FILE names, so no task chooses where data is kept. A route handler calls it and passes it to stores and services, which take it as their first parameter. A test opens its own with openDatabase(":memory:").']
       : []),
     ...(has.routes
       ? [

@@ -30,6 +30,11 @@ function draft(): string {
 }
 
 describe("an app without a sign-in", () => {
+  it("is told what the starter already has, before it designs", () => {
+    expect(buildSynthesisInput(input)).toContain("Design no component, contract, rule or feature whose work is only to provide one of these.");
+    expect(buildSynthesisInput(input)).toContain("db/app.sqlite");
+  });
+
   it("is asked for none", () => {
     expect(buildSynthesisInput(input)).toContain('"auth": { "model": "none", "reason"');
     expect(buildSynthesisInput(kitchenInput())).not.toContain('"model": "none"');
