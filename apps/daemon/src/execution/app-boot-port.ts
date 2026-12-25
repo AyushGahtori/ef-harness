@@ -35,8 +35,9 @@ export function runScriptsOf(worktreePath: string): ProjectRunScripts {
   }
   const manager = config?.packageManager ?? "pnpm";
   const script = (name: string): string | null => (scripts[name] ? `${manager} run ${name}` : null);
-  let start = config?.start ?? script("start");
   const dev = config?.dev ?? script("dev");
+  // The starter's `start` is for the person who uses the app; EF's own checks stay on the dev server, on this computer.
+  let start = dev !== null && /\bvite preview\b/.test(scripts.start ?? "") ? null : (config?.start ?? script("start"));
   if (start === null && dev === null) {
     for (const rel of ["src/server.ts", "src/server.js", "src/server.mjs"]) {
       const full = path.join(worktreePath, rel);

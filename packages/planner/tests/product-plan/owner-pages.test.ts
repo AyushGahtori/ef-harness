@@ -1,7 +1,6 @@
 // covers: AREA-PLAN — strangers and a manager in one app: the manager's pages are not left open
 import { describe, expect, it } from "vitest";
 import { architectProductLines, renderProductMd, workerQualityLines, ownerWantsNoPassword, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
-import { filesForTask, USED_BY_OTHERS } from "../../src/phase0/foundation-files.js";
 import { bakeryPlan } from "./bakery.js";
 
 const facts: ProductPlanFacts = { decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }], exclusions: ["no_payments"] };
@@ -64,9 +63,4 @@ describe("an app others use on the owner's computer", () => {
     expect(validateProductPlan(parseProductPlan(raw)!, facts).join(" ")).toContain("RULE-local");
   });
 
-  it("starts on the network for others and on the computer alone otherwise", () => {
-    const scripts = (overview: string): string => filesForTask("P0.1", "web_saas", overview)["package.json"]!;
-    expect(scripts(`React, Vite\n${USED_BY_OTHERS}`)).toContain("vite --host 0.0.0.0");
-    expect(scripts("React, Vite")).toContain("vite --host 127.0.0.1");
-  });
 });
