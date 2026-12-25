@@ -135,3 +135,10 @@ export function freeOrphanedTasks(db: ProjectStateDb): void {
     // A database without the table has no tasks.
   }
 }
+
+/** The words name what is on the screen: EF Center, the Models & Budget page, the Project limit box and its Save. */
+export function capReachedMessage(spentMicroUsd: number, capMicroUsd: number): string {
+  const dollars = (micro: number): string => "$" + (micro / 1_000_000).toFixed(2);
+  const used = `${dollars(spentMicroUsd)} of ${dollars(capMicroUsd)} used`;
+  return `Build paused: spending cap reached (${used}). Raise it in EF Center, under Models & Budget: type a new Project limit and press Save. Then say /resume.`;
+}
