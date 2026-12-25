@@ -28,7 +28,10 @@ function project(phase: string, build: { readonly isPaused?: boolean; readonly m
       latestRunResult: build.message === undefined ? null : { message: build.message },
       pauseAll: async () => void (calls.paused += 1),
       startBuild: async () => void (calls.started += 1),
-      resumeBuild: async () => void (calls.started += 1),
+      resumeBuild: async () => {
+        calls.started += 1;
+        return { status: "completed" };
+      },
     } as never,
     onEvents: (batch) => events.push(...(batch as typeof events)),
   });
@@ -69,6 +72,16 @@ describe("a change typed while the build waits", () => {
 
   it("says nothing about resuming after a question", async () => {
     expect((await project("paused").say("thanks, that looks good")).reply).not.toContain("this waits");
+  });
+});
+
+describe("/resume after the person stopped the build", () => {
+  it("runs what is left even when every task is already in, as when it was stopped at the final check", async () => {
+    const stopped = project("stopped");
+    stopped.runtime.stateDb.writer.prepare("UPDATE task_runtime SET state = 'ACCEPTED'").run();
+    const result = await stopped.handler.resumeBuild(stopped.runtime, { action: "Resume" } as never);
+    expect(stopped.calls.started).toBe(1);
+    expect(result.resumedBuildStatus).not.toBeNull();
   });
 });
 

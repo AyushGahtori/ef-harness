@@ -321,6 +321,7 @@ export class SteeringHandler {
       gate.grantResumeClearance();
     }
     const wasPaused = runtime.phase === "paused";
+    const wasStopped = runtime.phase === "stopped";
     const nextPhase = gate.click(params.action);
     const blocked = nextPhase !== "OPEN" && nextPhase !== "RESUMED";
 
@@ -350,8 +351,8 @@ export class SteeringHandler {
     let resumedBuildStatus: string | null = null;
     if (!blocked && params.action === "Resume") {
       const countRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_runtime WHERE state NOT IN ('ACCEPTED', 'MERGED_TO_FEATURE')");
-      // A paused build whose tasks are all merged still has its last checks to run.
-      const hasPending = Number(countRow?.n ?? 0) > 0 || wasPaused;
+      // A paused or stopped build whose tasks are all merged still has its last checks to run.
+      const hasPending = Number(countRow?.n ?? 0) > 0 || wasPaused || wasStopped;
       if (this.opts.buildCoordinator.isRunning) {
         resumedBuildStatus = "running";
       } else if (hasPending && start) {
