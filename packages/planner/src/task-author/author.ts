@@ -323,7 +323,7 @@ async function authorOne(
     if (context.efRunner !== false && testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail), ...worded(detail).map((misfit) => `the task's text disagrees with the contract, which is the truth: ${misfit.truth}`)];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports, detail.scope_steps) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : []), ...linkMisfits(packet.task.task.goal, detail.scope_steps), ...otherwise(detail), ...worded(detail).map((misfit) => `the task's text "${misfit.said}" disagrees with the contract (${misfit.why}). The contract is the truth: ${misfit.truth}`)];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
