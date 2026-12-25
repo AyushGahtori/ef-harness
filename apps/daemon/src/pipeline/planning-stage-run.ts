@@ -3,6 +3,7 @@
 import { repoProfile } from "@ef-harness/brownfield";
 import { featureWorkLanded } from "../execution/project-setup.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import fs from "node:fs";
 import path from "node:path";
 import {
   addTaskTests,
@@ -22,6 +23,9 @@ import {
   type MasterPlanFeatureInput,
   type MasterPlanRequest,
   type SealReceipt,
+  ROUTER_MODULE,
+  buildingBlocks,
+  usesStarterRoutes,
 } from "@ef-harness/planner";
 import { deliveredSlice } from "./planning-master-plan.js";
 import { repairParallelWriteScopes, syncFeaturePlanWriteScopes } from "./feature-plan-guard.js";
@@ -391,6 +395,15 @@ export async function run(
   const databaseExists =
     self.stateDb.getMeta("phase0_gate0_status") === "gate0_pass" &&
     (repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb)) || (await featureWorkLanded(self.workspaceDir)));
+  // The shared pieces of the starter, said to every planner and writer of code. An app that has features already gets
+  // the router lines only when it has the router.
+  const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(self.stateDb));
+  const starterRoutes =
+    !existing &&
+    usesStarterRoutes(projectKind, architectureFacts.stack.map((item) => item.name).join(", ")) &&
+    (!databaseExists || fs.existsSync(path.join(self.workspaceDir, ROUTER_MODULE)));
+  const blocks = buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes });
+  const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };
   const screensByFeature = readScreensByFeature(self.stateDb);
   const productViewOf = (requirements: readonly { readonly id: string }[]) =>
     featureProductView(input.product!.plan, new Set(requirements.map((requirement) => requirement.id)), input.product!.ownerBrief);
@@ -482,7 +495,7 @@ export async function run(
           const architectureContext = buildFeatureArchitectureContext({
             feature,
             contracts: input.contracts ?? [],
-            facts: architectureFacts,
+            facts: factsWithBlocks,
             upstream: upstreamFeaturesOf(feature, ownershipMap),
             exportsByFeature,
             databaseExists,
@@ -1004,7 +1017,7 @@ export async function run(
   const projectPrefix = {
     projectId,
     stackOverview: input.stackOverview ?? `${projectKind} web application`,
-    universalRules: [...(input.universalRules ?? [])],
+    universalRules: [...(input.universalRules ?? []), ...blocks],
   };
 
   const compiledTasks: CompiledTaskSummary[] = [];

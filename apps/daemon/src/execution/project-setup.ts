@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { TEST_RUNNER_SOURCE } from "./test-reminder.js";
-import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
+import { DATABASE_MODULE, dependencyStoreRootOf, isCanonicalLockfile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -410,6 +410,15 @@ export async function renewPlannedTables(repo: string): Promise<boolean> {
   if (current === null || same) return false;
   if (current !== (await read("db/migrations/0001_up.sql")) || (await featureWorkLanded(repo))) return false;
   await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
+  return true;
+}
+
+/** The same for the router: an untouched starter of an earlier version gets it before the first feature is built. */
+export async function renewStarter(repo: string): Promise<boolean> {
+  const server = await execGit(["-C", repo, "show", `${BRANCH}:src/server.ts`]);
+  const files = server.status === 0 ? renewedStarterFiles(server.stdout.replaceAll("\r\n", "\n")) : null;
+  if (files === null || (await featureWorkLanded(repo))) return false;
+  await commitToIntegration(repo, new Map(Object.entries(files)), "chore: the router of the app");
   return true;
 }
 

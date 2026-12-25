@@ -1,3 +1,4 @@
+import { ROUTER_MODULE, buildingBlocks, usesStarterRoutes } from "../../phase0/handlers.js";
 import { parseJourneySteps } from "../../feature-plan/journey-steps.js";
 import { acceptanceProof } from "../../feature-plan/journey-coverage.js";
 import { inVersionOne } from "../../product-plan/parse.js";
@@ -43,6 +44,8 @@ export interface AssembledPlan {
   readonly decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[];
   readonly features: readonly GoldFeature[];
   readonly tasks: readonly GoldTask[];
+  /** Shared pieces of the starter: its own section in ARCHITECTURE.md, and told to every writer of code. */
+  readonly blocks: readonly string[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
   /** Dependencies naming no task. Tests assert this is empty; the renderer prints an `unresolved:` marker. */
@@ -111,10 +114,18 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     };
   });
   const flows = mergeFlows(active);
-  const assembled = resolveTaskExports(assembleTasks(input, flows, entities.length > 0));
+  // The starter's own router (see phase0/handlers.ts): only where the first setup writes it.
+  const starterRoutes =
+    input.masterPlan !== undefined &&
+    usesStarterRoutes(input.masterPlan.projectKind, stack.map((item) => item.name).join(", ")) &&
+    (input.masterPlan.phase0.find((recipe) => recipe.id === "P0.1")?.writeScope.includes(ROUTER_MODULE) ?? false);
+  const assembled = resolveTaskExports(assembleTasks(input, flows, entities.length > 0, starterRoutes));
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
-  const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
+  const hasTables = entities.length > 0 && (input.masterPlan?.phase0.some((recipe) => recipe.id === "P0.2") ?? false);
+  const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes });
+  // With the starter's router there is one error shape, whatever was drafted.
+  const errorEnvelope = starterRoutes ? "{ ok: false, error: { code: string; message: string } }" : typeof draft.error_envelope === "string" ? draft.error_envelope : "";
   const world = authorWorld({
     tasks: assembled.tasks,
     contracts,
@@ -122,7 +133,8 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     adrs,
     decisions,
     flows,
-    conventions,
+    conventions: [...conventions, ...blocks],
+    handlers: starterRoutes,
     errorEnvelope,
     stack,
     active,
@@ -132,7 +144,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { blocks, asked, entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
@@ -181,6 +193,7 @@ function assembleTasks(
   input: GoldPlanInput,
   flows: readonly AssembledPlan["flows"][number][] = [],
   hasEntities = false,
+  starterRoutes = false,
 ): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
   const master = input.masterPlan;
   // Only a new project gets its tables from Phase 0 (see phase0/worker.ts).
@@ -247,7 +260,9 @@ function assembleTasks(
     level: "Senior",
     writeScope: ["e2e/**", ...entryFiles],
     dependsOn: integrationIds,
-    goal: servesApi
+    goal: starterRoutes
+      ? `List every feature's handler in the routes table of src/server.ts, one entry { method, path, handler } each, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} ${servesApi ? "The app's dev server already sends every /api request to that file and serves the pages itself, so src/server.ts opens no port and starts no server." : "Start a server that hands every /api request to handleApi."}`
+      : servesApi
       ? `Connect every feature's API handlers in handleApi(request, response) in src/server.ts, by method and path, and prepare the data store before the first request.${hasTables ? ` ${DATA_STORE}` : ""} The app's dev server already sends every /api request to that function and serves the pages itself, so src/server.ts opens no port and starts no server.`
       : `Wire every feature route into the app entry, apply db/schema.sql, seed fixtures, and run the end-to-end journey.${hasTables ? ` ${DATA_STORE}` : ""}`,
     checks: [
@@ -739,6 +754,7 @@ function readRequirementGroups(value: unknown): {
 }
 
 function authorWorld(input: {
+  readonly handlers: boolean;
   readonly tasks: readonly GoldTask[];
   readonly contracts: readonly GoldContract[];
   readonly entities: readonly GoldEntity[];
@@ -822,6 +838,7 @@ function authorWorld(input: {
     decisions: input.decisions.map((decision) => ({ id: decision.id, title: decision.title, text: decision.text })),
     flows: input.flows.map((flow) => ({ id: flow.id, title: flow.title, steps: flow.steps, failureModes: flow.failureModes })),
     conventions: input.conventions,
+    ...(input.handlers ? { handlers: true } : {}),
     errorEnvelope: input.errorEnvelope,
     finalChecks: input.active.flatMap((node) => {
       const steps = node.kind === "check" && node.fields.gate === "feature_journey" ? parseJourneySteps(node.fields.journey_steps) : [];

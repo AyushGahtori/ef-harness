@@ -1,0 +1,72 @@
+// covers: AREA-PLAN — the starter's router: real Request and Response, :params, the one error shape, several cookies
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "@ef-harness/test-kit";
+import { filesForTask } from "../../src/phase0/foundation-files.js";
+
+const DRIVE = `import http from "node:http";
+import { handleApi, routes } from "./src/server.ts";
+import { MAX_BODY_BYTES } from "./src/http/router.ts";
+import { fail, ok } from "./src/http/envelope.ts";
+
+const server = http.createServer((request, response) => void handleApi(request, response));
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const base = "http://127.0.0.1:" + server.address().port;
+const seen = [];
+const call = async (method, path, init = {}) => {
+  const response = await fetch(base + path, { method, ...init });
+  seen.push([method, path, response.status, await response.json(), response.headers.getSetCookie()]);
+};
+await call("GET", "/api/orders");
+routes.push(
+  { method: "GET", path: "/api/orders/:orderId", handler: (request, context) => ok({ id: context.params.orderId, cookie: request.headers.get("cookie") }) },
+  { method: "GET", path: "/api/orders/open", handler: () => ok("open") },
+  { method: "POST", path: "/api/orders", handler: async (request) => {
+    const body = await request.json();
+    const response = body.name ? ok(body, 201) : fail("INVALID_INPUT", "A name is needed.", 400);
+    response.headers.append("set-cookie", "a=1; Path=/");
+    response.headers.append("set-cookie", "b=2; Path=/");
+    return response;
+  } },
+  { method: "GET", path: "/api/broken", handler: () => { throw new Error("secret path /x/y"); } },
+);
+await call("GET", "/api/orders/a%20b?x=1", { headers: { cookie: "s=1" } });
+await call("GET", "/api/orders/open");
+await call("POST", "/api/orders", { body: JSON.stringify({ name: "Ann" }) });
+await call("DELETE", "/api/orders");
+await call("GET", "/api/broken");
+await call("POST", "/api/orders", { body: "x".repeat(MAX_BODY_BYTES + 1) });
+server.close();
+process.stdout.write(JSON.stringify(seen));
+`;
+
+describe.each([
+  ["a Vite app", "Vite React"],
+  ["a plain Node server", "Node, SQLite"],
+])("the starter of %s", (_name, stack) => {
+  it("answers through the router", () => {
+    const root = tempDir("ef-router");
+    for (const [file, source] of Object.entries(filesForTask("P0.1", "web_saas", stack))) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), source);
+    }
+    fs.writeFileSync(path.join(root, "drive.mjs"), DRIVE);
+    const run = spawnSync(process.execPath, ["drive.mjs"], { cwd: root, encoding: "utf8", timeout: 60_000 });
+    expect(run.status, run.stderr).toBe(0);
+    const seen = JSON.parse(run.stdout) as [string, string, number, unknown, string[]][];
+    const error = (code: string, message: unknown = expect.any(String)) => ({ ok: false, error: { code, message } });
+    expect(seen.map(([, , status, body]) => [status, body])).toEqual([
+      [404, error("NOT_FOUND", "Nothing answers GET /api/orders")],
+      [200, { ok: true, data: { id: "a b", cookie: "s=1" } }],
+      [200, { ok: true, data: "open" }],
+      [201, { ok: true, data: { name: "Ann" } }],
+      [405, error("METHOD_NOT_ALLOWED")],
+      [500, error("INTERNAL", "Something went wrong.")],
+      [413, error("TOO_LARGE")],
+    ]);
+    expect(seen[3]![4]).toEqual(["a=1; Path=/", "b=2; Path=/"]);
+    expect(run.stdout).not.toContain("secret path");
+  });
+});

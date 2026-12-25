@@ -695,6 +695,13 @@ export {
   isCanonicalLockfile,
   DATABASE_MODULE,
   plannedDatabaseFiles,
+  renewedStarterFiles,
+  ENVELOPE_MODULE,
+  ROUTER_MODULE,
+  buildingBlocks,
+  handlerSignature,
+  isRequestHandler,
+  usesStarterRoutes,
   stackPaths,
 } from "./phase0/index.js";
 export {
@@ -1313,6 +1320,7 @@ export {
   misfits,
   parseSignature,
   signatureFor,
+  settleSignatures,
 } from "./task-author/index.js";
 export type {
   AuthoredTask,

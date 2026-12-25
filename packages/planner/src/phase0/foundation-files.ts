@@ -1,4 +1,5 @@
 import { createDevOnlyJsxSourceTagPlugin } from "../jsx-source-plugin/index.js";
+import { ENVELOPE_MODULE, ENVELOPE_SOURCE, ROUTER_MODULE, ROUTER_SOURCE, SERVER_SOURCE, usesStarterRoutes } from "./handlers.js";
 import type { ProjectKind } from "./types.js";
 
 const TOKEN_ROLES = [
@@ -18,8 +19,8 @@ function script(body: string): string {
   return `${body.trim()}\n`;
 }
 
-/** A Vite app's own server file: the dev server and the preview server hand it every /api request. */
-const API_ENTRY = `import type { IncomingMessage, ServerResponse } from "node:http";
+/** The server file of apps set up before the router came. Kept to recognise one that nothing has changed since. */
+export const EARLIER_API_ENTRY = `import type { IncomingMessage, ServerResponse } from "node:http";
 
 /**
  * Every /api request arrives here, from \`dev\` and from \`preview\` (see vite.config.ts), so this file starts no server
@@ -145,7 +146,7 @@ function entrySource(projectKind: ProjectKind, stackOverview?: string): { readon
   if (projectKind === "headless_cli") {
     return { path: "src/cli.ts", source: "export const entry = \"cli\";\nexport function main(): number {\n  return 0;\n}\n" };
   }
-  if (isViteReactStack(stackOverview)) return { path: "src/server.ts", source: API_ENTRY };
+  if (usesStarterRoutes(projectKind, stackOverview ?? "")) return { path: "src/server.ts", source: SERVER_SOURCE };
   return { path: "src/server.ts", source: "export const entry = \"server\";\nexport function health(): { readonly ok: true } {\n  return { ok: true };\n}\n" };
 }
 
@@ -266,6 +267,8 @@ export function filesForTask(
               target: "ES2023",
               module: viteReact ? "ESNext" : "NodeNext",
               ...(viteReact ? { moduleResolution: "bundler", jsx: "react-jsx", lib: ["ES2023", "DOM", "DOM.Iterable"] } : {}),
+              // Node runs these files as they are, so they name each other with ".ts".
+              ...(usesStarterRoutes(projectKind, stackOverview ?? "") ? { allowImportingTsExtensions: true, noEmit: true } : {}),
             },
             include: ["src"],
           },
@@ -328,6 +331,7 @@ export function filesForTask(
           process.stdout.write("build ok\\n");
         `),
         [entry.path]: entry.source,
+        ...(usesStarterRoutes(projectKind, stackOverview ?? "") ? { [ROUTER_MODULE]: ROUTER_SOURCE, [ENVELOPE_MODULE]: ENVELOPE_SOURCE } : {}),
         ...viteFiles,
       };
     }
@@ -350,7 +354,8 @@ export function filesForTask(
     case "P0.3":
       return {
         "src/auth/middleware.ts": "export function requireSession(): { readonly ok: true } {\n  return { ok: true };\n}\n",
-        "src/http/envelope.ts": "export interface ErrorEnvelope {\n  readonly error: string;\n}\nexport function envelope(error: string): ErrorEnvelope {\n  return { error };\n}\n",
+        // With the starter's router the first task wrote it, because the router needs it also without this one.
+        ...(usesStarterRoutes(projectKind, stackOverview ?? "") ? {} : { [ENVELOPE_MODULE]: ENVELOPE_SOURCE }),
       };
     case "P0.4":
       return {

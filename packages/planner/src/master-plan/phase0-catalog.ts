@@ -1,3 +1,4 @@
+import { ENVELOPE_MODULE, ROUTER_MODULE } from "../phase0/handlers.js";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 
 import type { PlanningProfile } from "./phase0-shared.js";
@@ -39,8 +40,8 @@ const NEXT_SCAFFOLD_STEPS = [
 ];
 
 /** P0.3 says only what the settled answers need: a one-space app gets no tenant work, an app without sign-in no sessions. */
-function accessRecipe(oneSpace: boolean, noSignIn: boolean): Pick<Phase0Recipe, "title" | "steps"> {
-  const envelope = "Add one shared error and response envelope that later routes must use.";
+function accessRecipe(oneSpace: boolean, noSignIn: boolean, router: boolean): Pick<Phase0Recipe, "title" | "steps"> {
+  const envelope = router ? `The shared answer and error shape is in ${ENVELOPE_MODULE} already: add no other.` : "Add one shared error and response envelope that later routes must use.";
   const only = "Do not implement feature endpoints in this recipe.";
   if (noSignIn) {
     return {
@@ -72,7 +73,8 @@ export function phase0Catalog(
   // Next.js owns its own entry (the root layout) and its scaffold files; other stacks keep src/server.ts or src/cli.ts.
   const nextWeb = options.nextWeb === true && !profile.brownfield;
   const entry = nextWeb ? "src/app/layout.tsx" : cli ? "src/cli.ts" : "src/server.ts";
-  const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry];
+  const router = !nextWeb && !cli && !profile.brownfield;
+  const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry, ...(router ? [ROUTER_MODULE, ENVELOPE_MODULE] : [])];
   const ui = isUiProjectKind(profile.projectKind) && !profile.brownfield;
   const smokeScope = ui
     ? ["tests/smoke/**", "tests/e2e/**", "playwright.config.ts", "test-env/**", ".github/workflows/ci.yml"]
@@ -104,6 +106,7 @@ export function phase0Catalog(
       level: "Junior",
       writeScope: scaffoldWrites,
       steps: nextWeb ? NEXT_SCAFFOLD_STEPS : [
+        ...(router ? [`Write ${ROUTER_MODULE} and ${ENVELOPE_MODULE}: the router that turns Node's requests into Request and Response, and the one shape of every answer.`] : []),
         "Create the package manifest with a private name, type module, and scripts for typecheck, lint, and test.",
         "Add a strict TypeScript config, an ESLint flat config, and a Prettier config.",
         "Write .env.example with empty values and no live credentials.",
@@ -132,12 +135,13 @@ export function phase0Catalog(
     }),
     recipe({
       id: "P0.3",
-      ...accessRecipe(options.oneSpace === true, options.noSignIn === true),
+      ...accessRecipe(options.oneSpace === true, options.noSignIn === true, router),
       stage: "parallel",
       dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
-      writeScope: ["src/auth/**", "src/http/**"],
-      expectedOutputs: ["src/auth/**", "src/http/**"],
+      // With the router, the first task owns src/http: the router needs the error shape also when this task is left out.
+      writeScope: router ? ["src/auth/**"] : ["src/auth/**", "src/http/**"],
+      expectedOutputs: router ? ["src/auth/**"] : ["src/auth/**", "src/http/**"],
       refs: [],
     }),
     recipe({

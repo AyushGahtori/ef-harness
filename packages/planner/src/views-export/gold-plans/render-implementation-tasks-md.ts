@@ -74,7 +74,7 @@ function renderIndex(context: Context): string {
     "",
     "### Architectural Ground Truth And Non-Negotiable Invariants",
     "",
-    ...plan.conventions.map((item) => `- ${item}`),
+    ...[...plan.conventions, ...(plan.blocks ?? [])].map((item) => `- ${item}`),
     plan.errorEnvelope.length > 0 ? `- Error envelope: ${plan.errorEnvelope}` : "- Use the shared error envelope.",
     "",
     "### Multi-Agent Git Worktree, Branch And Harmony Protocol",

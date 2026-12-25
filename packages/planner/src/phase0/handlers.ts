@@ -1,0 +1,197 @@
+/**
+ * The one form of a route handler in EF's own starter, and the shared pieces every app with it has from the first
+ * setup. Decided here by code, so that no two tasks invent two shapes. Next.js, other server frameworks and existing
+ * repositories keep their own.
+ */
+import { parseSignature } from "../task-author/check-fit.js";
+
+export const ROUTER_MODULE = "src/http/router.ts";
+export const ENVELOPE_MODULE = "src/http/envelope.ts";
+
+const OTHER_SERVER = /\b(?:next(?:\.js|js| \d+)|express|fastify|koa|hono|nestjs|django|flask|rails|laravel|php)\b/i;
+
+export function usesStarterRoutes(projectKind: string, stack: string): boolean {
+  if (/cli|brownfield/i.test(projectKind) || OTHER_SERVER.test(stack)) return false;
+  // A page of plain HTML and JavaScript has no server.
+  return /\bvite\b|\breact\b/i.test(stack) || !/\b(?:html|vanilla)\b/i.test(stack) || /\bserver\b/i.test(stack);
+}
+
+export const HTTP_METHODS = /^(?:GET|POST|PUT|PATCH|DELETE)$/;
+
+export const handlerSignature = (method: string): string => `${method}(request: Request, context: { params: Record<string, string> }): Promise<Response>`;
+
+/** Whether the router can call a function of this signature. What cannot be read is taken as fine. */
+export function isRequestHandler(signature: string): boolean {
+  const parsed = parseSignature(signature);
+  if (parsed === null) return true;
+  const first = parsed.params[0];
+  return (first === undefined || first.type === "Request") && /^(?:Promise<Response>|Response|Response \| Promise<Response>|)$/.test(parsed.returns);
+}
+
+/** The lines the architecture, the planners, the task author and the workers all get. */
+export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean }): string[] {
+  return [
+    ...(has.database
+      ? ['Database (src/db/database.ts): getDatabase() is the one open database. A route handler calls it and passes it to stores and services, which take it as their first parameter. A test opens its own with openDatabase(":memory:").']
+      : []),
+    ...(has.routes
+      ? [
+          `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task).`,
+          `Error shape (${ENVELOPE_MODULE}): a handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
+          "Clock: a function that depends on the present time takes it as a parameter nowUtc: string; the route handler passes new Date().toISOString().",
+        ]
+      : []),
+  ];
+}
+
+export const ENVELOPE_SOURCE = `/** The one shape of every answer of this app. */
+export interface ErrorBody {
+  readonly code: string;
+  readonly message: string;
+}
+export type Envelope<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: ErrorBody };
+
+export function ok(data: unknown, status = 200, headers?: HeadersInit): Response {
+  return Response.json({ ok: true, data }, { status, ...(headers ? { headers } : {}) });
+}
+
+export function fail(code: string, message: string, status: number, headers?: HeadersInit): Response {
+  return Response.json({ ok: false, error: { code, message } }, { status, ...(headers ? { headers } : {}) });
+}
+`;
+
+export const ROUTER_SOURCE = `import type { IncomingMessage, ServerResponse } from "node:http";
+import { fail } from "./envelope.ts";
+
+export type Handler = (request: Request, context: { params: Record<string, string> }) => Response | Promise<Response>;
+
+export interface Route {
+  readonly method: string;
+  /** "/api/orders/:orderId": a part that starts with ":" is handed to the handler in context.params. */
+  readonly path: string;
+  // "never" lets a handler name its own parameters ({ orderId: string }), which the type above would refuse.
+  readonly handler: (request: Request, context: never) => Response | Promise<Response>;
+}
+
+export const MAX_BODY_BYTES = 1_000_000;
+
+function match(pattern: string, pathname: string): Record<string, string> | null {
+  const wanted = pattern.split("/");
+  const given = pathname.split("/");
+  if (wanted.length !== given.length) return null;
+  const params: Record<string, string> = {};
+  for (const [index, part] of wanted.entries()) {
+    const value = given[index] ?? "";
+    if (part.startsWith(":") && value !== "") {
+      try {
+        params[part.slice(1)] = decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    } else if (part !== value) return null;
+  }
+  return params;
+}
+
+/** Calls the handler of this method and path. 404 and 405 and an unexpected error have the app's error shape. */
+export async function answer(routes: readonly Route[], request: Request): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const found = routes
+    .flatMap((route) => {
+      const params = match(route.path, pathname);
+      return params === null ? [] : [{ route, params }];
+    })
+    // "/api/orders/open" wins over "/api/orders/:id".
+    .sort((a, b) => Object.keys(a.params).length - Object.keys(b.params).length);
+  if (found.length === 0) return fail("NOT_FOUND", \`Nothing answers \${request.method} \${pathname}\`, 404);
+  const hit = found.find((item) => item.route.method === request.method);
+  if (hit === undefined) {
+    return fail("METHOD_NOT_ALLOWED", \`\${pathname} does not take \${request.method}\`, 405, { allow: found.map((item) => item.route.method).join(", ") });
+  }
+  try {
+    return await hit.route.handler(request, { params: hit.params } as never);
+  } catch (error) {
+    console.error(error);
+    return fail("INTERNAL", "Something went wrong.", 500);
+  }
+}
+
+/** The body as text, or null when it is larger than the limit. */
+async function bodyOf(incoming: IncomingMessage): Promise<Buffer | null> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of incoming) {
+    size += (part as Buffer).length;
+    if (size <= MAX_BODY_BYTES) parts.push(part as Buffer);
+  }
+  return size > MAX_BODY_BYTES ? null : Buffer.concat(parts);
+}
+
+function headersOf(incoming: IncomingMessage): Headers {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    if (value === undefined || name.startsWith(":")) continue;
+    headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+  }
+  return headers;
+}
+
+/** Node's request and response, answered by the routes. */
+export async function serve(routes: readonly Route[], incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
+  let response: Response;
+  try {
+    const host = /^[\\w.:\\[\\]-]+$/.test(incoming.headers.host ?? "") ? incoming.headers.host! : "localhost";
+    const method = incoming.method ?? "GET";
+    const body = method === "GET" || method === "HEAD" ? undefined : await bodyOf(incoming);
+    if (body === null) response = fail("TOO_LARGE", "The request is too large.", 413);
+    else {
+      const url = new URL(\`http://\${host}\${incoming.url ?? "/"}\`);
+      response = await answer(routes, new Request(url, { method, headers: headersOf(incoming), ...(body && body.length > 0 ? { body: new Uint8Array(body) } : {}) }));
+    }
+  } catch (error) {
+    console.error(error);
+    response = fail("BAD_REQUEST", "The request could not be read.", 400);
+  }
+  outgoing.statusCode = response.status;
+  response.headers.forEach((value, name) => {
+    if (name !== "set-cookie") outgoing.setHeader(name, value);
+  });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length > 0) outgoing.setHeader("set-cookie", cookies);
+  outgoing.end(Buffer.from(await response.arrayBuffer()));
+}
+`;
+
+/** src/server.ts of the starter: the route table is empty until the final wiring task fills it. */
+export const SERVER_SOURCE = `import type { IncomingMessage, ServerResponse } from "node:http";
+import { answer, serve, type Route } from "./http/router.ts";
+
+/**
+ * Every /api request arrives here, from dev and from preview in a Vite app, so this file starts no server of its
+ * own there. Each feature's handlers are listed below by method and path. Pages are not served from this file.
+ */
+export const routes: readonly Route[] = [];
+
+export const handle = (request: Request): Promise<Response> => answer(routes, request);
+
+export async function handleApi(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  await serve(routes, request, response);
+}
+`;
+
+interface Named {
+  readonly name: string;
+  readonly signature: string;
+}
+
+/** A sentence for each route handler of a task that the router could not call. */
+export function handlerMisfits(exports: readonly Named[]): string[] {
+  return exports
+    .filter((item) => HTTP_METHODS.test(item.name) && !isRequestHandler(item.signature))
+    .map((item) => `Your export ${item.name} has the signature "${item.signature}". In this app a route handler is ${handlerSignature(item.name)}: change the signature and the steps to that.`);
+}
+
+/** The same handlers, with the one form, for what no repair changed. */
+export function withHandlerForm<T extends Named>(exports: readonly T[]): T[] {
+  return exports.map((item) => (HTTP_METHODS.test(item.name) && !isRequestHandler(item.signature) ? { ...item, signature: handlerSignature(item.name) } : item));
+}

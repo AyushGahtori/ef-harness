@@ -15,6 +15,7 @@ import {
   TASK_AUTHOR_STAGE_GUIDE,
   TASK_DETAIL_SCHEMA,
   authorTasks,
+  settleSignatures,
   planAuthorWorld,
   deterministicFeaturePlan,
   deterministicOracle,
@@ -830,6 +831,9 @@ export async function authorTaskDetails(
       },
     };
     const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);
+    // One export, one signature: the tasks that hand a function on get what its writer gave.
+    const settled = settleSignatures(world, new Map([...authored].map(([id, result]) => [id, result.detail] as const)));
+    for (const [id, detail] of settled) authored.set(id, { ...authored.get(id)!, detail });
     const mutations: Array<
       | {
           op: "update";
@@ -853,8 +857,7 @@ export async function authorTaskDetails(
         if (node.kind === "contract" || node.kind === "entity") continue;
         // Tasks reused from a stored detail never reach onAuthored, so every page is written here too (unchanged ones are skipped).
         draftFiles(self.workspaceDir).task({ id: node.id, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, result.detail as DraftTaskDetail);
-        if (result.cached && node.fields.detail_hash === result.hash) continue;
-        if (persisted.has(node.id)) continue;
+        if (!settled.has(node.id) && ((result.cached && node.fields.detail_hash === result.hash) || persisted.has(node.id))) continue;
         mutations.push({
           op: "update",
           id: node.id,
@@ -871,7 +874,11 @@ export async function authorTaskDetails(
       const worldTask = worldTaskById.get(taskId);
       if (worldTask === undefined) continue;
       draftFiles(self.workspaceDir).task({ id: worldTask.id, title: worldTask.title, featureId: worldTask.featureId || "project" }, result.detail as DraftTaskDetail);
-      if (persisted.has(taskId)) continue;
+      if (persisted.has(taskId)) {
+        // Stored a moment ago with the signature it first had.
+        if (settled.has(taskId)) mutations.push({ op: "update", id: taskId, class: "compatible", fields: { feature: worldTask.featureId, write_scope: [...worldTask.writeScope], detail: result.detail, detail_basis: result.basis, detail_hash: result.hash } });
+        continue;
+      }
       mutations.push({
         op: "create",
         id: worldTask.id,
