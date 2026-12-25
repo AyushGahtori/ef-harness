@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit/temp.js";
 import { execGit } from "../../src/execution/git-exec.js";
-import { featureWorkLanded, renewPlannedTables } from "../../src/execution/project-setup.js";
+import { featureWorkLanded, renewJourneys, renewPlannedTables } from "../../src/execution/project-setup.js";
 
 const table = (name: string, column: string): string =>
   `PRAGMA foreign_keys = ON;\n\nCREATE TABLE IF NOT EXISTS ${name} (\n  id TEXT PRIMARY KEY NOT NULL,\n  ${column} INTEGER NOT NULL\n);\n`;
@@ -75,5 +75,34 @@ describe("the tables of a changed plan", () => {
     expect(await renewPlannedTables(repo)).toBe(true);
     expect(await branchFile("src/db/database.ts")).toContain("export function getDatabase()");
     expect(await renewPlannedTables(repo)).toBe(false);
+  });
+});
+
+describe("the journeys of a changed plan", () => {
+  const journey = (id: string): string => `features/${id}/journey.test.mjs`;
+
+  it("come into the branch, and those of dropped features go, also after a feature landed", async () => {
+    write(journey("F-Auth"), "// old\n");
+    write(journey("F-Catalog"), "// old catalog\n");
+    write("features/F-Auth/notes.md", "mine\n");
+    await commit("phase0: journeys");
+    await commit("Integrate F-OwnerAccess");
+    await git("checkout", "main");
+    write(journey("F-Catalog"), "// new catalog\n");
+    write(journey("F-OwnerAccess"), "// new owner\n");
+    expect(await renewJourneys(repo, ["F-Catalog", "F-OwnerAccess", "FI-APP"])).toBe(true);
+    expect((await git("ls-tree", "-r", "--name-only", "harness/integration", "features")).split("\n")).toEqual([
+      "features/F-Auth/notes.md",
+      journey("F-Catalog"),
+      journey("F-OwnerAccess"),
+    ]);
+    expect(await branchFile(journey("F-Catalog"))).toBe("// new catalog");
+    expect(await renewJourneys(repo, ["F-Catalog", "F-OwnerAccess", "FI-APP"])).toBe(false);
+  });
+
+  it("stay as they are when no plan is known", async () => {
+    write(journey("F-Auth"), "// old\n");
+    await commit("phase0: journeys");
+    expect(await renewJourneys(repo, [])).toBe(false);
   });
 });
