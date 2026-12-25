@@ -1,5 +1,6 @@
 import "./boot-line.js";
 import fs from "node:fs";
+import module from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -193,6 +194,9 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
   const previous = unexpectedEnd(readAlive(profileDir));
   await daemon.start();
   writeBoot(profileDir, "listening");
+  // Node writes the compiled code only when a process ends by itself, which a stopped backend on Windows never does.
+  // A moment after listening, so the first request is not held up.
+  setTimeout(() => module.flushCompileCache?.(), 1_000).unref();
   if (previous !== null) {
     appendWarning(profileDir, "session_ended_unexpectedly", previous);
     daemon.noticeUnexpectedEnd(previous);

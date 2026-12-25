@@ -118,7 +118,9 @@ async function backend(profile, label, extra = {}) {
     say(`${label}: first call answered after`, [Date.now() - startedAt]);
     await channel.end();
   } finally {
-    child.kill();
+    // Stopped the way Windows stops it, on every system, after what it does once it listens has had time to happen.
+    await sleep(1_500);
+    child.kill("SIGKILL");
     await new Promise((done) => child.once("exit", done));
   }
   const log = path.join(profile, "logs", "harnessd.jsonl");
