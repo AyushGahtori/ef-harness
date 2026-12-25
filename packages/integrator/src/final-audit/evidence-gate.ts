@@ -83,7 +83,8 @@ export function gateAuditorFindings(input: {
   for (const item of input.output.missing) acceptLocated(item, "missing", "llm-missing", "critical");
   for (const item of input.output.stubbed) acceptLocated(item, "stubbed", "llm-stubbed", "high");
   for (const item of input.output.unhandled_edge_cases) {
-    const severity = HIGH_EDGE.test(item.detail) ? "high" : "medium";
+    // The reviewer says what it does to the person; without that, the words have to do.
+    const severity = (item.effect === undefined ? HIGH_EDGE.test(item.detail) : item.effect !== "minor") ? "high" : "medium";
     acceptLocated(item, "unhandled_edge_case", "llm-edge", severity);
   }
   for (const item of input.output.weak_checks) {

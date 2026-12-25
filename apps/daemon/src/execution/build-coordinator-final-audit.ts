@@ -9,6 +9,7 @@ import { buildStamp } from "../bootstrap/paths.js";
 import fs from "node:fs";
 import path from "node:path";
 import { brownfieldGateInput } from "../brownfield/brownfield-gate-input.js";
+import { repoProfile } from "@ef-harness/brownfield";
 import type { ProjectStateDb } from "@ef-harness/db";
 import {
   CompletionWaveController,
@@ -51,6 +52,7 @@ import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 import { classifyEntryPoint } from "./acceptance-checks.js";
+import { pagesNobodyFinds } from "./page-links.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { describeLocator, expectedWords, needsSteps, packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
@@ -181,6 +183,12 @@ export async function completionAudit(
           fixCostUnits: 1n,
         }),
     );
+    if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb))) {
+      const pages = auditRoutes(slotPath, plannedUiChecks(runtime.stateDb)).map((route) => route.path);
+      for (const page of pagesNobodyFinds(slotPath, pages)) {
+        ruleFindings.push(layerBFinding("page-without-a-way-in", `Nothing in the app leads to the page ${page}: a person who opens the app cannot find it. Add a link with clear words where the people it is for already are, for example on the front page or, for a page after sign-in, on the page shown after signing in.`));
+      }
+    }
     if (rulesRan) store.saveCheck(runId, { id: "B:rules", passed: ruleFindings.length === 0, llmTokens: 0, findings: ruleFindings });
 
     // What was seen in the browser is kept only when the rest of the check ran to the end as well.

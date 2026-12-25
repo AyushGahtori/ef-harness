@@ -1,5 +1,6 @@
 /** PlanningStage: plan preview and export of plan views. */
 
+import { ownTestCommand } from "./own-test-command.js";
 import fs from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -215,6 +216,7 @@ export async function exportPlanViews(
       dependsOn: [...task.dependsOn],
     })),
     traceabilityPassed: args.traceability.passed,
+    ...ownTestCommand(self.stateDb, self.workspaceDir),
     masterPlan: args.masterPlan,
     ...(productPlan ? { product: productPlan } : {}),
   };

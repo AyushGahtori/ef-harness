@@ -410,9 +410,14 @@ export async function renewPlannedTables(repo: string): Promise<boolean> {
   };
   const current = await read("db/schema.sql");
   const up = await read("db/migrations/0001_up.sql");
-  if (current === null || up === null) return false;
   // An app set up by an earlier version lacks the file that opens the database. Adding it changes no data.
   const missing = (await read(DATABASE_MODULE)) === null;
+  if (current === null) {
+    // Set up before the app had any table: there is no data to keep, so all of it comes, also after features landed.
+    if (up !== null || !missing) return false;
+    await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the database of the app");
+    return true;
+  }
   if ((current !== planned["db/schema.sql"]!.trimEnd() || missing) && current === up && !(await featureWorkLanded(repo))) {
     await commitToIntegration(repo, new Map(Object.entries(planned)), "chore: the tables of the changed plan");
     return true;
