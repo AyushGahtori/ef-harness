@@ -12,6 +12,7 @@ function setup(ends: (TakenEnd | null)[], options: { busy?: () => boolean; repor
   const queued: (() => void)[] = [];
   const posted: string[] = [];
   const post: (() => void)[] = [];
+  const held: string[] = [];
   const announcer = new BuildEndAnnouncer({
     take: async () => ends.shift() ?? null,
     report: async () => options.report,
@@ -19,6 +20,7 @@ function setup(ends: (TakenEnd | null)[], options: { busy?: () => boolean; repor
       said.push([sessionID, text]);
       post.push(shown);
     },
+    hold: async (id) => void held.push(id),
     posted: async (id) => void posted.push(id),
     sessions: () => options.sessions ?? ["ses_1"],
     busy: options.busy ?? (() => false),
@@ -29,7 +31,7 @@ function setup(ends: (TakenEnd | null)[], options: { busy?: () => boolean; repor
     queued.shift()?.();
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { said, queued, announcer, run, posted, post };
+  return { said, queued, announcer, run, posted, post, held };
 }
 
 describe("the closing line of a build nobody was watching", () => {
@@ -95,5 +97,19 @@ describe("the closing line of a build nobody was watching", () => {
     const { announcer } = setup([failed]);
     expect((await announcer.words())?.text).toContain("Git is missing");
     expect(await announcer.words()).toBeNull();
+  });
+});
+
+describe("a line that waits for a busy chat", () => {
+  it("keeps its claim while the chat is busy, and stops once it is posted", async () => {
+    const { announcer, run, held, queued } = setup([{ ...failed, id: "end-1" }], { busy: () => true });
+    const words = await announcer.words();
+    await run();
+    await run();
+    expect(held).toEqual(["end-1", "end-1"]);
+    words!.shown();
+    await run();
+    expect(held).toHaveLength(2);
+    expect(queued).toHaveLength(0);
   });
 });

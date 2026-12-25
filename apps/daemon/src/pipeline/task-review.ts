@@ -11,6 +11,7 @@ import { TASK_WALK_PROMPT } from "../prompts/plan-review.js";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
 import type { PlanningContractSpec, PlanningRequirementSpec, PlanningStageResult, PlanningStageSuccess } from "./planning-stage.js";
+import { readUnsettledMoves } from "./plan-moves.js";
 import { saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 const AT_ONCE = 3;
@@ -79,11 +80,14 @@ function detailsOf(stateDb: ProjectStateDb): ReadonlyMap<string, string[]> {
 /** What one feature's walk needs: its cases, its contracts, its task texts and its journey. */
 export function featureForWalk(
   plan: FeaturePlanDocument,
-  input: Pick<TaskReviewInput, "requirements" | "contracts">,
+  input: Pick<TaskReviewInput, "requirements" | "contracts"> & { readonly stateDb?: Pick<TaskReviewInput["stateDb"], "getMeta"> },
   details: ReadonlyMap<string, string[]>,
 ): Record<string, unknown> {
   const used = new Set(tasksOf(plan).flatMap((task) => task.contractIds));
+  const ids = new Set(tasksOf(plan).map((task) => task.id));
+  const unsettled = input.stateDb ? readUnsettledMoves(input.stateDb).filter((item) => ids.has(item.task)) : [];
   return {
+    ...(unsettled.length > 0 ? { contradicts_contract: unsettled } : {}),
     feature: plan.featureId,
     cases: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ case: item.id, text: item.ears })),
     contracts: input.contracts

@@ -1341,3 +1341,4 @@ export * from "./design-docs/index.js";
 export * from "./product-plan/index.js";
 export { linkedJourneys, menuFile, navLines, navPlan, navScreens, type NavPlan } from "./system-arch/nav.js";
 export { repeatedMoves, saysOtherwise, settleRepeatedMoves, moveLine, type MoveContract, type RepeatedMove } from "./task-author/repeated-moves.js";
+export type { UnsettledMove } from "./task-author/repeated-moves.js";

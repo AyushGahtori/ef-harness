@@ -10,7 +10,7 @@ import { skeletonDraft } from "./persist-skeleton.js";
 import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { navPlan, navScreens } from "./nav.js";
-import { withoutEmptyFeatures, withoutSignIn } from "./not-needed.js";
+import { openScreens, withoutEmptyFeatures, withoutSignIn } from "./not-needed.js";
 import { STARTER_HAS } from "../phase0/handlers.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
@@ -127,6 +127,7 @@ export class SystemArchitectureSynthesizer {
       skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
       if (input.mode !== "brownfield" && input.web !== false) skeleton = withPageFramework(skeleton);
       if (input.noSignIn) skeleton = withoutSignIn(skeleton);
+      else if (skeleton.auth.model === "none") skeleton = openScreens(skeleton);
       // With a product plan every feature serves a capability of it, or owns something those need.
       if (input.product) skeleton = withoutEmptyFeatures(skeleton);
       const fatal = fatalPrecheck(skeleton, input);

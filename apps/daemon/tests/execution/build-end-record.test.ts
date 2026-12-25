@@ -1,6 +1,6 @@
 /** However a build ends, the backend keeps the end, and the chat can take it once. */
 import { describe, expect, it } from "vitest";
-import { claimBuildEnd, noteBuildEvent, settleBuildEnd } from "../../src/execution/build-end-record.js";
+import { claimBuildEnd, holdBuildEnd, noteBuildEvent, settleBuildEnd } from "../../src/execution/build-end-record.js";
 
 function fakeDb() {
   const meta = new Map<string, string>();
@@ -79,5 +79,19 @@ describe("the kept end of a build", () => {
     noteBuildEvent(db, ev("build.failed", {}));
     settleBuildEnd(db, first.id);
     expect(claimBuildEnd(db, { dead: false }, 70_000)?.type).toBe("build.failed");
+  });
+});
+
+describe("a claim that is renewed", () => {
+  it("holds past a minute for the window that renews it, and for no other", () => {
+    const db = fakeDb();
+    noteBuildEvent(db, ev("build.failed", { message: "stopped" }));
+    const first = { dead: false };
+    const second = { dead: false };
+    const { id } = claimBuildEnd(db, first, 0)!;
+    holdBuildEnd(db, second, id, 50_000);
+    holdBuildEnd(db, first, id, 50_000);
+    expect(claimBuildEnd(db, second, 100_000)).toBeNull();
+    expect(claimBuildEnd(db, second, 111_000)).not.toBeNull();
   });
 });

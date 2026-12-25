@@ -64,7 +64,7 @@ describe("part of a lifecycle, and a rule that says something else", () => {
 
   it("lets it go when an answer changed or the owner asked", () => {
     expect(lostLifecycles([life], plan([short]), facts(["D1"], [decision("D1", "new answer")]))).toEqual([]);
-    expect(lostLifecycles([life], plan([short]), { ...facts(["D9"], [decision("D1", "as before"), decision("D9", "Nobody can cancel: remove cancelled")]), removed: [{ id: "order", by: "D9" }] })).toEqual([]);
+    expect(lostLifecycles([life], plan([short]), { ...facts(["D9"], [decision("D1", "as before"), decision("D9", "Nobody can cancel: remove cancelled")]), removed: [{ id: "order: cancelled", by: "D9" }] })).toEqual([]);
     // A removal that is about something else explains nothing, also for a state with a short name.
     expect(lostLifecycles([life], plan([{ ...life, states: ["ready", "paid", "cancelled"] }]), facts(["D9"], [decision("D1", "as before"), decision("D9", "Remove the photos")]))).toHaveLength(1);
   });

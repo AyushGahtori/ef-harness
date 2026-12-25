@@ -85,12 +85,25 @@ export function saysOtherwise(text: string, move: RepeatedMove): boolean {
   return sentences(text).some((sentence) => sentenceSaysOtherwise(sentence, move));
 }
 
+/** A refusal that is not about the move made twice: never rewritten. */
+const NOT_ABOUT_THE_MOVE = /\b40[134]\b/;
+
+/** Whether the one status of this sentence can be replaced without touching what it says about something else. */
+const exact = (sentence: string): boolean => (sentence.match(/\b[2-5]\d\d\b/g) ?? []).length <= 1 && !NOT_ABOUT_THE_MOVE.test(sentence);
+
 /** The line with the contract's status in the sentence about the move; other sentences and statuses stay. */
 function putRight(line: string, move: RepeatedMove): string {
   const wrong = move.status < 300 ? /\b4\d\d\b(?: [A-Z]+_[A-Z_]+)?/ : /\b2\d\d\b/;
   return sentences(line)
-    .map((sentence) => (sentenceSaysOtherwise(sentence, move) ? sentence.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`) : sentence))
+    .map((sentence) => (sentenceSaysOtherwise(sentence, move) && exact(sentence) ? sentence.replace(wrong, `${String(move.status)}${move.errorCode ? ` ${move.errorCode}` : ""}`) : sentence))
     .join("");
+}
+
+/** A line that gives another answer and could not be corrected exactly: the walk settles it. */
+export interface UnsettledMove {
+  readonly task: string;
+  readonly line: string;
+  readonly answer: string;
 }
 
 interface MoveTask {
@@ -104,14 +117,16 @@ interface MoveTask {
  * Puts the wrong status of a behaviour line right, and writes the one answer into every task that stores the thing or
  * answers for the move. A page only shows buttons, so it is left alone.
  */
-export function settleRepeatedMoves<T extends MoveTask>(tasks: readonly T[], moves: readonly RepeatedMove[], entityOf: (table: string) => string | undefined): { readonly tasks: T[]; readonly changed: string[] } {
+export function settleRepeatedMoves<T extends MoveTask>(tasks: readonly T[], moves: readonly RepeatedMove[], entityOf: (table: string) => string | undefined): { readonly tasks: T[]; readonly changed: string[]; readonly left: UnsettledMove[] } {
   const changed: string[] = [];
+  const left: UnsettledMove[] = [];
   const out = tasks.map((task) => {
     let lines = [...(task.behaviors ?? [])];
     for (const move of moves) {
       if (!(task.contractIds ?? []).includes(move.contractId)) continue;
       const wrong = lines.filter((line) => saysOtherwise(line, move));
       lines = lines.map((line) => putRight(line, move));
+      for (const line of lines) if (line !== moveLine(move) && saysOtherwise(line, move)) left.push({ task: task.id, line, answer: moveLine(move) });
       const stores = (task.entityIds ?? []).includes(entityOf(move.table) ?? "");
       const serves = lines.some((line) => /\b[2-5]\d\d\b|refus|not allowed/i.test(line));
       if (wrong.length === 0 && !stores && !serves) continue;
@@ -121,5 +136,5 @@ export function settleRepeatedMoves<T extends MoveTask>(tasks: readonly T[], mov
     changed.push(task.id);
     return { ...task, behaviors: lines };
   });
-  return { tasks: out, changed };
+  return { tasks: out, changed, left };
 }

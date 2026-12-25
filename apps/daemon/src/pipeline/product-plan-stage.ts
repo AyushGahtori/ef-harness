@@ -10,6 +10,7 @@ import {
   addLaterItems, changedRules, fitOwnerWords, keepLifecycles, keepReviewLater, keptMessages, lostLifecycles, lostRules,
   inVersionOne,
   isPasswordRule,
+  markCodeRules,
   NEWEST_CHANGE,
   keepSettings,
   quotedSentence,
@@ -37,6 +38,7 @@ import {
   type ProductPlan,
   type ProductPlanRecord,
 } from "@ef-harness/planner";
+import { buildCatalogPack, readProjectLocalQuestions } from "../discovery/discovery-catalog.js";
 import { describeError } from "../diagnostics/describe-error.js";
 import { ownerSources, type OwnerSource } from "../discovery/owner-text.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -60,10 +62,13 @@ interface StoredProductPlan extends ProductPlanRecord {
   readonly inputHash: string;
 }
 
+/** A plan stored before rules carried EF's mark gets it here, by EF's own wording. */
+const marked = (record: StoredProductPlan): StoredProductPlan => (record?.plan?.rules ? { ...record, plan: markCodeRules(record.plan) } : record);
+
 export function readProductPlan(stateDb: Pick<ProjectStateDb, "getMeta">): StoredProductPlan | null {
   try {
     const parsed = JSON.parse(stateDb.getMeta(META_PRODUCT_PLAN) || "null") as StoredProductPlan | null;
-    return parsed?.plan?.capabilities ? parsed : null;
+    return parsed?.plan?.capabilities ? marked(parsed) : null;
   } catch {
     return null;
   }
@@ -71,7 +76,8 @@ export function readProductPlan(stateDb: Pick<ProjectStateDb, "getMeta">): Store
 
 function readHistory(stateDb: Pick<ProjectStateDb, "getMeta">): Record<string, StoredProductPlan> {
   try {
-    return (JSON.parse(stateDb.getMeta(META_HISTORY) || "{}") ?? {}) as Record<string, StoredProductPlan>;
+    const kept = (JSON.parse(stateDb.getMeta(META_HISTORY) || "{}") ?? {}) as Record<string, StoredProductPlan>;
+    return Object.fromEntries(Object.entries(kept).map(([key, record]) => [key, marked(record)]));
   } catch {
     return {};
   }
@@ -150,7 +156,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
     .slice(0, 24);
   if (stored?.inputHash === inputHash) return stored;
   const screens = hasScreens(input.expandedSpec.profile);
-  const history = ownerHistory(input.ownerWords, decisions, input.changes);
+  const history = ownerHistory(input.ownerWords, inOwnerWords(input.stateDb, decisions), input.changes);
   // An answer changed back: the plan made from these inputs before is the plan again.
   const earlier = readHistory(input.stateDb)[inputHash];
   // Not one that leaves pages open on words the owner has added to since.
@@ -441,6 +447,17 @@ function forModelOf(plan: ProductPlan): ProductPlan {
 }
 
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter((part) => part !== "");
+
+/** An answer that is an option's id counts by the option's label; an id no question has is nobody's words. */
+function inOwnerWords(stateDb: ProjectStateDb, decisions: readonly ProductDecision[]): ProductDecision[] {
+  const labels = new Map(buildCatalogPack([], readProjectLocalQuestions(stateDb)).questions.flatMap((question) => question.options.map((option) => [option.id, option.label] as const)));
+  return decisions.flatMap((item) => {
+    const value = item.value.trim();
+    const label = value === "not_applicable" ? undefined : labels.get(value);
+    if (label !== undefined) return [{ ...item, value: label }];
+    return /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(value) ? [] : [item];
+  });
+}
 
 /** The owner's sentences in the order written: the conversation, then answers and changes that are not in it. */
 function ownerHistory(words: string, decisions: readonly ProductDecision[], changes: ProductPlanInput["changes"]): string[] {

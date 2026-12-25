@@ -101,17 +101,30 @@ export function lostRules(earlier: readonly ProductRule[], plan: ProductPlan, fa
  * The lifecycles of `earlier` that are gone, and for those still there the states and moves that are gone, each with
  * nothing that says why.
  */
+/** `removed` names a part of a thing: "order: paid" a state, "order: new -> paid" a move. The thing's own name covers neither. */
+function partGone(thing: string, part: readonly string[], facts: KeptFacts): boolean {
+  return (facts.removed ?? []).some((item) => {
+    const colon = item.id.indexOf(":");
+    if (colon < 0 || !facts.changed.has(item.by) || !sameName(item.id.slice(0, colon).trim(), thing)) return false;
+    const named = item.id.slice(colon + 1).split("->").map((name) => name.trim());
+    return named.length === part.length && named.every((name, index) => sameName(name, part[index]!));
+  });
+}
+
 export function lostLifecycles(earlier: readonly ProductLifecycle[], plan: ProductPlan, facts: KeptFacts): ProductLifecycle[] {
   return earlier.flatMap((old) => {
     const now = plan.lifecycles.find((item) => sameName(item.thing, old.thing));
     if (now === undefined) return goneForAReason(old.basis, old.thing, facts) ? [] : [old];
     // The answer it rests on now is new: it decided how the thing goes.
     if (now.basis.some((id) => facts.changed.has(id))) return [];
-    if (goneForAReason(old.basis, old.thing, facts)) return [];
-    const states = old.states.filter((state) => !now.states.some((one) => sameName(one, state)));
+    // The answer it rested on is gone or says something else now.
+    if (goneForAReason(old.basis, "", facts)) return [];
+    const missing = old.states.filter((state) => !now.states.some((one) => sameName(one, state)));
+    const states = missing.filter((state) => !partGone(old.thing, [state], facts));
     const moves = old.moves.filter(
       (move) =>
         !now.moves.some((one) => sameName(one.from, move.from) && sameName(one.to, move.to)) &&
+        !partGone(old.thing, [move.from, move.to], facts) &&
         // A move to or from a state that was let go goes with it.
         [move.from, move.to].every((state) => now.states.some((one) => sameName(one, state)) || states.some((one) => sameName(one, state))),
     );
