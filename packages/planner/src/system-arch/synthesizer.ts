@@ -812,15 +812,19 @@ export function withPageFramework(skeleton: SystemSkeleton): SystemSkeleton {
 }
 
 /** Something that happens by itself or on a clock: it needs a task, and only the product plan asks for one. */
-const BY_ITSELF = /\b(?:every|within) \d+\s*(?:seconds?|minutes?|hours?)\b|\bauto(?:matic(?:ally)?)?[ -]?(?:refresh|reload|updat|back|sav|send)\w*|\bautomatically\b|\bpoll(?:s|ing)?\b|\b(?:at|on) (?:each|every) start(?:-?up)?\b|\b(?:nightly|daily|hourly|weekly)\b|\bon a (?:timer|schedule)\b|\bscheduled\b/i;
+const BY_ITSELF = /\bevery \d+\s*(?:seconds?|minutes?|hours?)\b|\bauto(?:matic(?:ally)?)?[ -]?(?:refresh|reload|updat|back|sav|send)\w*|\bautomatically\b|\bpoll(?:s|ing)?\b|\b(?:at|on) (?:each|every) start(?:-?up)?\b|\b(?:nightly|daily|hourly|weekly)\b|\bon a (?:timer|schedule)\b|\bscheduled\b/i;
+
+/** New data shown within a time needs a timer too; a page that answers within a time does not. */
+const FRESH_WITHIN = /^(?=.*\b(?:fresh\w*|stale\w*|up[- ]to[- ]date|appears?|new (?:orders?|entries|items?|data))\b).*\bwithin \d+\s*(?:seconds?|minutes?|hours?)\b/is;
+const byItself = (text: string): boolean => BY_ITSELF.test(text) || FRESH_WITHIN.test(text);
 
 /**
  * The product plan says what the app does. A risk plan or quality target that promises something done by itself,
  * which the plan never mentions, has no task and would only contradict it: it is dropped.
  */
 export function dropUnplanned(skeleton: SystemSkeleton, planned: string): SystemSkeleton {
-  if (BY_ITSELF.test(planned)) return skeleton;
-  const free = (value: unknown): boolean => !BY_ITSELF.test(JSON.stringify(value));
+  if (byItself(planned)) return skeleton;
+  const free = (value: unknown): boolean => !byItself(JSON.stringify(value));
   const operations = skeleton.operations;
   return {
     ...skeleton,

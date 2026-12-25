@@ -31,3 +31,10 @@ describe("a risk plan beside the product plan", () => {
     expect(dropUnplanned(design, "The list is refreshed automatically.")).toBe(design);
   });
 });
+
+it("keeps a goal for how fast the app answers", () => {
+  const skeleton = { quality_targets: [{ target: "Every page shows within 2 seconds" }], risks: [{ risk: "Old list", mitigation: "The list reloads every 30 seconds" }] } as unknown as Parameters<typeof dropUnplanned>[0];
+  const kept = dropUnplanned(skeleton, "A customer places an order.");
+  expect(kept.quality_targets).toHaveLength(1);
+  expect(kept.risks).toHaveLength(0);
+});
