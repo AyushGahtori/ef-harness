@@ -152,4 +152,45 @@ describe("a fault is repaired where it can be", () => {
     expect(better.record.open).toHaveLength(1);
     expect(fixesForWorker({ getMeta: () => JSON.stringify(better.fixes) } as never, "loans-done")).toContain("## Solve this here\n- Nothing joins the parts. Join them.");
   });
+
+  const blocker = (section: string, problem: string, change: string) => ({ ...FINDING, section, problem, change });
+  const A = blocker("loan-form", "The form and the server call the tool by different names.", "Send toolId.");
+  const B = blocker("loans-done", "Nothing joins the parts.", "Join them.");
+  const C = blocker("loan-form", "A second loan of the same drill is accepted.", "Refuse it with 409.");
+  const patches = (count: number) => Array.from({ length: count }, (_, n) => ({ addTasks: [], changeTasks: [{ id: "loan-form", goal: `Send toolId to POST /api/loans, round ${String(n)}.` }], removeTaskIds: [], reasons: ["x"] }));
+  const repairs = (run: { asked: { label: string }[] }) => run.asked.filter((call) => call.label.endsWith("repair")).length;
+
+  it("goes on while old blockers are gone, even when new ones come up, and counts what is gone", async () => {
+    const run = await reviewed([{ findings: [A] }, { findings: [B] }, { findings: [C] }, { findings: [] }], { patches: patches(3) });
+    expect(repairs(run)).toBe(3);
+    expect(run.record).toMatchObject({ repaired: 3, open: [] });
+  });
+
+  it("stops when a blocker that was gone comes back", async () => {
+    const run = await reviewed([{ findings: [A] }, { findings: [B] }, { findings: [A] }, { findings: [] }], { patches: patches(3) });
+    expect(repairs(run)).toBe(2);
+    expect(run.record).toMatchObject({ repaired: 1, open: [expect.objectContaining({ problem: A.problem })] });
+  });
+
+  it("tells a fault once that several walks word differently", async () => {
+    const signs = [
+      blocker("loan-form", "Setup only stores the password, so no signed-in cookie is set, and the session call that follows answers signedIn false.", "In handleOwnerSetup, when the password is saved and fromThisComputer is true, also create a sign-in id and return the signed cookie in the 201 answer, as the sign-in call does."),
+      blocker("loan-form", "Setup only stores the password and does not sign the owner in, so the owner pages send the browser back to the sign-in page.", "In handleOwnerSetup, when the password is saved from this computer, also sign the owner in and return the signed cookie in the 201 answer."),
+    ];
+    const run = await reviewed([{ findings: signs }], { patch: "not a patch" });
+    expect(run.record.open).toHaveLength(1);
+  });
+
+  it("changes the steps of a journey, and refuses steps that cannot be run", async () => {
+    const journey = [{ do: "goto", path: "/loans" }, { do: "expectText", text: "Loans" }];
+    const patch = { addTasks: [], changeTasks: [], removeTaskIds: [], reasons: ["the click was missing"], journey };
+    const run = await reviewed([{ findings: [A] }, { findings: [] }], { patch });
+    expect(run.feature.featurePlan.journey).toEqual(journey);
+    expect(run.record).toMatchObject({ repaired: 1, open: [] });
+    expect(run.asked[1]!.text).toContain("journey");
+
+    const bad = await reviewed([{ findings: [A] }], { patch: { ...patch, journey: [{ do: "dance" }] } });
+    expect(bad.feature.featurePlan.journey).toEqual([]);
+    expect(bad.record.refused!.join(" ")).toContain("journey");
+  });
 });

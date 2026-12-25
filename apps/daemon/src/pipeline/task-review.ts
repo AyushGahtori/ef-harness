@@ -31,8 +31,17 @@ const forTheApp = (item: WalkFinding): boolean =>
 /** A weak finding that says two parts of the plan disagree: worth one patch even alone. */
 const disagrees = (item: WalkFinding): boolean => /\b(but|whereas|while)\b|contract (names|says|asks)|does not match|disagree|differs?\b/i.test(item.problem);
 
-/** The same fault seen by two walks: the same section and the same opening words. */
-const sameFault = (item: WalkFinding): string => `${item.section}|${item.problem.toLowerCase().replace(/\W+/g, " ").trim().slice(0, 60)}`;
+const faultWords = (item: WalkFinding): Set<string> => new Set(`${item.problem} ${item.change}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3));
+
+/** The same fault, however each walk words it: the same section and mostly the same words. */
+function sameFault(a: WalkFinding, b: WalkFinding): boolean {
+  if (a.section !== b.section) return false;
+  const [one, two] = [faultWords(a), faultWords(b)];
+  const shared = [...one].filter((word) => two.has(word)).length;
+  return shared >= 0.35 * (one.size + two.size - shared);
+}
+
+const once = (items: readonly WalkFinding[]): WalkFinding[] => items.filter((item, index) => !items.slice(0, index).some((earlier) => sameFault(earlier, item)));
 
 const fixLine = (item: WalkFinding): string => `${item.problem} ${item.change}`;
 
@@ -118,14 +127,17 @@ async function patchFeature(
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
       systemPrompt: REPAIR_PATCH_GUIDE,
-      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
+      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, journey: plan.journey, ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
       stage: "planning",
       feature: plan.featureId,
       activityLabel: `${plan.featureId} · walk repair`,
       taskProfile: { kind: "patch_repair" },
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    const patched = applyValidatedPatch(plan, reply.parsed, [], knownTaskIds);
+    const patched = applyValidatedPatch(plan, reply.parsed, [], knownTaskIds, {
+      requirements: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ id: item.id, title: item.title, text: item.ears })),
+      contracts: input.contracts,
+    });
     if (typeof patched === "string") return { why: patched };
     // A patch rewrites what a task does, not where the app reaches it.
     const before = new Map(tasksOf(plan).map((task) => [task.id, task] as const));
@@ -216,17 +228,25 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   let remaining = patchable.filter(({ owner }) => wanted.has(owner));
   const stuck: Found[] = [];
   const known = new Set(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => task.id)));
-  let lastBlocking = Number.POSITIVE_INFINITY;
+  // What stopped a case in any round, what the last round set out to solve, and what was solved on the way.
+  const everBlocking = now.map(({ item }) => item).filter((item) => item.severity === "blocks");
+  const solved: WalkFinding[] = [];
+  let previous: WalkFinding[] = [];
   let planned = false;
 
   for (let round = 1; round <= MAX_ROUNDS && remaining.length > 0 && !input.signal?.aborted; round += 1) {
-    const blocking = remaining.filter(({ item }) => item.severity === "blocks").length;
-    // Another round only while the last one helped, and only for what stops a case.
-    if (round > 1 && (blocking === 0 || blocking >= lastBlocking || spent(input.gateway))) break;
-    lastBlocking = blocking;
+    const blocking = remaining.filter(({ item }) => item.severity === "blocks").map(({ item }) => item);
+    // Another round only for what stops a case, and while the last one solved something and undid nothing.
+    if (round > 1) {
+      const gone = previous.filter((item) => !blocking.some((one) => sameFault(one, item)));
+      const back = blocking.some((item) => solved.some((one) => sameFault(one, item)));
+      solved.push(...gone);
+      if (blocking.length === 0 || gone.length === 0 || back || spent(input.gateway)) break;
+    }
+    previous = blocking;
     const groups = new Map<string, Found[]>();
     for (const one of remaining) groups.set(one.owner, [...(groups.get(one.owner) ?? []), one]);
-    const faults = (owner: string): WalkFinding[] => [...new Map(groups.get(owner)!.map((one) => [sameFault(one.item), one.item] as const)).values()];
+    const faults = (owner: string): WalkFinding[] => once(groups.get(owner)!.map((one) => one.item));
 
     input.say?.("Repairing the tasks that stop a case");
     const originals = new Map<string, DevCompletedFeature>();
@@ -314,13 +334,14 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
         .map((item) => place(walked, item));
     });
     remaining = rechecked.flat();
+    everBlocking.push(...remaining.map(({ item }) => item).filter((item) => item.severity === "blocks"));
   }
 
   const left = [...stuck, ...remaining];
   const untouched = now.filter((one) => one.item.section === APP_TASK || !wanted.has(one.owner));
-  open = [...new Map([...left, ...untouched].map((one) => [sameFault(one.item), one.item] as const)).values()];
-  const blockingAtStart = new Set(now.filter(({ item }) => item.severity === "blocks").map(({ item }) => sameFault(item))).size;
-  repaired = Math.max(0, blockingAtStart - open.filter((item) => item.severity === "blocks").length);
+  open = once([...left, ...untouched].map((one) => one.item));
+  // Every blocker that was ever found and is not there any more.
+  repaired = once(everBlocking).filter((item) => !open.some((one) => sameFault(one, item))).length;
   // What still stops a case is put into the brief of the task it names, or of the walked feature's last task.
   for (const one of [...left, ...untouched]) {
     if (one.item.severity !== "blocks" || forTheApp(one.item)) continue;
