@@ -58,7 +58,7 @@ describe("an app others use on the owner's computer", () => {
   const home = ["Runs on the owner's own computer, for now."];
 
   it("is told to listen on the network, and PRODUCT.md says who can reach it", () => {
-    expect(architectProductLines(plan(), { screens: true, answers: home }).join("\n")).toContain("0.0.0.0");
+    expect(architectProductLines(plan(), { screens: true, answers: home }).join("\n")).toContain("A development server stays on 127.0.0.1");
     expect(workerQualityLines(plan(), { screens: true, answers: home }).join("\n")).toContain("QUAL-reachable");
     expect(renderProductMd({ plan: plan(), problems: [], sources: { D1: home[0]! } })).toContain("same Wi-Fi");
     expect(renderProductMd({ plan: plan(), problems: [], sources: { D1: home[0]! } })).toContain("npm run start");

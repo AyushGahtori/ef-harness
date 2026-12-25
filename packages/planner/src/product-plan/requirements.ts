@@ -161,7 +161,7 @@ function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly stri
         ] as [string, string][])
       : []),
     ...(screens && usedByOthers(plan) && runsAtHome([settled])
-      ? ([["QUAL-reachable", "Others use the app from their own devices: the server listens on the local network (0.0.0.0, not only 127.0.0.1) and prints at start the address to open."]] as [string, string][])
+      ? ([["QUAL-reachable", "Others use the app from their own devices: the start command serves the built pages and /api on the local network and prints the address to open. A development server stays on 127.0.0.1, and no file of the project or its data is ever sent."]] as [string, string][])
       : []),
     ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
     ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),
