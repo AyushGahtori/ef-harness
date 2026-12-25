@@ -8,7 +8,9 @@ const all = [...groups.map((shard) => ({ shard, part: "" })), ...[1, 2, 3, 4].ma
 const line = /^only:\s*(\S+)\s*$/m.exec(fs.readFileSync(".github/windows-proof-trigger", "utf8"));
 const only = process.argv[2] || line?.[1] || "";
 // Several groups may be asked for, separated by commas.
-const include = only === "" ? all : all.filter((entry) => only.split(",").includes(entry.shard));
+const asked = only.split(",");
+// "system:3/4" asks for one part of a group that has parts.
+const include = only === "" ? all : all.filter((entry) => asked.includes(entry.shard) || asked.includes(`${entry.shard}:${entry.part}`));
 if (include.length === 0) {
   console.error(`no group is called ${only}`);
   process.exit(1);

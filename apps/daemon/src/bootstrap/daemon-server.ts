@@ -4884,9 +4884,14 @@ export class HarnessDaemon {
 }
 
 /** Phase, plan snapshot, and spend: the summary for that project is stale. */
-function summaryInvalidatingEvent(type: string): boolean {
+export function summaryInvalidatingEvent(type: string): boolean {
   return (
     type === "spend.updated" ||
+    type === "build.completed" ||
+    type === "build.failed" ||
+    type === "build.paused" ||
+    type === "build.stopped" ||
+    type === "recovery.unexpected_end" ||
     type === "pipeline.plan_preview" ||
     type === "pipeline.failed" ||
     type === "pipeline.stage" ||

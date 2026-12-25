@@ -16,6 +16,8 @@ export interface StandIn {
   readonly url: string;
   /** Every request's messages, for the evidence of a failed step. */
   readonly seen: (readonly Message[])[];
+  /** While true, a coding request gets no answer: the build stays in the middle of a task, to be stopped. */
+  holdWorkers: boolean;
   close(): Promise<void>;
 }
 
@@ -31,6 +33,7 @@ function forFinalWiring(prompt: string, reply: string): string {
 
 export function startStandInModel(): Promise<StandIn> {
   const seen: (readonly Message[])[] = [];
+  const held = { holdWorkers: false };
   const server = http.createServer((request, response) => {
     let body = "";
     request.setEncoding("utf8");
@@ -48,6 +51,7 @@ export function startStandInModel(): Promise<StandIn> {
       const text = messages.map((message) => textOf(message.content)).join("\n");
       // The stage is named in the prompt; the coding and design models are told apart by the answer each must give.
       const role = text.includes("write scope ") ? "worker" : text.includes("You are the EF Harness system architect") ? "architect" : "other";
+      if (role === "worker" && held.holdWorkers) return;
       // Two questions the app asks that the backend test never meets: what a first chat message is, and a chat title.
       const reply = text.includes('Label the latest message')
         ? JSON.stringify({ kind: "build", reply: "" })
@@ -78,7 +82,17 @@ export function startStandInModel(): Promise<StandIn> {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
-      resolve({ url: `http://127.0.0.1:${String(port)}/v1`, seen, close: () => new Promise((done) => server.close(() => done())) });
+      resolve(
+        Object.assign(held, {
+          url: `http://127.0.0.1:${String(port)}/v1`,
+          seen,
+          close: () =>
+            new Promise<void>((done) => {
+              server.closeAllConnections();
+              server.close(() => done());
+            }),
+        }),
+      );
     });
   });
 }

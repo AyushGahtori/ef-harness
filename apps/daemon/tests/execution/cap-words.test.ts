@@ -12,6 +12,7 @@ describe("the spending-limit message", () => {
     expect(message).toContain("($2.00 of $2.00 used)");
     for (const [words, screen] of [
       ["EF Center", "opencode-plugin/src/gui/view-model.ts"],
+      ["System", "renderer/src/dashboard/groups.ts"],
       ["Models & Budget", "renderer/src/dashboard/groups.ts"],
       ["Project limit", "renderer/src/dashboard/ModelsPanel.tsx"],
       ["Save", "renderer/src/dashboard/ModelsPanel.tsx"],
