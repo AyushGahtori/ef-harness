@@ -86,14 +86,16 @@ function connect(pipe) {
 }
 
 /** The real backend: from starting the process until its pipe answers, with the moments its own log names. */
-async function backend(profile, label, extra = {}) {
+async function backend(profile, label, extra = {}, quiet = false, stderr = "ignore") {
+  const note = quiet ? () => undefined : say;
   const pipe = windows ? `\\\\.\\pipe\\efh-boot-${String(process.pid)}-${label.split(" ")[0]}` : path.join(work, `${label.split(" ")[0]}.sock`);
   const startedAt = Date.now();
   const child = spawn(process.execPath, [BUNDLE], {
     env: { ...process.env, EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: pipe, EF_HARNESS_IDLE_MS: "600000", EF_STARTUP_TRACE: "1", ...extra },
     windowsHide: true,
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", stderr],
   });
+  let answered;
   try {
     let channel;
     while (!channel) {
@@ -103,7 +105,8 @@ async function backend(profile, label, extra = {}) {
         return undefined;
       });
     }
-    say(`${label}: pipe answers after`, [Date.now() - startedAt]);
+    answered = Date.now() - startedAt;
+    note(`${label}: pipe answers after`, [answered]);
     // A second start writes a new token; read it again until it is the running one's.
     for (;;) {
       const token = fs.readFileSync(path.join(profile, "session.token"), "utf8").trim();
@@ -115,7 +118,7 @@ async function backend(profile, label, extra = {}) {
       if (Date.now() - startedAt > 60_000) throw refused;
       await sleep(20);
     }
-    say(`${label}: first call answered after`, [Date.now() - startedAt]);
+    note(`${label}: first call answered after`, [Date.now() - startedAt]);
     await channel.end();
   } finally {
     // Stopped the way Windows stops it, on every system, after what it does once it listens has had time to happen.
@@ -123,6 +126,7 @@ async function backend(profile, label, extra = {}) {
     child.kill("SIGKILL");
     await new Promise((done) => child.once("exit", done));
   }
+  if (quiet) return answered;
   const log = path.join(profile, "logs", "harnessd.jsonl");
   if (fs.existsSync(log)) {
     for (const line of fs.readFileSync(log, "utf8").split("\n").filter(Boolean)) {
@@ -142,7 +146,26 @@ async function backend(profile, label, extra = {}) {
 const profile = fs.mkdtempSync(path.join(work, "profile-"));
 await backend(profile, "first start");
 await backend(profile, "second start");
-// The same start with Node keeping the compiled code of the bundle between runs.
+// Does Node's kept compiled code pay? One start fills the cache, then starts without and with it take turns, so that a
+// slow moment of the computer hits both. Each uses the same profile.
 const kept = { NODE_COMPILE_CACHE: path.join(work, "compile-cache") };
-await backend(profile, "third start (filling the cache)", kept);
-await backend(profile, "fourth start (cached)", kept);
+await backend(profile, "fill the cache", kept);
+const without = [];
+const cached = [];
+for (let turn = 0; turn < 7; turn += 1) {
+  without.push(await backend(profile, `without ${String(turn)}`, {}, true));
+  cached.push(await backend(profile, `cached ${String(turn)}`, kept, true));
+}
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+say("pipe answers, no cache (7 starts)", without);
+say("pipe answers, cache (7 starts)", cached);
+say("median without, median with", [median(without), median(cached)]);
+
+// Whether Node takes the kept code for the bundle or throws it away.
+const told = path.join(work, "told.log");
+const out = fs.openSync(told, "w");
+await backend(profile, "cached told", { ...kept, NODE_DEBUG_NATIVE: "COMPILE_CACHE" }, true, out);
+fs.closeSync(out);
+for (const line of fs.readFileSync(told, "utf8").split("\n").filter((l) => l.includes("harnessd.mjs"))) {
+  console.log(`BOOT ${line.replace(/(file:\/\/|[A-Z]:)\S*harnessd\.mjs/g, "the bundle").replace(/(from|to) \S+/g, "$1 ...")}`);
+}

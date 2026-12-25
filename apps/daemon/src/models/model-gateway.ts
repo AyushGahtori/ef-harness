@@ -2676,10 +2676,6 @@ export class ModelGateway {
     ) {
       return Promise.resolve();
     }
-    // A role the person gave to one of OpenCode's models is called through OpenCode: there is no key to read.
-    if (!this.resolveConfiguredRouteForRole("taskAuthor") && parseOpenCodeHostModel(this.roleModelsOverride.taskAuthor ?? this.settingsRoleModel("taskAuthor"))) {
-      return Promise.resolve();
-    }
     const preferred =
       routing.activeBackend?.kind === "api" ? (routing.activeBackend.id as ApiKeyProviderId) : undefined;
     return this.resolveCredentials(preferred).then(() => undefined);
