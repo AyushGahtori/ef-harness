@@ -55,7 +55,7 @@ const ROOT: Shape = {
     risks: leaf("id", "text", "impact", "mitigation", "owner_feature"),
     topology: { keys: ["directories", "packages"], children: { packages: leaf("name", "path", "runtime") } },
     stack: leaf("name", "version", "boundary"),
-    auth: leaf("model", "tenant", "session", "contract_id"),
+    auth: leaf("model", "tenant", "session", "contract_id", "reason"),
     feature_map: leaf("id", "title", "depends_on", "requirements", "owns"),
     seams: leaf("id", "from", "to", "contract_id"),
     diagrams: leaf("id", "kind", "source"),

@@ -111,6 +111,7 @@ export interface ArchitectureStageInput {
   readonly requirements?: SynthesisInput["requirements"];
   /** The agreed first version; with it the generated matrix rules are not sent. */
   readonly product?: SynthesisInput["product"];
+  readonly noSignIn?: boolean;
   readonly researchFacts?: SynthesisInput["researchFacts"];
   readonly crossCuttingRules?: SynthesisInput["crossCuttingRules"];
   readonly observedSubsystems?: SynthesisInput["observedSubsystems"];
@@ -813,6 +814,7 @@ export class ArchitectureStage {
       decisions,
       requirements,
       ...(input.product ? { product: input.product } : {}),
+      ...(input.noSignIn ? { noSignIn: true } : {}),
       ...(input.projectKind === "cli_tool" || input.projectKind === "api_service" ? { web: false } : {}),
       researchFacts,
       crossCuttingRules,

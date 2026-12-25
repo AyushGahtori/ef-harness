@@ -153,6 +153,12 @@ can show the first one again until a reload.
 90. A plan repair could not change the steps of a journey, and it stopped when new blockers took the place of solved ones.
 91. On Windows a killed backend never saved its compiled code, so every start was slow (about 1.15 s, now about 0.8 s).
 92. The pipe was open before the new session token was written, so the first hello could be refused.
+93. Every app was made to have a sign-in contract, so a private to-do app got a session route and a feature to own it (25 tasks, 12 of them for no wish of the owner).
+94. The menu file belonged to no task, and the last wiring task was told to rewrite the starter's router.
+95. What the plan's walk left to a task was never audited, so "completed" could be said without it.
+96. Nothing said how big a feature is: adding, ticking and deleting a task became three features.
+
+State on 25 December, evening: planning fixes are finished with number 96, then the code is frozen. Next: the to-do app from zero to "completed" on the frozen code, all tests once on Linux and Windows, the report.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

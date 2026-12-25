@@ -612,6 +612,11 @@ function readStack(value: unknown, path: string, errors: string[]) {
 function readAuth(value: unknown, errors: string[]) {
   const record = expectRecord(value, "auth", errors);
   if (!record) return null;
+  // Nobody signs in: a reason is all there is to say, and no contract.
+  if (record.model === "none") {
+    const why = [record.reason, record.session].find((value): value is string => typeof value === "string" && value.trim() !== "");
+    return { model: "none", tenant: "none", session: why?.trim() ?? "Nobody signs in.", contract_id: "" };
+  }
   exactKeys(record, ["model", "tenant", "session", "contract_id"], "auth", errors);
   const model = readText(record.model, "auth.model", errors);
   const tenant = readText(record.tenant, "auth.tenant", errors);

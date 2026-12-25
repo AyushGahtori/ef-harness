@@ -88,6 +88,15 @@ function input(overrides: Partial<GoldPlanInput> = {}): GoldPlanInput {
 }
 
 describe("gold plan with a master plan", () => {
+  it("gives the page table with the menu to the wiring task, and to no other", () => {
+    const draft = { stack: [{ name: "React", version: "19" }, { name: "Vite", version: "6" }] };
+    const app = assembleGoldPlan(input({ draft })).tasks.find((task) => task.id === "FI-APP")!;
+    expect(app.writeScope).toContain("src/App.tsx");
+    expect(app.goal).toContain("src/App.tsx");
+    expect(app.dependsOn).toContain("P0.1");
+    expect(assembleGoldPlan(input()).tasks.find((task) => task.id === "FI-APP")!.writeScope).not.toContain("src/App.tsx");
+  });
+
   it("gives the router files to the first setup alone, and wires the app after it", () => {
     const master = masterPlan();
     const files = ["package.json", "src/server.ts", "src/http/router.ts", "src/http/envelope.ts"];

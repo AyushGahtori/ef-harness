@@ -21,6 +21,15 @@ describe("task text beside the contract", () => {
     expect(found("A second move answers 409 INVALID_STATE_MOVE, a bad body 400 INVALID_INPUT.")).toEqual([]);
   });
 
+  it("reads an answer's field under another name", () => {
+    const tasks = { id: "contract:list-tasks", method: "GET", route: "/api/tasks", responseType: "{ tasks: { id: string; dueOn: string | null; isLate: boolean }[] }" };
+    const said = (text: string) => contractWords([text], [tasks], [tasks]).map((misfit) => misfit.truth);
+    const truth = ["GET /api/tasks answers { tasks: { id, dueOn, isLate } }"];
+    expect(said("Show the word Late when task.late is true.")).toEqual(truth);
+    expect(said("For each row from listTasks, set late: isLate(row.due_on, row.status, today).")).toEqual(truth);
+    expect(said("Show the word Late when task.isLate is true; keep tasks.length and task.title.")).toEqual([]);
+  });
+
   it("sends the task back, and says the contract in the task when it is not mended", async () => {
     const sentBack: string[] = [];
     const detail = {

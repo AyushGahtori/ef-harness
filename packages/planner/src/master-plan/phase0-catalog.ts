@@ -49,6 +49,12 @@ function accessRecipe(oneSpace: boolean, noSignIn: boolean, router: boolean, fea
       steps: ["Nobody signs in: add no accounts, sessions, roles or tenants.", envelope, only],
     };
   }
+  if (featureSignIn && !oneSpace) {
+    return {
+      title: "Tenant and role checks plus the shared error envelope",
+      steps: ["Add tenant and role-check middleware primitives. The feature that owns sign-in builds the sign-in: add none here.", envelope, only],
+    };
+  }
   if (featureSignIn) {
     return {
       title: "Shared request checks and the error envelope",
@@ -147,8 +153,8 @@ export function phase0Catalog(
       dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       // With the router, the first task owns src/http: the router needs the error shape also when this task is left out.
-      writeScope: router ? ["src/auth/**"] : options.featureSignIn === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
-      expectedOutputs: router ? ["src/auth/**"] : options.featureSignIn === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
+      writeScope: router ? ["src/auth/**"] : options.featureSignIn === true && options.oneSpace === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
+      expectedOutputs: router ? ["src/auth/**"] : options.featureSignIn === true && options.oneSpace === true ? ["src/http/**"] : ["src/auth/**", "src/http/**"],
       refs: [],
     }),
     recipe({

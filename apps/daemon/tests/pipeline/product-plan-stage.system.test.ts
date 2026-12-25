@@ -12,6 +12,7 @@ import { renderProductMd } from "@ef-harness/planner";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { addReviewLaterItems, makeProductPlan, noteUnbuilt, readProductPlan, retireMatrixRecords, type ProductPlanInput } from "../../src/pipeline/product-plan-stage.js";
+import { buildCatalogPack } from "../../src/discovery/discovery-catalog.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -349,7 +350,7 @@ describe("nothing is lost on the way", () => {
   it.each(["Please remove cancelling orders.", "Orders should not be cancellable."])("does not put back what the owner asked to lose: %s", async (text) => {
     const stateDb = project();
     await makeProductPlan(input(stateDb, scripted(cancellable()).gateway));
-    const answer = { ...bakeryPlan(), removed: [{ id: "order", by: "D2" }, { id: "RULE-cancel", by: "D2" }] };
+    const answer = { ...bakeryPlan(), removed: [{ id: "order: cancelled", by: "D2" }, { id: "RULE-cancel", by: "D2" }] };
     const made = await makeProductPlan(input(stateDb, scripted(answer, answer).gateway, { changes: [{ id: "change-1", text }] }));
     expect(made!.plan.lifecycles[0]!.states).not.toContain("cancelled");
     expect(made!.plan.rules.map((item) => item.id)).not.toContain("RULE-cancel");
@@ -494,6 +495,19 @@ describe("pages the owner wants open", () => {
     expect(made!.plan.actors.find((item) => item.name === "owner")!.signs_in).toBe(true);
     expect(made!.plan.rules.map((item) => item.id)).toContain("RULE-owner-password");
     expect(made!.plan.assumptions.map((item) => item.text).join(" ")).toContain(SENTENCE);
+  });
+
+  it("gives the second question the owner's words as written later, a chosen option by its label and no ids", async () => {
+    const stateDb = project();
+    const model = scripted(plan(), { open_to_anyone: true });
+    const decided = (id: string, value: string) => ({ id, criterionId: id, title: id, value, basis: "explicit", specNodeId: "s" });
+    const base = input(stateDb, model.gateway, { ownerWords: words });
+    await makeProductPlan({ ...base, expandedSpec: { ...base.expandedSpec, decisions: [decided("d1", "managed_host"), decided("d2", "card_payments_off"), decided("d3", "Each baker has a key")] } as never });
+    const second = model.asked[1]![0]!;
+    expect(second).toContain("Each baker has a key");
+    expect(second).not.toMatch(/managed_host|card_payments_off/);
+    const label = buildCatalogPack([], []).questions.flatMap((question) => question.options).find((option) => option.id === "managed_host")?.label;
+    expect(second).toContain(label!);
   });
 
   it("keeps the password when the answer is no, and quotes the sentence", async () => {

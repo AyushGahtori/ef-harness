@@ -4,6 +4,7 @@ import { settlePlanMoves } from "../../src/pipeline/plan-moves.js";
 
 const stateDb = {
   writer: { all: () => [{ fields: JSON.stringify({ arch_role: "state_machine", table: "orders", entity: "entity:Order", states: ["new", "ready", "cancelled"] }) }] },
+  setMeta: () => undefined,
 } as never;
 const contract = { id: "contract:mark-order-ready", featureId: "F-Orders", title: "Ready", entryPoint: "", schemaName: "", method: "POST", route: "/api/orders/:id/ready", statuses: [{ code: 200, when: "order is ready" }] };
 const task = (id: string, behaviors: string[]) => ({ id, behaviors, contractIds: [contract.id], entityIds: [] });

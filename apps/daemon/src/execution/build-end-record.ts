@@ -73,6 +73,12 @@ export function claimBuildEnd(db: MetaDb, holder: ClaimHolder, nowMs: number): (
   return end;
 }
 
+/** The window that claimed is still getting its line into the chat: nobody else may say it meanwhile. */
+export function holdBuildEnd(db: MetaDb, holder: ClaimHolder, id: string, nowMs: number): void {
+  const claim = claims.get(db);
+  if (claim && claim.id === id && claim.holder === holder) claims.set(db, { id, holder, at: nowMs });
+}
+
 /** The line was posted: the end is not offered again. A newer end than the posted one stays. */
 export function settleBuildEnd(db: MetaDb, id: string): void {
   if (read<{ id?: string } | null>(db, END, null)?.id === id) write(db, END, null);
