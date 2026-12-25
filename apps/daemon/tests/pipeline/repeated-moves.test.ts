@@ -10,9 +10,9 @@ const task = (id: string, behaviors: string[]) => ({ id, behaviors, contractIds:
 
 describe("a move made twice, in the plan", () => {
   it("gives the contract's answer in place of the task's own", () => {
-    const plans = [{ featureId: "F-Orders", tasks: [task("api", ["a ready order answers 409 INVALID_TRANSITION"])], integration: task("join", ["the parts work together"]) }] as never;
+    const plans = [{ featureId: "F-Orders", tasks: [task("api", ["marking a ready order again answers 409 INVALID_TRANSITION"])], integration: task("join", ["the parts work together"]) }] as never;
     const settled = settlePlanMoves(stateDb, plans, [contract]);
-    expect((settled.plans[0]!.tasks[0] as { behaviors: string[] }).behaviors).toEqual(["asking again to make a ready order ready is not a move: it answers 200 and changes nothing"]);
+    expect((settled.plans[0]!.tasks[0] as { behaviors: string[] }).behaviors).toEqual(["marking a ready order again answers 200", "asking again to make a ready order ready is not a move: it answers 200 and changes nothing"]);
     expect(settled.changed).toEqual(["api"]);
   });
 });

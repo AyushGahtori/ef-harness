@@ -17,7 +17,7 @@ describe("doing something twice", () => {
 
   it("finds task text that answers otherwise", () => {
     const [toReady, , toConfirmed] = moves;
-    for (const wrong of ["a ready order answers 409 INVALID_TRANSITION", "Marking an already ready order is refused.", "order already marked ready: answer 409", "answer INVALID_TRANSITION when the order is already ready", "a ready order cannot be marked ready again"]) {
+    for (const wrong of ["a second ready mark answers 409 INVALID_TRANSITION", "Marking an already ready order is refused.", "order already marked ready: answer 409", "answer INVALID_TRANSITION when the order is already ready", "a ready order cannot be marked ready again"]) {
       expect(saysOtherwise(wrong, toReady!), wrong).toBe(true);
     }
     for (const right of ["a ready order stays ready and answers 200", "a cancelled order answers 409 INVALID_TRANSITION", "a new order answers 200 with status ready", "a move that the states do not allow is refused", "a ready order can be cancelled"]) {
@@ -29,15 +29,27 @@ describe("doing something twice", () => {
   it("corrects the task and says the one answer to who stores or serves the move", () => {
     const tasks = [
       { id: "store", entityIds: ["entity:Order"], contractIds: ["contract:mark-order-ready", "contract:cancel-order"], behaviors: ["a move that the states do not allow is refused"] },
-      { id: "api", entityIds: [], contractIds: ["contract:mark-order-ready"], behaviors: ["an unknown order answers 404", "a ready order answers 409 INVALID_TRANSITION"] },
+      { id: "api", entityIds: [], contractIds: ["contract:mark-order-ready"], behaviors: ["an unknown order answers 404", "marking a ready order again answers 409 INVALID_TRANSITION"] },
       { id: "page", entityIds: [], contractIds: ["contract:mark-order-ready"], behaviors: ["a new order shows a Mark ready button"] },
     ];
     const settled = settleRepeatedMoves(tasks, moves, () => "entity:Order");
     expect(settled.tasks[0]!.behaviors).toEqual(["a move that the states do not allow is refused", "asking again to make a ready order ready is not a move: it answers 200 and changes nothing", "asking again to make a cancelled order cancelled is not a move: it answers 200 and changes nothing"]);
-    expect(settled.tasks[1]!.behaviors).toEqual(["an unknown order answers 404", "asking again to make a ready order ready is not a move: it answers 200 and changes nothing"]);
+    expect(settled.tasks[1]!.behaviors).toEqual(["an unknown order answers 404", "marking a ready order again answers 200", "asking again to make a ready order ready is not a move: it answers 200 and changes nothing"]);
     expect(settled.tasks[2]).toBe(tasks[2]);
     expect(settled.changed).toEqual(["store", "api"]);
     expect(settleRepeatedMoves(settled.tasks, moves, () => "entity:Order").changed).toEqual([]);
+  });
+
+  it.each([
+    "Changing the time of a cancelled booking is refused with 409.",
+    "A cancelled booking cannot be paid: it answers 409 BOOKING_CANCELLED.",
+    "A booking that is already cancelled cannot be paid: it answers 409 BOOKING_CANCELLED.",
+    "Eine stornierte Buchung kann nicht bezahlt werden: 409.",
+    "The list shows the booking.",
+  ])("leaves a line about something else as it is: %s", (line) => {
+    const bookings = repeatedMoves([{ table: "bookings", states: ["booked", "cancelled"] }], [{ id: "c", method: "POST", route: "/api/bookings/:id/cancel", statuses: [{ code: 200, when: "cancelled" }] }]);
+    const out = settleRepeatedMoves([{ id: "t", contractIds: ["c"], behaviors: [line] }], bookings, () => undefined);
+    expect(out.tasks[0]!.behaviors![0]).toBe(line);
   });
 
   it("sends back a written task whose edge case gives the other answer", async () => {
