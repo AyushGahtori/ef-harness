@@ -253,7 +253,7 @@ function entity(
   fields: SystemSkeleton["entities"][number]["fields"],
   relations: SystemSkeleton["entities"][number]["relations"] = [],
 ): SystemSkeleton["entities"][number] {
-  return { id, table, owner, fields, relations };
+  return { id, table, owner, fields, relations, first_row: "start: the rows the kitchen starts with" };
 }
 
 function feature(

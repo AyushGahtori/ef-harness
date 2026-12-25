@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { readProjectConfig } from "../execution/project-setup.js";
-import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "./dev-process.js";
+import { DEV_JOB_LIMITS, leaseLoopbackPort, lineForPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "./dev-process.js";
 import { PreviewJobSupervisor } from "./preview-job-supervisor.js";
 import type { SupervisedProcess, WindowsJobSupervisor } from "./ports.js";
 
@@ -25,6 +25,8 @@ export interface DevTarget {
   /** The folder the server runs in. */
   readonly dir: string;
   readonly command: string;
+  /** package.json scripts, to start the server on the port EF picks. */
+  readonly scripts?: Readonly<Record<string, string>>;
   /** The port the project usually answers on; another is taken when it is busy. */
   readonly port: number;
   /** The install line to run first, or null when the packages are already there. */
@@ -105,6 +107,7 @@ export async function devTargetOf(repoPath: string, dataDir: string): Promise<De
   return {
     dir,
     command,
+    scripts: pkg?.scripts ?? {},
     port: config?.port ?? 3000,
     install: missing ? `${config?.install ?? `${manager} install`} --ignore-scripts` : null,
   };
@@ -120,6 +123,7 @@ export class ProjectDevServer {
   private route = "/";
   private reason: string | null = null;
   private quit = false;
+  private release: (() => void) | null = null;
 
   constructor(
     private target: DevTarget,
@@ -167,6 +171,7 @@ export class ProjectDevServer {
     const jobs = this.jobs as PreviewJobSupervisor | null;
     this.jobs = null;
     this.job = null;
+    this.release?.();
     this.state = "idle";
     this.origin = null;
     this.port = null;
@@ -179,15 +184,19 @@ export class ProjectDevServer {
     try {
       if (this.job) await this.jobs?.terminate(this.job.jobId);
       if (this.target.install !== null) await this.install(this.target.install);
-      this.port = await freeLoopbackPort(this.target.port);
+      this.release?.();
+      const lease = await leaseLoopbackPort(this.target.port);
+      this.release = lease.release;
+      this.port = lease.port;
       this.set("starting");
-      this.job = await this.spawn(this.target.command, serverEnv(this.port));
+      this.job = await this.spawn(lineForPort(this.target.command, this.target.scripts ?? {}, this.port), serverEnv(this.port));
       this.origin = await waitForServer(this.job, this.port, this.target.command, this.readyTimeoutMs);
       this.port = Number(new URL(this.origin).port);
       this.set("running");
     } catch (error) {
       if (this.job) await this.jobs?.terminate(this.job.jobId);
       this.job = null;
+      this.release?.();
       this.origin = null;
       this.reason = error instanceof Error ? error.message : String(error);
       this.set("failed");

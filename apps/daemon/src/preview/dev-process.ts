@@ -10,6 +10,37 @@ export const DEV_JOB_LIMITS = { memoryBytes: 4 * 1024 * 1024 * 1024, activeProce
 
 export const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Ports given to a server of this process that may not listen on them yet. */
+const leased = new Set<number>();
+
+/**
+ * A free port that no other server EF is starting was given. Two apps that name the same port are started at once
+ * otherwise, and EF, asking after the slower one, would be answered by the other. Release it when the server is gone.
+ */
+export async function leaseLoopbackPort(wanted: number): Promise<{ readonly port: number; readonly release: () => void }> {
+  for (let next = wanted; ; ) {
+    const port = await freeLoopbackPort(next);
+    if (!leased.has(port)) {
+      leased.add(port);
+      return { port, release: () => void leased.delete(port) };
+    }
+    next = 0;
+  }
+}
+
+/**
+ * The line that starts Vite or Next on the port EF picked. Their scripts name a port of their own (every app of EF's
+ * starter names 3000), and PORT does not change it. Any other line is returned as it is.
+ */
+export function lineForPort(command: string, scripts: Readonly<Record<string, string>>, port: number): string {
+  const run = /^(pnpm|npm) run ([\w:-]+)$/.exec(command);
+  const script = run === null ? undefined : scripts[run[2]!];
+  if (run === null || script === undefined || !/^(?:vite|next (?:dev|start))(?:\s[^&|;<>]*)?$/.test(script)) return command;
+  const next = script.startsWith("next");
+  const rest = script.replace(/\s(?:--port|-p)(?:\s+|=)\d+|\s--strictPort\b/g, "");
+  return `${run[1] === "npm" ? "npx --no-install" : "pnpm exec"} ${rest} --port ${String(port)}${next ? "" : " --strictPort"}`;
+}
+
 /** The last lines a process wrote, for the person reading why it failed. */
 export function outputTail(job: SupervisedProcess, chars = 2_000): string {
   return `${job.stdout()}\n${job.stderr()}`.replace(/\u001b\[[0-9;]*m/g, "").trim().slice(-chars);
@@ -41,7 +72,7 @@ export async function freeLoopbackPort(wanted: number): Promise<number> {
       });
     });
   // A server on `::` or `0.0.0.0` does not always stop a loopback bind, so ask whether something answers too.
-  if (!(await connects(wanted, "127.0.0.1")) && !(await connects(wanted, "::1")) && (await listen(wanted)) !== null) return wanted;
+  if (wanted !== 0 && !(await connects(wanted, "127.0.0.1")) && !(await connects(wanted, "::1")) && (await listen(wanted)) !== null) return wanted;
   const picked = await listen(0);
   if (picked === null) throw new Error("no free port on this computer");
   return picked;

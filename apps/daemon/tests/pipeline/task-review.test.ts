@@ -103,10 +103,13 @@ describe("the walk through a feature's tasks", () => {
     expect(run.record).toMatchObject({ repaired: 1, open: [expect.objectContaining({ section: "returns-form" })], refused: [expect.stringContaining("F-Returns")] });
   });
 
-  it("never repairs what needs a new feature, and says when it could not run", async () => {
-    const extra = await reviewed([{ findings: [{ ...FINDING, needs_new_feature: true }] }]);
+  it("repairs what stops a case of version 1, however large; only a nice thing more waits; and says when it could not run", async () => {
+    const extra = await reviewed([{ findings: [{ ...FINDING, severity: "weak", needs_new_feature: true }] }]);
     expect(extra.asked).toHaveLength(1);
     expect(extra.record).toMatchObject({ open: [], later: [expect.objectContaining({ case: "REQ-lend" })] });
+    const large = await reviewed([{ findings: [{ ...FINDING, needs_new_feature: true }] }, { findings: [] }]);
+    expect(large.asked.map((call) => call.label)).toContain("F-Loans · walk repair");
+    expect(large.record).toMatchObject({ repaired: 1, later: [] });
 
     const off = await reviewed([], { configured: false });
     expect(off.asked).toEqual([]);

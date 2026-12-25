@@ -49,7 +49,7 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton), ...onceViolations(skeleton), ...limitViolations(skeleton)];
+  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...firstRowViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton), ...onceViolations(skeleton), ...limitViolations(skeleton)];
 }
 
 const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
@@ -104,6 +104,37 @@ function signInViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
     );
   }
   return found;
+}
+
+/** Written on the way by signing in or by EF's own bookkeeping, never picked from a list by a person. */
+const KEPT_ON_THE_WAY = /session|token|attempt|idempot|processed|log(?:s|_|$)/i;
+const ONLY_SIGNS_IN = /\/(?:log-?in|sign-?(?:in|out)|log-?out|sessions?|(?:first|reset|change|set)-?password|password(?:-?\w+)?)$/i;
+const lastWord = (route: string): string => pathKey(route.replace(/\?.*$/, "")).split("/").filter((part) => part !== ":p").at(-1)?.replace(/-/g, "_").toLowerCase() ?? "";
+const stem = (name: string): string => name.toLowerCase().replace(/ies$/, "y").replace(/s$/, "");
+
+/**
+ * A table nothing ever fills: the page shows an empty list for good, or nobody can sign in. The design says of each table
+ * how its first row comes to exist, and it must be a contract that writes, or rows the first start saves.
+ */
+function firstRowViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
+  const writes = skeleton.contracts.filter((contract) => /^(?:POST|PUT|PATCH)$/i.test(contract.method ?? ""));
+  const empty = skeleton.entities.filter((entity) => {
+    if (KEPT_ON_THE_WAY.test(entity.table)) return false;
+    const said = entity.first_row ?? "";
+    if (/^start\b/i.test(said)) return said.replace(/^start\W*/i, "").length < 10;
+    const named = writes.find((contract) => contract.id === said || contract.id === `contract:${said}`);
+    if (named !== undefined) return ONLY_SIGNS_IN.test(named.route ?? "") && /account|user|staff|member|owner|person|people/i.test(entity.table) && entity.fields.some((field) => /password/i.test(field.name) && field.nullable);
+    // Nothing is said: a POST on the same thing is clear enough.
+    return said !== "" || !writes.some((contract) => contract.method?.toUpperCase() === "POST" && stem(lastWord(contract.route ?? "")) === stem(entity.table));
+  });
+  if (empty.length === 0) return [];
+  return [
+    violation(
+      "first_row_missing",
+      `Nothing says how the first row of ${empty.map((entity) => entity.table).join(", ")} comes to exist, so a list may stay empty for good and nobody can pick from it or sign in. Give each of these entities "first_row": the id of the POST or PUT contract that adds the row, or "start: " and the exact rows the app saves at its first start when the table is empty. For what the people of this app name or change themselves (staff, items, rooms) add a contract and a place on a screen where the one who manages it adds, renames and hides them. Setting a password does not create an account.`,
+      empty.map((entity) => entity.id),
+    ),
+  ];
 }
 
 const NAMED_ROUTE = /\b(GET|POST|PUT|PATCH|DELETE) (\/[\w\-./:{}]*[\w}])/g;
@@ -220,5 +251,5 @@ function limitViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
 
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "feature_too_small" || code === "decision_unweighed" || code === "risk_missing" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "first_row_missing" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "feature_too_small" || code === "decision_unweighed" || code === "risk_missing" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }
