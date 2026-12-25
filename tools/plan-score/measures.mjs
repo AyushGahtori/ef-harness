@@ -368,6 +368,15 @@ export function unfitChecks(plan) {
 }
 
 /** The router's form where the plan names the starter's router; else the form most of the handlers have. */
+/** Unit checks that only ask whether the export is there, planned so or given up by the planner. */
+export function existenceChecks(plan) {
+  const title = "Checks that only confirm that something exists";
+  const units = plan.features.flatMap((feature) => feature.tasks.flatMap((task) => (task.checks ?? []).filter((check) => check.kind === "unit").map((check) => ({ feature, check }))));
+  if (units.length === 0) return skipped("existence_checks", title, "no unit check");
+  const offenders = units.filter(({ check }) => check.example?.assertion === "module_contract").map(({ feature, check }) => at(feature.file, `${check.id} (${check.exportName ?? "no export"})`));
+  return result("existence_checks", title, offenders, { note: `of ${units.length} unit checks` });
+}
+
 export function handlerShapes(plan) {
   const title = "Route handlers in another shape than the plan's own";
   const request = "takes a Request";
@@ -585,6 +594,7 @@ export function scorePlan(plan) {
     pageCoverage(plan),
     journeySteps(plan),
     unfitChecks(plan),
+    existenceChecks(plan),
     handlerShapes(plan),
     pagesBehindIndex(plan),
     missingDependencies(plan),

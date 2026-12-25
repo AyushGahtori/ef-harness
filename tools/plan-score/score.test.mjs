@@ -102,6 +102,7 @@ const FAULTS = [
   }],
   ["unfit_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.expected = "true")],
   ["handler_shapes", (p) => void p.docs.push({ id: "orders-route", wave: 1, goal: "Orders.", exports: ["- Exports `POST` (function): POST(req: { body: string }): { status: number }", "- Exports `GET` (function): GET(request: Request): Promise<Response>", "- Exports `PUT` (function): PUT(request: Request): Promise<Response>"] })],
+  ["existence_checks", (p) => void (p.features["F-Teas"].tasks[0].checks[0].example.assertion = "module_contract")],
   ["pages_behind_index", (p) => void p.docs.push({ id: "teas-index", wave: 1, goal: "Index.", writes: ["src/features/teas/index.ts"], exports: ["- Exports `listTeas` (function): listTeas(): Tea[]", "- Exports `TeaPage` (component): TeaPage(): JSX.Element"] })],
   ["setup_tasks", (p) => {
     p.docs[0].goal = "Auth and tenant middleware";

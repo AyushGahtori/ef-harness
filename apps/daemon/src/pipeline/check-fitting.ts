@@ -18,17 +18,17 @@ export function fitPlanChecks(
   const changed = new Map<string, { input: string; expected: string; assertion: string }>();
   for (const task of world.tasks) {
     const exports = details.get(task.id)?.detail.exports ?? [];
-    const notes: string[] = [];
+    let givenUp = 0;
     for (const check of task.checks) {
       const signature = signatureFor(check, exports);
       const fitted = signature === null ? null : fitCheck(check, signature);
       if (fitted === null) continue;
       const { note, ...example } = fitted;
       changed.set(check.id, example);
-      if (note) notes.push(note);
+      if (note) givenUp += 1;
     }
     const row = planned.get(task.id);
-    if (row && notes.length > 0) row.reviewNote = notes.join(" ");
+    if (row && givenUp > 0) row.reviewNote = `${checksOf(givenUp, "task")} that the part exists, not what it answers: its planned example did not match.`;
   }
   if (changed.size > 0) {
     for (const task of planned.values()) {
@@ -43,8 +43,12 @@ export function fitPlanChecks(
       bindKnowledgeGraph(stateDb).commitChangeSet({ origin: "planner", author: "check-fit", summary: `${String(updates.length)} checks fitted to their signatures`, nodes: updates });
     }
   }
-  return [...planned.values()].flatMap((task) => (task.reviewNote ? [task.reviewNote] : []));
+  // One sentence for the whole plan; each task's note starts with its own count.
+  const total = [...planned.values()].reduce((sum, task) => sum + (Number.parseInt(task.reviewNote ?? "", 10) || 0), 0);
+  return total === 0 ? [] : [`${checksOf(total, "plan")} that a part of the app exists, not what it answers, because ${total === 1 ? "its planned example" : "their planned examples"} did not match that part.`];
 }
+
+const checksOf = (count: number, of: "task" | "plan"): string => `${String(count)} ${count === 1 ? "check" : "checks"} of this ${of} only ${count === 1 ? "confirms" : "confirm"}`;
 
 /** Every text inside a stored value. */
 function* textsIn(value: unknown): Generator<string> {

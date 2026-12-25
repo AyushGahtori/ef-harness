@@ -38,8 +38,9 @@ describe("checks fitted to their signatures", () => {
     expect(stored("check-pickup")).toMatchObject({ assertion: "module_contract", input: "", expected: "true", export: "validatePickupAt" });
     expect(stored("check-orders")).toMatchObject({ assertion: "expect(result.orders).toEqual([])", expected: "[]" });
     expect(planned[0]!.example.assertion).toBe("module_contract");
-    expect(notes).toEqual([expect.stringContaining("only the export is checked")]);
-    expect((plan.tasks[0] as { reviewNote?: string }).reviewNote).toBe(notes[0]);
+    // Plain words and a count, no code: a person reads these.
+    expect(notes).toEqual(["1 check of this plan only confirms that a part of the app exists, not what it answers, because its planned example did not match that part."]);
+    expect((plan.tasks[0] as { reviewNote?: string }).reviewNote).toBe("1 check of this task only confirms that the part exists, not what it answers: its planned example did not match.");
     saveCheckNotes(stateDb, notes);
     expect(reviewNotes(readPlanReview(stateDb))).toEqual(notes);
     // A second pass over the same plan finds nothing to change and keeps the note.
