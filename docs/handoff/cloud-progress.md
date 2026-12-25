@@ -134,6 +134,15 @@ can show the first one again until a reload.
 71. A setting that only a test reads was asked for in `.env.example`, a file the workers could not even read.
 72. EF called a lost second order a small problem. The reviewer now says what a fault does to the person, and that decides.
 73. The bakery's shop page had no link to its order page. The final check now names pages nothing leads to; the plan is getting a part about how people get around.
+74. The example settings file, which workers may read, can hold a pasted key. A model now sees the names, never a value.
+75. If a restore failed halfway, the chosen backup could be pruned and gone.
+76. On Windows two processes starting at once compiled a helper into the same file, and one failed.
+77. Reopening EF sent two model requests by itself: it sorted its own chat line as if the person had typed it.
+78. A third bakery, planned from zero, left the owner's pages open to every customer because nobody had said "password". Pages that manage what strangers may not are now protected unless the owner says no.
+79. "On my own computer" was planned so that only that computer could open the shop. An app others use now listens on the local network, and the plan says who can reach it.
+80. Guessed addresses outlived the architect's contracts, and "no payment" became a task whose code only answers no.
+81. The risk plan promised a refresh and a backup by itself that the product plan never had.
+82. Each task brief held the brief before it, so a plan repaired after its own review was refused as too big. EF then dropped every repair without a word and wrote all task texts again, up to three times.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
