@@ -318,7 +318,11 @@ const ROUTINE_SCOPE = "Routine convention default";
 const DECIDED_BY_PAYING_IN_APP: Readonly<Record<string, { readonly option: string; readonly why: string }>> = {
   "deploy.target": { option: "managed_host", why: "People pay in the app, so it has to be on the internet." },
   "actors.roles": { option: "owner_and_admin", why: "People pay in the app, so only you may change what is sold." },
+  "integrations.external": { option: "one_named_service", why: "People pay in the app, so it is connected to a payment company." },
 };
+
+/** Another service named besides paying: then which services is still the person's to say. */
+const OTHER_SERVICE_RE = /\b(?:google|calendar|slack|sms|whatsapp|weather|maps|openai|firebase|supabase)\b/i;
 
 /** Others order or book with the person: what they see about it is not for everyone, so that is not asked. */
 const OTHERS_ORDER_RE = /\b(?:people|customers?|clients?|visitors?|guests?)\b[^.!?]{0,80}\b(?:order|book|reserve|buy)(?:s|ing)?\b/i;
@@ -444,7 +448,7 @@ export function applyAskValueDelegation(
   for (const decision of runtime.discovery.repo.listDecisions()) {
     const criterionId = decision.fields.criterion;
     const follows =
-      (inApp ? DECIDED_BY_PAYING_IN_APP[criterionId] : undefined) ??
+      (inApp && !(criterionId === "integrations.external" && OTHER_SERVICE_RE.test(said)) ? DECIDED_BY_PAYING_IN_APP[criterionId] : undefined) ??
       (criterionId === "actors.roles" && OTHERS_ORDER_RE.test(said) ? OWNER_KEEPS_THEIR_LIST : undefined);
     const technical = follows !== undefined || (PROGRAMMER_POINTS.has(criterionId) && !NAMES_TECHNOLOGY_RE.test(said));
     const onlyWhenRaised = ASKED_ONLY_WHEN_RAISED[criterionId];

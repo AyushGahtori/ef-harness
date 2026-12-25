@@ -62,36 +62,51 @@ const EXPECTED: Record<string, readonly string[]> = {
   german: ["money.how_paid"],
 };
 
+/** Sends one opening and takes the recommended answer to every card, or `pick` where a card offers it. */
+async function interview(name: string, pick = "") {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-"));
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-ws-"));
+  const adapter = { complete: async (r: { prompt: string }) => ({ text: reply(name, `${(r as { systemPrompt?: string }).systemPrompt ?? ""}\n${r.prompt}`) }) };
+  const daemon = await inProcessDaemon({
+    profileDir: profile,
+    modelGateway: createModelGateway({ providerOverride: { provider: "openai", apiKey: "sk-test" }, overrideAdapters: { discoveryPrimary: adapter, discoveryStrongerReviewer: adapter } }),
+    probeOnStartup: false, simTask: false, simStepMs: 0, handshakeMs: 500, diffNote: "x",
+  });
+  await daemon.hello();
+  await daemon.call("project.create", { workspaceDir: ws, title: "M" });
+  let end = ((await daemon.call("chat.send", { text: OPENINGS[name], target: null, clauses: [] })) as { discovery: D }).discovery;
+  const asked: string[] = [];
+  const cards: string[][] = [];
+  const seen = new Set<string>();
+  while (!end.readiness.canStart.ready && asked.length < 30 && end.currentCard) {
+    const ids = end.currentCard.questions.map((q) => q.criterionId);
+    if (ids.some((id) => !seen.has(id))) { cards.push(ids.filter((id) => !seen.has(id))); ids.forEach((id) => seen.add(id)); }
+    const q = end.currentCard.questions[0]!;
+    asked.push(q.criterionId);
+    const o = q.options.find((i) => i.id === pick) ?? q.options.find((i) => i.recommended) ?? q.options[0]!;
+    end = ((await daemon.call("discovery.answer", { questionId: q.questionId, optionsVersion: q.optionsVersion, selectedOptionIds: [o.id] })) as { discovery: D }).discovery;
+  }
+  await daemon.close();
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  fs.rmSync(ws, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  return { asked, cards, ready: end.readiness.canStart.ready };
+}
+
 describe("how many questions an app gets", () => {
   it.each(Object.keys(OPENINGS))("%s", async (name) => {
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-"));
-    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ef-count-ws-"));
-    const adapter = { complete: async (r: { prompt: string }) => ({ text: reply(name, `${(r as { systemPrompt?: string }).systemPrompt ?? ""}\n${r.prompt}`) }) };
-    const daemon = await inProcessDaemon({
-      profileDir: profile,
-      modelGateway: createModelGateway({ providerOverride: { provider: "openai", apiKey: "sk-test" }, overrideAdapters: { discoveryPrimary: adapter, discoveryStrongerReviewer: adapter } }),
-      probeOnStartup: false, simTask: false, simStepMs: 0, handshakeMs: 500, diffNote: "x",
-    });
-    await daemon.hello();
-    await daemon.call("project.create", { workspaceDir: ws, title: "M" });
-    let end = ((await daemon.call("chat.send", { text: OPENINGS[name], target: null, clauses: [] })) as { discovery: D }).discovery;
-    const asked: string[] = [];
-    const cards: string[][] = [];
-    const seen = new Set<string>();
-    while (!end.readiness.canStart.ready && asked.length < 30 && end.currentCard) {
-      const ids = end.currentCard.questions.map((q) => q.criterionId);
-      if (ids.some((id) => !seen.has(id))) { cards.push(ids.filter((id) => !seen.has(id))); ids.forEach((id) => seen.add(id)); }
-      const q = end.currentCard.questions[0]!;
-      asked.push(q.criterionId);
-      const o = q.options.find((i) => i.recommended) ?? q.options[0]!;
-      end = ((await daemon.call("discovery.answer", { questionId: q.questionId, optionsVersion: q.optionsVersion, selectedOptionIds: [o.id] })) as { discovery: D }).discovery;
-    }
-    await daemon.close();
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
-    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
-    expect(end.readiness.canStart.ready).toBe(true);
+    const { asked, cards, ready } = await interview(name);
+    expect(ready).toBe(true);
     expect([...asked].sort()).toEqual([...EXPECTED[name]!].sort());
     expect(asked.length).toBeLessThanOrEqual(6);
     expect(cards.length).toBeLessThanOrEqual(3);
+  });
+
+  it("opens the points about paying once the bakery says people pay online", async () => {
+    const { asked, ready } = await interview("bakery", "online");
+    expect(ready).toBe(true);
+    expect(asked[0]).toBe("money.how_paid");
+    expect(asked).toEqual(expect.arrayContaining(["billing.activation", "billing.refunds"]));
+    expect(asked).not.toContain("billing.fulfillment_authority");
+    expect(asked.length).toBeLessThanOrEqual(6);
   });
 });
