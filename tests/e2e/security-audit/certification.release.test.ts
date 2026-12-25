@@ -1,5 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, beforeEach, afterEach, vi } from "vitest";
 import { runSecurityAudit } from "./runner.js";
+
+// The audit judges the product's vault, not the plaintext store the test tiers switch on off Windows.
+beforeEach(() => vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", ""));
+afterEach(() => vi.unstubAllEnvs());
 
 it("passes the offline five-pillar security certification audit", async () => {
   const report = await runSecurityAudit();
