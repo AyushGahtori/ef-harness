@@ -9,14 +9,14 @@ import type { DaemonEvent } from "../../src/shell/types.js";
 describe("activity lines", () => {
   it("say which part and which attempt a model call is", () => {
     const item = describeActivity("model.thinking.started", { stage: "planning", label: "F-Core · feature-planner@1", partIndex: 2, partTotal: 5, attempt: 2 });
-    expect(item?.text).toBe("Asking the model: F-Core · feature-planner@1 (part 2 of 5, attempt 2)");
+    expect(item?.text).toBe("Asking the AI: planning a feature (part 2 of 5, attempt 2)");
     expect(item?.step).toEqual({ index: 2, total: 5 });
     expect(item?.attempt).toBe(2);
   });
 
   it("do not mention a first attempt or unknown parts", () => {
     const item = describeActivity("model.thinking.started", { stage: "architecture", label: "Architecture", attempt: 1 });
-    expect(item?.text).toBe("Asking the model: Architecture");
+    expect(item?.text).toBe("Asking the AI: designing the app");
     expect(item?.step).toBeUndefined();
   });
 

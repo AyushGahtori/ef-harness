@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ActivityItemSchema, describeActivity, type ActivityItem } from "@ef-harness/shared-contracts";
+import { ActivityItemSchema, describeActivity, type ActivityItem, type ActivityNames } from "@ef-harness/shared-contracts";
 import { redactChatText } from "../chat/send-chat.js";
 
 export interface ActivityFeedOptions {
@@ -8,6 +8,8 @@ export interface ActivityFeedOptions {
   readonly fileFor: (projectId: string) => string | null;
   readonly publish: (projectId: string, item: ActivityItem) => void;
   readonly now?: () => number;
+  /** The titles of one project's plan, so a line never shows an id. */
+  readonly namesFor?: (projectId: string) => ActivityNames | null;
   /** How many lines the file keeps. */
   readonly keep?: number;
 }
@@ -29,7 +31,7 @@ export class ActivityFeed {
 
   record(projectId: string, type: string, payload: unknown): void {
     try {
-      const draft = describeActivity(type, payload);
+      const draft = describeActivity(type, payload, this.options.namesFor?.(projectId) ?? {});
       if (!draft) return;
       const feed = this.open(projectId);
       if (!feed) return;

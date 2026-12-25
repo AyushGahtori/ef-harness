@@ -1,5 +1,7 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
+import { builtAppState } from "@ef-harness/shared-contracts";
+import { META_APP_STATE } from "../bootstrap/snapshot-sections.js";
 import { readBuildCrew } from "./build-crew.js";
 import { stackOverviewOf } from "./stack-overview.js";
 import { execGit } from "./git-exec.js";
@@ -23,7 +25,7 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { fitStoredChecks } from "../pipeline/check-fitting.js";
-import { installWaiting, prepareProject, readProjectConfig, renewJourneys, renewPlanDocuments, renewPlannedTables, renewStarter } from "./project-setup.js";
+import { installWaiting, prepareProject, readProjectConfig, renewJourneys, renewPlanDocuments, renewPlannedTables, renewStarter, renewAppFiles } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -159,6 +161,7 @@ async function runClaimedBuild(
     if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb))) {
       if (await renewPlannedTables(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { plannedTables: "renewed" } }]);
       if (await renewStarter(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { router: "added" } }]);
+      if (await renewAppFiles(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { appFiles: "written" } }]);
       const planned = self.loadWaveTasks(runtime.stateDb).map((task) => task.featureId);
       if (await renewJourneys(runtime.workspaceDir, planned)) self.emit([{ type: "build.task_debug", payload: { journeys: "renewed" } }]);
       if (await renewPlanDocuments(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { planDocuments: "renewed" } }]);
@@ -687,23 +690,20 @@ async function runClaimedBuild(
   // What the "Your app is ready" card needs. Stopped and paused builds are not ready for anything.
   const runConfig = readProjectConfig(git.repo);
   if (summary.status === "completed") closeSolvedNotes(runtime.stateDb, self.now());
-  self.emit([
-    {
-      type: "build.completed",
-      payload: {
-        ...summary,
-        waitingTasks: heldBack ? waitingTasks : 0,
-        finalCheckUnrun,
-        readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
-        unlandedFeatures,
-        // Packages were never allowed, so the app was not tried: the plugin offers to do that now.
-        needsInstall: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && installWaiting(runtime),
-        hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
-        ...(runConfig?.start ? { useCommand: runConfig.start } : {}),
-        totalSpentUsd: totalSpentUsd(self),
-      },
-    },
-  ]);
+  const ended = {
+    ...summary,
+    waitingTasks: heldBack ? waitingTasks : 0,
+    finalCheckUnrun,
+    readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
+    unlandedFeatures,
+    // Packages were never allowed, so the app was not tried: the plugin offers to do that now.
+    needsInstall: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && installWaiting(runtime),
+    hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
+    ...(runConfig?.start ? { useCommand: runConfig.start } : {}),
+    totalSpentUsd: totalSpentUsd(self),
+  };
+  if (ended.readyToLand) runtime.stateDb.setMeta(META_APP_STATE, builtAppState(ended));
+  self.emit([{ type: "build.completed", payload: ended }]);
   return summary;
 }
 

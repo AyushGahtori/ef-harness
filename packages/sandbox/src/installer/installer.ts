@@ -1,3 +1,4 @@
+import { ENV_PASSTHROUGH } from "./env.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -45,20 +46,6 @@ import { DEFAULT_MIN_AGE_HOURS, EMPTY_ADVISORIES, resolvePackageVersion, vetDepe
 const INSTALL_LIMITS = { memoryBytes: 1024 * 1024 * 1024, activeProcessLimit: 32 } as const;
 const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 const SCRIPT_TIMEOUT_MS = 2 * 60 * 1000;
-const ENV_PASSTHROUGH = [
-  "PATH",
-  "Path",
-  "PATHEXT",
-  "SystemRoot",
-  "SYSTEMROOT",
-  "WINDIR",
-  "COMSPEC",
-  "TEMP",
-  "TMP",
-  "NUMBER_OF_PROCESSORS",
-  "OS",
-  "PROCESSOR_ARCHITECTURE",
-] as const;
 
 function defaultSecretRoots(): readonly string[] {
   const home = os.homedir();

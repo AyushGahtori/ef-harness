@@ -28,7 +28,7 @@ describe("activity history", () => {
     first.record("p1", "build.task_started", { taskId: "t1", attemptNumber: 2 });
     first.record("p1", "build.check_executed", { taskId: "t1", checkId: "c1", status: "failed", failure: "2 tests failed" });
     first.record("p1", "board.snapshot", { tasks: [] });
-    expect(published.map((item) => item.text)).toEqual(["Task t1 started (attempt 2).", "Task t1: check c1 failed."]);
+    expect(published.map((item) => item.text)).toEqual(["A build step: started (attempt 2).", "A build step: a check failed."]);
 
     const after = open().since("p1");
     expect(after.latest).toBe(2);
@@ -46,9 +46,9 @@ describe("activity history", () => {
     subject.record("p1", "model.answer.checked", { stage: "architecture", label: "Architecture", accepted: false, problemCount: 20, firstProblems: ["skeleton.ok is not allowed"] });
     subject.record("p1", "model.answer.checked", { stage: "architecture", label: "Architecture", accepted: true, problemCount: 0, firstProblems: [] });
     expect(published.map((item) => [item.status, item.text])).toEqual([
-      ["done", "The model replied in 18s (Architecture)."],
-      ["rejected", "The answer was rejected: 20 problems (Architecture). Asking again."],
-      ["done", "The answer was accepted (Architecture)."],
+      ["done", "The AI answered in 18s (designing the app)."],
+      ["rejected", "The answer was rejected: 20 problems (designing the app). Asking again."],
+      ["done", "The answer was accepted (designing the app)."],
     ]);
     expect(published[1]?.reason).toBe("skeleton.ok is not allowed");
   });
@@ -100,5 +100,40 @@ describe("activity history", () => {
     expect(names.size).toBeGreaterThan(40);
     const unnamed = [...names].filter((name) => describeActivity(name, {})?.hidden === true);
     expect(unnamed).toEqual([]);
+  });
+});
+
+describe("plain lines", () => {
+  const names = {
+    task: (id: string) => ({ "add-screen": "Show the list with a form to add tasks", "task-list-model": "Keep the list of tasks" })[id],
+    feature: (id: string) => ({ "F-Delete": "Delete tasks" })[id],
+  };
+  const events: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["model.thinking.started", { stage: "discovery", label: "batch-resolve@1" }],
+    ["model.thinking.completed", { stage: "discovery", label: "opening-review@1", elapsedMs: 10 }],
+    ["model.thinking.started", { stage: "planning", label: "F-Add \u00b7 feature-planner@1", partIndex: 1, partTotal: 2 }],
+    ["model.thinking.completed", { stage: "planning", label: "add-auth-session \u00b7 task-author \u00b7 fix 9 problems" }],
+    ["model.answer.checked", { stage: "planning", accepted: false, problemCount: 2, label: "FI-APP \u00b7 task-author" }],
+    ["model.thinking.started", { stage: "discovery", label: "discovery:project-local-critic" }],
+    ["model.answer.checked", { stage: "planning", accepted: true, label: "F-Add" }],
+    ["build.phase0", { status: "gate0_pass" }],
+    ["build.wave_scheduled", { waveTaskIds: ["add-auth-session", "task-list-model"] }],
+    ["build.task_started", { taskId: "FI-APP" }],
+    ["build.task_blocked", { taskId: "FI-APP", blockedBy: ["add-screen", "task-list-model", "delete-screen"] }],
+    ["build.task_blocked", { taskId: "delete-screen", blockedBy: ["add-screen"] }],
+    ["build.check_executed", { taskId: "FI-APP", checkId: "task-contract-FI-APP", status: "pass" }],
+    ["build.check_executed", { taskId: "task-list-model", checkId: "sealed-LEAFGROUP-001-happy", status: "pass" }],
+    ["build.task_accepted", { taskId: "add-auth-session" }],
+    ["build.feature_landed", { featureId: "F-Delete" }],
+    ["build.feature_landed", { featureId: "phase0-foundation" }],
+  ];
+
+  it("never shows the name the code uses", () => {
+    const lines = events.map(([type, payload]) => describeActivity(type, payload, names)!.text);
+    for (const text of lines) expect(text).not.toMatch(/@\d|\bgate\d|task-contract|\bF-[A-Z]|\bFI-|LEAFGROUP|phase0|-author|-planner|batch-resolve|local-critic|[a-z]+-[a-z]+-(session|model|screen)\b/);
+    expect(lines).toContain('"Delete tasks" is finished and merged.');
+    expect(lines).toContain("The answer was accepted (planning a feature).");
+    expect(lines).toContain("Setup checks: passed.");
+    expect(lines).toContain('"Putting the whole app together" waits for 3 earlier steps.');
   });
 });

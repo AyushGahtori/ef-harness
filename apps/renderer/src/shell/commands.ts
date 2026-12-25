@@ -6,6 +6,7 @@ export const DASHBOARD_COMMANDS = [
   "plan-approve-start",
   "plan-approve-start-noinstall",
   "plan:forecast",
+  "land:mine",
   "plan-retry",
   "pause-build",
   "resume-build",

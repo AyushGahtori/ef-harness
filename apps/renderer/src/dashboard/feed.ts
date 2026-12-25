@@ -44,7 +44,7 @@ function shown(item: ActivityItem, filter: FeedFilter): boolean {
 
 /** What a model line was for: the words in brackets, without the "fix N problems" part. */
 function subject(item: ActivityItem): string | null {
-  const match = /\(([^()]+?)(?: · fix \d+ problems?)?\)\.?(?: Asking again\.)?$/.exec(item.text) ?? /^Asking the model: (.+?)(?: · fix \d+ problems?)?$/.exec(item.text);
+  const match = /\(([^()]+?)(?: · fix \d+ problems?)?\)\.?(?: Asking again\.)?$/.exec(item.text) ?? /^Asking the (?:model|AI): (.+?)(?: · fix \d+ problems?)?$/.exec(item.text);
   return match?.[1] ?? null;
 }
 
@@ -68,7 +68,8 @@ export function feedRows(items: readonly ActivityItem[], filter: FeedFilter): re
       continue;
     }
     const rejected = run.items.filter((item) => item.status === "rejected").length;
-    const name = run.key!.slice(run.key!.indexOf(":") + 1);
+    const about = run.key!.slice(run.key!.indexOf(":") + 1);
+    const name = `${about.charAt(0).toUpperCase()}${about.slice(1)}`;
     rows.push({
       item: newest,
       text: [name, `${String(calls)} calls`, rejected > 0 ? `${String(rejected)} rejected` : null].filter(Boolean).join(" · "),

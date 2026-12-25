@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { APP_FILES } from "@ef-harness/planner";
 import path from "node:path";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
@@ -274,7 +275,8 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
 
   // Map existing code files on disk against planned task writeScopes
   const allCodeFiles = listWorkspaceCodeFiles(input.workspaceDir);
-  const realCodeFiles = allCodeFiles.filter((f) => !TEST_OR_PLAN_HARNESS_PATH.test(f));
+  // EF writes the start script itself: it is no work of the plan.
+  const realCodeFiles = allCodeFiles.filter((f) => !TEST_OR_PLAN_HARNESS_PATH.test(f) && !APP_FILES.includes(f));
 
   const plannedScopeFiles = new Set<string>();
   const plannedScopeGlobs: RegExp[] = [];
@@ -294,10 +296,14 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
   const allCodeSet = new Set(allCodeFiles.map((f) => f.toLowerCase()));
   const existingPlannedFiles: string[] = [];
   const missingPlannedFiles: string[] = [];
+  // EF's own setup writes what its setup tasks need. A plan saved by an earlier version also lists files the setup no
+  // longer writes: nobody has to write those.
+  const setupOnly = new Set(persistedPlan.tasks.filter((task) => task.band === "phase0").flatMap((task) => task.writeScope.map(normalizeRel)));
+  for (const task of persistedPlan.tasks.filter((task) => task.band !== "phase0")) for (const scope of task.writeScope) setupOnly.delete(normalizeRel(scope));
   for (const file of plannedScopeFiles) {
     if (allCodeSet.has(file.toLowerCase()) || fs.existsSync(path.join(input.workspaceDir, file))) {
       existingPlannedFiles.push(file);
-    } else {
+    } else if (!setupOnly.has(file)) {
       missingPlannedFiles.push(file);
     }
   }

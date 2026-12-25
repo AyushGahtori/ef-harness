@@ -211,6 +211,8 @@ export const USED_BY_OTHERS = "Other people open this app from their own devices
 function readme(others: boolean): string {
   return `# The app
 
+For the person who uses it: see READ ME FIRST.md.
+
 To use it: \`npm install\` once, then \`npm run start\`. It builds the app, serves it and prints the address to open.
 ${others ? "Anyone on the same Wi-Fi as this computer can open the address printed as Network. Only the built pages and /api are sent to them." : "Only this computer can open it."}
 

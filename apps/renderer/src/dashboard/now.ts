@@ -109,7 +109,7 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
     case "plan-ready":
       return view.discovery?.planOnly ? `${PLAN_ONLY_TEXT}.` : "Your plan is ready. Review it, then start the build.";
     case "complete":
-      return "The build is complete. Open Preview to try it, or Ship to merge it.";
+      return "The build is complete. Open Result to try your app and keep it.";
     case "failed":
       if (view.work?.lastChange === "failed" && view.work.lastBuild !== "failed" && view.plan?.status !== "rejected") {
         return "Your last change did not go through. The chat says why.";

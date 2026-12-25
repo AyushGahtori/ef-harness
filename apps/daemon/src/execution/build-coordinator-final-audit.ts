@@ -37,7 +37,7 @@ import {
   type ShardRun,
   type ShardSlice,
 } from "@ef-harness/integrator";
-import { GitWorkspace } from "@ef-harness/planner";
+import { APP_FILES, isUntouchedAppFile, GitWorkspace } from "@ef-harness/planner";
 import { LocalBudgetLedger } from "@ef-harness/providers";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
@@ -328,7 +328,10 @@ export async function readCheckoutSnapshot(self: BuildCoordinator, slotPath: str
     if (!fs.existsSync(absPath)) continue;
     const stat = fs.statSync(absPath);
     if (!stat.isFile() || stat.size > 512 * 1024) continue;
-    files.push({ path: relPath, content: fs.readFileSync(absPath, "utf8") });
+    const content = fs.readFileSync(absPath, "utf8");
+    // EF's own start files are not the plan's work: nothing in them is reviewed or repaired.
+    if (APP_FILES.includes(relPath) && isUntouchedAppFile(content)) continue;
+    files.push({ path: relPath, content });
   }
   const entryFile =
     files.find((file) => file.path === "src/index.ts")?.path ?? files[0]?.path ?? "src/index.ts";

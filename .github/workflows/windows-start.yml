@@ -1,0 +1,37 @@
+# Does a new app's "Start my app.cmd" really start it on Windows (scripts/ci/try-start-file.mjs): in a folder with spaces,
+# "&" and an umlaut, without a person, again after a restart and after the folder was moved, with the saved data.
+# Started by hand: change .github/windows-start-trigger.
+name: windows-start
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/windows-start-trigger
+      - .github/workflows/windows-start.yml
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: start a new app
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - name: Install and build the planner
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec tsc -b packages/planner
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Start the app by its start file
+        run: node scripts/ci/try-start-file.mjs

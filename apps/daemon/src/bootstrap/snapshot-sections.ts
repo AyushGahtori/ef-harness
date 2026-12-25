@@ -43,13 +43,22 @@ export function projectSection(summary: ActiveProjectSummary | null): unknown {
 /** Set when a message asking for a change of a built app failed, so no screen keeps saying the build is complete. */
 export const META_LAST_CHANGE_FAILED = "last_change_failed";
 
+/** What the last finished build may be called, kept so a restart does not lose it. */
+export const META_APP_STATE = "built_app_state";
+
 export function workSection(orchestrator: PipelineOrchestrator, coordinator: BuildCoordinator, stateDb: Pick<ProjectStateDb, "getMeta">): unknown {
   return {
+    ...appStateOf(stateDb),
     ...(!coordinator.isRunning && stateDb.getMeta(META_LAST_CHANGE_FAILED) === "true" ? { lastChange: "failed" } : {}),
     planning: orchestrator.isRunning(),
     building: coordinator.isRunning,
     lastBuild: coordinator.lastRunResult?.status ?? null,
   };
+}
+
+function appStateOf(stateDb: Pick<ProjectStateDb, "getMeta">): { app?: string } {
+  const state = stateDb.getMeta(META_APP_STATE);
+  return state === "ready" || state === "untried" || state === "issues" ? { app: state } : {};
 }
 
 /** The governor only measures the computer while a build runs; outside one there is nothing to report. */

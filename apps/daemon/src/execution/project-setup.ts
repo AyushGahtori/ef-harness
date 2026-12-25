@@ -6,6 +6,7 @@
  * there itself, after the developer allows it once for the project (the Start card, the card after a build, or
  * `/build install`), and again when a package.json changes. With TypeScript installed, a task's own type errors then fail its verification.
  */
+import { packageManagerEnv } from "@ef-harness/sandbox";
 import { spawn, spawnSync } from "node:child_process";
 import { execGit } from "./git-exec.js";
 import { createHash } from "node:crypto";
@@ -14,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { TEST_RUNNER_SOURCE } from "./test-reminder.js";
-import { DATABASE_MODULE, dependencyStoreRootOf, featureJourneyTestPath, isCanonicalLockfile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
+import { appFiles, DATABASE_MODULE, dependencyStoreRootOf, featureJourneyTestPath, isCanonicalLockfile, isUntouchedAppFile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
@@ -335,7 +336,7 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
       cwd: stage,
       shell: windows,
       windowsHide: true,
-      env: { ...process.env, CI: "1" },
+      env: packageManagerEnv({ CI: "1" }),
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 10 * 60_000,
     });
@@ -433,6 +434,36 @@ export async function renewStarter(repo: string): Promise<boolean> {
   const files = server.status === 0 ? renewedStarterFiles(server.stdout.replaceAll("\r\n", "\n")) : null;
   if (files === null || (await featureWorkLanded(repo))) return false;
   await commitToIntegration(repo, new Map(Object.entries(files)), "chore: the router of the app");
+  return true;
+}
+
+/**
+ * The files the person needs to use a new app: the start files and the page that says where things are. A file of the
+ * person with the same name stays, and so does one the person changed or removed. True when something was written.
+ */
+export async function renewAppFiles(repo: string): Promise<boolean> {
+  const inBranch = (file: string) => showAt(repo, BRANCH, file);
+  const packageText = await inBranch("package.json");
+  // A command line tool has nothing to open.
+  if (packageText === null || (await inBranch("src/cli.ts")) !== null) return false;
+  let start = "";
+  try {
+    start = (JSON.parse(packageText) as PackageJson).scripts?.["start"] ?? "";
+  } catch {
+    return false;
+  }
+  const facts = { othersCanOpen: /--host[ =]0\.0\.0\.0/.test(start), database: (await inBranch(DATABASE_MODULE)) !== null };
+  const changes = new Map<string, string>();
+  for (const [file, text] of Object.entries(appFiles(facts))) {
+    const committed = await inBranch(file);
+    const local = fs.existsSync(path.join(repo, file)) ? fs.readFileSync(path.join(repo, file), "utf8") : null;
+    if ([committed, local].some((content) => content !== null && !isUntouchedAppFile(content))) continue;
+    // It was in the person's folder once and they removed it.
+    if (local === null && (await execGit(["-C", repo, "log", "HEAD", "-1", "--format=%H", "--", file])).stdout.trim() !== "") continue;
+    if (committed?.replaceAll("\r\n", "\n") !== text.replaceAll("\r\n", "\n")) changes.set(file, text);
+  }
+  if (changes.size === 0) return false;
+  await commitToIntegration(repo, changes, "chore: the start files of the app");
   return true;
 }
 

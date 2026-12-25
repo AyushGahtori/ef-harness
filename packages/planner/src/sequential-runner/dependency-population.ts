@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { packageManagerEnv } from "@ef-harness/sandbox";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -334,7 +335,7 @@ function runInstall(
       cwd,
       shell: windows,
       windowsHide: true,
-      env: { ...process.env, CI: "1" },
+      env: packageManagerEnv({ CI: "1" }),
       stdio: ["ignore", "ignore", "pipe"],
     });
     if (lowPriority && child.pid !== undefined) {

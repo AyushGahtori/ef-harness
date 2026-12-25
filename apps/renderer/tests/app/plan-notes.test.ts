@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DashboardShell } from "../../src/dashboard/DashboardShell.js";
 import { headline } from "../../src/dashboard/now.js";
+import { ReviewNotes } from "../../src/dashboard/PlanProduct.js";
 import { ActivityStore } from "../../src/shell/activity-store.js";
 import { control } from "../../src/shell/controls.js";
 import { createDaemonSnapshot } from "../../src/shell/daemon-store.js";
@@ -145,4 +146,11 @@ describe("the cost line of the plan screen", () => {
     shell.notePlanRpcResult("plan.get", { plan: null, planPreview: null, forecast: { estimatedBuildCostLowUsd: 1, estimatedBuildCostHighUsd: 2 } });
     expect(requests().at(-1)!.method).toBe("budget.status");
   });
+});
+
+it("shows every weaker part, the later ones behind one click", () => {
+  const notes = Array.from({ length: 7 }, (_, index) => `Weak part ${String(index + 1)}.`);
+  const html = renderToStaticMarkup(createElement(ReviewNotes, { notes }));
+  for (const note of notes) expect(html).toContain(note);
+  expect(html).toContain("Show 2 more");
 });
