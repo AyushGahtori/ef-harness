@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { headerView, layoutBanners, stoppedBanner, BUSY_TEXT } from "../src/gui/view-model.js";
 import { createRpcHandlers } from "../src/server/rpc-handlers.js";
 import type { EfStatus, StoppedRun } from "../src/rpc.js";
@@ -6,6 +6,19 @@ import type { EfStatus, StoppedRun } from "../src/rpc.js";
 // B8.3 and B8.4: a saved-plan read that is cheap and bounded, a busy header instead of "Starting", and the shown-plan banner.
 
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+/** The status on a fake clock: the same waits, measured in the same time, none of it slept. */
+async function timedStatus<T>(status: () => Promise<T>): Promise<{ value: T; elapsed: number }> {
+  vi.useFakeTimers();
+  const started = Date.now();
+  const pending = status().then((value) => ({ value, elapsed: Date.now() - started }));
+  await vi.advanceTimersByTimeAsync(60_000);
+  return pending;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const STOPPED_SAVED: StoppedRun = { stage: "plan_preview", error: null } as unknown as StoppedRun;
 
@@ -85,26 +98,25 @@ describe("saved-plan read uses plan.get, bounded (B8.3)", () => {
   it("reads plan.get and never snapshot.get for the saved-plan check", async () => {
     const calls: string[] = [];
     const handlers = createRpcHandlers(ports(calls, async () => ({ plan: { status: "plan_preview" } })) as never);
-    await handlers.status();
+    await timedStatus(() => handlers.status());
     expect(calls).toContain("plan.get");
     expect(calls).not.toContain("snapshot.get");
-  }, 20_000);
+  });
 
   it("a plan.get that never answers (a build is running) is not busy: the header stays ready", async () => {
     const calls: string[] = [];
     const handlers = createRpcHandlers(ports(calls, () => never<unknown>()) as never);
-    const started = Date.now();
-    const value = await handlers.status();
-    expect(Date.now() - started).toBeLessThan(10_000);
+    const { value, elapsed } = await timedStatus(() => handlers.status());
+    expect(elapsed).toBeLessThan(10_000);
     expect(value.connected).toBe(true);
     expect(value.busy).toBeFalsy();
-  }, 20_000);
+  });
 
   it("a daemon read that never answers while the pipe is up reports busy", async () => {
     const calls: string[] = [];
     const handlers = createRpcHandlers(ports(calls, async () => ({}), () => never<unknown>()) as never);
-    const value = await handlers.status();
+    const { value } = await timedStatus(() => handlers.status());
     expect(value.connected).toBe(true);
     expect(value.busy).toBe(true);
-  }, 20_000);
+  });
 });
