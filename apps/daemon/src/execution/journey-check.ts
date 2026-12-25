@@ -234,8 +234,15 @@ export function idIn(body: string): string | null {
   const inside = (value: unknown): unknown => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>).id : undefined);
   const named = Object.values(found).map(inside).filter((id) => id !== undefined);
   // Two things with an id each: which one is meant is not known, so none is guessed.
-  const id = found.id ?? inside(found.data) ?? (named.length === 1 ? named[0] : undefined);
+  // In the one answer shape the thing may sit under its own name inside `data`.
+  const data = found.data !== null && typeof found.data === "object" && !Array.isArray(found.data) ? Object.values(found.data).map(inside).filter((id) => id !== undefined) : [];
+  const id = found.id ?? inside(found.data) ?? (data.length === 1 ? data[0] : data.length === 0 && named.length === 1 ? named[0] : undefined);
   return typeof id === "number" || typeof id === "string" ? String(id) : null;
+}
+
+/** A key that makes a request count once ("clientKey") is new in each run, else the second run is a repeat. */
+export function freshKeys(body: string, run: string): string {
+  return body.replace(/("(?:client|idempotency)_?key"\s*:\s*")((?:[^"\\{}])+)"/gi, (_all, name: string, value: string) => `${name}${value.slice(0, Math.max(0, 63 - run.length))}-${run}"`);
 }
 
 /** Looks again until it holds; the app may still be drawing. Returns what was seen last when it never does. */
@@ -324,6 +331,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
     const earlierCookies = new Map<string, string>();
     let answer: { status: number; body: string } | null = null;
     let lastId: string | null = null;
+    const run = Date.now().toString(36);
     // Where the last thing done shows its result.
     let onPage = true;
     const all = (target: string): JourneyLocator => findOnPage(page!, parseTarget(target)) as JourneyLocator;
@@ -370,7 +378,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
           const response = await fetch(url, {
             method: step.method,
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
-            ...(step.body === undefined || step.method === "GET" ? {} : { body: step.body.replaceAll("{id}", lastId ?? "") }),
+            ...(step.body === undefined || step.method === "GET" ? {} : { body: freshKeys(step.body, run).replaceAll("{id}", lastId ?? "") }),
             signal: AbortSignal.timeout(30_000),
           });
           // Trying an old cookie must not change what the journey is signed in with.
