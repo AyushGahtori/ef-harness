@@ -30,12 +30,20 @@ function eachText<T>(value: T, change: (text: string) => string): T {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, eachText(item, change)])) as T;
 }
 
-export function resolveDates<T>(steps: T, today: string): T {
+/**
+ * With the day the journey was planned, a date keeps its weekday: it moves on to the next such day (a past one back), so
+ * a shop that is closed on Sundays does not fail the journey on some days of the week.
+ */
+export function resolveDates<T>(steps: T, today: string, planDay?: string): T {
   const base = dayNumber(today)!;
+  const planned = planDay === undefined ? null : dayNumber(planDay);
   return eachText(steps, (text) =>
-    text.replace(RELATIVE, (_all, sign: string | undefined, days: string | undefined) =>
-      new Date((base + (sign === "-" ? -1 : 1) * Number(days ?? 0)) * DAY_MS).toISOString().slice(0, 10),
-    ),
+    text.replace(RELATIVE, (_all, sign: string | undefined, days: string | undefined) => {
+      const offset = (sign === "-" ? -1 : 1) * Number(days ?? 0);
+      const direction = Math.sign(offset);
+      const off = planned === null || direction === 0 ? 0 : (((direction * (planned - base)) % 7) + 7) % 7;
+      return new Date((base + offset + direction * off) * DAY_MS).toISOString().slice(0, 10);
+    }),
   );
 }
 

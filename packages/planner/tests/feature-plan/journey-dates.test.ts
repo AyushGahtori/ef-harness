@@ -61,3 +61,18 @@ describe("a fixed date a plan wrote", () => {
     expect(relativeDates(steps, PLAN_DAY)).toEqual(steps);
   });
 });
+
+describe("the weekday of a planned date", () => {
+  const day = (value: string) => new Date(`${value}T00:00:00Z`).getUTCDay();
+  // Planned on a Monday for the Tuesday after.
+  const planned = relativeDates([{ do: "fill", target: "label=Date", value: "2027-01-05" }, { do: "fill", target: "label=Before", value: "2027-01-01" }, { do: "expectText", text: "{{today}}" }], "2027-01-04");
+
+  it.each(["2027-01-04", "2027-01-05", "2027-01-09", "2027-03-07"])("stays on a run on %s", (run) => {
+    const [next, past, today] = resolveDates(planned, run, "2027-01-04") as { value?: string; text?: string }[];
+    expect(day(next!.value!)).toBe(day("2027-01-05"));
+    expect(next!.value! > run).toBe(true);
+    expect(day(past!.value!)).toBe(day("2027-01-01"));
+    expect(past!.value! < run).toBe(true);
+    expect(today!.text).toBe(run);
+  });
+});
