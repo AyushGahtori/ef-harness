@@ -64,6 +64,10 @@ export function hosted(plan: ProductPlan, said: readonly string[]): boolean {
   return options.some((value) => value === "managed_host" || value === "own_servers") || plan.runs_on === "managed_host" || plan.runs_on === "own_servers";
 }
 
+/** A password rule `protectManagers` wrote: it is made again for each plan, so a plan without it lost nothing. */
+export const isPasswordRule = (rule: { readonly id: string; readonly basis: readonly string[] }): boolean =>
+  /^RULE-.*-(?:password|first-password|setup-code)$/.test(rule.id) && rule.basis.join() === "proposed";
+
 /**
  * The plan with the managing pages protected, and the owner told so. For a plan the model left open after being told:
  * the rule and the assumption are what the design and the owner see.

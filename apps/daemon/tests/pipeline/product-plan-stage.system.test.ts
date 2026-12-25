@@ -140,7 +140,7 @@ describe("the product plan step", () => {
     await makeProductPlan(input(stateDb, scripted(bakeryPlan()).gateway));
     const changed = bakeryPlan(["D1", "D2"]);
     changed.capabilities.splice(2, 1);
-    const model = scripted(changed);
+    const model = scripted({ ...changed, removed: [{ id: "CAP-mark-ready", by: "D2" }] });
     const made = await makeProductPlan(input(stateDb, model.gateway, { changes: [{ id: "dec-accounts-2", text: "No orders page for now" }] }));
     expect(model.asked[0]![0]).toContain("earlier_plan");
     expect(model.asked[0]![0]).toContain("CAP-mark-ready");
@@ -349,7 +349,8 @@ describe("nothing is lost on the way", () => {
   it.each(["Please remove cancelling orders.", "Orders should not be cancellable."])("does not put back what the owner asked to lose: %s", async (text) => {
     const stateDb = project();
     await makeProductPlan(input(stateDb, scripted(cancellable()).gateway));
-    const made = await makeProductPlan(input(stateDb, scripted(bakeryPlan(), bakeryPlan()).gateway, { changes: [{ id: "change-1", text }] }));
+    const answer = { ...bakeryPlan(), removed: [{ id: "order", by: "D2" }, { id: "RULE-cancel", by: "D2" }] };
+    const made = await makeProductPlan(input(stateDb, scripted(answer, answer).gateway, { changes: [{ id: "change-1", text }] }));
     expect(made!.plan.lifecycles[0]!.states).not.toContain("cancelled");
     expect(made!.plan.rules.map((item) => item.id)).not.toContain("RULE-cancel");
     expect(renderProductMd(made!)).not.toContain("EF kept");

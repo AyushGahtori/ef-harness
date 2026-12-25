@@ -11,9 +11,30 @@ import { TASK_WALK_PROMPT } from "../prompts/plan-review.js";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
 import type { PlanningContractSpec, PlanningRequirementSpec, PlanningStageResult, PlanningStageSuccess } from "./planning-stage.js";
-import { savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
+import { saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 const AT_ONCE = 3;
+const MAX_ROUNDS = 3;
+const APP_TASK = "FI-APP";
+
+/** A finding, the feature whose walk saw it and the feature that can change what it names. */
+interface Found {
+  readonly walked: string;
+  readonly owner: string;
+  readonly item: WalkFinding;
+}
+
+/** What only the app's own wiring can do: FI-APP is written by code from the plan, so no patch of a feature does it. */
+const forTheApp = (item: WalkFinding): boolean =>
+  item.section === APP_TASK || (item.severity === "blocks" && /FI-APP|src\/server\.ts|app entry|no (task|step) (calls|reads|passes|starts)/i.test(`${item.problem} ${item.change}`));
+
+/** A weak finding that says two parts of the plan disagree: worth one patch even alone. */
+const disagrees = (item: WalkFinding): boolean => /\b(but|whereas|while)\b|contract (names|says|asks)|does not match|disagree|differs?\b/i.test(item.problem);
+
+/** The same fault seen by two walks: the same section and the same opening words. */
+const sameFault = (item: WalkFinding): string => `${item.section}|${item.problem.toLowerCase().replace(/\W+/g, " ").trim().slice(0, 60)}`;
+
+const fixLine = (item: WalkFinding): string => `${item.problem} ${item.change}`;
 
 export interface TaskReviewInput {
   readonly gateway: ModelGateway | undefined;
@@ -126,6 +147,12 @@ async function patchFeature(
   }
 }
 
+/** Whether the project's spending cap is used up, so that no further round is started. */
+function spent(gateway: ModelGateway | undefined): boolean {
+  const summary = gateway?.routingSummary?.() as { capMicroUsd?: number; spentMicroUsd?: number; reservedMicroUsd?: number } | undefined;
+  return (summary?.capMicroUsd ?? 0) > 0 && (summary?.spentMicroUsd ?? 0) + (summary?.reservedMicroUsd ?? 0) >= summary!.capMicroUsd!;
+}
+
 /** Walks every feature's tasks and returns the plan to show: the repaired one, or the one given. */
 export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStageSuccess> {
   const ask = walkAsk(input.gateway, TASK_WALK_PROMPT, "planning", input.signal);
@@ -145,9 +172,12 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   const failed = walks.flatMap((walk) => (Array.isArray(walk.found) ? [] : [{ featureId: walk.featureId, why: walk.found.failed }]));
   const found = walks.flatMap((walk) => (Array.isArray(walk.found) ? walk.found.map((item) => ({ featureId: walk.featureId, item })) : []));
   const later = found.filter(({ item }) => item.needsNewFeature).map(({ item }) => item);
-  const now = found.filter(({ item }) => !item.needsNewFeature);
+  const ownerOf = new Map(features.flatMap(([id, feature]) => tasksOf(feature.featurePlan).map((task) => [task.id, id] as const)));
+  const place = (walked: string, item: WalkFinding): Found => ({ walked, owner: ownerOf.get(item.section) ?? walked, item });
+  const now = found.filter(({ item }) => !item.needsNewFeature).map(({ featureId, item }) => place(featureId, item));
   let open = now.map(({ item }) => item);
   let repaired = 0;
+  let handed = 0;
   let result = input.result;
   const refused: string[] = [];
   const save = (): void =>
@@ -158,6 +188,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       open,
       later,
       ...(refused.length > 0 ? { refused } : {}),
+      ...(handed > 0 ? { handed: `${String(handed)} ${handed === 1 ? "problem" : "problems"} the walk-through could not settle in the plan ${handed === 1 ? "is" : "are"} written into the task that has to solve it while it is built.` } : {}),
     });
   const notUsed = (featureId: string, why: string): void => {
     const line = `The repair of the ${featureId} tasks was not used: ${why.slice(0, 300)}`;
@@ -171,19 +202,39 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     input.keep(featureId, feature);
   };
 
-  const blocked = new Map<string, WalkFinding[]>();
-  for (const { featureId, item } of now) {
-    if (item.severity === "blocks") blocked.set(featureId, [...(blocked.get(featureId) ?? []), item]);
-  }
-  if (blocked.size > 0 && !input.signal?.aborted) {
+  const fixes = new Map<string, string[]>();
+  const hand = (taskId: string, item: WalkFinding): void => {
+    const lines = fixes.get(taskId) ?? [];
+    if (!lines.includes(fixLine(item))) fixes.set(taskId, [...lines, fixLine(item)]);
+  };
+  for (const { item } of now) if (item.severity === "blocks" && forTheApp(item)) hand(APP_TASK, item);
+  saveWalkFixes(input.stateDb, fixes);
+
+  // By the feature that owns the named task, over all walks, each fault once. FI-APP itself has no patch.
+  const patchable = now.filter(({ item }) => item.section !== APP_TASK);
+  const wanted = new Set(patchable.filter(({ item }) => item.severity === "blocks" || disagrees(item)).map(({ owner }) => owner));
+  let remaining = patchable.filter(({ owner }) => wanted.has(owner));
+  const stuck: Found[] = [];
+  const known = new Set(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => task.id)));
+  let lastBlocking = Number.POSITIVE_INFINITY;
+  let planned = false;
+
+  for (let round = 1; round <= MAX_ROUNDS && remaining.length > 0 && !input.signal?.aborted; round += 1) {
+    const blocking = remaining.filter(({ item }) => item.severity === "blocks").length;
+    // Another round only while the last one helped, and only for what stops a case.
+    if (round > 1 && (blocking === 0 || blocking >= lastBlocking || spent(input.gateway))) break;
+    lastBlocking = blocking;
+    const groups = new Map<string, Found[]>();
+    for (const one of remaining) groups.set(one.owner, [...(groups.get(one.owner) ?? []), one]);
+    const faults = (owner: string): WalkFinding[] => [...new Map(groups.get(owner)!.map((one) => [sameFault(one.item), one.item] as const)).values()];
+
     input.say?.("Repairing the tasks that stop a case");
-    const known = new Set(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => task.id)));
     const originals = new Map<string, DevCompletedFeature>();
     const patches = new Map<string, DevCompletedFeature>();
-    for (const [featureId, blocks] of blocked) {
+    for (const featureId of groups.keys()) {
       const current = input.completedFeatures[featureId]!;
-      let patch = await patchFeature(input, current, blocks, known);
-      if ("why" in patch) patch = await patchFeature(input, current, blocks, known, patch.why);
+      let patch = await patchFeature(input, current, faults(featureId), known);
+      if ("why" in patch) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
       if ("why" in patch) {
         notUsed(featureId, patch.why);
         continue;
@@ -201,7 +252,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
         let why = await input.check();
         if (why !== null) {
           use(featureId, original);
-          const second = await patchFeature(input, original, blocked.get(featureId)!, known, why);
+          const second = await patchFeature(input, original, faults(featureId), known, why);
           if ("why" in second) why = second.why;
           else {
             use(featureId, second.next);
@@ -217,43 +268,71 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       // What the checks recorded matches the plans that are kept again.
       if (originals.size === 0) await input.check();
     }
-    if (originals.size > 0) {
-      const again = await input.rerun();
-      if (!again.ok) {
-        for (const [featureId, feature] of originals) {
-          use(featureId, feature);
-          notUsed(featureId, `${again.reason}: ${again.message}`);
-        }
-        const back = await input.rerun();
-        if (back.ok) result = back;
-        else input.log?.("planning.walk_repair.went_back_failed", { why: `${back.reason}: ${back.message}` });
-      } else {
-        result = again;
-        const after = detailsOf(input.stateDb);
-        const rechecked = await inBatches([...originals.keys()], async (featureId) => {
-          const blocks = blocked.get(featureId)!;
-          const named = new Set(blocks.map((item) => item.case));
-          const feature = featureForWalk(input.completedFeatures[featureId]!.featurePlan, input, after);
-          const found2 = await ask(
-            {
-              ...feature,
-              cases: (feature.cases as { case: string }[]).filter((item) => named.has(item.case)),
-              check_again: blocks.map((item) => ({ case: item.case, step: item.step, problem: item.problem })),
-            },
-            `${featureId} · walk-through again`,
-          );
-          // Without a second walk the repair is not proven: the findings stay.
-          const still = Array.isArray(found2) ? found2.filter((item) => item.severity === "blocks" && !item.needsNewFeature && named.has(item.case)) : blocks;
-          repaired += Math.max(0, blocks.length - still.length);
-          return { featureId, still };
-        });
-        const stillBy = new Map(rechecked.map((item) => [item.featureId, item.still] as const));
-        open = [
-          ...rechecked.flatMap((item) => item.still),
-          ...now.filter(({ featureId, item }) => item.severity === "weak" || !stillBy.has(featureId)).map(({ item }) => item),
-        ];
+    stuck.push(...remaining.filter(({ owner }) => !originals.has(owner)));
+    remaining = remaining.filter(({ owner }) => originals.has(owner));
+    if (originals.size === 0) break;
+    const again = await input.rerun();
+    if (!again.ok) {
+      for (const [featureId, feature] of originals) {
+        use(featureId, feature);
+        notUsed(featureId, `${again.reason}: ${again.message}`);
       }
+      const back = await input.rerun();
+      if (back.ok) result = back;
+      else input.log?.("planning.walk_repair.went_back_failed", { why: `${back.reason}: ${back.message}` });
+      stuck.push(...remaining);
+      remaining = [];
+      break;
     }
+    result = again;
+    planned = true;
+    const after = detailsOf(input.stateDb);
+    const tasks = new Map(Object.values(input.completedFeatures).flatMap((feature) => tasksOf(feature.featurePlan).map((task) => [task.id, task] as const)));
+    const rechecked = await inBatches([...new Set(remaining.map(({ walked }) => walked))], async (walked) => {
+      const mine = remaining.filter((one) => one.walked === walked);
+      const named = new Set(mine.map(({ item }) => item.case));
+      const feature = featureForWalk(input.completedFeatures[walked]!.featurePlan, input, after);
+      // A repair made in another feature is shown to the walk that found the fault.
+      const elsewhere = [...new Set(mine.filter((one) => one.owner !== walked).map(({ item }) => item.section))].flatMap((id) => {
+        const task = tasks.get(id);
+        return task === undefined ? [] : [{ id, goal: task.goal, files: task.files, behaviors: task.behaviors, steps: after.get(id) }];
+      });
+      const found2 = await ask(
+        {
+          ...feature,
+          ...(elsewhere.length > 0 ? { tasks: [...(feature.tasks as unknown[]), ...elsewhere] } : {}),
+          cases: (feature.cases as { case: string }[]).filter((item) => named.has(item.case)),
+          check_again: mine.map(({ item }) => ({ case: item.case, step: item.step, problem: item.problem })),
+        },
+        `${walked} · walk-through again`,
+      );
+      // Without a second walk the repair is not proven: the findings stay.
+      if (!Array.isArray(found2)) return mine;
+      const weakCases = new Set(mine.filter(({ item }) => item.severity === "weak").map(({ item }) => item.case));
+      return found2
+        .filter((item) => !item.needsNewFeature && named.has(item.case) && (item.severity === "blocks" || weakCases.has(item.case)))
+        .map((item) => place(walked, item));
+    });
+    remaining = rechecked.flat();
+  }
+
+  const left = [...stuck, ...remaining];
+  const untouched = now.filter((one) => one.item.section === APP_TASK || !wanted.has(one.owner));
+  open = [...new Map([...left, ...untouched].map((one) => [sameFault(one.item), one.item] as const)).values()];
+  const blockingAtStart = new Set(now.filter(({ item }) => item.severity === "blocks").map(({ item }) => sameFault(item))).size;
+  repaired = Math.max(0, blockingAtStart - open.filter((item) => item.severity === "blocks").length);
+  // What still stops a case is put into the brief of the task it names, or of the walked feature's last task.
+  for (const one of [...left, ...untouched]) {
+    if (one.item.severity !== "blocks" || forTheApp(one.item)) continue;
+    const plan = input.completedFeatures[one.owner]!.featurePlan;
+    hand(ownerOf.has(one.item.section) ? one.item.section : plan.integration.id, one.item);
+  }
+  saveWalkFixes(input.stateDb, fixes);
+  handed = [...fixes.values()].reduce((sum, lines) => sum + lines.length, 0);
+  // Nothing was planned again, yet FI-APP's text has something new to do.
+  if (!planned && fixes.has(APP_TASK) && !input.signal?.aborted) {
+    const again = await input.rerun();
+    if (again.ok) result = again;
   }
   save();
   return result;
