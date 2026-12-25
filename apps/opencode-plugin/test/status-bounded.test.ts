@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRpcHandlers } from "../src/server/rpc-handlers.js";
 
 // B6: a connected daemon that never answers must not hang the header. Every status sub-call is bounded at 3 s and falls
-// back to the base status. Real timers: the test measures how long the header takes with a daemon that never answers.
+// back to the base status. The test measures how long the header takes with a daemon that never answers.
 
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 
@@ -45,14 +45,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The status on a fake clock: the same waits, measured in the same time, none of it slept. */
+async function timedStatus<T>(status: () => Promise<T>): Promise<{ value: T; elapsed: number }> {
+  vi.useFakeTimers();
+  const started = Date.now();
+  const pending = status().then((value) => ({ value, elapsed: Date.now() - started }));
+  await vi.advanceTimersByTimeAsync(60_000);
+  return pending;
+}
+
 describe("status with a daemon that never answers (B6)", () => {
   it("answers the header in bounded time, with each sub-call's fallback, and logs each one", async () => {
     const logs: LogLine[] = [];
     const handlers = createRpcHandlers(ports(logs, "p1") as never);
 
-    const started = Date.now();
-    const value = await handlers.status();
-    const elapsed = Date.now() - started;
+    const { value, elapsed } = await timedStatus(() => handlers.status());
 
     // Worst case, measured: models and budget (3 s), stopped run and discovery (3 s), project summary (3 s), then the saved-plan
     // read (3 s, a null phase counts as discovery). Each step answers its fallback; the header is at most ~12 s.
@@ -64,19 +71,17 @@ describe("status with a daemon that never answers (B6)", () => {
     expect(value.models.known).toBe(false);
     const steps = logs.filter((line) => line.kind === "rpc.status_step_failed").map((line) => line.data.step);
     expect(steps).toEqual(expect.arrayContaining(["models", "budget", "summary"]));
-  }, 30_000);
+  });
 
   it("does not hang on a project lookup that never answers", async () => {
     const logs: LogLine[] = [];
     const handlers = createRpcHandlers(ports(logs, null) as never);
 
-    const started = Date.now();
-    const value = await handlers.status();
-    const elapsed = Date.now() - started;
+    const { value, elapsed } = await timedStatus(() => handlers.status());
 
     // The lookup (3 s), models and budget (3 s, in parallel), then the saved-plan read (3 s, null phase): about 9 s at most.
     expect(elapsed).toBeLessThan(12_000);
     expect(value.projectId).toBeNull();
     expect(logs.some((line) => line.kind === "rpc.status_step_failed" && line.data.step === "lookup")).toBe(true);
-  }, 30_000);
+  });
 });
