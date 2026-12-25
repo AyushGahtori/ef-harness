@@ -184,6 +184,13 @@ function packageState() {
 
 const STAMP = path.join("node_modules", ".ef-packages");
 
+/** Removes a folder of this app. A link is removed as a link and never followed, so nothing outside is touched. */
+function remove(entry) {
+  if (!fs.lstatSync(entry).isDirectory()) return fs.unlinkSync(entry);
+  for (const name of fs.readdirSync(entry)) remove(path.join(entry, name));
+  fs.rmdirSync(entry);
+}
+
 function packageStamp() {
   const hash = createHash("sha256").update(process.platform + " " + process.arch);
   for (const file of ["package.json", "pnpm-lock.yaml", "package-lock.json"]) {
@@ -201,8 +208,7 @@ function install() {
   const state = packageState();
   const before = fs.existsSync(STAMP) ? fs.readFileSync(STAMP, "utf8") : null;
   if (state === "here" && (before === null || before === packageStamp())) return;
-  // Only the folder's own node_modules is removed; a link in it is removed as a link, its target stays.
-  if (state === "elsewhere") fs.rmSync("node_modules", { recursive: true, force: true });
+  if (state === "elsewhere") remove("node_modules");
   say("Installing what the app needs. The first time this takes some minutes and needs the internet.");
   const npm = fs.existsSync("package-lock.json");
   const line = npm

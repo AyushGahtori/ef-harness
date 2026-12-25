@@ -50,6 +50,7 @@ const SHARDS = {
   ],
   launchers: [
     "packages/governor/tests/human-steps/batch-command.system.test.ts",
+    "packages/planner/tests/phase0/start-script.system.test.ts",
     "apps/daemon/tests/execution/batch-paths.system.test.ts",
     "apps/daemon/tests/execution/required-tools.test.ts",
     "apps/daemon/tests/bootstrap/pipe-path-normalise.test.ts",

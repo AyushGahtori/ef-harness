@@ -33,9 +33,10 @@ function makeApp(folder: string, port: number): void {
     fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
     fs.writeFileSync(path.join(folder, file), text);
   };
-  write("package.json", JSON.stringify({ name: "app", private: true, scripts: { start: `vite build && vite preview --host 127.0.0.1 --port ${port}` }, devDependencies: { vite: "1" } }));
-  write("node_modules/vite/package.json", JSON.stringify({ name: "vite", version: "1.0.0" }));
-  write("node_modules/vite/bin/vite.js", FAKE_VITE);
+  write("package.json", JSON.stringify({ name: "app", private: true, scripts: { start: `vite build && vite preview --host 127.0.0.1 --port ${port}` }, devDependencies: { vite: "file:./fake-vite" } }));
+  // A local package, so that the first start installs it without the internet.
+  write("fake-vite/package.json", JSON.stringify({ name: "vite", version: "1.0.0" }));
+  write("fake-vite/bin/vite.js", FAKE_VITE);
   write("index.html", "<!doctype html>");
   for (const [file, text] of Object.entries(appFiles({ othersCanOpen: false, database: false }))) write(file, text);
 }
@@ -98,6 +99,23 @@ describe("the start file", () => {
     fs.renameSync(first, moved);
     const after = await start(moved);
     expect(await (await fetch(after.url)).text(), after.said).toContain("moved");
+  }, 30_000);
+
+  it("installs again when its packages point outside the folder, and leaves what they pointed at alone", async () => {
+    const base = tempDir("ef-start-link");
+    const folder = path.join(base, "app");
+    makeApp(folder, await freePort());
+    const outside = path.join(base, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "package.json"), "{}");
+    fs.mkdirSync(path.join(folder, "node_modules"));
+    // A junction on Windows, which needs no special right there.
+    fs.symlinkSync(outside, path.join(folder, "node_modules", "vite"), "junction");
+
+    const one = await start(folder);
+    expect(one.url, one.said).not.toBe("");
+    expect(one.said).toContain("Installing");
+    expect(fs.readdirSync(outside)).toEqual(["package.json"]);
   }, 30_000);
 
   it.skipIf(windows)("says in plain words where to get Node.js when there is none", async () => {
