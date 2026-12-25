@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -132,6 +133,21 @@ type DocOutcome =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly path: string; readonly problems: readonly string[]; readonly hardError?: string };
 
+function writeDocument(plansDir: string, docPath: string, markdown: string): void {
+  const filePath = path.join(plansDir, ...docPath.split("/"));
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, markdown, "utf8");
+}
+
+function readDocument(stateDb: ProjectStateDb, docPath: string): { readonly hash: string; readonly markdown: string } | null {
+  try {
+    const saved = JSON.parse(stateDb.getMeta(`design_doc:${docPath}`) ?? "null") as { hash?: unknown; markdown?: unknown } | null;
+    return typeof saved?.hash === "string" && typeof saved.markdown === "string" ? { hash: saved.hash, markdown: saved.markdown } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The size up to which the documents rendered from the plan say enough about an app. */
 export const SMALL_PLAN = { features: 3, tasks: 30 } as const;
 
@@ -174,6 +190,26 @@ export async function authorDesignDocuments(
   }
   if (bundle.documents.length === 0) return skip("no documents to author");
 
+  // A document whose facts did not change keeps the text already paid for. The architecture document is written from
+  // the shared brief, the others from their own facts.
+  const hashOf = (spec: DesignDocumentSpec): string =>
+    createHash("sha256").update(DESIGN_DOC_PROMPT_VERSION).update(designDocumentInstruction(spec))
+      .update(spec.kind === "architecture" ? JSON.stringify(bundle.shared, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value)) : "")
+      .digest("hex");
+  const outcomes: (DocOutcome | undefined)[] = new Array(bundle.documents.length);
+  const due: number[] = [];
+  for (const [index, spec] of bundle.documents.entries()) {
+    const earlier = readDocument(args.stateDb, spec.path);
+    if (earlier?.hash !== hashOf(spec)) {
+      due.push(index);
+      continue;
+    }
+    writeDocument(args.plansDir, spec.path, earlier.markdown);
+    outcomes[index] = { ok: true, path: spec.path };
+  }
+  if (due.length < bundle.documents.length) args.onLog?.("info", "planning.docs.unchanged", { kept: bundle.documents.length - due.length });
+  if (due.length === 0) return { authored: bundle.documents.map((spec) => spec.path), fallback: [], skipped: null };
+
   let parent: ModelSession;
   try {
     const sessions = args.modelGateway.sessions(new ModelSessionStore(sessionDb, args.now));
@@ -198,7 +234,6 @@ export async function authorDesignDocuments(
     return { authored: [], fallback: [], skipped: "document session could not be opened" };
   }
 
-  const outcomes: (DocOutcome | undefined)[] = new Array(bundle.documents.length);
   const total = bundle.documents.length;
   let hardFailureReason: string | null = null;
 
@@ -279,9 +314,8 @@ export async function authorDesignDocuments(
         });
         return { ok: false, path: spec.path, problems: validation.problems };
       }
-      const filePath = path.join(args.plansDir, ...spec.path.split("/"));
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, validation.markdown, "utf8");
+      writeDocument(args.plansDir, spec.path, validation.markdown);
+      args.stateDb.setMeta(`design_doc:${spec.path}`, JSON.stringify({ hash: hashOf(spec), markdown: validation.markdown }));
       args.onLog?.("info", "planning.docs.authored", {
         path: spec.path,
         words: validation.words,
@@ -319,32 +353,33 @@ export async function authorDesignDocuments(
   };
 
   try {
-    // Run the first document (ARCHITECTURE.md) alone to warm the shared L0+L1 prompt cache and
+    // Run the first document alone to warm the shared L0+L1 prompt cache and
     // fail fast if the provider is unreachable, before fanning out the rest concurrently.
-    outcomes[0] = await authorOne(0);
+    const [first, ...rest] = due as [number, ...number[]];
+    outcomes[first] = await authorOne(first);
     if (hardFailureReason !== null) {
-      for (let i = 1; i < total; i += 1) {
+      for (const i of rest) {
         outcomes[i] = {
           ok: false,
           path: bundle.documents[i]!.path,
           problems: ["skipped after an earlier model call failed"],
         };
       }
-      if (total > 1) {
+      if (rest.length > 0) {
         args.onLog?.("info", "planning.docs.stopped", {
-          path: bundle.documents[0]!.path,
-          remaining: total - 1,
+          path: bundle.documents[first]!.path,
+          remaining: rest.length,
           reason: hardFailureReason,
         });
       }
-    } else if (total > 1) {
-      const limit = Math.max(1, Math.min(args.concurrency ?? DEFAULT_CONCURRENCY, total - 1));
-      let nextIndex = 1;
+    } else if (rest.length > 0) {
+      const limit = Math.max(1, Math.min(args.concurrency ?? DEFAULT_CONCURRENCY, rest.length));
+      let nextIndex = 0;
       const worker = async (): Promise<void> => {
         while (true) {
-          const current = nextIndex;
+          const current = rest[nextIndex];
           nextIndex += 1;
-          if (current >= total) return;
+          if (current === undefined) return;
           outcomes[current] = await authorOne(current);
         }
       };
