@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ModelGateway } from "../../src/models/model-gateway.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { answerQuestions, planEnd, projectDir, sendIdea, settled } from "./gate-steps.js";
 import { replanModel } from "./replan-model.js";
@@ -75,6 +76,8 @@ function planFiles(run: GateRun, blocked: string): { sizes: Record<string, numbe
 describe("a plan made twice", () => {
   it("keeps the walk's repair, grows no brief and writes no unchanged task again", async () => {
     const { seen, answer } = host();
+    // Tasks are written only after a saved key is read; the scripted host has none.
+    const key = vi.spyOn(ModelGateway.prototype, "probeSavedProviderKey").mockResolvedValue();
     const run = await bootRun({ answer });
     // Every planning run that writes a plan: what it was asked, and the plan files as they were when it began.
     const real: { stage: PlanningStage; input: Parameters<PlanningStage["run"]>[0]; before: ReturnType<typeof planFiles> | null }[] = [];
@@ -110,6 +113,7 @@ describe("a plan made twice", () => {
       expect(planFiles(run, seen.blocked)).toEqual(second);
     } finally {
       runs.mockRestore();
+      key.mockRestore();
       await run.close();
     }
   });
