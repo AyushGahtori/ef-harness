@@ -1,6 +1,6 @@
 # EF Harness: where things stand (25 Dec 2026)
 
-**Draft. Lines marked OPEN are not finished yet.** All work is on `origin/feat/backend-plan`. Nothing is released,
+All work is on `origin/feat/backend-plan`. Nothing is released,
 tagged or merged into `main`.
 
 ## The most important question: does it build a working app?
@@ -69,16 +69,28 @@ What is still weak in it:
 
 | Group | Linux | GitHub's Windows machine |
 |---|---|---|
-| Fast | 6,651 passed, 0 failed, 23 skipped | OPEN |
-| System | 2,176 passed, 0 failed, 72 skipped | OPEN |
-| Release | 575 passed, 7 failed, 34 skipped (see below) | OPEN |
+| Fast | 6,654 passed, 0 failed, 23 skipped | 6,558 passed, 0 failed, 1 skipped |
+| System | 2,176 passed, 0 failed, 72 skipped | 2,215 passed, 0 failed, 4 skipped |
+| Release | 575 passed, 7 failed, 34 skipped (see below) | see the next two rows |
+| The other Windows groups: key storage, sandbox, launchers, crash and restart, release proof, desktop app | Windows only | 688 passed, 0 failed, 5 skipped |
+| Start-up speed | in the release row | 2 passed, **3 failed** |
 | Misbehaving model | 30 of 30 | Passed |
 | Whole path, idea to finished app | 20 runs in a row passed | Passed |
 | Whole path in the browser | 3 of 3 | Passed |
-| Installer: build, silent install, first start | Windows only | Passed |
+| Installer: build, silent install, first start | Windows only | 26 passed, 0 failed |
 
-The 7 release failures on Linux: six tests need a copy of OpenCode's own source code that this machine does not have, and
-one is a speed limit (EF's backend must start within 0.8 seconds; the machine was busy with two other EF projects).
+Both rounds ran on the same final code (Windows: commit 688db61f, run 51837492250).
+
+The 7 release failures on Linux: six tests need a copy of OpenCode's own source code that this machine does not have, so
+they have never passed in the cloud. One is a speed limit: EF's backend must start within 0.8 seconds. It took 1.04
+beside other tests, and 0.66 alone, which passes.
+
+The 3 failures on Windows are all speed limits. The shipped backend took 0.96 seconds. Nothing broke, it is only slower
+than our own goal.
+
+**Found in the last hours:** after a crash EF could refuse to start, because Windows had given its old process number to
+another program. Fixed. Before that, the test that kills EF at random moments failed twice on Windows. After it, it passed
+24 of 24 runs (10 kills each). One of the two failures looks like a slow test machine, so the cause is not proven for both.
 
 A skipped test is not a passed test. The skipped ones need Windows, an account that is not root, or files this machine
 does not have. "Tested on GitHub's Windows machine" is not the same as tested on a user's PC.

@@ -160,7 +160,7 @@ can show the first one again until a reload.
 97. After a crash EF could refuse to start: the lock held only the process number, and another program had it. Fixed in `process-lock.ts`, with a test.
 98. One page crash was repaired again for every page and width (about 25 calls in `todo5` after the first repair had fixed it). `MendedErrors` now knows page crashes, and a crash names the app's file.
 
-State on 25 December, evening: planning fixes are finished with number 96, then the code is frozen. Next: the to-do app from zero to "completed" on the frozen code, all tests once on Linux and Windows, the report.
+State on 25 December, 20:00 UTC: done. The to-do list (`todo5`) was built to "completed" on the final code, the bakery was planned again (`shop5`), all tests ran on Linux and Windows on 688db61f, and `final-report.md` has the numbers. What is left needs the owner.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

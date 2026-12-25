@@ -6,7 +6,7 @@
 
 EF Harness is a Windows app. It interviews you until it understands the project, turns that into a plan, then builds the app on your PC with a team of AI workers and checks every piece before merging it.
 
-**This is a developer preview. No release has been published yet.** In our own test it took "a simple to-do list app" from the first question to a working app, and later added due dates to it. That test ran on Linux, with an AI model answering through a test connection. A whole build with a normal AI account on a user's Windows PC has not been shown yet.
+**This is a developer preview. No release has been published yet.** In our own test it took "a simple to-do list app" from the first question to a working app, and later added due dates to it. It also built a small bakery shop with orders. Those tests ran on Linux, with an AI model answering through a test connection. A whole build with a normal AI account on a user's Windows PC has not been shown yet.
 
 <p align="center">
   <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
