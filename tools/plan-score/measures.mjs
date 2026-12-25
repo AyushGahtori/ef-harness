@@ -1,6 +1,9 @@
 // The measures. Each returns { id, title, value, offenders, toRead, note }. `value` is null when nothing could be
 // checked, and is then printed as "not checked": a 0 always means that something was looked at and nothing was found.
 
+// The same comparison the planner makes. Older Node cannot read the source; then the build is used.
+const fit = await import("../../packages/planner/src/task-author/check-fit.ts").catch(() => import("../../packages/planner/dist/task-author/check-fit.js"));
+
 const result = (id, title, offenders, extra = {}) => ({ id, title, value: offenders.length, offenders, toRead: [], note: "", ...extra });
 const skipped = (id, title, note) => ({ id, title, value: null, offenders: [], toRead: [], note });
 const at = (where, text) => ({ where, text: String(text).replace(/\s+/g, " ").trim().slice(0, 200) });
@@ -341,6 +344,29 @@ export function journeySteps(plan) {
   return result("journey_steps", title, once(offenders), { toRead: once(toRead), note: "only placeholders and ids written in advance are checked; nothing is run" });
 }
 
+export function unfitChecks(plan) {
+  const title = "Checks that do not fit their function";
+  const docs = new Map(plan.taskDocs.map((d) => [d.id, d]));
+  const offenders = [];
+  let seen = 0;
+  for (const feature of plan.features) {
+    for (const task of feature.tasks) {
+      const exports = [...(docs.get(task.id)?.text ?? "").matchAll(/^- Exports `([^`]+)` \([^)]*\): (.+)$/gm)].map((m) => ({ name: m[1], signature: m[2] }));
+      for (const check of task.checks ?? []) {
+        const example = check.example ?? {};
+        const one = { id: check.id, kind: check.kind, exportName: check.exportName, input: example.input ?? "", expected: example.expected ?? "", assertion: example.assertion ?? "" };
+        const signature = one.kind === "unit" && one.assertion !== "module_contract" ? fit.signatureFor(one, exports) : null;
+        if (signature === null) continue;
+        seen += 1;
+        const why = fit.misfits(one, signature);
+        if (why.length > 0) offenders.push(at(feature.file, `${one.id} calls ${fit.callOf(one)}, but ${signature.text}: it ${why.join(" and ")}`));
+      }
+    }
+  }
+  if (seen === 0) return skipped("unfit_checks", title, "no unit check whose function has a signature in a task file");
+  return result("unfit_checks", title, offenders, { note: `of ${seen} unit checks with a signature` });
+}
+
 export function missingDependencies(plan) {
   const title = "Tasks naming another feature's route without depending on it";
   const owned = plan.contracts.filter((c) => !c.stub && c.feature);
@@ -528,6 +554,7 @@ export function scorePlan(plan) {
     routeConflicts(plan),
     pageCoverage(plan),
     journeySteps(plan),
+    unfitChecks(plan),
     missingDependencies(plan),
     setupTasks(plan),
     requirementsWithoutTask(plan),

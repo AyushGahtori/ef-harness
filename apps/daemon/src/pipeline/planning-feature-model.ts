@@ -1,5 +1,7 @@
 /** PlanningStage: the feature-model port (model guard, feature sessions, task author). */
 
+import { fitPlanChecks } from "./check-fitting.js";
+import { saveCheckNotes } from "./plan-walk.js";
 import { isTransientNetworkError, networkRetryDelaysWithin, withNetworkRetry } from "./network-retry.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
@@ -892,7 +894,9 @@ export async function authorTaskDetails(
       model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
       calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
     };
-    if (mutations.length === 0 || options.signal?.aborted) return;
+    if (options.signal?.aborted) return;
+    saveCheckNotes(self.stateDb, fitPlanChecks(self.stateDb, featurePlans, world, authored));
+    if (mutations.length === 0) return;
     kg.commitChangeSet({
       origin: "planner",
       author: "task-author@1",

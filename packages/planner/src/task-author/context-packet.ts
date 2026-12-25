@@ -1,3 +1,4 @@
+import { callOf } from "./check-fit.js";
 import type { JourneyStep } from "../feature-plan/journey-steps.js";
 import {
   catalogFrom,
@@ -16,6 +17,10 @@ export interface AuthorCheck {
   readonly input: string;
   readonly expected: string;
   readonly assertion: string;
+  /** The export a unit check calls. */
+  readonly exportName?: string;
+  /** That call in one line, as the task author is shown it. */
+  readonly call?: string;
 }
 
 export interface AuthorTask {
@@ -170,6 +175,7 @@ function readableTask(task: AuthorTask): AuthorTask {
     behaviors: task.behaviors.map(readable),
     checks: task.checks.map((check) => ({
       ...check,
+      ...(check.kind === "unit" && check.exportName && check.assertion !== "module_contract" ? { call: readable(callOf(check)) } : {}),
       input: readable(check.input),
       expected: readable(check.expected),
       assertion: readable(check.assertion),
