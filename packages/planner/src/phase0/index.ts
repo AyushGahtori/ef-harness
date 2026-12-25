@@ -6,6 +6,7 @@ export { Phase0ExecutionController } from "./controller.js";
 export type { Phase0ControllerDeps } from "./controller.js";
 export { Phase0Error, isPhase0Error } from "./errors.js";
 export { filesForTask, TOKEN_ROLE_NAMES, USED_BY_OTHERS } from "./foundation-files.js";
+export { APP_FILES, appFiles, isUntouchedAppFile, READ_ME, START_CMD, START_SCRIPT, START_SH, type AppFacts } from "./start-files.js";
 export { GitIntegrationRepo, runGit, writeTree } from "./git-repo.js";
 export type { GitResult, MergeOutcome } from "./git-repo.js";
 export { LocalGitleaksScanner } from "./gitleaks.js";

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { APP_FILES } from "@ef-harness/planner";
 import path from "node:path";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
@@ -274,7 +275,8 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
 
   // Map existing code files on disk against planned task writeScopes
   const allCodeFiles = listWorkspaceCodeFiles(input.workspaceDir);
-  const realCodeFiles = allCodeFiles.filter((f) => !TEST_OR_PLAN_HARNESS_PATH.test(f));
+  // EF writes the start script itself: it is no work of the plan.
+  const realCodeFiles = allCodeFiles.filter((f) => !TEST_OR_PLAN_HARNESS_PATH.test(f) && !APP_FILES.includes(f));
 
   const plannedScopeFiles = new Set<string>();
   const plannedScopeGlobs: RegExp[] = [];
