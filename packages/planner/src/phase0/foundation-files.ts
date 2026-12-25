@@ -206,6 +206,17 @@ function isPlainPageStack(stackOverview?: string): boolean {
 /** Said in the stack overview when others than the owner use the app: it listens on the local network. */
 export const USED_BY_OTHERS = "Other people open this app from their own devices.";
 
+/** How the owner starts what was built, in the app's own folder. */
+function readme(others: boolean): string {
+  return `# The app
+
+To use it: \`npm install\` once, then \`npm run start\`. It builds the app, serves it and prints the address to open.
+${others ? "Anyone on the same Wi-Fi as this computer can open the address printed as Network. Only the built pages and /api are sent to them." : "Only this computer can open it."}
+
+\`npm run dev\` is for changing the code. It stays on this computer.
+`;
+}
+
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
   const viteReact = isViteReactStack(stackOverview);
@@ -288,6 +299,7 @@ export function filesForTask(
             "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
             "src/styles/base.css": BASE_STYLES,
             "vite.config.ts": VITE_CONFIG,
+            "README.md": readme((stackOverview ?? "").includes(USED_BY_OTHERS)),
             "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
             "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
           }

@@ -12,8 +12,9 @@ How to judge version 1:
 - "owner_documents" is what the owner gave you to read: what it asks for counts like their own words. "cut_for_length" says what was left out of your input. "already_built" features exist: each is a capability of version 1 with that title. A capability of the earlier plan stays unless the owner asked to remove it; then it is "no" with that change in "basis".
 - A capability is something a person does. Settings that only hold constants, "platform" and "compliance" are not capabilities.
 - Do not invent accounts, payments, messages, exports or admin screens nobody needs.
+- An assumption never promises a setting, a switch or a page that version 1 does not have. What the owner may want otherwise, they ask EF to change.
 - Where an app runs is not who reaches it: an app on the owner's computer that others use is opened from their own devices on the same Wi-Fi. Never write a rule or assumption that keeps such an app to that one computer.
-- One app, two kinds of people: when people without an account use it and somebody manages things in it (sees names or phone numbers others entered, changes prices, moves orders), protect the managing pages with a password: that person has "signs_in": true, an acceptance case shows that somebody without the password gets the sign-in instead, and an assumption says the owner can switch the password off. Only the owner saying they want no password changes this ("customers need no account" is about customers). An app one person uses alone needs none.
+- One app, two kinds of people: when people without an account use it and somebody manages things in it (sees names or phone numbers others entered, changes prices, moves orders), protect the managing pages with a password: that person has "signs_in": true, an acceptance case shows that somebody without the password gets the sign-in instead, and an assumption says these pages ask for a password. Only the owner saying they want no password changes this ("customers need no account" is about customers). An app one person uses alone needs none.
 - For every thing the app keeps, think it through as its users: adding the first and then a second one, changing it, hiding it and getting it back, finding it again, telling two of them apart. What version 1 needs of that is part of an acceptance case.
 - When one person acts on what another entered, ask what they must know to do it: whose is it, by when, how to reach them. If the owner did not say, decide the smallest answer and write it in "assumptions".
 
@@ -51,4 +52,4 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
  "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.8.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.9.0", text: PRODUCT_PLAN_PROMPT_TEXT });

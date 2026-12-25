@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — strangers and a manager in one app: the manager's pages are not left open
 import { describe, expect, it } from "vitest";
-import { architectProductLines, renderProductMd, workerQualityLines, ownerWantsNoPassword, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
+import { withoutEmptyPromises, architectProductLines, renderProductMd, workerQualityLines, ownerWantsNoPassword, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
 import { bakeryPlan } from "./bakery.js";
 
 const facts: ProductPlanFacts = { decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }], exclusions: ["no_payments"] };
@@ -36,6 +36,12 @@ describe("owner pages in an app strangers use", () => {
     expect(protectManagers(plan, [])).toEqual(plan);
   });
 
+  it("lets only the computer the app runs on choose the first password", () => {
+    const at = protectManagers(open(), ["Runs on the owner's own computer."]);
+    expect(at.rules.find((item) => item.id === "RULE-owner-first-password")?.text).toContain("only from the computer the app runs on");
+    expect(protectManagers(open(), ["Runs on a hosting service."]).rules.map((item) => item.id)).not.toContain("RULE-owner-first-password");
+  });
+
   it("leaves an app one person uses alone", () => {
     const raw = bakeryPlan();
     raw.actors = [{ name: "owner", wants: "to keep a list", signs_in: false }];
@@ -55,6 +61,7 @@ describe("an app others use on the owner's computer", () => {
     expect(architectProductLines(plan(), { screens: true, answers: home }).join("\n")).toContain("0.0.0.0");
     expect(workerQualityLines(plan(), { screens: true, answers: home }).join("\n")).toContain("QUAL-reachable");
     expect(renderProductMd({ plan: plan(), problems: [], sources: { D1: home[0]! } })).toContain("same Wi-Fi");
+    expect(renderProductMd({ plan: plan(), problems: [], sources: { D1: home[0]! } })).toContain("npm run start");
   });
 
   it("is not kept to one computer by the plan's own words", () => {
@@ -63,4 +70,26 @@ describe("an app others use on the owner's computer", () => {
     expect(validateProductPlan(parseProductPlan(raw)!, facts).join(" ")).toContain("RULE-local");
   });
 
+});
+
+describe("an assumption that promises what is not there", () => {
+  const promise = () => {
+    const raw = bakeryPlan();
+    raw.assumptions.push({ text: "The owner's pages ask for a password", why: "Others use the app", if_wrong: "The owner can switch the password off in the owner settings" });
+    return parseProductPlan(raw)!;
+  };
+
+  it("is sent back, and taken out when the model keeps it", () => {
+    expect(validateProductPlan(promise(), facts).join(" ")).toContain("promises something version 1 does not have");
+    const plan = withoutEmptyPromises(promise());
+    expect(plan.assumptions.at(-1)!.if_wrong).toBe("Ask EF to change it");
+    expect(validateProductPlan(plan, facts)).toEqual([]);
+  });
+
+  it("stays where version 1 has the switch", () => {
+    const raw = bakeryPlan();
+    raw.assumptions.push({ text: "Orders are open", why: "x", if_wrong: "The owner can turn ordering off in the settings" });
+    raw.capabilities[2]!.story = "The owner sees the orders and can switch ordering off in the settings.";
+    expect(validateProductPlan(parseProductPlan(raw)!, facts)).toEqual([]);
+  });
 });

@@ -699,6 +699,7 @@ async function runClaimedBuild(
         // Packages were never allowed, so the app was not tried: the plugin offers to do that now.
         needsInstall: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && installWaiting(runtime),
         hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
+        ...(runConfig?.start ? { useCommand: runConfig.start } : {}),
         totalSpentUsd: totalSpentUsd(self),
       },
     },

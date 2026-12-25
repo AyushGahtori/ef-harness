@@ -96,6 +96,14 @@ describe("the ready card", () => {
     expect(h.said.join("\n")).toContain("running at http://127.0.0.1:3000/");
   });
 
+  it("says how the owner starts the app themselves, and that Preview stays on this computer", async () => {
+    const h = harness();
+    await h.emit(10, "build.completed", { ...DONE, useCommand: "pnpm run start" });
+    const said = JSON.stringify(h.cards[0]);
+    expect(said).toContain("pnpm run start");
+    expect(said).toContain("this computer only");
+  });
+
   it("says what the browser saw, or why it did not look, with the pictures' folder at the end", async () => {
     const h = harness();
     const shot = (viewport: number, ok: boolean) => ({ route: "/", viewport, path: path.join("shots", "run-1", `home-${viewport}.png`), ok });
