@@ -17,6 +17,18 @@ export interface NavScreen {
   readonly calls: readonly string[];
   readonly signed_in?: boolean;
   readonly reached_from?: readonly PageLink[];
+  /** The page's own short title, in the plan's language. */
+  readonly title?: string;
+}
+
+/** What is read of a contract, in the draft's spelling or the planner's. */
+export interface NavContract {
+  readonly id?: string | undefined;
+  readonly method?: string | undefined;
+  readonly route?: string | undefined;
+  readonly request_type?: string | undefined;
+  readonly requestType?: string | undefined;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string | undefined; readonly error_code?: string | undefined }[] | undefined;
 }
 
 export interface NavPage {
@@ -33,15 +45,43 @@ export interface NavPlan {
   readonly publicMenu: readonly { readonly route: string; readonly words: string }[];
   readonly signedMenu: readonly { readonly route: string; readonly words: string }[];
   readonly signOut: boolean;
+  /** The pages where a password is typed to get in: sign-in, sign-up, first-run setup. */
+  readonly entrances: readonly string[];
   /** Links inside a page, as the architect named them. */
   readonly links: readonly (PageLink & { readonly to: string })[];
   readonly problems: readonly string[];
 }
 
+// Addresses are the second witness: what a page and its routes do counts first.
 const SIGN_IN = /(?:sign|log)-?in\b/i;
-const SETUP = /(?:set-?up|first-run|sign-?up|register)\b/i;
+const SIGN_UP = /(?:sign-?up|register)\b/i;
+const SETUP = /(?:set-?up|first-run)\b/i;
 const PRIVATE = /^\/(?:owner|admin|staff|manage|dashboard|account|settings)\b/i;
-const LEAVES = /(?:sign|log)-?out|DELETE\s+\S*session/i;
+const LEAVES = /(?:sign|log)-?out|DELETE\s+\S*(?:session|auth)/i;
+const PASSWORD = /\bpass(?:word|wort|phrase)\w*\s*\??\s*:/i;
+/** An error that says there can be only this one account. */
+const ONLY_ONE = /(?:OWNER|ADMIN|SETUP)_?(?:EXISTS|SET|DONE)|ALREADY_(?:SET|CONFIGURED|INITIALI)/i;
+const takesPassword = (contract: NavContract): boolean => PASSWORD.test(contract.request_type ?? contract.requestType ?? "");
+const creates = (contract: NavContract): boolean => takesPassword(contract) && (contract.statuses ?? []).some((status) => status.code === 201 || status.code === 409);
+const onlyOne = (contract: NavContract): boolean => creates(contract) && (contract.statuses ?? []).some((status) => ONLY_ONE.test(status.errorCode ?? status.error_code ?? ""));
+const signsIn = (contract: NavContract): boolean => takesPassword(contract) && !creates(contract);
+
+/** Which page is the sign-in, the sign-up and the first-run setup; undefined where it cannot be told. */
+function entrancesOf(screens: readonly NavScreen[], contracts: readonly NavContract[]): { signIn?: string; signUp?: string; setup?: string } {
+  const seen = screens
+    .filter((item) => item.signed_in !== true)
+    .map((item) => {
+      const called = contracts.filter((contract) => item.calls.some((call) => call === contract.id || call === `${contract.method ?? ""} ${contract.route ?? ""}`));
+      const password = called.filter(takesPassword);
+      const inward = password.some(signsIn);
+      const role = password.some(onlyOne) && !inward ? "setup" : password.some(creates) && !inward ? "signUp" : inward ? "signIn" : SETUP.test(item.route) ? "setup" : SIGN_UP.test(item.route) ? "signUp" : SIGN_IN.test(item.route) ? "signIn" : null;
+      return { route: item.route, role };
+    });
+  const out: { signIn?: string; signUp?: string; setup?: string } = {};
+  for (const { route, role } of seen) if (role !== null) out[role as "signIn"] ??= route;
+  return out;
+}
+
 const fixed = (route: string): boolean => !/[:[{*]/.test(route);
 
 function nameOf(route: string): string {
@@ -51,22 +91,25 @@ function nameOf(route: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function navPlan(screens: readonly NavScreen[], contracts: readonly { readonly route?: string | undefined; readonly method?: string | undefined }[]): NavPlan {
+export function navPlan(screens: readonly NavScreen[], contracts: readonly NavContract[]): NavPlan {
   const routes = new Set(screens.map((item) => item.route));
-  const signIn = screens.find((item) => SIGN_IN.test(item.route))?.route;
-  const setup = screens.find((item) => SETUP.test(item.route))?.route;
-  const entry = (route: string): boolean => route === signIn || route === setup;
+  const { signIn, signUp, setup } = entrancesOf(screens, contracts);
+  const entry = (route: string): boolean => route === signIn || route === setup || route === signUp;
   const signedIn = (item: NavScreen): boolean => !entry(item.route) && (item.signed_in ?? PRIVATE.test(item.route));
-  const links = screens.flatMap((item) => (item.reached_from ?? []).filter((link) => routes.has(link.from) && link.words.trim() !== "").map((link) => ({ ...link, to: item.route })));
+  const titles = new Map(screens.map((item) => [item.route, item.title ?? nameOf(item.route)] as const));
+  const named = screens.flatMap((item) => (item.reached_from ?? []).filter((link) => routes.has(link.from) && link.words.trim() !== "").map((link) => ({ ...link, to: item.route })));
+  // A new account is made from the sign-in page.
+  const links = signIn !== undefined && signUp !== undefined && !named.some((link) => link.to === signUp) ? [...named, { from: signIn, words: titles.get(signUp)!, to: signUp }] : named;
   const signed = screens.filter(signedIn).map((item) => item.route);
   const open = screens.filter((item) => !signedIn(item)).map((item) => item.route);
-  const words = (route: string): string => links.find((link) => link.to === route)?.words ?? nameOf(route);
+  const words = (route: string): string => links.find((link) => link.to === route)?.words ?? titles.get(route)!;
   const home = signed.find(fixed);
-  // A menu of one entry is no menu.
-  const publicPages = open.filter((route) => fixed(route) && !entry(route)).map((route) => ({ route, words: words(route) }));
-  const publicMenu = [...publicPages, ...(signed.length > 0 && signIn !== undefined ? [{ route: signIn, words: "Sign in" }] : [])];
+  // A menu of one entry is no menu. Without a sign-in page, a sign-up page is like any other.
+  const publicPages = open.filter((route) => fixed(route) && !(entry(route) && (route !== signUp || signIn !== undefined))).map((route) => ({ route, words: words(route) }));
+  const publicMenu = [...publicPages, ...(signed.length > 0 && signIn !== undefined ? [{ route: signIn, words: words(signIn) }] : [])];
   const signedMenu = signed.filter(fixed).map((route) => ({ route, words: words(route) }));
-  const signOut = signed.length > 0 && contracts.some((item) => LEAVES.test(`${item.method ?? ""} ${item.route ?? ""}`));
+  const inward = new Set(contracts.filter(signsIn).map((item) => item.route));
+  const signOut = signed.length > 0 && contracts.some((item) => LEAVES.test(`${item.method ?? ""} ${item.route ?? ""}`) || (item.method === "DELETE" && inward.has(item.route)));
 
   const ways = (route: string): { from: string | null; text: string }[] => [
     ...links.filter((link) => link.to === route).map((link) => ({ from: link.from, text: `"${link.words}" on ${link.from}` })),
@@ -95,11 +138,13 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly { rea
   }
   if (screens.length > 1) {
     for (const route of routes) {
-      if (!reached.has(route)) problems.push(`screens: nobody can reach ${route}. Say in its reached_from which page links to it and with which words.`);
+      // Behind a sign-in that was not recognised, nothing can be said.
+      if (!reached.has(route) && !(signIn === undefined && signed.includes(route))) problems.push(`screens: nobody can reach ${route}. Say in its reached_from which page links to it and with which words.`);
     }
   }
-  if (signed.length > 0 && signIn === undefined) problems.push("screens: pages need sign-in and there is no sign-in page. Add it.");
-  if (signed.length > 0 && !signOut) problems.push("contracts: there is no way to sign out. Add the sign-out contract.");
+  // Said only when it is certain: a page that cannot be recognised may well be the one.
+  if (signed.length > 0 && signIn === undefined && contracts.some(signsIn)) problems.push("screens: pages need sign-in and no page calls the sign-in route. Add the sign-in page, with that route in its calls.");
+  if (signed.length > 0 && signIn !== undefined && !signOut && !contracts.some((item) => item.method === "DELETE")) problems.push("contracts: there is no way to sign out. Add the sign-out contract.");
 
   const pages = screens.map((item) => ({
     route: item.route,
@@ -111,7 +156,7 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly { rea
     ...(start === undefined ? [] : [`Visitors start at ${start}.`]),
     ...(signed.length > 0 && signIn !== undefined ? [`Signed-in people start at ${signIn}${home === undefined ? "" : ` and land on ${home}`}.`] : []),
   ];
-  return { starts, pages, publicMenu, signedMenu, signOut, links, problems };
+  return { starts, pages, publicMenu, signedMenu, signOut, entrances: [signIn, signUp, setup].filter((route) => route !== undefined), links, problems };
 }
 
 /** What whoever draws the menu and the pages is told: the exact links with their words. */
@@ -119,27 +164,48 @@ export function navLines(nav: NavPlan, frame: string): string[] {
   if (nav.pages.length < 2) return [];
   const list = (menu: NavPlan["publicMenu"]): string => menu.map((item) => `"${item.words}" to ${item.route}`).join(", ");
   const signed = nav.pages.some((page) => page.signedIn);
+  // In another language the button is worded by whoever draws it.
+  const english = nav.publicMenu.every((item) => !nav.entrances.includes(item.route) || /sign|log/i.test(item.words));
+  const leave = english ? '"Sign out", which goes to /' : "a button to sign out, in the app's language, which goes to /";
   return [
-    `Menu (${frame}, on every page): ${signed ? "signed out: " : ""}${list(nav.publicMenu)}.${signed ? ` Signed in: ${list(nav.signedMenu)}${nav.signOut ? ', and "Sign out", which goes to /' : ""}.` : ""} ${nav.starts.join(" ")}`,
+    `Menu (${frame}, on every page): ${signed ? "signed out: " : ""}${list(nav.publicMenu)}.${signed ? ` Signed in: ${list(nav.signedMenu)}${nav.signOut ? `, and ${leave}` : ""}.` : ""} ${nav.starts.join(" ")}`,
     ...nav.links.map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
   ];
 }
 
-/** Where a page is reached by a link, the first journey that types its address clicks the link instead: that proves it. */
+const PASSWORD_FIELD = /pass|kennwort|pin\b/i;
+const SIGN_OUT = /sign ?out|log ?out|abmelden/i;
+
+/** Whether the person may be signed in after this step. Once a password went in, only a clear sign-out ends it. */
+function signedAfter(signed: boolean, step: JourneyStep, at: string, entrances: readonly string[]): boolean {
+  if (step.do === "fill") return signed || PASSWORD_FIELD.test(step.target) || entrances.includes(at);
+  if (step.do === "click") return signed && !SIGN_OUT.test(step.target);
+  if (step.do !== "request") return signed;
+  if (step.method === "DELETE" && /session|auth|log-?out|sign-?out/i.test(step.path)) return false;
+  return signed || PASSWORD_FIELD.test(step.body ?? "");
+}
+
+/**
+ * Where a page is reached by a link, the first journey that types its address clicks the link instead: that proves it.
+ * Only while nobody is signed in, when the link is surely on its page; when in doubt the typed address stays.
+ */
 export function linkedJourneys<T extends readonly JourneyStep[] | undefined>(journeys: readonly T[], nav: NavPlan): T[] {
   const signed = new Set(nav.pages.filter((page) => page.signedIn).map((page) => page.route));
   const menu = nav.publicMenu.length > 1 ? nav.publicMenu.filter((item) => item.route !== "/").map((item) => ({ from: "/", words: item.words, to: item.route })) : [];
-  // Only between pages anyone may open: a journey cannot be sure it is signed in at this point.
   const left = [...nav.links, ...menu].filter((link) => !signed.has(link.from) && !signed.has(link.to) && fixed(link.from) && fixed(link.to));
   const used = new Set<string>();
-  return journeys.map((journey) =>
-    journey?.flatMap((step): JourneyStep[] => {
-      const link = step.do === "goto" ? left.find((item) => item.to === step.path && !used.has(item.to)) : undefined;
+  return journeys.map((journey) => {
+    let inside = false;
+    let at = "";
+    return journey?.flatMap((step): JourneyStep[] => {
+      const link = step.do === "goto" && !inside ? left.find((item) => item.to === step.path && !used.has(item.to)) : undefined;
+      if (step.do === "goto") at = step.path;
+      inside = signedAfter(inside, step, at, nav.entrances);
       if (link === undefined) return [step];
       used.add(link.to);
       return [{ do: "goto", path: link.from }, { do: "click", target: `role=link[name=${link.words}]` }];
-    }) as unknown as T,
-  );
+    }) as unknown as T;
+  });
 }
 
 /** The screens of a draft or of the stored screen nodes, whatever else they hold. */
@@ -159,6 +225,7 @@ export function navScreens(raw: readonly unknown[]): NavScreen[] {
         calls: Array.isArray(value.calls) ? value.calls.map(String) : [],
         ...(typeof value.signed_in === "boolean" ? { signed_in: value.signed_in } : {}),
         ...(reached.length > 0 ? { reached_from: reached } : {}),
+        ...(typeof (value.page_title ?? value.title) === "string" && String(value.page_title ?? value.title).trim() !== "" ? { title: String(value.page_title ?? value.title).trim() } : {}),
       },
     ];
   });
