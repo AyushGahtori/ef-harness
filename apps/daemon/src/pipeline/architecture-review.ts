@@ -2,7 +2,7 @@
  * The walk through the accepted design (PRODUCT-PLAN-STAGE.md, section 5): a reviewer walks every case, what it
  * finds is patched by section once, and only those cases are walked again. It never stops planning.
  */
-import { applyRepairResponse, buildRepairInstruction, consistencyPlanOfDesign, findInconsistencies, fitOwnerWords, inVersionOne, violation, withCalledConsumers, type ProductPlan } from "@ef-harness/planner";
+import { applyRepairResponse, buildRepairInstruction, consistencyPlanOfDesign, findInconsistencies, fitOwnerWords, inVersionOne, violation, type ProductPlan } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
 import { ARCHITECTURE_WALK_PROMPT } from "../prompts/plan-review.js";
@@ -92,16 +92,6 @@ function signInFaults(draft: string): WalkFinding[] {
   }
 }
 
-/** A patched design goes back with each address's users as its pages call it: code knows that, so no model is asked. */
-function withUsers(draft: string): string {
-  try {
-    const fixed = withCalledConsumers(JSON.parse(draft));
-    return fixed === null ? draft : JSON.stringify(fixed);
-  } catch {
-    return draft;
-  }
-}
-
 /** Runs the design stage, then walks what it accepted. Returns the repaired design when the repair passes every check. */
 export async function runReviewedArchitecture(
   stage: ArchitectureStage,
@@ -176,16 +166,15 @@ async function repair(
     });
     const outcome = applyRepairResponse(reply.text, draft);
     if (outcome.kind !== "draft") return null;
-    const text = withUsers(outcome.draft);
     // The patched draft stands in for the model: the stage checks it, and keeps the first design when it fails.
     const { initialDraftRaw: _seed, initialViolations: _found, ...clean } = input;
     const result = await stage.run({
       ...clean,
       revisionId: `${input.revisionId ?? "arch"}-walk`,
-      model: { complete: () => text },
+      model: { complete: () => outcome.draft },
       keepExistingFeatures: true,
     });
-    return result.status === "accepted" ? { draft: text, result } : null;
+    return result.status === "accepted" ? { draft: outcome.draft, result } : null;
   } catch (error) {
     if (deps.signal?.aborted) throw error;
     return null;

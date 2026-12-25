@@ -1,4 +1,4 @@
-/** The parts of an accepted design that can be checked before there is one task, and the user lists code can set right. */
+/** The parts of an accepted design that can be checked before there is one task. */
 import type { ConsistencyPlan } from "./types.js";
 
 type Json = Record<string, unknown>;
@@ -33,23 +33,4 @@ export function consistencyPlanOfDesign(draft: unknown): ConsistencyPlan {
     operations: "",
     documents: [],
   };
-}
-
-/**
- * The design with each address's users as its pages say: the features whose pages call it are added, and one that no
- * page of its own calls is taken out when others do. No model is needed for that. Null when nothing was wrong.
- */
-export function withCalledConsumers(draft: unknown): Json | null {
-  const design = record(draft);
-  const screens = consistencyPlanOfDesign(design).screens;
-  let changed = false;
-  const contracts = list(design.contracts).map((contract) => {
-    const callers = [...new Set(screens.filter((screen) => screen.calls.includes(text(contract.id)) && screen.owner !== "").map((screen) => screen.owner))];
-    if (callers.length === 0) return contract;
-    const listed = texts(contract.consumers);
-    if (callers.every((id) => id === contract.producer || listed.includes(id)) && listed.every((id) => callers.includes(id))) return contract;
-    changed = true;
-    return { ...contract, consumers: callers };
-  });
-  return changed ? { ...design, contracts } : null;
 }

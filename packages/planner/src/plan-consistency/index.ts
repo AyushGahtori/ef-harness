@@ -25,5 +25,5 @@ export function openForOwner(findings: readonly Finding[]): string[] {
 }
 
 export { consistencyPlanOf } from "./from-gold.js";
-export { consistencyPlanOfDesign, withCalledConsumers } from "./design.js";
+export { consistencyPlanOfDesign } from "./design.js";
 export type * from "./types.js";
