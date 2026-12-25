@@ -836,8 +836,26 @@ const DRIVER_PREFIX = [
   '  if (fs.existsSync(schema)) db.exec(fs.readFileSync(schema, "utf8"));',
   "  return db;",
   "}",
-  "function withPlace(args, params) {",
+  // A route handler gets a real Request. The check may name the cookie, headers, body, url and params; a sentence
+  // names nothing, so it gets the bare request.
+  'function requestOf(value, method) {',
+  '  if (value instanceof Request) return value;',
+  '  const given = value !== null && typeof value === "object" ? value : {};',
+  '  const verb = String(given.method || method);',
+  '  const headers = Object.assign({}, given.headers, given.cookie ? { cookie: String(given.cookie) } : {});',
+  '  const sends = given.body !== undefined && verb !== "GET" && verb !== "HEAD";',
+  '  if (sends) headers["content-type"] = headers["content-type"] || "application/json";',
+  '  const body = sends ? (typeof given.body === "string" ? given.body : JSON.stringify(given.body)) : undefined;',
+  '  return new Request(new URL(String(given.url || SPEC.routePath || "/"), "http://app.test"), { method: verb, headers: headers, body: body });',
+  "}",
+  "function withPlace(args, params, name) {",
   '  const isDb = (p) => /^(?:\\w+\\.)?DatabaseSync$/.test(p.type) || (p.type === "" && /^(?:db|database)$/i.test(p.name));',
+  '  const isRequest = (p) => p.type === "Request";',
+  '  if (params.length > 0 && isRequest(params[0])) {',
+  '    const given = args.length > 0 && args[0] !== null && typeof args[0] === "object" ? args[0] : {};',
+  '    const method = /^(?:GET|POST|PUT|PATCH|DELETE)$/.test(name) ? name : SPEC.httpMethod || "GET";',
+  '    return [requestOf(args[0], method), { params: given.params || {} }].slice(0, Math.max(1, params.length));',
+  "  }",
   "  if (!params.some(isDb) && args.length >= params.length) return args;",
   '  const isNow = (p) => /^(?:now|today)(?:Utc|Iso|Ms|Date|Text)?$/i.test(p.name);',
   "  const given = args.slice(); const out = [];",
@@ -912,7 +930,7 @@ const DRIVER_PREFIX = [
   "    try { parsed = JSON.parse(SPEC.input); } catch { ok = false; }",
   "    if (ok && Array.isArray(parsed)) args = parsed; else if (ok) args = [parsed]; else args = [SPEC.input];",
   "  }",
-  '  if (!plain) args = withPlace(args, parametersOf(fs.readFileSync(entry, "utf8"), name, fn));',
+  '  if (!plain) args = withPlace(args, parametersOf(fs.readFileSync(entry, "utf8"), name, fn), name);',
   "  let observed;",
   '  const throwsSpec = typeof SPEC.expected === "string" ? /^(?:throws|rejects)\\b\\s*([\\s\\S]*)$/i.exec(SPEC.expected.trim()) : null;',
   // A fixed value is its own answer.
@@ -930,6 +948,11 @@ const DRIVER_PREFIX = [
   '    emit("fail", "threw", null, message);',
   "  }",
   '  if (throwsSpec) emit("fail", "assertion", observed, "the call did not throw");',
+  // A handler's answer is read as its status and body.
+  "  if (typeof Response === \"function\" && observed instanceof Response) {",
+  '    const text = await observed.text(); let body = text; try { body = JSON.parse(text); } catch {}',
+  "    observed = { status: observed.status, body: body };",
+  "  }",
   "  if (observed && typeof observed === \"object\" && typeof observed.status === \"number\" && typeof SPEC.expected === \"number\" && observed.status === SPEC.expected) {",
   "    observed = observed.status;",
   "  }",
@@ -964,6 +987,7 @@ export function buildDriverSource(spec: AcceptanceCheckSpec, checkoutPath?: stri
   const part = spec.surface === "unit" ? assertedPart(spec.assertion) : null;
   if (part !== null) payload.part = part;
   if (httpMethodMatch?.[1]) payload.httpMethod = httpMethodMatch[1].toUpperCase();
+  if (entryKind === "http_route") payload.routePath = spec.entryPoint.trim().replace(/^\w+\s+/, "");
   if (spec.exportName !== undefined) payload.exportName = spec.exportName;
   if (spec.args !== undefined) payload.args = spec.args;
   return `const SPEC = ${JSON.stringify(payload)};\n${CHECK_IMPORT_HOOKS}\n${DRIVER_PREFIX}`;

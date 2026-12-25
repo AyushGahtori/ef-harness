@@ -39,7 +39,7 @@ const NEEDS: WiringEntry[] = [
 ];
 
 /** A repository where both features are already merged on harness/integration; `edit` plays the wiring agent. */
-async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => void, moreChecks: Readonly<Record<string, object>> = {}) {
+async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => void, moreChecks: Readonly<Record<string, object>> = {}, moreFiles: Readonly<Record<string, string>> = {}) {
   const profileDir = tempProfile("ef-wire-prof-");
   const workspaceDir = tempProfile("ef-wire-ws-");
   cleanup.push(profileDir, workspaceDir);
@@ -51,7 +51,7 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
     const git = (...args: string[]) =>
       spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@local", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true });
     if (!fs.existsSync(path.join(root, ".git"))) git("init", "-q");
-    for (const [file, text] of Object.entries({ "src/nav.ts": NAV, "src/features/books.ts": fn("books"), "src/features/lists.ts": fn("lists"), "src/menu.ts": MENU })) {
+    for (const [file, text] of Object.entries({ "src/nav.ts": NAV, "src/features/books.ts": fn("books"), "src/features/lists.ts": fn("lists"), "src/menu.ts": MENU, ...moreFiles })) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       fs.writeFileSync(path.join(root, file), text);
     }
@@ -83,7 +83,7 @@ async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => v
     const calls: string[] = [];
     const taskExecutor: BuildTaskExecutor = async ({ worktreePath, writeScope, brief }) => {
       calls.push(brief);
-      expect(writeScope).toEqual(["src/nav.ts"]);
+      expect(writeScope).toEqual(["src/nav.ts", ...Object.keys(moreFiles)]);
       edit(worktreePath);
     };
     const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
@@ -121,6 +121,17 @@ describe("wiring the shared files", () => {
     expect(result.landed).toContain('"/books"');
     expect(result.landed).toContain('"/lists"');
     expect(result.landed).toContain('"/"');
+  }, 300_000);
+
+  it("sees the server addresses the last task connected in the server file, and asks for the pages only", async () => {
+    const api: WiringEntry = { featureId: "feat-books", kind: "route", path: "/api/books/:id", symbol: "PATCH", files: ["src/features/books.ts"] };
+    const server = 'import { books as changeBook } from "./features/books";\nexport const handle = (id: string): string => changeBook(id);\n';
+    const result = await wire([...NEEDS, api], writeNav(nav(link("/books", "Books"), link("/lists", "Lists"))), {}, { "src/server.ts": server });
+
+    expect(result.sha).not.toBeNull();
+    expect(result.calls).toHaveLength(1);
+    expect(result.calls[0]).toContain("nav at /books");
+    expect(result.calls[0]).not.toContain("/api/books");
   }, 300_000);
 
   it("rejects an answer that leaves the first feature's page out, and asks the developer", async () => {

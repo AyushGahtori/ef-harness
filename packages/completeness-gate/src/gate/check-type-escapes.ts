@@ -1,6 +1,6 @@
 import type { AddedLine } from "./diff-lines.js";
 import { makeFinding } from "./findings.js";
-import { isGeneratedOrSeed, normalizePath } from "./path-match.js";
+import { isGeneratedOrSeed, isTestPath, normalizePath } from "./path-match.js";
 import type { AllowedEscape, StaticAuditFinding } from "./types.js";
 
 export interface EscapeFile {
@@ -23,6 +23,9 @@ const ESCAPE_PATTERNS: readonly { kind: string; pattern: RegExp }[] = [
   { kind: "eslint-disable", pattern: /\beslint-disable\b/ },
 ];
 
+/** A loose type in a test can hide no fault from the people who use the app; switching the compiler off still counts. */
+const LOOSE_TYPES = new Set(["as-any", "explicit-any"]);
+
 export function scanTypeEscapes(
   files: readonly EscapeFile[],
   justifiedNotes: readonly string[],
@@ -39,6 +42,7 @@ export function scanTypeEscapes(
       const note = justifiedNote(file.lines, added.line, allowedNotes);
       for (const escape of ESCAPE_PATTERNS) {
         if (!escape.pattern.test(added.text)) continue;
+        if (LOOSE_TYPES.has(escape.kind) && isTestPath(path)) continue;
         if (note) {
           allowed.push({ file: path, line: added.line, kind: escape.kind, noteId: note });
           continue;
@@ -50,7 +54,7 @@ export function scanTypeEscapes(
             line: added.line,
             column: 1,
             snippet: added.text.trim().slice(0, 180),
-            message: `Type or lint escape "${escape.kind}" has no justified task-note reference.`,
+            message: `Type or lint escape "${escape.kind}" has no justified task-note reference. Remove it: give the value its real type, or check an unknown value before using it.`,
             remediation:
               "Remove the escape, or attach a kernel-approved task note such as // reason: T07-note-1.",
           }),

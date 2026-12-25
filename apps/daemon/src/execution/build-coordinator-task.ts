@@ -1,5 +1,7 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
+import { testFileOf } from "@ef-harness/planner";
+import { dropFailingOwnTest, takeOutOfCommit } from "./test-reminder.js";
 import { crashOf } from "./build-coordinator-verify.js";
 import { checkoutForChecks, META_PACKAGE_INSTALL } from "./project-setup.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
@@ -243,8 +245,9 @@ export async function runSingleTask(
       }
     }
 
-    // The first retry starts from the rejected work and fixes it (S5); a later one starts clean.
-    const rejected = tried === 2 ? self.retryCandidates.get(task.taskId) : undefined;
+    // The try after a rejection starts from the rejected work and fixes it (S5); when that one is rejected too, the next
+    // starts clean. A try that stopped as blocked left nothing to carry and does not count.
+    const rejected = !self.carriedFiles.has(task.taskId) ? self.retryCandidates.get(task.taskId) : undefined;
     self.retryCandidates.delete(task.taskId);
     self.carriedFiles.delete(task.taskId);
     if (rejected !== undefined) {
@@ -615,6 +618,7 @@ export async function runSingleTask(
       const more = again
         ? await widenScope({ db: runtime.stateDb, repo: runtime.workspaceDir, base: baseCommitSha, taskId: task.taskId, scope: task.writeScope, reason: blockedBecause })
         : [];
+      if (more.length > 0) self.foundWhenBlocked.set(task.taskId, blockedBecause);
       const said = `The last worker stopped and said it was blocked: ${blockedBecause}${more.length > 0 ? ` You may now write ${more.join(", ")} too.` : ""}`;
       self.recordInboxFinding(runtime.stateDb, task.taskId, "The worker says it is blocked", said);
       self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
@@ -623,7 +627,7 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: again ? "retry" : "failed" };
     }
 
-    const candidateSha = git.commitAll(
+    let candidateSha = git.commitAll(
       worktreePath,
       `feat(${task.featureId}): ${task.title}\n\nEF-Feature: ${task.featureId}\nEF-Task: ${task.taskId}`,
     );
@@ -651,7 +655,7 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: "failed" };
     }
 
-    const { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(
+    let { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(
       git,
       baseCommitSha,
       candidateSha,
@@ -688,7 +692,16 @@ export async function runSingleTask(
       },
     ]);
 
-    if (!staticAuditReport.passed) {
+    // On the last attempt a fault that is only in the worker's own test does not fail the task: the test goes, and
+    // the plan's checks judge the code.
+    const ownTest = testFileOf(task.writeScope);
+    const onlyTheTest = tried > Math.max(0, self.runOptions?.maxRetriesPerTask ?? 2) && ownTest !== null && staticAuditReport.findings.every((finding) => finding.file === ownTest);
+    if (!staticAuditReport.passed && onlyTheTest) {
+      candidateSha = await takeOutOfCommit(worktreePath, ownTest);
+      workspaceFiles = workspaceFiles.filter((file) => file.path !== ownTest);
+      changedFiles = changedFiles.filter((file) => file.path !== ownTest);
+      noteDroppedTest(self, runtime, task, attemptId, ownTest, staticAuditReport.findings.map((finding) => finding.message).join(" "));
+    } else if (!staticAuditReport.passed) {
       const findingSummary = staticAuditReport.findings
         .map((f) => `${f.ruleId} ${f.file}:${String(f.line)} ${f.message}`)
         .join("; ");
@@ -841,6 +854,9 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: "retry" };
     }
 
+    const dropped = await dropFailingOwnTest({ engine: sandbox.engine, attemptId, featureId: task.featureId, worktreePath, writeScope: task.writeScope });
+    if (dropped !== null) noteDroppedTest(self, runtime, task, attemptId, dropped.file, dropped.output);
+
     // Squash the verified leaf onto harness/f/<feature>. Integration is a separate, queued step.
     const screenBearing = plan.checks.some(
       (check) => check.surface === "browser" || check.kind === "ui",
@@ -850,10 +866,10 @@ export async function runSingleTask(
       self.integrateLeafCommit(
         runtime.workspaceDir,
         task,
-        candidateSha,
+        dropped?.commitSha ?? candidateSha,
         checkId,
         requirementId,
-        workspaceFiles,
+        dropped === null ? workspaceFiles : workspaceFiles.filter((file) => file.path !== dropped.file),
         { accepted: verification.accepted, screenBearing },
       ),
     );
@@ -1044,12 +1060,13 @@ export function buildHintLadderFeedback(
 
 const RETRY_FEEDBACK_CHARS = 3_000;
 
-function retryFeedbackSection(feedback: string | undefined, carried: readonly string[] | undefined): string {
+function retryFeedbackSection(feedback: string | undefined, carried: readonly string[] | undefined, found?: string): string {
   if (!feedback) return "";
+  const before = found === undefined || feedback.includes(found) ? "" : `\nAn earlier try found this, and it is still part of the work: ${found.slice(0, 1_000)}`;
   const next = carried
     ? `Your files from that attempt are still in the worktree: ${carried.join(", ")}. Read them, fix only what is reported, then submit.`
     : "The worktree has been reset, so write the complete change again.";
-  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. ${next}`;
+  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. ${next}${before}`;
 }
 
 /** Puts a rejected attempt's changes back, uncommitted. Empty when they no longer apply. */
@@ -1096,7 +1113,7 @@ export function compileNarrowBrief(
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
   // Seen before the first line of code: what will be done to the finished app, and what must show.
-  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
+  const feedback = `${journeyForWorker(runtime.stateDb, task.taskId === "FI-APP" ? null : task.featureId)}${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId), self.foundWhenBlocked.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   let detail: unknown;
   let planned = "";
@@ -1201,4 +1218,11 @@ export function emitCodedFiles(
       // A file-list listener must not stall the worker.
     }
   }
+}
+
+/** A removed test is never removed quietly: it is in the inbox and in the activity list. */
+function noteDroppedTest(self: BuildCoordinator, runtime: ActiveProjectRuntime, task: PlannedTaskRow, attemptId: string, file: string, detail: string): void {
+  const note = `The test ${file}, written by the worker of "${task.title}", stayed wrong on its last try. EF removed that file so the build could go on; the plan's own checks judge the task.`;
+  self.recordInboxFinding(runtime.stateDb, task.taskId, note, detail);
+  self.emit([{ type: "build.task_test_dropped", payload: { taskId: task.taskId, attemptId, file, detail } }]);
 }
