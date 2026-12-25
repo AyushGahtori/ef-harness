@@ -162,6 +162,8 @@ can show the first one again until a reload.
 
 State on 25 December, 20:00 UTC: done. The to-do list (`todo5`) was built to "completed" on the final code, the bakery was planned again (`shop5`), all tests ran on Linux and Windows on 688db61f, and `final-report.md` has the numbers. What is left needs the owner.
 
+**26 and 27 December:** the owner has no Windows PC and wants the work to go on. The jobs, their order and what may be cut are in `two-day-plan.md`. Up to three Sonnet helpers at medium effort; the test AI is only Haiku at low or medium. DeepSeek is not used without a yes of the owner.
+
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
 A read-only review by a fresh agent found six more faults (wrong Google sign-in message, lost build output between

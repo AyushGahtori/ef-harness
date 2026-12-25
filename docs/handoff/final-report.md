@@ -56,6 +56,9 @@ The bakery was planned once more from zero on the newest code, with the same sma
 The plan says what version 1 does, what comes later, what it will not do and why, who may do what, and what EF assumed.
 The owner's pages have a password, and customers order without an account.
 
+**Correction, later the same evening:** the plan does not contradict the owner, but it contradicts itself in many places,
+and EF's own plan check did not notice. The list and the work on it are in `two-day-plan.md`.
+
 What is still weak in it:
 
 - Three rules that forbid something ("nothing is paid in the app") are shown as "no task yet (open point)". That reads
@@ -116,7 +119,7 @@ correct apps broken. So about one fault in fourteen of these kinds can still sli
 - A crash report of EF can still name no file when the browser does not say where it happened.
 - Apps built before 25 December do not get the new protection of the database on the Wi-Fi by themselves.
 - Older versions in the public git history contain personal folder paths.
-- Lint shows 485 old findings, nearly all unused names. None is a proven fault.
+- Lint shows about 513 old findings: 308 unused names, 144 imports across layers that should not be, 35 loose types.
 - The desktop app itself could not be built in the cloud session, only on GitHub's machine.
 
 ## What only you can do
