@@ -136,6 +136,8 @@ export interface ConnectionsPanelProps {
   readonly view: DaemonView;
   readonly callRpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   readonly cliLogsLive: readonly CliRunLogEntry[];
+  /** What a test draws the screen with; the panel reads its own otherwise. */
+  readonly initialCatalog?: unknown;
 }
 
 const EF_ROLES: readonly { readonly id: string; readonly label: string; readonly hint: string }[] = [
@@ -170,10 +172,11 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
   view,
   callRpc,
   cliLogsLive,
+  initialCatalog,
 }: ConnectionsPanelProps) {
   const [subTab, setSubTab] = useState<"subs" | "keys" | "routing" | "console">("subs");
-  const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [catalog, setCatalog] = useState<CatalogPayload | null>((initialCatalog as CatalogPayload | undefined) ?? null);
+  const [loading, setLoading] = useState(initialCatalog === undefined);
   const [probing, setProbing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
@@ -658,10 +661,89 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
 
   const activeKey = routing.activeBackend ? `${routing.activeBackend.kind}:${routing.activeBackend.id}` : null;
   const readyCount = allTargets.filter((t) => t.ready).length;
+  const connected = allTargets.find((t) => t.ready)?.label ?? null;
+  const chosenCompany = catalog?.apiProviders.find((p) => p.id === keyProvider) ?? null;
   const runningCliCount = mergedLogs.filter((r) => r.status === "running").length;
 
   return (
     <fieldset className="ef-dash-panel ef-plain-fieldset" data-panel="connections" disabled={view.link?.offline === true}>
+      <div className="ef-card glow-cyan" data-connect-first="true" style={{ marginBottom: 14, padding: "14px 16px" }}>
+        <h2 className="ef-section-title" style={{ fontSize: 17 }}>Connect your AI</h2>
+        <p style={{ fontSize: 13, margin: "0 0 10px" }}>
+          {connected
+            ? `You are connected (${connected}). Nothing else is needed. You can add another key here.`
+            : "EF needs an AI service to plan and build your app. The simplest way: make a key on the website of an AI company and paste it here. You pay that company for what you use."}
+        </p>
+        <div className="ef-conn-controls-grid">
+          <label className="ef-conn-field">
+            <span>AI company</span>
+            <select className="ef-conn-input" value={keyProvider} onChange={(e) => setKeyProvider(e.target.value)}>
+              {(catalog?.apiProviders ?? []).map((p) => (
+                <option key={p.id} value={p.id}>{p.displayName}</option>
+              ))}
+            </select>
+          </label>
+          <label className="ef-conn-field">
+            <span>Name for this key (you may leave it empty)</span>
+            <input type="text" className="ef-conn-input" value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} />
+          </label>
+          <label className="ef-conn-field" style={{ gridColumn: "span 2" }}>
+            <span>Your key (it is stored on this computer, locked by Windows)</span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="password"
+                className="ef-conn-input"
+                style={{ flex: 1 }}
+                placeholder="Paste the key here"
+                value={rawKey}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRawKey(val);
+                  const detected = detectProviderFromPrefix(val);
+                  if (detected) setKeyProvider(detected);
+                }}
+              />
+              <button type="button" className="ef-btn primary-cyan" disabled={savingKey || rawKey.trim().length < 6} onClick={() => void handleSaveApiKey()}>
+                {savingKey ? "Checking…" : "Save key"}
+              </button>
+            </div>
+          </label>
+        </div>
+        {chosenCompany ? (
+          <p style={{ fontSize: 12, color: "var(--efd-text-muted)", margin: "8px 0 0" }}>No key yet? Make one at {chosenCompany.consoleUrl.replace(/^https:\/\//, "")}</p>
+        ) : null}
+      </div>
+
+      {/* Inline Feedback Toast / Banner */}
+      {notice ? (
+        <div
+          className={`ef-card ${notice.kind === "error" ? "glow-amber" : notice.kind === "ok" ? "glow-emerald" : "glow-cyan"}`}
+          style={{ marginBottom: 12, padding: "9px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+        >
+          <span style={{ fontSize: 12.5, color: notice.kind === "error" ? "var(--efd-rose)" : notice.kind === "ok" ? "var(--efd-emerald)" : "var(--efd-cyan)" }}>
+            {notice.text}
+          </span>
+          <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {loading && !catalog ? (
+        <div className="ef-card" style={{ padding: 24, textAlign: "center", color: "var(--efd-text-muted)" }}>
+          Looking for your AI connections…
+        </div>
+      ) : !loading && !catalog ? (
+        <div className="ef-card" style={{ padding: 24, textAlign: "center", color: "var(--efd-text-muted)", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+          <div>EF could not read your connections.</div>
+          <button type="button" className="ef-btn primary-cyan" onClick={() => void loadCatalog(false)}>
+            Try again
+          </button>
+        </div>
+      ) : null}
+
+      <details className="ef-plan-details" data-other-ways="true">
+        <summary>Other ways to connect</summary>
       {/* Top Active Switcher & Seamless Toggle Strip */}
       <div className="ef-card glow-cyan" style={{ marginBottom: 14, padding: "12px 16px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -759,34 +841,6 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           {readyCount} ready · {catalog?.saved.filter((c) => c.enabled).length ?? 0} keys
         </span>
       </div>
-
-      {/* Inline Feedback Toast / Banner */}
-      {notice ? (
-        <div
-          className={`ef-card ${notice.kind === "error" ? "glow-amber" : notice.kind === "ok" ? "glow-emerald" : "glow-cyan"}`}
-          style={{ marginBottom: 12, padding: "9px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
-        >
-          <span style={{ fontSize: 12.5, color: notice.kind === "error" ? "var(--efd-rose)" : notice.kind === "ok" ? "var(--efd-emerald)" : "var(--efd-cyan)" }}>
-            {notice.text}
-          </span>
-          <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setNotice(null)}>
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
-      {loading && !catalog ? (
-        <div className="ef-card" style={{ padding: 24, textAlign: "center", color: "var(--efd-text-muted)" }}>
-          Probing installed subscription CLIs, Windows PATH, vault keys, and local runtimes…
-        </div>
-      ) : !loading && !catalog && subTab !== "console" ? (
-        <div className="ef-card" style={{ padding: 24, textAlign: "center", color: "var(--efd-text-muted)", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
-          <div>Connections backend did not respond yet. Ensure the latest EF Harness daemon is running and retry.</div>
-          <button type="button" className="ef-btn primary-cyan" onClick={() => void loadCatalog(false)}>
-            ↻ Retry Connection Probe
-          </button>
-        </div>
-      ) : null}
 
       {/* ===== TAB 1: DIRECT BROWSER OAUTH + GUIDED SUBSCRIPTION CLIs ===== */}
       {catalog && subTab === "subs" ? (
@@ -1293,64 +1347,12 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       {/* ===== TAB 2: PASTE API KEY + SAVED CONNECTIONS + LOCAL MODELS ===== */}
       {catalog && subTab === "keys" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="ef-card glow-cyan">
-            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>PASTE API KEY (AUTO-DETECTED · ENCRYPTED IN WINDOWS DPAPI VAULT)</div>
-            <div className="ef-conn-controls-grid">
-              <label className="ef-conn-field">
-                <span>Provider</span>
-                <select className="ef-conn-input" value={keyProvider} onChange={(e) => setKeyProvider(e.target.value)}>
-                  {catalog.apiProviders.map((p) => (
-                    <option key={p.id} value={p.id}>{p.displayName} ({p.keyPrefixHint})</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="ef-conn-field">
-                <span>Label (Optional)</span>
-                <input
-                  type="text"
-                  className="ef-conn-input"
-                  placeholder="e.g. DeepSeek Personal"
-                  value={keyLabel}
-                  onChange={(e) => setKeyLabel(e.target.value)}
-                />
-              </label>
-
-              <label className="ef-conn-field" style={{ gridColumn: "span 2" }}>
-                <span>API Key (Masked — Never leaves OS Vault)</span>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input
-                    type="password"
-                    className="ef-conn-input"
-                    style={{ flex: 1 }}
-                    placeholder="Paste sk-ant-..., sk-proj-..., sk-or-v1-..., AIza..., or DeepSeek key"
-                    value={rawKey}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRawKey(val);
-                      const detected = detectProviderFromPrefix(val);
-                      if (detected) setKeyProvider(detected);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="ef-btn primary-cyan"
-                    disabled={savingKey || rawKey.trim().length < 6}
-                    onClick={() => void handleSaveApiKey()}
-                  >
-                    {savingKey ? "Validating…" : "Validate & Save"}
-                  </button>
-                </div>
-              </label>
-            </div>
-          </div>
-
           {/* Saved Connections Table */}
           <div className="ef-card">
             <div className="ef-section-kicker" style={{ marginBottom: 8 }}>SAVED API KEYS &amp; OAUTH ACCOUNTS ({catalog.saved.length})</div>
             {catalog.saved.length === 0 ? (
               <div style={{ fontSize: 12.5, color: "var(--efd-text-muted)", padding: "8px 0" }}>
-                No saved API keys or OAuth tokens yet. Paste a key above or sign in under Subscriptions &amp; CLIs.
+                No saved keys or sign-ins yet.
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1704,6 +1706,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           </aside>
         </div>
       ) : null}
+      </details>
     </fieldset>
   );
 }, sameViewExcept(HEARTBEAT_KEYS));

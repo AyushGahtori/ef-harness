@@ -20,18 +20,18 @@ const STEP_NAMES: Record<string, string> = {
 export const stepName = (stage: string): string => STEP_NAMES[stage] ?? `Working on ${stage.replaceAll("_", " ")}`;
 
 /**
- * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key in Settings under EF Harness, then press Retry",
+ * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key under System, Connections, then press Retry",
  * not only "press Retry". Other messages stay as the backend wrote them.
  */
 export function failureHint(message: string): string {
   if (/no enabled provider key/i.test(message)) {
-    return "Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.";
+    return "Add an AI key under System, Connections, then press Retry.";
   }
   if (/auth_required|not logged in|needs sign-in/i.test(message)) {
-    return `${message} — Open EF Center → Connections to reconnect, then press Retry.`;
+    return `${message}. Sign in again under System, Connections, then press Retry.`;
   }
   if (/quota_exhausted|plan allowance limit/i.test(message)) {
-    return `${message} — Switch active subscription/API in EF Center → Connections, then press Retry.`;
+    return `${message}. Choose another connection under System, Connections, then press Retry.`;
   }
   const trouble = connectionTrouble(message);
   if (trouble !== null) return connectionTroubleText(trouble, "press Retry");

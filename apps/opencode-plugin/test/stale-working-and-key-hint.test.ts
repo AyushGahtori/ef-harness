@@ -42,18 +42,18 @@ describe("the live view ends when the pipeline stops, fails or has a plan (B9.4)
 });
 
 describe("a missing provider key names the fix (B9.5)", () => {
-  const keyMessage = "No enabled provider key is configured in Settings under EF Harness.";
+  const keyMessage = "No enabled provider key is configured under System, Connections.";
 
-  it("the failure line says to add the key in Settings under EF Harness, then press Retry", () => {
-    expect(failureHint(keyMessage)).toBe("Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.");
+  it("the failure line says to add the key under System, Connections, then press Retry", () => {
+    expect(failureHint(keyMessage)).toBe("Add an AI key under System, Connections, then press Retry.");
     const progress = new LiveProgress({});
     progress.ingest({ type: "pipeline.failed", seq: 4, payload: { stage: "planning", message: keyMessage } } as never, 0);
-    expect(progress.result?.text).toContain("Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.");
+    expect(progress.result?.text).toContain("Add an AI key under System, Connections, then press Retry.");
   });
 
   it("the chat milestone says the same thing", () => {
     const milestone = milestoneFor({ type: "pipeline.failed", seq: 9, payload: { stage: "planning", message: keyMessage } } as never);
-    expect(milestone?.text).toContain("Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.");
+    expect(milestone?.text).toContain("Add an AI key under System, Connections, then press Retry.");
     expect(milestone?.text).toContain("/retry");
   });
 

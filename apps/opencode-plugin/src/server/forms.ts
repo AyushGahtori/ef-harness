@@ -126,7 +126,7 @@ export class PlanForms {
             custom: false,
             options: [
               { value: ADD_BUDGET, label: ADD_BUDGET, description: "Raise the budget by the amount below and keep going" },
-              { value: SWITCH_MODEL, label: SWITCH_MODEL, description: "Pick a cheaper model in EF Harness settings" },
+              { value: SWITCH_MODEL, label: SWITCH_MODEL, description: "Pick a cheaper model under System, Models & Budget" },
               {
                 value: WAIT_FOR_RESET,
                 label: WAIT_FOR_RESET,
@@ -194,7 +194,7 @@ export class PlanForms {
       const team = roles && typeof roles === "object" ? Object.entries(roles as Record<string, unknown>).filter(([, model]) => typeof model === "string") : [];
       const inUse = team.length > 0 ? `Current team: ${team.map(([role, model]) => `${role} ${String(model)}`).join(", ")}. ` : "No role has a model chosen yet. ";
       this.actions.openSettings();
-      await this.say(sessionID, `${inUse}Pick a cheaper model for each role in EF Harness settings, then tell me to continue.`);
+      await this.say(sessionID, `${inUse}Pick a cheaper model for each role under System, Models & Budget, then tell me to continue.`);
       return;
     }
     // Wait for reset: pause this project's builds only. Other projects keep building.

@@ -533,7 +533,7 @@ export class ProjectPlaceFlow {
       // Nothing ran, so the request is kept: the person's next go-ahead shows the card again.
       const open = this.waiting.get(sessionID);
       if (open) open.formID = undefined;
-      const offline = continueMsg || "No internet connection detected for the active cloud model. Reconnect or switch to a local model in Connections.";
+      const offline = continueMsg || "No internet connection detected for the active cloud model. Reconnect or switch to a local model under System, Connections.";
       await this.host.post(sessionID, { ...(await this.talk(sessionID, CONTINUE_PROJECT, offline, open)), transient: true });
       return;
     }

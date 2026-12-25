@@ -90,8 +90,8 @@ function limitReached(view: DaemonView): string | null {
   const budget = view.budget && view.budget.projectId === view.projectInfo?.projectId ? view.budget : null;
   if (!budget) return null;
   const { dailySpentMicroUsd: today, dailyCapMicroUsd: daily, spentMicroUsd: spent, capMicroUsd: cap } = budget;
-  if (daily !== null && daily > 0 && today !== null && today >= daily) return "Today's spending limit is reached. Raise it on the System tab, or resume tomorrow.";
-  if (cap !== null && cap > 0 && spent >= cap) return "This project's spending limit is reached. Raise it on the System tab, then resume.";
+  if (daily !== null && daily > 0 && today !== null && today >= daily) return "Today's spending limit is reached. Raise it under System, Models & Budget, or resume tomorrow.";
+  if (cap !== null && cap > 0 && spent >= cap) return "This project's spending limit is reached. Raise it under System, Models & Budget, then resume.";
   return null;
 }
 
@@ -103,7 +103,7 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
   }
   // Nothing can plan or build without a model, so say that before suggesting either.
   if (view.projectInfo && view.models?.configured === false && ["not-started", "paused", "stopped", "failed"].includes(status.key)) {
-    return "No AI connection yet. Add one on the System tab first.";
+    return "No AI connection yet. Add one under System, Connections first.";
   }
   switch (status.key) {
     case "plan-ready":

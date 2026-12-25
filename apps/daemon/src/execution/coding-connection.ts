@@ -120,7 +120,7 @@ export async function resolveCodingConnection(
   }
   if (route?.kind === "api") {
     const key = await savedKey(self, runtime, route.id as ApiKeyProviderId);
-    if (!key) return { kind: "none", reason: `The connection chosen for Workers (${route.id}) has no API key. Add one in Connections, or choose another.` };
+    if (!key) return { kind: "none", reason: `The connection chosen for Workers (${route.id}) has no API key. Add one under System, Connections, or choose another.` };
     return { kind: "key", ...key, ...(wanted ? { model: wanted } : {}), ...customUpstream(self, key.provider) };
   }
 
