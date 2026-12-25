@@ -11,6 +11,7 @@ import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { navPlan, navScreens } from "./nav.js";
 import { withoutEmptyFeatures, withoutSignIn } from "./not-needed.js";
+import { mergeFeatures, smallFeatures } from "./feature-size.js";
 import { STARTER_HAS } from "../phase0/handlers.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
@@ -107,6 +108,7 @@ export class SystemArchitectureSynthesizer {
     let blocking: ArchitectureViolation[] = [];
     let stop = false;
 
+    let split = new Map<string, string>();
     /** Parses one draft, maps the short names back and runs every check that can run. */
     const check = async (draft: string, first: boolean): Promise<void> => {
       const parsed = parseArchitectOutput(draft);
@@ -129,12 +131,19 @@ export class SystemArchitectureSynthesizer {
       if (input.noSignIn) skeleton = withoutSignIn(skeleton);
       // With a product plan every feature serves a capability of it, or owns something those need.
       if (input.product) skeleton = withoutEmptyFeatures(skeleton);
+      // Kept merged in every pass, so a split feature is never stored; the architect is still told, and may redo it.
+      split = input.product ? smallFeatures(skeleton) : new Map();
+      skeleton = mergeFeatures(skeleton, split);
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
         // Page links ride along with a repair that happens anyway; alone they cost no call, and code fills the menus.
         const pages = navPlan(navScreens(skeleton.screens ?? []), skeleton.contracts).problems;
         blocking = pages.length > 0 && found.some((item) => isRepairable(item.code)) ? [...found, violation("pages_unreachable", pages.join(" "))] : found;
+        if (split.size > 0) {
+          const said = [...split].map(([part, home]) => `make ${part} part of ${home}`).join(", ");
+          blocking = [...blocking, violation("feature_too_small", `A feature is an area with its own data or pages. These own no table and work only on another's data: ${said} (move their requirements, contracts, screens and seams there and remove them).`, [...split.keys()])];
+        }
         const open = openReads(skeleton);
         if (open.length > 0) {
           blocking = [...blocking, violation("protected_read_open", `Only signed-in pages call ${open.map((item) => `${item.method ?? ""} ${item.route ?? item.id}`).join(", ")}: add the status 401 (without a sign-in) to each of these contracts, or call it from a public page too if strangers may read it.`, open.map((item) => item.id))];
@@ -211,7 +220,7 @@ export class SystemArchitectureSynthesizer {
             message: hard.map((item) => item.message).join(" "),
           },
       refusal: null,
-      lastDraftRaw: mapDraftRequirements(lastDraftRaw, (name) => names.toReal(name)),
+      lastDraftRaw: mapDraftRequirements(mergedDraft(lastDraftRaw, split), (name) => names.toReal(name)),
       ...(placedByEf.length > 0 ? { placedByEf } : {}),
       ...(dropped.size > 0 ? { droppedRequirementRefs: [...dropped] } : {}),
     };
@@ -567,6 +576,12 @@ function dedupe(violations: readonly ArchitectureViolation[]): ArchitectureViola
     unique.push(item);
   }
   return unique;
+}
+
+/** The draft as the design was stored: whoever reads it sees the merged features. */
+function mergedDraft(draft: string, split: ReadonlyMap<string, string>): string {
+  if (split.size === 0 || !isJsonObject(draft)) return draft;
+  return JSON.stringify(mergeFeatures(JSON.parse(draft) as Parameters<typeof mergeFeatures>[0], split));
 }
 
 export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
