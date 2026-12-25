@@ -21,11 +21,53 @@ export function statusRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * (attempt + 1), 5_000);
 }
 
+/** An ask with no answer after this long counts as failed, so one lost call does not end the asking. */
+export const STATUS_ASK_MS = 20_000;
+/** The pause before asking again while the backend is not connected, or too busy to answer in full. */
+export const STATUS_FOLLOW_MS = 3_000;
+
+export interface FollowedStatus {
+  readonly connected: boolean;
+  readonly busy?: boolean | undefined;
+  readonly backend: { readonly state: string };
+}
+
+/** Whether the header can stay as it is until an event says otherwise. A failed start waits for the person's Retry. */
+export function statusSettled(status: FollowedStatus): boolean {
+  if (status.backend.state === "failed") return true;
+  return status.connected && status.busy !== true;
+}
+
+/** Asks a folder again while its last status is not settled. One pending ask per folder, however many answers arrive. */
+export function createStatusFollow(refresh: (directory: string) => void, schedule: (run: () => void, delayMs: number) => void) {
+  const pending = new Set<string>();
+  return (directory: string, status: FollowedStatus): void => {
+    if (statusSettled(status) || pending.has(directory)) return;
+    pending.add(directory);
+    schedule(() => {
+      pending.delete(directory);
+      refresh(directory);
+    }, STATUS_FOLLOW_MS);
+  };
+}
+
+async function answered<T>(ask: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no status within ${STATUS_ASK_MS} ms`)), STATUS_ASK_MS);
+  });
+  try {
+    return await Promise.race([ask(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function askStatusUntilAnswered<T>(input: StatusAsk<T>): Promise<void> {
   const attempt = input.attempt ?? 0;
   const maxAttempts = input.maxAttempts ?? STATUS_RETRY_MAX_ATTEMPTS;
   try {
-    input.put(await input.ask());
+    input.put(await answered(input.ask));
   } catch {
     if (attempt === 0) input.boot();
     if (attempt < maxAttempts) {

@@ -11,7 +11,7 @@ import { DictationController, speechRecognitionFactory } from "./dictation.js";
 import { dictationStatusView } from "./dictation-status.js";
 import { errorText } from "./error-text.js";
 import { keyOutcomeText } from "./key-outcome.js";
-import { askStatusUntilAnswered } from "./status-retry.js";
+import { askStatusUntilAnswered, createStatusFollow } from "./status-retry.js";
 import { permissionAnswerInput, permissionCardRow, readPermissionCards, type PermissionCardInput, type PermissionDecision } from "./permission-cards.js";
 import { main } from "./main.js";
 import { focusOrOpenPanel, panelRequestTargetsWindow } from "./panel-open.js";
@@ -121,6 +121,7 @@ function createStatusStore(ctx: Context, onLive: (status: EfStatus) => void) {
     if (!value) return;
     setByFolder((current) => ({ ...current, [directory]: value }));
     if (value.connected) onLive(value);
+    follow(directory, value);
   };
   // The folder has no plugin instance yet, or it is busy: ask again, bounded (B7, B8, status-retry.ts). A status event fills it in too.
   const refresh = (directory: string): Promise<void> =>
@@ -131,6 +132,10 @@ function createStatusStore(ctx: Context, onLive: (status: EfStatus) => void) {
       boot: () => void ctx.client.model.list({ types: ["chat"], location: { directory } }).catch(() => undefined),
       schedule: (run, delayMs) => void setTimeout(run, delayMs),
     });
+  const follow = createStatusFollow(
+    (directory) => void refresh(directory),
+    (run, delayMs) => void setTimeout(() => ctx.signal.aborted || run(), delayMs),
+  );
   rpc(ctx).events.on("status", (event) => put(event.location.directory, readStatus(event.data)), { signal: ctx.signal });
   return {
     get(directory: string | undefined): EfStatus | undefined {

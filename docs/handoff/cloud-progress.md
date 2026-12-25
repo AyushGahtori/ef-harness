@@ -126,6 +126,14 @@ can show the first one again until a reload.
 63. A project planned a second time could not land a feature: the shared branch kept the journeys of the old plan. They are now brought in line; a feature waits when one it needs was refused; and the app is not wired early.
 64. The plan described server routes in three shapes. One shape is decided once, with a small tested router in the starter.
 65. Code tasks had no test of their own. Tasks with logic now name one.
+66. The last task could not mend a finished file of another feature, and work refused once was lost after a blocked try.
+67. `any` in a test file, and server routes looked for in page files, made EF refuse good work.
+68. Pages took server code into the browser through a shared index file and came up blank. The plan now says what is browser, server or shared, and a cheap check names the chain after each task.
+69. The final check read EF's own plan files as app code and asked for the same impossible repair again and again.
+70. Pages behind a sign-in were called broken because a signed-out visitor looked at them. The feature's full use judges them now, and what nobody saw is named.
+71. A setting that only a test reads was asked for in `.env.example`, a file the workers could not even read.
+72. EF called a lost second order a small problem. The reviewer now says what a fault does to the person, and that decides.
+73. The bakery's shop page had no link to its order page. The final check now names pages nothing leads to; the plan is getting a part about how people get around.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 

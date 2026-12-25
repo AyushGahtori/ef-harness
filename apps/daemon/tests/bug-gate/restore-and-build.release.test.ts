@@ -20,10 +20,20 @@ async function restore(run: GateRun, step: string, pick: "first" | "newest"): Pr
   const listed = (await run.call("backups.list")) as { versions: { id: string; description: string }[] };
   const found = listed.versions.filter((version) => version.description.startsWith(step));
   const id = (pick === "first" ? found.at(-1) : found[0])!.id;
+  // What was refused and how long each call took is printed, so that a restore that never happens says why.
+  const tried: string[] = [];
+  const began = Date.now();
   const done = await waitFor("the restore", 60_000, async () => {
-    const answer = (await run.call("backups.restore", { id }).catch(() => undefined)) as { restored?: string; note?: string } | undefined;
+    const called = Date.now();
+    const answer = (await run.call("backups.restore", { id }).catch((error: Error) => {
+      tried.push(`after ${String(Date.now() - called)} ms: ${error.message}`);
+      return undefined;
+    })) as { restored?: string; note?: string } | undefined;
     return answer?.restored ? answer : undefined;
+  }).catch((error: Error) => {
+    throw new Error(`${error.message}; ${String(tried.length)} calls, last: ${tried.slice(-3).join(" | ")}`);
   });
+  console.log(`restore (${pick}) took ${String(Date.now() - began)} ms, ${String(tried.length)} refusals`);
   return done.note ?? "";
 }
 
