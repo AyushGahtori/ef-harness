@@ -452,7 +452,12 @@ describe("nothing is lost on the way", () => {
 
 describe("pages the owner wants open", () => {
   const SENTENCE = "Please, no password anywhere.";
-  const plan = () => ({ ...bakeryPlan(), access: [{ actor: "all", open_by: "no password anywhere" }] });
+  // As a model leaves it that opens the pages: the owner has no sign-in of their own.
+  const plan = () => {
+    const raw = bakeryPlan();
+    raw.actors[1]!.signs_in = false;
+    return { ...raw, access: [{ actor: "all", open_by: "no password anywhere" }] };
+  };
   const words = `${BAKERY_WORDS} ${SENTENCE}`;
 
   it("asks a second question about the sentence alone, keeps the answer and does not ask again", async () => {
@@ -467,10 +472,28 @@ describe("pages the owner wants open", () => {
     expect(made!.plan.access![0]!.confirmed).toBe(true);
     expect(made!.plan.rules.map((item) => item.id)).not.toContain("RULE-owner-password");
 
-    await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words, changes: [{ id: "c1", text: "Show the opening hours." }] }));
-    // The plan call and its one repair at most: never the second question again.
+    // Other answers, no new words of the owner: the plan is made again and the second question is not.
+    await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words, exclusions: ["no_payments", "no_messaging"] }));
     expect(model.asked.slice(2).every((call) => call[0]!.includes('<data source="product">'))).toBe(true);
     expect(model.asked[2]![0]).not.toContain("confirmed");
+  });
+
+  it.each([
+    ["no", { open_to_anyone: false }],
+    ["no answer", {}],
+  ])("asks again after a change, with everything written since, and locks on %s whatever the model lists", async (_name, second) => {
+    const stateDb = project();
+    const model = scripted(plan(), { open_to_anyone: true }, plan(), second, plan());
+    await makeProductPlan(input(stateDb, model.gateway, { ownerWords: words }));
+    const change = "Ask for a password on my pages after all.";
+    const made = await makeProductPlan(input(stateDb, model.gateway, { ownerWords: `${words}\n${change}`, changes: [{ id: "c1", text: change }] }));
+    const asked = model.asked.filter((call) => call[0]!.includes('<data source="sentence">'));
+    expect(asked).toHaveLength(2);
+    expect(asked[1]![0]).toContain(SENTENCE);
+    expect(asked[1]![0]).toContain(change);
+    expect(made!.plan.actors.find((item) => item.name === "owner")!.signs_in).toBe(true);
+    expect(made!.plan.rules.map((item) => item.id)).toContain("RULE-owner-password");
+    expect(made!.plan.assumptions.map((item) => item.text).join(" ")).toContain(SENTENCE);
   });
 
   it("keeps the password when the answer is no, and quotes the sentence", async () => {

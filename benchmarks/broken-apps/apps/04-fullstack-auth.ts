@@ -383,7 +383,8 @@ const port = Number(process.env.PORT) || 3000;
 const dbPath = process.env.DB_PATH || "./data/bookmarks.sqlite";
 const { app } = createAuthApp(dbPath);
 
-app.listen(port, "127.0.0.1", () => {
+app.listen(port, "127.0.0.1", (error) => {
+  if (error) throw error; // a port taken meanwhile is said, not swallowed
   console.log(\`private-bookmarks listening on http://127.0.0.1:\${port}\`);
 });
 `;

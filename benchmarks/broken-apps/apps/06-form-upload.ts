@@ -314,7 +314,8 @@ const port = Number(process.env.PORT) || 3000;
 const dataDir = process.env.UPLOAD_DIR || "./data";
 const { app } = createUploadApp(dataDir);
 
-app.listen(port, "127.0.0.1", () => {
+app.listen(port, "127.0.0.1", (error) => {
+  if (error) throw error; // a port taken meanwhile is said, not swallowed
   console.log(\`doc-intake listening on http://127.0.0.1:\${port}\`);
 });
 `;
