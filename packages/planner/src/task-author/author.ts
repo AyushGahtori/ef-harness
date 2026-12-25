@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import { handlerMisfits, withHandlerForm } from "../phase0/handlers.js";
 import { checkMisfits } from "./check-fit.js";
+import { sideMisfits, withoutPagesInIndex } from "./sides.js";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
 import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
@@ -261,7 +262,7 @@ async function authorOne(
     if (testFileOf(context.writeScope) === null && detail.scope_steps.some(asksForTests)) {
       problems.push("a step asks for tests, and this task has no test file: ask for no tests");
     }
-    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports) : [])];
+    const unfit = [...checkMisfits(checks, detail.exports), ...(world.handlers ? handlerMisfits(detail.exports) : []), ...(world.browser ? sideMisfits(world.tasks, taskId, detail) : [])];
     if (problems.length === 0 && unfit.length > 0) usable = detail;
     return problems.length === 0 && unfit.length === 0 ? { detail } : { problems: [...problems, ...unfit] };
   };
@@ -291,7 +292,8 @@ async function authorOne(
     }
     if ("problems" in verdict && usable !== undefined) verdict = { detail: usable };
     if ("problems" in verdict) return fail(verdict.problems.join("; "));
-    const detail = world.handlers ? { ...verdict.detail, exports: withHandlerForm(verdict.detail.exports) } : verdict.detail;
+    const formed = world.handlers ? { ...verdict.detail, exports: withHandlerForm(verdict.detail.exports) } : verdict.detail;
+    const detail = world.browser ? withoutPagesInIndex(world.tasks, taskId, formed) : formed;
     return { taskId, detail, basis: "model", hash, cached: false, modelCalls: calls, repairs };
   } catch (error) {
     if (aborted(error) || error instanceof InternalIdError) throw error;

@@ -846,7 +846,7 @@ export async function runSingleTask(
           verification.workerFacing.summary,
           ...verification.workerFacing.checks.filter((c) => c.status !== "pass").map((c) => `${c.checkId}: ${c.message}`),
           ...verification.workerFacing.messages,
-          ...(self.typeErrors.has(attemptId) ? [`Type errors:\n${self.typeErrors.get(attemptId)}`] : []),
+          ...(self.typeErrors.has(attemptId) ? [`Errors in the code:\n${self.typeErrors.get(attemptId)}`] : []),
         ]
           .filter(Boolean)
           .join("\n"),

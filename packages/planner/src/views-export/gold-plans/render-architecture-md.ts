@@ -59,6 +59,7 @@ export function renderArchitectureMd(plan: AssembledPlan, data: ArchitectureSect
     ...openQuestionsSection(data.openQuestions),
     ...stackSection(plan),
     ...(plan.blocks?.length ? ["## Shared building blocks", "", ...plan.blocks.map((item) => `- ${item}`), ""] : []),
+    ...(plan.sides?.length ? ["## Browser and server", "", ...plan.sides.map((item) => `- ${item}`), ""] : []),
     ...environmentSection(plan),
     ...featuresSection(plan),
     ...sourcesSection(cited),
