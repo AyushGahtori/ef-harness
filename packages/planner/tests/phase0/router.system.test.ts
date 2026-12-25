@@ -64,7 +64,8 @@ describe.each([
     fs.writeFileSync(path.join(root, "drive.mjs"), DRIVE);
     const run = spawnSync(process.execPath, ["drive.mjs"], { cwd: root, encoding: "utf8", timeout: 60_000 });
     expect(run.status, run.stderr).toBe(0);
-    const seen = JSON.parse(run.stdout) as [string, string, number, unknown, string[]][];
+    // The server prints its setup code first.
+    const seen = JSON.parse(run.stdout.slice(run.stdout.indexOf("\n[") + 1)) as [string, string, number, unknown, string[]][];
     const error = (code: string, message: unknown = expect.any(String)) => ({ ok: false, error: { code, message } });
     expect(seen.map(([, , status, body]) => [status, body])).toEqual([
       [404, error("NOT_FOUND", "Nothing answers GET /api/orders")],
