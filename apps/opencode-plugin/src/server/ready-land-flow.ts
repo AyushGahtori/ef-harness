@@ -145,6 +145,9 @@ function folderOfShots(audit: Record<string, unknown>): string {
 
 const hasIssues = (summary: BuildSummary): boolean => summary.status !== "completed" || summary.failed.length > 0 || summary.notIncluded.length > 0;
 
+const headline = (summary: BuildSummary): string =>
+  hasIssues(summary) ? "Build finished with issues" : summary.notTried ? "Code written, app not tried" : "Your app is ready";
+
 export function readyText(summary: BuildSummary, folder: string): string {
   const lines = [
     ...(summary.notTried ? [summary.noFeatureTried ? "No feature of the app was used, so nobody knows yet that it works." : "The app was not installed or tried, so nobody knows yet that it works."] : []),
@@ -221,9 +224,17 @@ export class ReadyLandFlow {
     return readBuildSummary(payload, this.failures, names ? await planTitles(this.host.client) : new Map());
   }
 
+  /** The same words as the card, for the chat, where they are still there after the app is closed and opened again. */
+  async report(payload: unknown): Promise<string | undefined> {
+    if (rec(payload).readyToLand !== true) return undefined;
+    const summary = await this.summarise(rec(payload));
+    const again = summary.failed.length > 0 || summary.notIncluded.length > 0 ? " Say /build to try the unfinished work again." : "";
+    return `${headline(summary)}. ${readyText(summary, path.basename(this.host.directory))}${again}`;
+  }
+
   /** The ready card. Returns the form id (tests answer it). */
   async offer(sessionID: string, summary: BuildSummary): Promise<string | undefined> {
-    const title = hasIssues(summary) ? "Build finished with issues" : summary.notTried ? "Code written, app not tried" : "Your app is ready";
+    const title = headline(summary);
     return this.host.forms.open(
       {
         sessionID,

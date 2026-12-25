@@ -53,6 +53,7 @@ const PHASE_LABELS: Readonly<Record<string, string>> = {
   completed: "Done",
   failed: "Failed",
   planning_stopped: "Planning stopped · Retry",
+  build_stopped: "Build stopped",
 };
 
 export function phaseLabel(phase: string | null): string | null {

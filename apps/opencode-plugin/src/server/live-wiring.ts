@@ -30,6 +30,8 @@ export interface LiveSurfaceDeps {
   readonly offerPlanForm: (sessionID: string) => Promise<unknown>;
   readonly offerRetryForm: (sessionID: string, seq: number, text: string) => Promise<unknown>;
   /** A build ended without the app's packages: the card that offers to install them and try the app. */
+  /** The finished report of a build, for the live turn to close with. */
+  readonly buildReport?: (payload: unknown) => Promise<string | undefined>;
   readonly offerTryForm?: (sessionID: string, seq: number) => Promise<unknown>;
 }
 
@@ -85,6 +87,7 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     // The catch-up reads the daemon's feature counts (read only); a failed read leaves the line without them.
     features: () => client.call("resume.status", {}, { timeoutMs: 3_000 }).then(featuresFromResumeStatus, () => null),
     costUsd: deps.costUsd,
+    ...(deps.buildReport ? { buildReport: deps.buildReport } : {}),
     log,
   });
   follower.start();

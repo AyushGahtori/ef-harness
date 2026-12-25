@@ -74,13 +74,19 @@ export function latestInput(prompt: readonly PromptMessage[]): BrainInput {
         .trim();
       const { files, skipped } = messageFiles(parts(message));
       const said = [text, ...skipped].filter(Boolean).join("\n") || (files.length > 0 ? "I attached these files." : "");
-      if (said.length === 0) return { kind: "empty" };
+      // A turn the host runs again after a restart can end in a line EF posted itself: nobody said it, so nothing is asked.
+      if (said.length === 0 || (files.length === 0 && ownLines(message))) return { kind: "empty" };
       return { kind: "text", text: said, messageCount: index + 1, ...(files.length > 0 ? { files } : {}) };
     }
     return { kind: "empty" };
   }
   return { kind: "empty" };
 }
+
+const ownLines = (message: PromptMessage): boolean =>
+  parts(message)
+    .filter((part) => part.type === "text")
+    .every((part) => (part.text ?? "").startsWith("[EF] "));
 
 /** Stable across OpenCode's retries of the same model call, different for a repeated sentence later on. */
 export function opIdFor(sessionID: string, input: Extract<BrainInput, { kind: "text" }>): string {
@@ -243,6 +249,8 @@ export class HarnessdBrainModel {
             });
           } else if (input.kind === "answers") {
             outcome = await turns.answers(sessionID, input.toolCallId, input.resultText);
+          } else if (options.prompt.at(-1)?.role === "user") {
+            outcome = { text: "" };
           } else {
             outcome = { text: "I didn't catch that. Tell me about the product you want to build." };
           }

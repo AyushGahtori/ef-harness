@@ -273,6 +273,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       offerPlanForm: (sessionID) => forms.offer(sessionID),
       offerRetryForm: (sessionID, seq, text) => forms.offerRetry(sessionID, seq, text),
       offerTryForm: (sessionID, seq) => forms.offerTry(sessionID, seq),
+      buildReport: (payload) => ready.report(payload),
     });
     attachLiveUpdates = (sessionID) => live.attach(sessionID);
 

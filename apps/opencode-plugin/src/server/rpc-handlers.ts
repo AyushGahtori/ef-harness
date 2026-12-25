@@ -48,9 +48,9 @@ export interface RpcHandlerPorts {
 }
 
 /** The header's phase: after a planning failure the daemon still reports the discovery phase; the plugin names it honestly. */
-export function headerPhase(phase: string | null, planningStopped: boolean): string | null {
-  // A project phase "stopped" (the daemon's own failed-planning phase, once it reports it) always reads as Planning stopped.
-  if (phase === "stopped") return "planning_stopped";
+export function headerPhase(phase: string | null, planningStopped: boolean, buildRan = false): string | null {
+  // The daemon says "stopped" for a planning run and for a build alike. Without a sign that a build ran, it is planning.
+  if (phase === "stopped") return buildRan && !planningStopped ? "build_stopped" : "planning_stopped";
   return planningStopped && DISCOVERY_PHASES.has(phase) ? "planning_stopped" : phase;
 }
 
@@ -236,18 +236,22 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     // The live failure event first; without one (after a restart, or a missed event) the saved plan says it.
     const live = ports.planningStopped?.() === true;
     const stopped = live || (DISCOVERY_PHASES.has(result.phase) && (await savedPlanRejected()));
-    let phase = headerPhase(result.phase, stopped);
+    let phase = headerPhase(result.phase, stopped, planWritten && result.stopped == null);
     // A finished plan the owner asked for without code is not waiting for a build.
     if (phase === "plan_preview" && client.connected && result.projectId !== null && (await discoveryNotes())?.planOnly) phase = "plan_only";
     // Busy: the pipe is up but a status step did not answer, so the backend is working, not starting (B8).
     return { ...result, phase, busy: busyNow() };
   };
 
+  let planWritten = false;
+
   /** Read from harnessd's saved state, so Retry is still offered after a restart or a missed failure event. */
   const stoppedRun = async (): Promise<StoppedRun | null> => {
     try {
       const resume = rec(await bounded(() => client.call("resume.status", {}, { timeoutMs: 15_000 }), {}, "stopped_run"));
       const stage = typeof resume.nextStage === "string" ? resume.nextStage : "";
+      // A plan that was written, or tasks already built: what stopped after that is a build.
+      planWritten = Array.isArray(resume.completedStages) && resume.completedStages.includes("planning") || Number(resume.completedTaskCount) > 0;
       const error = typeof resume.lastError === "string" && resume.lastError.length > 0 ? resume.lastError : null;
       if (resume.canResume !== true || !PLANNING_STAGES.has(stage) || (resume.interrupted !== true && error === null)) return null;
       return { stage, error };

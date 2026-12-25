@@ -1,3 +1,4 @@
+import { buildEndText } from "./build-end.js";
 import { activityLine, failureHint, formatElapsed, stepName } from "@ef-harness/shared-contracts";
 import type { HarnessdEvent } from "./harnessd/client.js";
 import { createPlanningRepairModel, type PlanningRepairBlock } from "../gui/view-model.js";
@@ -28,6 +29,8 @@ export function architectureLine(payload: Record<string, unknown>): string {
 export type LiveEnd =
   | { readonly kind: "done"; readonly text: string; readonly ms: number }
   | { readonly kind: "failed"; readonly text: string }
+  /** A build ended, however it ended: the words are the build's own, and `payload` carries what its report needs. */
+  | { readonly kind: "built"; readonly text: string; readonly payload: unknown }
   | { readonly kind: "question"; readonly text: string; readonly card: QuestionCard };
 
 export interface LiveProgressOptions {
@@ -108,6 +111,8 @@ export class LiveProgress {
         const status = payload.status;
         // The run's end states (B9.4): a failed or stopped stage ends the live view, and so does the plan being ready.
         // Without this the follow kept its spinner until the idle timer (30 min) closed it.
+        // Writing the code is the build, not planning: its own end event, which follows, says how it went and why.
+        if (stage === "coding" && (status === "failed" || status === "stopped")) return [];
         if (status === "failed" || status === "stopped") {
           const already = this.repair.block.stopped !== null;
           const repairLines = this.repair.apply(event);
@@ -147,6 +152,10 @@ export class LiveProgress {
         }
         return [];
       }
+      case "build.completed":
+      case "build.failed":
+        this.ended = { kind: "built", text: buildEndText(payload), payload };
+        return [];
       case "pipeline.plan_preview":
         this.ended = { kind: "done", text: "The plan is ready.", ms: 0 };
         return [];
