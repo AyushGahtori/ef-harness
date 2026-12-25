@@ -26,6 +26,8 @@ export class BuildBlockedError extends Error {
 export interface PreflightPorts {
   /** The plain message for a tool this PC lacks (Git, the package manager), or null. Looks on the PATH by default. */
   readonly toolCheck?: () => string | null;
+  /** The plain message for a Node too old to run the checks, or null. */
+  readonly nodeCheck?: () => Promise<string | null>;
   /** The plain message for a Credential Manager that does not work, or null. */
   readonly credentialCheck?: () => Promise<string | null>;
   /** The plain reason no model can do the work, or null. */
@@ -46,6 +48,8 @@ export async function preflightBuild(workspaceDir: string, ports: PreflightPorts
   // Before the Git check, which needs Git itself.
   const noTool = (ports.toolCheck ?? (() => missingTools(workspaceDir)))();
   if (noTool) throw new BuildBlockedError("install_tools", noTool);
+  const oldNode = await ports.nodeCheck?.();
+  if (oldNode) throw new BuildBlockedError("install_tools", oldNode);
   const noVault = await ports.credentialCheck?.();
   if (noVault) throw new BuildBlockedError("install_tools", noVault);
   await checkGit(workspaceDir);

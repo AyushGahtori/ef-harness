@@ -23,7 +23,7 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { fitStoredChecks } from "../pipeline/check-fitting.js";
-import { installWaiting, prepareProject, readProjectConfig, renewPlannedTables, renewStarter } from "./project-setup.js";
+import { installWaiting, prepareProject, readProjectConfig, renewJourneys, renewPlannedTables, renewStarter } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -159,6 +159,8 @@ async function runClaimedBuild(
     if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb))) {
       if (await renewPlannedTables(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { plannedTables: "renewed" } }]);
       if (await renewStarter(runtime.workspaceDir)) self.emit([{ type: "build.task_debug", payload: { router: "added" } }]);
+      const planned = self.loadWaveTasks(runtime.stateDb).map((task) => task.featureId);
+      if (await renewJourneys(runtime.workspaceDir, planned)) self.emit([{ type: "build.task_debug", payload: { journeys: "renewed" } }]);
     }
   }
 
@@ -539,7 +541,9 @@ async function runClaimedBuild(
       }
     }
     // Features never edit the menu or route list themselves; what they need there is added once they are all merged.
-    const wired = await wireSharedFiles(self, runtime, git, planSnapshot.wiringNeeds ?? [], Object.keys(landing.landed));
+    // While the plan's own last task still has to put the app together, that task does it, with every feature in place.
+    const lastTaskOpen = self.loadWaveTasks(runtime.stateDb).some((task) => task.taskId === "FI-APP" && !acceptedTaskIds.includes(task.taskId) && task.state !== "ACCEPTED" && task.state !== "MERGED_TO_FEATURE");
+    const wired = lastTaskOpen ? null : await wireSharedFiles(self, runtime, git, planSnapshot.wiringNeeds ?? [], Object.keys(landing.landed));
     // The audit checks out the last integration commit, which is now the wired one.
     const last = Object.keys(integrationCommits).at(-1);
     if (wired !== null && last !== undefined) integrationCommits[last] = wired;

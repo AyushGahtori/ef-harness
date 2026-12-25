@@ -57,6 +57,16 @@ export async function composeAttemptBase(input: {
   return { ok: true, sha: current };
 }
 
+/** The features whose tasks a task of this feature depends on. */
+export function featuresBefore(
+  tasks: readonly { readonly taskId: string; readonly featureId: string; readonly dependsOn: readonly string[] }[],
+  featureId: string,
+): string[] {
+  const featureOfTask = new Map(tasks.map((task) => [task.taskId, task.featureId]));
+  const before = tasks.filter((task) => task.featureId === featureId).flatMap((task) => task.dependsOn.map((id) => featureOfTask.get(id)));
+  return [...new Set(before.filter((id): id is string => id !== undefined && id !== featureId))];
+}
+
 /**
  * Features that may land now, dependencies first. A feature lands only when its own tasks and every feature it depends
  * on (directly or through others) are fully accepted, because its branch carries their commits into integration.

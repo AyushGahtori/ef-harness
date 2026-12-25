@@ -1,7 +1,8 @@
 /**
  * A feature added in chat is planned in one short step, which can miss a file it needs. When its worker stops and names
  * the app's file it may not write, the next try may write it. Files that decide how the app is built, checked or
- * started stay closed, and planned tasks keep the scope their plan gave them.
+ * started stay closed. The plan's last task gets the same right: it is the first to use the whole app, so it is the one
+ * that finds a fault in a finished part, and no other task runs beside it. Every other planned task keeps its scope.
  */
 import crypto from "node:crypto";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -26,7 +27,7 @@ export async function widenScope(input: {
   readonly scope: readonly string[];
   readonly reason: string;
 }): Promise<string[]> {
-  if (!input.taskId.startsWith("task-steer-")) return [];
+  if (!input.taskId.startsWith("task-steer-") && input.taskId !== "FI-APP") return [];
   const listed = await execGit(["-C", input.repo, "ls-tree", "-r", "--name-only", "-z", input.base]);
   if (listed.status !== 0) return [];
   const more = filesNamedIn(input.reason, new Set(listed.stdout.split("\0")), input.scope);
