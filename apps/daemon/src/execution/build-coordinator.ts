@@ -156,6 +156,7 @@ export interface BuildCoordinatorEvent {
     | "build.task_verified"
     | "build.task_red_before_green"
     | "build.check_executed"
+    | "build.task_test_dropped"
     | "build.feature_landed"
     | "build.feature_refused"
     | "build.project_prepared"

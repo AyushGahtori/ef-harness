@@ -253,6 +253,8 @@ function sentence(type: string, p: Payload): Line | null {
       return line("setup", "permission", "waiting", "Installing packages needs your permission.", str(p.detail) || undefined);
     case "build.install_failed":
       return line("setup", "problem", "failed", "Installing packages failed.", undefined, str(p.detail) || undefined);
+    case "build.task_test_dropped":
+      return line("coding", "problem", "done", `Removed a test that still failed: ${str(p.file)}.`, "The plan's own checks judge this task.", str(p.detail) || undefined);
     case "build.wiring_started":
       return line("merging", "step", "started", "Connecting the new parts to the app.");
     case "build.wiring_done":

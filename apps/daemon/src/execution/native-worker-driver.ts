@@ -802,6 +802,7 @@ export async function runNativeWorkerLoopAttempt(
 
   let rateLimitWaits = 0;
   let remindedOfTest = false;
+  let ownTestFailures = 0;
   const reservations = new Map<string, number>();
   let spentUnits = 0;
 
@@ -1144,7 +1145,8 @@ export async function runNativeWorkerLoopAttempt(
             timeoutMs: 120_000,
             priority: "worker",
           });
-          if (res.exitCode !== 0 || res.timedOut) {
+          // Sent back twice. After that the work goes to the plan's checks, and a test that still fails is dropped there.
+          if ((res.exitCode !== 0 || res.timedOut) && ++ownTestFailures <= 2) {
             const message = `Your test file ${own} fails, and it would stop the merge. Fix it or the code, or delete the file if the test cannot run here.\n${res.stdoutSummary}\n${res.stderrSummary}`;
             return makeToolBody({ ok: false, summary: message, output: message, changedFiles: [...sub.changedPaths] });
           }
