@@ -1,3 +1,4 @@
+import { draftWithNodes } from "../views-export/gold-plans/draft-from-nodes.js";
 import {
   assembleGoldPlan,
   type AssembledPlan,
@@ -58,7 +59,7 @@ export function conciseProjectTitle(raw: string): string {
 function projectTitleOf(input: GoldPlanInput, options: DesignDocumentOptions): string {
   const given = options.projectTitle?.trim();
   if (given !== undefined && given.length > 0) return given;
-  const draft = isRecord(input.draft) ? input.draft : {};
+  const draft = draftWithNodes(input);
   for (const key of ["project_title", "projectTitle", "title", "name"]) {
     const value = textOf(draft[key]);
     if (value.length > 0) return value;
@@ -478,7 +479,7 @@ export function buildDesignDocumentBundle(
   options: DesignDocumentOptions = {},
 ): DesignDocumentBundle {
   const plan = assembleGoldPlan(input);
-  const draft = isRecord(input.draft) ? input.draft : {};
+  const draft = draftWithNodes(input);
   const projectTitle = projectTitleOf(input, options);
   const shortTitle = conciseProjectTitle(projectTitle);
   const width = taskNumberWidth(plan.tasks.length);

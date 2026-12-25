@@ -1,3 +1,4 @@
+import { draftWithNodes } from "./draft-from-nodes.js";
 import { menuFile, navLines, navPlan, navScreens, type NavPlan } from "../../system-arch/nav.js";
 import { fileSides } from "../../task-author/sides.js";
 import { ROUTER_MODULE, buildingBlocks, sidesOf, usesStarterRoutes } from "../../phase0/handlers.js";
@@ -89,7 +90,7 @@ export interface ArchitectKeys {
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
-  const draft = isRecord(input.draft) ? input.draft : {};
+  const draft = draftWithNodes(input);
   const active = input.nodes.filter((node) => node.status === "active" || node.status === "draft");
   const entities = mergeEntities(active, draft.entities);
   const contracts = mergeContracts(active, draft.contracts);
@@ -267,7 +268,7 @@ function assembleTasks(
     : primaryFlow
       ? `"${primaryFlow.title}" completes with visible result`
       : "the primary end-to-end journey completes with visible result";
-  const stackNames = isRecord(input.draft) ? arrayOf(input.draft.stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`) : [];
+  const stackNames = arrayOf(draftWithNodes(input).stack).flatMap(stackRow).map((row) => `${row.name} ${row.version}`);
   // The starter's vite.config.ts already hands /api to this file (see phase0/foundation-files.ts).
   const servesApi = entryFiles.includes("src/server.ts") && isViteReactStack(stackNames.join(", "));
   const others =

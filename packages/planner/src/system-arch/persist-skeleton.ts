@@ -74,6 +74,7 @@ export function skeletonDraft(
       feature: PHASE0_FOUNDATION,
       basis: "derived",
       arch_role: "convention",
+      conventions: skeleton.conventions,
       error_envelope: skeleton.error_envelope,
       response_convention: skeleton.response_convention,
     }),
