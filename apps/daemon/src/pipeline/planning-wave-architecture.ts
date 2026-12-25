@@ -298,8 +298,8 @@ export function featureEndpoints(
   const mine = [...new Set([...named.filter((c) => c.featureId === feature.id), ...own])];
   const used = http.filter((c) => c.featureId !== feature.id && savedIds.has(c.id) && (named.includes(c) || (c.consumers ?? []).includes(feature.id)));
   return {
-    // Another feature's contract is read, never made again.
-    endpoints: [...mine.map((c) => declaredEndpoint(c, savedIds.has(c.id))), ...used.map((c) => declaredEndpoint(c, true))],
+    // Another feature's contract is called, never owned or made again: the owner alone has its route.
+    endpoints: [...mine.map((c) => declaredEndpoint(c, savedIds.has(c.id))), ...used.map((c) => ({ ...declaredEndpoint(c, true), consumed: true as const }))],
     noOwnEndpoint: mine.length === 0,
   };
 }
