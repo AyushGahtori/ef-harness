@@ -225,7 +225,7 @@ describe("what code finds contradicting itself in the finished plan", () => {
     const others = [{ ...found, trust: "warn" }, { ...found, plain: "EF writes two test tools.", part: { kind: "ef" } }];
     const run = await reviewed([{ findings: [] }], { findings: () => others });
     expect(labels(run)).toEqual(["F-Loans · walk-through"]);
-    expect(run.consistency).toEqual(["EF writes two test tools."]);
+    expect(run.consistency).toEqual([]);
   });
 
   it("says that the plan was not checked, rather than that nothing was found", async () => {

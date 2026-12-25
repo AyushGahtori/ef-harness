@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { findInconsistencies, findingText } from "../../src/plan-consistency/index.js";
+import { efFaults, findInconsistencies, findingText, openForOwner } from "../../src/plan-consistency/index.js";
 import type { CheckLetter, ConsistencyPlan } from "../../src/plan-consistency/index.js";
 
 const load = (name: string): string => fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8");
@@ -89,6 +89,12 @@ describe("o: what shows on a screen", () => {
   it("is found when only the design asks", () => {
     expect(of(broken((p) => (p.openQuestions = asked)), "o")).toHaveLength(1);
   });
+});
+
+it("keeps EF's own faults out of what the owner reads, and in the log", () => {
+  const found = findInconsistencies(broken((p) => (p.documents[0].text += "| POST | /api/orders | F-Orders | not recorded |\n")));
+  expect(openForOwner(found)).toEqual([]);
+  expect(efFaults(found).join()).toMatch(/^e .*not recorded/);
 });
 
 describe("what is not a fault", () => {

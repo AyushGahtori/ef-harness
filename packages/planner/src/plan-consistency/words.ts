@@ -68,7 +68,7 @@ function innerNames(plan: ConsistencyPlan): Finding[] {
       sides: [`A title reads ${quote(item.title.slice(-60))}`, "it was cut off in the middle of the sentence"],
       change: "Give it a short whole title.",
       plain: "A point under Comes later is cut off in the middle of a sentence.",
-      part: { kind: "product" },
+      part: { kind: "ef" },
     });
   }
   return found;
@@ -89,7 +89,7 @@ function personal(plan: ConsistencyPlan): Finding[] {
       sides: ['A decision says the app keeps "no personal data"', `it stores ${stored.join(", ")}`],
       change: "The decision has to say which details about people are kept.",
       plain: `The decisions say no details about people are kept, but the app stores ${stored.map((one) => one.slice(one.indexOf(".") + 1).replace(/_/g, " ")).join(", ")}.`,
-      part: { kind: "product" },
+      part: { kind: "ef" },
     },
   ];
 }
