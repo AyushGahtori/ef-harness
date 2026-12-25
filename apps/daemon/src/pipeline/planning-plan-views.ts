@@ -371,5 +371,5 @@ function removeDroppedFeatureFiles(workspaceDir: string, featureIds: readonly st
   const views = path.join(workspaceDir, ".harness", "views", "features");
   // The view export also writes features an earlier design had.
   const current = new Set(featureIds.map((id) => `${id.toLowerCase()}.md`));
-  for (const name of listed(views)) if (name.endsWith(".md") && !current.has(name.toLowerCase())) fs.rmSync(path.join(views, name));
+  for (const name of listed(views)) if (/^f-.*\.md$/i.test(name) && !current.has(name.toLowerCase())) fs.rmSync(path.join(views, name));
 }

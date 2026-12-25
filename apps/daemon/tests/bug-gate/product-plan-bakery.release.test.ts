@@ -69,6 +69,7 @@ describe("planning with a product plan", () => {
       // The plan's own assumption, and how long details are kept, which the owner did not say.
       expect(preview.product.assumptions.map((item: { text: string }) => item.text)).toEqual([
         "Any pickup time in opening hours is possible",
+        "The pages of the owner are protected by a password.",
         expect.stringContaining("kept until you remove them"),
       ]);
       expect(preview.product.later).toEqual([{ title: "Look up older orders", reason: expect.stringContaining("Today's orders are enough") }]);

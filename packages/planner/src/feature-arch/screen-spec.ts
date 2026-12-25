@@ -122,7 +122,7 @@ export class ScreenSpecGenerator {
       issues.push(`${label}.copyConstraints must state the visible copy`);
     }
     if (labels && labels.length === 0) issues.push(`${label}.labels must include the visible labels`);
-    if (endpoints && endpoints.length === 0) {
+    if (endpoints && endpoints.length === 0 && !context.noData) {
       issues.push(`${label}.endpoints must name the data-fetching or mutation endpoints`);
     }
     if (components && components.length === 0) issues.push(`${label}.components must use shared primitives`);

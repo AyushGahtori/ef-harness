@@ -384,6 +384,7 @@ export class JitFeatureArchitectureSynthesizer {
         featureSlug: feature.slug,
         surface: feature.surface,
         tags: feature.tags,
+        ...(feature.noInterface ? { noData: true } : {}),
       };
       if (observed) context.observedPrimitives = unique(observed.components.map((item) => item.name));
       const generated = this.screens.generate(feature.screens, context);

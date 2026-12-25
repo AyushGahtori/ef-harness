@@ -162,6 +162,8 @@ export interface ScreenContext {
   surface: Surface;
   tags: readonly string[];
   observedPrimitives?: readonly string[];
+  /** The feature has no endpoint of its own or to use: its screen only shows. */
+  noData?: boolean;
 }
 
 export interface EndpointSpec {
