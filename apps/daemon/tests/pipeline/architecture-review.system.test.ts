@@ -102,4 +102,21 @@ describe("the walk through the design", () => {
     expect(unrepaired.result).toMatchObject({ status: "accepted", revisionId: "arch-1" });
     expect(unrepaired.record.open).toHaveLength(1);
   });
+
+  it("repairs what code alone finds, also when the reviewer finds nothing", async () => {
+    const raw = JSON.parse(kitchenJson()) as { contracts: Record<string, unknown>[]; entities: { fields: Record<string, unknown>[] }[] };
+    Object.assign(raw.contracts[0]!, { method: "POST", route: "/api/orders", request_type: "{ idempotencyKey: string /* max 64 */; note: string /* max 80 */ }", response_type: "{ id: string }", statuses: [{ code: 201, when: "placed" }, { code: 200, when: "the key was seen before" }] });
+    raw.entities[0]!.fields.push({ name: "idempotency_key", type: "text", nullable: true, unique: false });
+    const { stateDb } = stateDbPool.open();
+    const stage = new ArchitectureStage({ stateDb, canvasSession: undefined as never, model: { complete: () => JSON.stringify(raw) }, now: () => 1_700_000_000_000 });
+    const input = kitchenInput();
+    const { gateway, asked } = scripted([{ findings: [] }, { findings: [] }], { patch: [{ op: "add", path: "/contracts/0/statuses/-", value: { code: 409, when: "the same key with other content" } }] });
+    await runReviewedArchitecture(
+      stage,
+      { gateway, stateDb, brief: "A kitchen app", decisions: [] },
+      { decisions: input.decisions, requirements: input.requirements, researchFacts: input.researchFacts, crossCuttingRules: input.crossCuttingRules, projectKind: "web_saas", revisionId: "arch-1" },
+    );
+    const repair = asked.find((call) => call.label === "Architecture · repair");
+    expect(repair?.text).toContain("sent again");
+  });
 });
