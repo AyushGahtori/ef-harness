@@ -189,6 +189,27 @@ function contradictions(input: TaskReviewInput): readonly ConsistencyFinding[] |
   }
 }
 
+/** At most this many doubts per feature: more would drown the cases the walk is there for. */
+const MAX_DOUBTS = 12;
+
+/** What code is unsure about: it rests on words, so it starts nothing itself. The walk reads both places and judges. */
+function doubtsByFeature(input: TaskReviewInput): ReadonlyMap<string, string[]> {
+  const doubts = new Map<string, string[]>();
+  let found: readonly ConsistencyFinding[] | null = null;
+  try {
+    found = input.findings?.() ?? null;
+  } catch {
+    return doubts; // said where the trusted findings are read
+  }
+  for (const finding of found ?? []) {
+    if (finding.trust !== "warn" || finding.part.kind !== "feature") continue;
+    const lines = doubts.get(finding.part.featureId) ?? [];
+    const line = `${finding.part.taskId === "" ? "" : `task ${finding.part.taskId}: `}${finding.place}: ${finding.sides[0]}, but ${finding.sides[1]}?`;
+    if (lines.length < MAX_DOUBTS && !lines.includes(line)) doubts.set(finding.part.featureId, [...lines, line]);
+  }
+  return doubts;
+}
+
 /** What a feature's repair can set right, said the way a walk says it. */
 function fromCheck(input: TaskReviewInput, found: readonly ConsistencyFinding[]): Found[] {
   // No model, or no money: nothing is repaired, and what is open is still said.
@@ -222,9 +243,10 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
   }
   input.say?.("Walking through each feature's tasks");
   const details = detailsOf(input.stateDb);
+  const doubts = doubtsByFeature(input);
   const walks = await inBatches(features, async ([featureId, feature]) => ({
     featureId,
-    found: await ask(featureForWalk(feature.featurePlan, input, details), `${featureId} · walk-through`),
+    found: await ask({ ...featureForWalk(feature.featurePlan, input, details), ...(doubts.has(featureId) ? { maybe_wrong: doubts.get(featureId) } : {}) }, `${featureId} · walk-through`),
   }));
 
   const failed = walks.flatMap((walk) => (Array.isArray(walk.found) ? [] : [{ featureId: walk.featureId, why: walk.found.failed }]));

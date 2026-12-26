@@ -6,7 +6,7 @@
  * "Run it" never changes the developer's folder. Packages are installed first when the folder has none, with install
  * scripts off. The whole process tree sits in a job that dies with the daemon.
  */
-import { packageManagerEnv } from "@ef-harness/sandbox";
+import { keptOutTokenNotice, packageManagerEnv } from "@ef-harness/sandbox";
 import { deleteOwnedFolder } from "@ef-harness/db";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import { spawnSync } from "node:child_process";
@@ -225,7 +225,7 @@ export class ProjectDevServer {
     const output = outputTail(job);
     await this.jobs?.terminate(job.jobId);
     if (done === null) throw new Error("Installing the packages took more than 10 minutes and was stopped.");
-    if (done.code !== 0) throw new Error(`The packages could not be installed (\`${line}\`):\n${output}`);
+    if (done.code !== 0) throw new Error(keptOutTokenNotice(this.target.dir, output) ?? `The packages could not be installed (\`${line}\`):\n${output}`);
     this.target = { ...this.target, install: null };
   }
 }

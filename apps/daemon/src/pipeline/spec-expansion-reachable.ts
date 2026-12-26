@@ -12,7 +12,7 @@ const SMALL_ENDPOINTS = 12;
 const NO_SIGN_IN_RE = /\b(?:no (?:login|log[- ]?in|sign[- ]?(?:in|up)|auth\w*|accounts?|passwords?)(?: wall)?|without (?:a )?(?:login|sign[- ]?in|accounts?|passwords?)|single_role|single_operator|public_anonymous)\b/gi;
 const RATE_LIMIT_RE = /\b(?:rate[- ]?limit\w*|throttl\w*|brute[- ]?force|spam)\b/i;
 
-const SIGN_IN_OPTION_RE = /\b(?:rbac|owner_and_admin|magic_link|oauth_sso|mfa_required|short_session|logout_all)\b/;
+const SIGN_IN_OPTION_RE = /\b(?:rbac|owner_only|owner_and_admin|magic_link|oauth_sso|mfa_required|short_session|logout_all)\b/;
 
 export function hasSignIn(said: string): boolean {
   return SIGN_IN_OPTION_RE.test(said) || AUTH_RE.test(ownWords(said).replace(NO_SIGN_IN_RE, " "));

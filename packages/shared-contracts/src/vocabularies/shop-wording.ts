@@ -171,7 +171,7 @@ export const SHOP_WORDING: Readonly<Record<string, ShopWording>> = {
     "Signing in",
     "Do people need to sign in, and how?",
     "Decides who can see and change things.",
-    { public_anonymous: "No sign-in", magic_link: "A sign-in link sent by e-mail", password: "A password", oauth_sso: "With Google or a similar account" },
+    { public_anonymous: "No sign-in", owner_only: "Only you sign in; the people who order or book need no account", magic_link: "A sign-in link sent by e-mail", password: "A password", oauth_sso: "With Google or a similar account" },
   ),
   "auth.roles": wording(
     "Who may do what",

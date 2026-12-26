@@ -244,6 +244,18 @@ describe("what code finds contradicting itself in the finished plan", () => {
     expect(run.consistency).toEqual([]);
   });
 
+  it("gives a doubt to the walk to judge, and repairs it only when the walk reports it", async () => {
+    const doubt = { ...found, trust: "warn" };
+    const harmless = await reviewed([{ findings: [] }], { findings: () => [doubt] });
+    expect(harmless.asked[0]!.text).toContain("maybe_wrong");
+    expect(harmless.asked[0]!.text).toContain("it has no toolId");
+    expect(labels(harmless)).toEqual(["F-Loans · walk-through"]);
+    const real = await reviewed([{ findings: [FINDING] }, { findings: [] }], { findings: () => [doubt] });
+    expect(labels(real)).toContain("F-Loans · walk repair");
+    const none = await reviewed([{ findings: [] }], { findings: () => [] });
+    expect(none.asked[0]!.text).not.toContain("maybe_wrong");
+  });
+
   it("says that the plan was not checked, rather than that nothing was found", async () => {
     const run = await reviewed([{ findings: [] }], { findings: () => null });
     expect(run.consistency).toEqual(["The plan was not checked for contradictions."]);

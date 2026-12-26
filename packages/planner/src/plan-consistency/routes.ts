@@ -73,7 +73,8 @@ function limits(plan: ConsistencyPlan): Finding[] {
       if (limit === null) continue;
       found.push({
         check: "b",
-        trust: "block",
+        // Two sentences: they may speak of two different lists.
+        trust: "warn",
         place: `${routeOf(contract)} and ${task.id}`,
         sides: [`The address says ${quote(said.match(NO_CUT)![0])}`, `the task says ${quote(limit[0])}`],
         change: "State one limit in both, or none.",
@@ -229,7 +230,7 @@ function signIn(plan: ConsistencyPlan): Finding[] {
         plain: "Something only the signed-in person should do is not planned to ask for a sign-in.",
         part: { kind: "design" },
       });
-    } else if (guarded && !wayIn && publicOnly) {
+    } else if (contract.statuses.some((one) => one.code === 401) && !wayIn && publicOnly) {
       found.push({
         check: "e",
         trust: "block",

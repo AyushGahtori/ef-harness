@@ -62,8 +62,11 @@ const KINDS = [
   })],
   ["e", "a table that records no sign-in rule", (plan) => plan.documents.slice(0, 1).map(() => (p) => (p.documents[0].text += "\n| DELETE | /api/x | F-x | not recorded |\n"))],
   ["f", "a promised test that no task has", (plan) => plan.risks.map((_, i) => (p) => (p.risks[i].mitigation += "; a failover rehearsal is checked quarterly."))],
+  ["f", "a promised test of a file no task has", (plan) => plan.risks.map((_, i) => (p) => (p.risks[i].mitigation += "; `tools/failover.mjs` is checked quarterly."))],
   ["g", "a second test runner", (plan) => featureTasks(plan).map(([, i]) => (p) => addStep(p.tasks[i], "Test it with jest."))],
   ["g", "a library that is not in the stack", (plan) => featureTasks(plan).map(([, i]) => (p) => addStep(p.tasks[i], "Check the body with zod."))],
+  ["g", "a second test runner, written as a command", (plan) => featureTasks(plan).map(([, i]) => (p) => addStep(p.tasks[i], "Run npx jest."))],
+  ["g", "a library that is not in the stack, imported", (plan) => featureTasks(plan).map(([, i]) => (p) => addStep(p.tasks[i], "import { z } from 'zod'"))],
   ["h", "two results of one action", (plan) => checks(plan, (c) => ACTION.test(c.entryPoint) && c.input !== "").map((at) => (p) => {
     const [check, task] = at(p);
     task.checks.push({ ...check, id: `${check.id}-again`, expected: '"Something else"', assertion: "expect(getByText('Something else')).toBeVisible()" });
@@ -127,7 +130,7 @@ const table = [
   "| --- | --- | --- |",
   ...rows,
   "",
-  "These faults were written by the same hand as the checks, so the rate says the checks do what they claim on these forms. It does not say how many faults of a new plan are found.",
+  "A fault told only in sentences (a tool named in prose, a limit, a promise, two counts) is at most a warning since it starts no repair, and counts as not found here. These faults were written by the same hand as the checks, so the rate says the checks do what they claim on these forms. It does not say how many faults of a new plan are found.",
   "",
 ].join("\n");
 process.stdout.write(table);

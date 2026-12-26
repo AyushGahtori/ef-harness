@@ -77,6 +77,24 @@ describe("feature architecture over ProjectStateDb", () => {
   });
 });
 
+describe("a feature architecture drafted again after the design was replaced", () => {
+  it("is current again under the same ids", async () => {
+    const stateDb = openState("C32Again");
+    const synthesizer = new FeatureArchitectureSynthesizer(stateDb);
+    const request = waveRequest([apiFeature("F-Menu", "menu", ["src/menu/index.ts"])]);
+    const first = await synthesizer.synthesize(request);
+    const ids = first.drafted.nodes.map((node) => node.id);
+    const current = (): number =>
+      (stateDb.writer.all("SELECT id FROM nodes WHERE status = 'active'") as { id: string }[]).filter((row) => ids.includes(row.id)).length;
+    const before = current();
+    // What a design made again does to the parts of the one before.
+    stateDb.writer.prepare("UPDATE nodes SET status = 'superseded', version = version + 1 WHERE id LIKE 'FLOW-%' OR id LIKE 'FILE-%'").run([]);
+    expect(current()).toBeLessThan(before);
+    expect((await synthesizer.synthesize(request)).persisted).toBe(true);
+    expect(current()).toBe(before);
+  });
+});
+
 function openState(projectId: string): ProjectStateDb {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-c32-arch-"));
   dirs.push(root);

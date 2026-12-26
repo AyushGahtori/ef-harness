@@ -51,6 +51,41 @@ describe("restore an earlier version", () => {
   });
 });
 
+describe("going back after a change", () => {
+  it("leaves no file of a part the earlier plan did not have, and the saved planning steps are the earlier ones", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-restore-change-"));
+    try {
+      const dbPath = path.join(root, "state.db");
+      const planDir = path.join(root, "work", ".ef-harness", "plans");
+      const steps = path.join(root, "dev-checkpoints");
+      const put = (file: string, text: string): void => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      };
+      put(path.join(planDir, "features", "F-Orders.md"), "orders");
+      put(path.join(steps, "WI.json"), "before");
+      write(dbPath, "old", 3);
+      backupWithCode({ dbPath, backupsDir: path.join(root, "backups"), step: "plan-change", planDir });
+      // The change adds a part, and the person keeps notes of their own beside the plan.
+      put(path.join(planDir, "features", "F-Hours.md"), "hours");
+      put(path.join(planDir, "my notes.md"), "mine");
+      put(path.join(steps, "WI.json"), "after");
+      put(path.join(steps, "WI", "planning", "F-Hours.json"), "hours");
+
+      const [point] = listRestorePoints(path.join(root, "backups"));
+      await restorePoint({ dbPath, workspaceDir: path.join(root, "work"), id: point!.id, close: () => undefined });
+
+      expect(fs.readdirSync(path.join(planDir, "features"))).toEqual(["F-Orders.md"]);
+      expect(fs.readFileSync(path.join(planDir, "my notes.md"), "utf8")).toBe("mine");
+      expect(fs.existsSync(path.join(planDir, ".checkpoints"))).toBe(false);
+      expect(fs.readFileSync(path.join(steps, "WI.json"), "utf8")).toBe("before");
+      expect(fs.existsSync(path.join(steps, "WI", "planning", "F-Hours.json"))).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("a restore that fails", () => {
   it("keeps the chosen copy, although saving the current state pushed it out of the list", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-restore-fail-"));

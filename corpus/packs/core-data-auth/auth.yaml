@@ -26,6 +26,11 @@ questions:
         meaning: "Anyone with the link can use it. There is no account."
         stage_suitability: [prototype, mvp, production]
         consequences: "There is no password, session, or identity provider."
+      - id: owner_only
+        label: "Only you sign in; the people who order or book need no account"
+        meaning: "The managing pages ask for your password. Customers use the app with no account."
+        stage_suitability: [prototype, mvp, production]
+        consequences: "One password protects the managing pages; nothing is stored about who customers are signed in as."
       - id: magic_link
         label: "Magic link"
         meaning: "People sign in from a one-time link sent to their email."

@@ -2,6 +2,7 @@
  * The product plan step at the end of spec expansion: one model call, checks by code, one repair round. Its result is
  * kept in the project and its items are stored as spec_item nodes, so features can implement them.
  */
+import { SHOP_WORDING } from "@ef-harness/shared-contracts";
 import { parseJsonRecord } from "./planning-stage-support.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -14,6 +15,8 @@ import {
   markCodeRules,
   NEWEST_CHANGE,
   keepSettings,
+  keepUnconcerned,
+  namesTheChange,
   quotedSentence,
   withoutCodeWritten,
   protectManagers,
@@ -148,7 +151,7 @@ export interface ProductPlanInput {
 export async function makeProductPlan(input: ProductPlanInput): Promise<StoredProductPlan | null> {
   const stored = readProductPlan(input.stateDb);
   const decisions: ProductDecision[] = [
-    ...input.expandedSpec.decisions.map((item) => ({ id: item.id, title: item.title, value: item.value, basis: item.basis })),
+    ...input.expandedSpec.decisions.map((item) => ({ id: item.id, title: item.title, value: saidWhole(item.value), basis: item.basis })),
     ...input.changes.map((item) => ({ id: item.id, title: "Change the owner asked for (newer wins)", value: item.text, basis: "explicit" })),
   ];
   const sources = ownerSources(input.stateDb);
@@ -301,6 +304,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
             return `lifecycle ${item.thing}: the plan before had ${[...item.states.map((state) => `state "${state}"`), ...moves.map((move) => `the move ${move}`)].join(", ")}. Keep that. Only when a change the owner asked for takes it out, list the thing in "removed".`;
           }),
           ...reworded(settled),
+          ...(before && !namesTheChange(settled, changed) ? [`Nothing in your plan names ${[...changed].join(", ")} as its reason. Put it in "basis" of everything that change alters or adds, or in "removed" with what it takes out.`] : []),
           ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),
         ];
         for (const item of settled.capabilities) if (inVersionOne(item.priority) && !seen.has(item.id.toLowerCase())) seen.set(item.id.toLowerCase(), item);
@@ -344,7 +348,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const complete = keepBuilt(restored, built);
   const reviewed = before ? keepReviewLater(before, complete, factsFor(best.plan)) : complete;
   // Told and told again: what the model still leaves open to strangers is closed by code.
-  const whole = withoutEmptyPromises(protectManagers(reviewed, [facts.ownerWords], decisions.map((item) => item.value)));
+  const written = withoutEmptyPromises(protectManagers(reviewed, [facts.ownerWords], decisions.map((item) => item.value)));
+  // What the change does not concern is the plan before, letter by letter.
+  const whole = before
+    ? keepUnconcerned(before, written, { changed, known: new Set(asked.map((item) => item.id)), words: asked.filter((item) => changed.has(item.id)).map((item) => item.value) }, (item) => !best!.plan.capabilities.some((one) => one.id === item.id))
+    : written;
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   // Built features and what a review put off, added by code where the model left them out.
   const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));
@@ -474,6 +482,11 @@ function forModelOf(plan: ProductPlan): ProductPlan {
 }
 
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter((part) => part !== "");
+
+/** "owner_only" says too little on its own: the plan writer is given the whole sentence. */
+export function saidWhole(value: string): string {
+  return value.trim() === "owner_only" ? SHOP_WORDING["auth.needed"]!.options.owner_only! : value;
+}
 
 /** An answer that is an option's id counts by the option's label; an id no question has is nobody's words. */
 function inOwnerWords(stateDb: ProjectStateDb, decisions: readonly ProductDecision[]): ProductDecision[] {

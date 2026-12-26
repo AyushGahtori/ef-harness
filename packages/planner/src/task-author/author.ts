@@ -104,7 +104,9 @@ function finalChecksUsed(packet: TaskContextPacket): TaskContextPacket["shared"]
  * is what they give and where, of the tasks after it only who they are.
  */
 export function taskDetailHash(packet: TaskContextPacket, promptVersion: string = TASK_AUTHOR_PROMPT_VERSION): string {
-  const { upstream, downstream, ...task } = packet.task;
+  // `citable` is only the list of ids the text may name, and every new answer or change lengthens it. A stored text
+  // that names an id no longer there fails its check and is written again.
+  const { upstream, downstream, citable: _citable, ...task } = packet.task;
   const used = {
     shared: { ...packet.shared, final_checks: finalChecksUsed(packet) },
     feature: packet.feature,

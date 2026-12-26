@@ -60,3 +60,26 @@ export function packageManagerEnv(extra: Readonly<Record<string, string>> = {}, 
   }
   return { ...env, ...extra };
 }
+
+/** What a registry or the manager prints when the sign-in it needs was not there. */
+const REFUSED_SIGN_IN = /\bE40[13]\b|ERR_PNPM_FETCH_40[13]|\b40[13] (?:Unauthorized|Forbidden)\b|Failed to replace env in config/i;
+
+/**
+ * One plain sentence for an install that failed because the project's own `.npmrc` takes a token from a name EF keeps
+ * out of installs; null for any other failure. The token's value is never read.
+ */
+export function keptOutTokenNotice(projectDir: string, output: string, source: NodeJS.ProcessEnv = process.env): string | null {
+  if (!REFUSED_SIGN_IN.test(output)) return null;
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(projectDir, ".npmrc"), "utf8");
+  } catch {
+    return null;
+  }
+  const passed = new Set([...namedByOwnNpmrc(source), ...Object.keys(packageManagerEnv({}, source)).map((name) => name.toUpperCase())]);
+  const lines = text.split("\n").filter((line) => !/^\s*[#;]/.test(line));
+  const name = lines.flatMap((line) => [...line.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\??\}/g)].map((found) => found[1]!)).find((one) => !passed.has(one.toUpperCase()));
+  return name === undefined
+    ? null
+    : `The packages could not be installed: this project needs the private token ${name}, which EF does not pass on to installs. Copy the line with ${name} from the project's .npmrc into the .npmrc file in your home folder, then try again.`;
+}

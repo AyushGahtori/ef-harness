@@ -5,6 +5,8 @@ import type { ConsistencyPlan, Finding } from "./types.js";
 
 const OWNERS_STEP = /\b(?:the owner|the person|you|accepted)\b|\bby hand\b/i;
 const PROMISED = /\b(?:is|are|gets?) (?:tested|checked|verified|reviewed|rehearsed)\b/i;
+/** A route, a file or a name in backticks: something a task either has or has not. */
+const CODE_TOKEN = /`([^`\n]+)`|(\/api\/[\w\-/:{}]+[\w}])|\b([\w-]+(?:\/[\w.-]+)*\.(?:ts|tsx|js|mjs|json|sql|sqlite))\b/g;
 const WEAK_WORDS = new Set(["test", "tested", "check", "checked", "verifi", "verified", "once", "launch", "first", "every", "server", "app"]);
 
 function risks(plan: ConsistencyPlan): Finding[] {
@@ -16,10 +18,12 @@ function risks(plan: ConsistencyPlan): Finding[] {
       if (words.length === 0 || OWNERS_STEP.test(clause)) continue;
       const need = Math.ceil(words.length / 2);
       if (texts.some((text) => words.filter((word) => text.has(word)).length >= need)) continue;
+      const tokens = [...clause.matchAll(CODE_TOKEN)].map((match) => (match[1] ?? match[2] ?? match[3])!);
+      const whole = plan.tasks.map((task) => [taskText(task), ...task.writeScope].join("\n"));
       found.push({
         check: "f",
-        // A promise to test is plain; other wording may name the same thing in other words.
-        trust: PROMISED.test(clause) ? "block" : "warn",
+        // Other words may name the same step, so only a promised test of something written as code, which no task has.
+        trust: PROMISED.test(clause) && tokens.some((token) => !whole.some((text) => text.includes(token))) ? "block" : "warn",
         place: `risk ${risk.id.replace(/^risk:/, "")}`,
         sides: [`The plan meets the risk with ${quote(clause)}`, "no task does it and it is not called the owner's own step"],
         change: "Add it to a task, or say that the owner does it.",
@@ -121,7 +125,8 @@ function cases(plan: ConsistencyPlan): Finding[] {
       if (rule === undefined) continue;
       found.push({
         check: "m",
-        trust: "block",
+        // Both sides are sentences, so it starts no repair.
+        trust: "warn",
         place: `${capability.title}: ${item.goes_wrong}`,
         sides: [`The product plan says ${quote(item.sees)}`, `the design says ${quote(rule)}`],
         change: "The case in the product plan has to say what the design does.",
@@ -136,7 +141,8 @@ function cases(plan: ConsistencyPlan): Finding[] {
       if (claim === null) continue;
       found.push({
         check: "m",
-        trust: "block",
+        // Both sides are sentences, so it starts no repair.
+        trust: "warn",
         place: `"Comes later" in PRODUCT.md`,
         sides: [`It says ${quote(claim[0])}`, `the design says ${quote(plan.operations.match(/[^.]*(?:local network|same network|same wi-?fi)[^.]*/i)![0])}`],
         change: "Take the item out, or change how the app is run.",

@@ -30,7 +30,7 @@ import {
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
 import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, paysInApp, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
-import { HOW_PAID, NAMES_TECHNOLOGY_RE, NEVER_DEFAULTED, OPENING_HOURS, PROGRAMMER_POINTS, onlinePaymentStance, ownWords } from "./topic-signals.js";
+import { HOW_PAID, NAMES_TECHNOLOGY_RE, NEVER_DEFAULTED, OPENING_HOURS, PROGRAMMER_POINTS, onlinePaymentStance, ordersWithoutAccount, ownWords, whoSees, withoutShoppingAndSorting } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -325,8 +325,9 @@ const DECIDED_BY_PAYING_IN_APP: Readonly<Record<string, { readonly option: strin
 const OTHER_SERVICE_RE = /\b(?:google|calendar|slack|sms|whatsapp|weather|maps|openai|firebase|supabase)\b/i;
 
 /** Others order or book with the person: what they see about it is not for everyone, so that is not asked. */
-const OTHERS_ORDER_RE = /\b(?:people|customers?|clients?|visitors?|guests?)\b[^.!?]{0,80}\b(?:order|book|reserve|buy)(?:s|ing)?\b/i;
 const OWNER_KEEPS_THEIR_LIST = { option: "owner_and_admin", why: "Others order or book with you, so the full list is only for you." };
+const ONLY_OWNER_SIGNS_IN = { option: "owner_only", why: "Others order or book with you and need no account. Only your own pages ask for a password." };
+const ALL_SEE_IT = { option: "single_role", why: "You said everyone sees it." };
 
 export function applyAskValueDelegation(
   self: DiscoveryController,
@@ -376,6 +377,9 @@ export function applyAskValueDelegation(
     }
   }
   if (requiresFullStack) protectedFromAutoDefault.add("constraints.stack_preferences");
+  const sees = whoSees(heard);
+  // People order, and nothing says whether they see each other's: the one question about it is asked.
+  if (sees === "open") protectedFromAutoDefault.add("actors.roles");
 
   // The words that raise a point. An option's own explanation "( ... )" is EF's text, not the person's.
   const said = heard.replace(/\([^)]*\)/g, " ");
@@ -388,7 +392,7 @@ export function applyAskValueDelegation(
   // A default chosen before the person raised the point is put back to them.
   for (const decision of runtime.discovery.repo.listDecisions()) {
     if (decision.fields.status !== "settled" || decision.fields.basis !== "delegated") continue;
-    const wasNoMoney = decision.fields.value === "no_money" && MONEY_SIGNAL_RE.test(said);
+    const wasNoMoney = decision.fields.value === "no_money" && MONEY_SIGNAL_RE.test(withoutShoppingAndSorting(said));
     // "Nothing about people" was chosen before the person said the app keeps names or phone numbers: it is chosen again.
     const untrue = decision.fields.value === "no_personal_data" && raisedGate(decision.fields.criterion, said)?.plain === "basic_contact_data";
     // "No clock rules" was chosen before the person named bookings or reminders: it is chosen again.
@@ -449,7 +453,9 @@ export function applyAskValueDelegation(
     const criterionId = decision.fields.criterion;
     const follows =
       (inApp && !(criterionId === "integrations.external" && OTHER_SERVICE_RE.test(said)) ? DECIDED_BY_PAYING_IN_APP[criterionId] : undefined) ??
-      (criterionId === "actors.roles" && OTHERS_ORDER_RE.test(said) ? OWNER_KEEPS_THEIR_LIST : undefined);
+      (criterionId === "actors.roles" && sees === "owner" ? OWNER_KEEPS_THEIR_LIST : undefined) ??
+      (criterionId === "actors.roles" && sees === "shared" ? ALL_SEE_IT : undefined) ??
+      (criterionId === "auth.needed" && sees === "owner" && (!raised(criterionId) || ordersWithoutAccount(said)) ? ONLY_OWNER_SIGNS_IN : undefined);
     const technical = follows !== undefined || (PROGRAMMER_POINTS.has(criterionId) && !NAMES_TECHNOLOGY_RE.test(said));
     const onlyWhenRaised = ASKED_ONLY_WHEN_RAISED[criterionId];
     if (!technical) {
@@ -475,7 +481,7 @@ export function applyAskValueDelegation(
     const rec = depth.stages.recommendationFor(criterionId);
     if (rec.kind !== "option") continue;
     // Where the usual recommendation would add work nobody asked for, the plain choice is taken instead.
-    const plain = follows?.option ?? (criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : raisedGate(criterionId, said)?.plain);
+    const plain = follows?.option ?? (criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(withoutShoppingAndSorting(said)) ? "no_money" : raisedGate(criterionId, said)?.plain);
     const usePlain = plain !== undefined && entry.options.some((option) => option.id === plain);
     self.applyDelegatedSettlement(
       runtime,
@@ -520,7 +526,7 @@ export function delegateTheRest(
     if (rec.kind !== "option") continue;
     const gate = raisedGate(criterion, said);
     const plain =
-      criterion === "data.money_storage" && !MONEY_SIGNAL_RE.test(said) ? "no_money" : gate?.raised === false ? gate.plain : undefined;
+      criterion === "data.money_storage" && !MONEY_SIGNAL_RE.test(withoutShoppingAndSorting(said)) ? "no_money" : gate?.raised === false ? gate.plain : undefined;
     const optionId = plain !== undefined && entry.options.some((option) => option.id === plain) ? plain : rec.optionId;
     self.applyDelegatedSettlement(
       runtime,

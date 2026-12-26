@@ -773,3 +773,15 @@ function safeToken(value: string): string {
   const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return cleaned.slice(0, 80) || "work-item";
 }
+
+/** Where the planning steps saved for a resume are kept, under a project's data folder. */
+export const checkpointFolder = (projectDataDir: string): string => path.join(projectDataDir, "dev-checkpoints");
+
+/** Forgets what is held in memory of a project's saved steps, before the files are put back to an earlier state. */
+export function dropHeldCheckpoints(projectDataDir: string): void {
+  for (const [key, live] of liveCheckpoints) {
+    if (path.resolve(live.dir) !== path.resolve(projectDataDir)) continue;
+    if (live.timer) clearTimeout(live.timer);
+    liveCheckpoints.delete(key);
+  }
+}

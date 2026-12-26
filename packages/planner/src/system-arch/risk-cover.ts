@@ -103,7 +103,11 @@ export interface Running {
   readonly overWifi: boolean;
 }
 
-const BACKUP = /\b(?:back-?ups?|restor\w*|data ?base file|data file)\b/i;
+/** The risk of losing what the app keeps: it says so in its own text, or covers the file. */
+const DATA = "(?:data ?base(?: file)?|data file|db/app\\.sqlite|all (?:the )?data|the data)";
+const LOST = "(?:lost|loses?|losing|damaged|deleted|corrupt\\w*|broken|gone|no (?:copy|back-?up))";
+const DATA_LOST = new RegExp(`\\b${DATA}\\b[^.]{0,60}\\b${LOST}\\b|\\b${LOST}\\b[^.]{0,40}\\b${DATA}\\b`, "i");
+const losesData = (risk: CoverRisk): boolean => names(risk, "data-file") || DATA_LOST.test(risk.text);
 
 /** The plain sentence about the data file. Only what a person can really do. */
 export const DATA_FILE_STEP =
@@ -114,7 +118,7 @@ export function withOwnRisks(plan: CoverPlan, running: Running): CoverRisk[] {
   let risks = [...plan.risks];
   if (running.dataFile) {
     // Whatever the design promised about copies and restoring, only this sentence is kept by someone.
-    const at = risks.findIndex((risk) => BACKUP.test(said(risk)));
+    const at = risks.findIndex(losesData);
     if (at < 0) risks.push({ id: "risk:data-file", text: "The data file is lost or damaged, and everything the app keeps with it.", mitigation: DATA_FILE_STEP, covers: ["data-file"] });
     else risks = risks.map((risk, index) => (index === at ? { ...risk, mitigation: DATA_FILE_STEP } : risk));
   }

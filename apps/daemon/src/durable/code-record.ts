@@ -5,7 +5,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { codeFileOf, runBackupBefore } from "@ef-harness/db";
+import { codeFileOf, planCopyOf, runBackupBefore } from "@ef-harness/db";
+import { checkpointFolder, flushCheckpointWrites } from "../resume/checkpoint-store.js";
 
 export interface CodeRecord {
   /** Null when there was no build yet. */
@@ -45,8 +46,15 @@ export function readCode(backupFile: string): CodeRecord | undefined {
   }
 }
 
-/** `runBackupBefore`, noting the code of the folder too. */
+/** Inside a copy of the plan files: the saved planning steps that belong to that plan. */
+export const CHECKPOINTS_IN_COPY = ".checkpoints";
+
+/** `runBackupBefore`, noting the code of the folder and keeping the saved planning steps too. */
 export function backupWithCode(options: Parameters<typeof runBackupBefore>[0] & { readonly workspaceDir?: string }): string {
   const code = options.workspaceDir === undefined ? undefined : codeNow(options.workspaceDir);
-  return runBackupBefore({ ...options, ...(code ? { code: JSON.stringify(code) } : {}) });
+  const copy = runBackupBefore({ ...options, ...(code ? { code: JSON.stringify(code) } : {}) });
+  flushCheckpointWrites();
+  const steps = checkpointFolder(path.dirname(options.dbPath));
+  if (fs.existsSync(planCopyOf(copy)) && fs.existsSync(steps)) fs.cpSync(steps, path.join(planCopyOf(copy), CHECKPOINTS_IN_COPY), { recursive: true });
+  return copy;
 }

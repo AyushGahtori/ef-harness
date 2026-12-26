@@ -657,7 +657,9 @@ async function runClaimedBuild(
         ? `Build paused: the finished app could not be checked, so it is not marked finished. Say /build to run the check again. Reason: ${(finalAudit.reason ?? "unknown").replace(/^completion wave (?:failed|did not run): /, "").slice(0, 400)}`
         : finalPhaseStatus === "paused"
           ? installFailure !== null
-            ? `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`
+            ? installFailure.startsWith("The packages could not be installed:")
+              ? `Build paused. ${installFailure}`
+              : `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`
             : heldBack
             ? `Build paused: ${String(waitingTasks)} task${waitingTasks === 1 ? " is" : "s are"} still waiting (${self.checkGlobalDailySpendCap(self.now()).allowed ? "held back for now" : "today's spending limit is reached"}).`
             : "Build paused safely."

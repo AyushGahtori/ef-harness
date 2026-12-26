@@ -107,6 +107,8 @@ export async function revisePlan(input: {
   readonly text: string;
   readonly sorted: Classification;
   readonly pipeline: PlanRevisionPipeline;
+  /** Saves a copy to go back to. Called only when something is about to change. */
+  readonly beforeChange?: () => void;
 }): Promise<{ readonly reply: string; readonly restarted: boolean }> {
   const { runtime, sorted, pipeline } = input;
   const words = input.text.trim();
@@ -118,6 +120,7 @@ export async function revisePlan(input: {
   if (sorted.kind === "unclear") return { reply: `${sorted.question ?? DEFAULT_QUESTION} Nothing has changed yet.`, restarted: false };
 
   const id = `dec-user-change-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  input.beforeChange?.();
   bindKnowledgeGraph(runtime.stateDb).commitChangeSet({
     origin: "chat",
     author: "user",
@@ -145,9 +148,9 @@ export async function revisePlan(input: {
     // The spec and research are kept; the design and the plan are made again so the change is in them.
     const dir = path.dirname(runtime.stateDbPath);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
-    // M5: the features the change is about are planned again; the others may be used as they are. When the message could
-    // not be tied to any task, every feature is planned again.
-    if (loaded.ok && changed.size > 0) {
+    // M5: the features the change is about are planned again; the others may be used as they are. Something new is about
+    // none of them. When a change to something there could not be tied to any task, every feature is planned again.
+    if (loaded.ok && (changed.size > 0 || sorted.kind === "add")) {
       carryFeaturePlans(dir, loaded.checkpoint, { decisionsHash: loaded.checkpoint.decisionsHash, answers: loaded.checkpoint.answers, drop: changed, keep: ["spec_expansion", "research"] });
     } else clearCheckpoint(dir, runtime.workItemId, "architecture");
     await pipeline.retry({ wait: false });

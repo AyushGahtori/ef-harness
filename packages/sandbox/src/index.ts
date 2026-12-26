@@ -485,6 +485,7 @@ export {
   evaluateLicense,
   isSecretPath,
   isWorkerPackageManagerInstall,
+  keptOutTokenNotice,
   markNodeModulesReadOnly,
   packageInstallCommand,
   packageManagerEnv,

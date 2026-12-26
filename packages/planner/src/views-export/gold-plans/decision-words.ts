@@ -28,6 +28,7 @@ const BUILT_IN: Readonly<Record<string, string>> = {
   desktop_web: "A web app in a browser, made for large screens first",
   single_role: "Everyone who uses it sees the same",
   owner_and_admin: "Separate accounts for owners and an administrator",
+  owner_only: "Only you sign in; the people who order or book need no account",
   sample_plus_add: "People add and change entries, with a few examples to start",
   sample_only: "People only look at the examples",
   mvp: "A clean first version that runs on your computer",
