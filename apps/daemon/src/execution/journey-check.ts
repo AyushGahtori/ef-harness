@@ -72,6 +72,13 @@ interface Dialogs {
   on(event: "dialog", handler: (dialog: { accept(): Promise<void> }) => void): void;
 }
 
+interface PageAnswer {
+  request(): { method(): string };
+  text(): Promise<string>;
+}
+
+/** The place of an id in a page address: "/parts/{id}", or as the plan writes the page, "/parts/:partId". */
+const ID_IN_ADDRESS = /\{\w*id\}|(?<=\/):\w*id\b/i;
 const STEP_TIMEOUT_MS = 5_000;
 const POLL_MS = 100;
 /** Words only a crash writes; "that name is not defined" is an ordinary message. */
@@ -331,6 +338,14 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
     const earlierCookies = new Map<string, string>();
     let answer: { status: number; body: string } | null = null;
     let lastId: string | null = null;
+    // What the page saved has an id too: the detail page of a thing made with the form is opened with it.
+    let saved: Promise<void> = Promise.resolve();
+    page?.on("response", (response) => {
+      const answered = response as unknown as Partial<PageAnswer>;
+      if (response.status() >= 300 || !["POST", "PUT", "PATCH"].includes(answered.request?.().method() ?? "")) return;
+      const body = answered.text?.().catch(() => "") ?? Promise.resolve("");
+      saved = saved.then(async () => void (lastId = idIn(await body) ?? lastId));
+    });
     const run = Date.now().toString(36);
     // Where the last thing done shows its result.
     let onPage = true;
@@ -341,7 +356,10 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
         if (step.do === "goto" || step.do === "click" || step.do === "fill" || step.do === "reload") onPage = true;
         if (step.do === "request" || step.do === "run") onPage = false;
         if (step.do === "goto") {
-          const response = await page!.goto(new URL(step.path, baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 60_000 });
+          await saved;
+          const wants = ID_IN_ADDRESS.test(step.path);
+          if (wants && lastId === null) throw new Error("no earlier answer had an id");
+          const response = await page!.goto(new URL(wants ? step.path.replace(ID_IN_ADDRESS, encodeURIComponent(lastId!)) : step.path, baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 60_000 });
           if ((response?.status() ?? 0) >= 400) throw new Error(`the page answered HTTP ${String(response!.status())}`);
           await page!.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
           if (typeof page!.evaluate === "function") {
@@ -367,6 +385,7 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
             if (isBlank) throw new Error("the page rendered blank after reload");
           }
         } else if (step.do === "request") {
+          await saved;
           if ((step.path.includes("{id}") || step.body?.includes("{id}")) && lastId === null) throw new Error("no earlier answer had an id");
           const url = new URL(step.path.replaceAll("{id}", encodeURIComponent(lastId ?? "")), baseUrl);
           // The daemon sends this itself, outside any sandbox: only ever to the app being tried.

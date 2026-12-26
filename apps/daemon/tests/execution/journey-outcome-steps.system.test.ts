@@ -52,6 +52,14 @@ http.createServer((req, res) => {
 }).listen(Number(process.env.PORT), "127.0.0.1");
 `;
 
+/** A form that saves over the API, and one page for each thing. */
+const SHOP = `import http from "node:http";
+http.createServer((request, response) => {
+  if (request.method === "POST") return void response.writeHead(201, { "content-type": "application/json" }).end('{"ok":true,"data":{"part":{"id":"p-7"}}}');
+  const part = /^\\/parts\\/(.+)$/.exec(request.url);
+  response.writeHead(200, { "content-type": "text/html" }).end(part ? "<h1>Part " + part[1] + "</h1>" : "<h1>Parts</h1><button onclick=\\"fetch('/api/parts', { method: 'POST' })\\">Add</button>");
+}).listen(process.env.PORT);`;
+
 describe("outcome steps", () => {
   it("passes what holds and fails what does not, on a page", async () => {
     const good: JourneyStep[] = [
@@ -108,6 +116,18 @@ describe("outcome steps", () => {
     ]);
     expect(result).toMatchObject({ status: "failed", detail: expect.stringContaining("the answer was 200") });
   }, 60_000);
+
+  it("opens the page of the thing the form just saved", async () => {
+    const checkout = project({ "package.json": JSON.stringify({ type: "module", scripts: { start: "node server.mjs" } }), "server.mjs": SHOP });
+    const add: JourneyStep[] = [{ do: "goto", path: "/" }, { do: "click", target: "role=button[name=Add]" }];
+    const results = await run(
+      checkout,
+      [...add, { do: "goto", path: "/parts/{id}" }, { do: "expectText", text: "Part p-7" }],
+      [...add, { do: "goto", path: "/parts/:partId" }, { do: "expectText", text: "Part p-7" }],
+      [{ do: "goto", path: "/parts/{id}" }, { do: "expectText", text: "Part" }],
+    );
+    expect(results.map((result) => [result.status, result.detail])).toEqual([["passed", ""], ["passed", ""], ["failed", expect.stringContaining("no earlier answer had an id")]]);
+  }, 180_000);
 
   it("runs a command with its files and options, with nothing to start", async () => {
     const checkout = project({

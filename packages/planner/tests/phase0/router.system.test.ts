@@ -88,7 +88,7 @@ describe.each([
     const limit = seen.pop()![3] as Record<string, unknown>;
     expect(limit).toEqual({
       addresses: ["192.168.1.20", "127.0.0.1", "8.8.8.8"],
-      stranger: [...Array.from({ length: 10 }, () => 0), 429],
+      stranger: [...Array.from({ length: 100 }, () => 0), 429],
       other: null,
       reading: true,
       here: true,
