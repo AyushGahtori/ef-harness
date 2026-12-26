@@ -5,7 +5,7 @@ param(
   [string] $Path = ''
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -73,12 +73,9 @@ function Get-Dialog([int] $Seconds) {
   }
   return $null
 }
-function Find-In([IntPtr] $window, [string] $id, $type) {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle($window)
-  $byId = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-  $byType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
-  $both = New-Object System.Windows.Automation.AndCondition($byId, $byType)
-  return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $both)
+# Types into whatever has the keyboard. SendKeys reads + ^ % ~ ( ) { } [ ] as commands unless they are in braces.
+function Send-Text([string] $text) {
+  [System.Windows.Forms.SendKeys]::SendWait(($text -replace '[+^%~(){}\[\]]', '{$0}'))
 }
 
 switch ($Action) {
@@ -114,24 +111,23 @@ switch ($Action) {
     [void][Win]::SetForegroundWindow($dialog)
     Write-Output 'the window to choose a folder is open'
   }
+  # The folder window opens with the cursor in its "Folder:" box, so the path is typed there as a person would.
   'folder-type' {
     $dialog = Get-Dialog 10
-    $edit = Find-In $dialog '1152' ([System.Windows.Automation.ControlType]::Edit)
-    if (-not $edit) { throw 'the folder window has no box for the folder name' }
-    $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
+    [void][Win]::SetForegroundWindow($dialog)
+    Start-Sleep -Milliseconds 500
+    Send-Text $Path
+    Start-Sleep -Milliseconds 800
     Write-Output 'the folder is typed in'
   }
   'folder-ok' {
     $dialog = Get-Dialog 10
-    $button = Find-In $dialog '1' ([System.Windows.Automation.ControlType]::Button)
-    if (-not $button) { throw 'the folder window has no button to choose the folder' }
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void][Win]::SetForegroundWindow($dialog)
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     Start-Sleep -Seconds 2
-    # The first press can only step into the folder; the second one chooses it.
-    $still = Get-Dialog 1
-    if ($still) {
-      $button = Find-In $still '1' ([System.Windows.Automation.ControlType]::Button)
-      if ($button) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    # The first Enter can only step into the folder; the second one chooses it.
+    if (Get-Dialog 1) {
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       Start-Sleep -Seconds 2
     }
     if (Get-Dialog 1) { throw 'the folder window did not close' }

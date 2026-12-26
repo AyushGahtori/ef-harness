@@ -8,7 +8,7 @@ import { filesForTask } from "../../src/phase0/foundation-files.js";
 
 const DRIVE = `import http from "node:http";
 import { handleApi, routes } from "./src/server.ts";
-import { fromThisComputer, MAX_BODY_BYTES } from "./src/http/router.ts";
+import { clientAddress, fromThisComputer, MAX_BODY_BYTES, SAVE_LIMIT, tooManySaves } from "./src/http/router.ts";
 import { fail, ok } from "./src/http/envelope.ts";
 
 const server = http.createServer((request, response) => void handleApi(request, response));
@@ -48,6 +48,24 @@ let sent = "";
 const headers = {};
 await serve(routes, Object.assign(Readable.from([]), { method: "GET", url: "/api/here", headers: { host: "a", "x-from-this-computer": "1" }, socket: { remoteAddress: "192.168.1.20" } }), { setHeader: () => {}, end: (body) => { sent = String(body); }, statusCode: 0 });
 seen.push(["GET", "/api/here", 200, JSON.parse(sent), []]);
+const address = async (remoteAddress, more = {}) => {
+  let body = "";
+  await serve([{ method: "GET", path: "/a", handler: (request) => ok(clientAddress(request)) }], Object.assign(Readable.from([]), { method: "GET", url: "/a", headers: { host: "a", "x-client-address": "9.9.9.9", ...more }, socket: { remoteAddress } }), { setHeader: () => {}, end: (text) => { body = String(text); }, statusCode: 0 });
+  return JSON.parse(body).data;
+};
+const from = (who, method = "POST") => new Request("http://x/", { method, headers: who ? { "x-client-address": who } : {} });
+const at = (minutes) => new Date(Date.UTC(2030, 0, 1, 10, minutes)).toISOString();
+const many = (who, method) => Array.from({ length: SAVE_LIMIT + 1 }, () => tooManySaves(from(who, method), at(0))?.status ?? 0);
+const limit = {
+  addresses: [await address("192.168.1.20", { "x-forwarded-for": "8.8.8.8" }), await address("127.0.0.1"), await address("127.0.0.1", { "x-forwarded-for": "1.1.1.1, 8.8.8.8" })],
+  stranger: many("192.168.1.20"),
+  other: tooManySaves(from("192.168.1.21"), at(0)),
+  reading: many("192.168.1.22", "GET").every((status) => status === 0),
+  here: many("127.0.0.1").every((status) => status === 0) && many("").every((status) => status === 0),
+  refused: await tooManySaves(from("192.168.1.20"), at(9)).json(),
+  later: tooManySaves(from("192.168.1.20"), at(10)),
+};
+seen.push(["LIMIT", "", 0, limit, []]);
 process.stdout.write(JSON.stringify(seen));
 `;
 
@@ -67,6 +85,16 @@ describe.each([
     // The server prints its setup code first.
     const seen = JSON.parse(run.stdout.slice(run.stdout.indexOf("\n[") + 1)) as [string, string, number, unknown, string[]][];
     const error = (code: string, message: unknown = expect.any(String)) => ({ ok: false, error: { code, message } });
+    const limit = seen.pop()![3] as Record<string, unknown>;
+    expect(limit).toEqual({
+      addresses: ["192.168.1.20", "127.0.0.1", "8.8.8.8"],
+      stranger: [...Array.from({ length: 10 }, () => 0), 429],
+      other: null,
+      reading: true,
+      here: true,
+      refused: error("TOO_MANY_REQUESTS"),
+      later: null,
+    });
     expect(seen.map(([, , status, body]) => [status, body])).toEqual([
       [404, error("NOT_FOUND", "Nothing answers GET /api/orders")],
       [200, { ok: true, data: { id: "a b", cookie: "s=1" } }],

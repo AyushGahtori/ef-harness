@@ -4,6 +4,9 @@
  */
 export const TASK_DETAIL_SCHEMA = "task-detail@1" as const;
 
+/** Five steps is what the author aims for; a small task honestly has fewer (a sign-out route has four). */
+export const SMALL_TASK_MIN_STEPS = 3;
+
 export const TASK_DETAIL_LIMITS = {
   steps: { min: 5, max: 9 },
   edgeCases: { min: 4, max: 8 },
@@ -60,8 +63,11 @@ export interface ParsedTaskDetail {
 
 const KEYS = ["schema", "basis", "scope_steps", "edge_cases", "invariants", "exports", "handoff_to", "acceptance"] as const;
 
-/** Strict parse: exact keys, string fields, and the 5-9 / 4-8 / 3-6 ranges. */
-export function parseTaskDetail(raw: unknown): ParsedTaskDetail {
+/**
+ * Strict parse: exact keys, string fields, and the 3-9 / 4-8 / 3-6 ranges. A stored text is read with the lowest
+ * floor; the author passes the floor of the task it writes (see `validationContextFor`).
+ */
+export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_STEPS): ParsedTaskDetail {
   const errors: string[] = [];
   if (!isRecord(raw)) return { detail: null, errors: ["task-detail@1 must be a JSON object"] };
   for (const key of Object.keys(raw)) {
@@ -93,7 +99,7 @@ export function parseTaskDetail(raw: unknown): ParsedTaskDetail {
   }));
   const acceptance = typeof raw.acceptance === "string" ? raw.acceptance.trim() : "";
   if (acceptance === "") errors.push("acceptance must be a non-empty sentence");
-  range(steps.length, TASK_DETAIL_LIMITS.steps, "scope_steps", errors);
+  range(steps.length, { min: minSteps, max: TASK_DETAIL_LIMITS.steps.max }, "scope_steps", errors);
   range(edgeCases.length, TASK_DETAIL_LIMITS.edgeCases, "edge_cases", errors);
   range(invariants.length, TASK_DETAIL_LIMITS.invariants, "invariants", errors);
   if (errors.length > 0) return { detail: null, errors };

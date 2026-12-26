@@ -1,5 +1,6 @@
 /** The checks of section 3. Every message says what to change and where, so one repair round can do it. */
 import { leftOpen, managers, shutsOthersOut, usedByOthers } from "./owner-pages.js";
+import { unnamedValues, unsettable } from "./owner-values.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPlan } from "./types.js";
 
@@ -39,6 +40,7 @@ export function validateProductPlan(plan: ProductPlan, facts: ProductPlanFacts):
   checkPeople(plan, say);
   checkOpenPages(plan, facts, say);
   checkPromises(plan, say);
+  for (const message of [...unsettable(plan, facts.ownerWords ?? ""), ...unnamedValues(plan)]) say(message);
   if (usedByOthers(plan)) {
     for (const line of [...plan.rules.map((rule) => [`rule ${rule.id}`, rule.text]), ...plan.assumptions.map((item, i) => [`assumptions[${String(i)}]`, item.text])]) {
       if (shutsOthersOut(line[1]!)) say(`${line[0]!}: "${line[1]!.slice(0, 100)}" shuts out the others who use the app. Where it runs is not who reaches it: they open it from their own devices on the same network. Change or remove it.`);

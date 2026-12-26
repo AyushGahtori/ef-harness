@@ -1,6 +1,6 @@
 import { TASK_TEST_FILE, testFileOf } from "../feature-plan/task-tests.js";
 import { knownSourceIds, type AuthorWorld } from "./context-packet.js";
-import { TASK_DETAIL_LIMITS, type TaskDetail } from "./schema.js";
+import { SMALL_TASK_MIN_STEPS, TASK_DETAIL_LIMITS, type TaskDetail } from "./schema.js";
 
 /**
  * Phrases that mark boilerplate. A task that says any of these has not said anything about itself.
@@ -38,13 +38,13 @@ export const asksForTests = (step: TaskDetail["scope_steps"][number]): boolean =
  * Tests go in the task's own test file, so a step that asks for them is pointed there, and one is added when none
  * does. A task without a test file is asked for no tests, as long as enough other steps stay.
  */
-export function correctTestSteps(detail: TaskDetail, writeScope: readonly string[], efRunner = true): TaskDetail {
+export function correctTestSteps(detail: TaskDetail, writeScope: readonly string[], efRunner = true, minSteps: number = TASK_DETAIL_LIMITS.steps.min): TaskDetail {
   // An existing repository keeps its own tests, where it keeps them.
   if (!efRunner) return detail;
   const file = testFileOf(writeScope);
   if (file === null) {
     const others = detail.scope_steps.filter((step) => !asksForTests(step));
-    return others.length < TASK_DETAIL_LIMITS.steps.min ? detail : { ...detail, scope_steps: others };
+    return others.length < minSteps ? detail : { ...detail, scope_steps: others };
   }
   const steps = detail.scope_steps.map((step) => (asksForTests(step) ? { ...step, file } : step));
   if (!steps.some((step) => step.file === file) && steps.length < TASK_DETAIL_LIMITS.steps.max) {
@@ -53,7 +53,16 @@ export function correctTestSteps(detail: TaskDetail, writeScope: readonly string
   return { ...detail, scope_steps: steps };
 }
 
+/** The fewest steps a task's text may have: fewer than usual only when it owns one code file and does little. */
+export function minStepsFor(files: readonly string[], behaviors: readonly string[]): number {
+  const code = new Set(files.map((file) => file.replace(/^\.\//, "")).filter((file) => !TASK_TEST_FILE.test(file) && !file.startsWith("tests/")));
+  const one = code.size <= 1 && ![...code].some((file) => file.includes("*"));
+  return one && behaviors.length <= 3 ? SMALL_TASK_MIN_STEPS : TASK_DETAIL_LIMITS.steps.min;
+}
+
 export interface ValidateContext {
+  /** The floor of this task's steps; see {@link minStepsFor}. */
+  readonly minSteps?: number;
   /** False for an existing repository: its tests are its own. */
   readonly efRunner?: boolean;
   readonly writeScope: readonly string[];
@@ -68,6 +77,7 @@ export function validationContextFor(world: AuthorWorld, taskId: string): Valida
   return {
     writeScope: task === undefined ? [] : [...task.writeScope, ...task.files],
     efRunner: world.efRunner !== false,
+    ...(task === undefined ? {} : { minSteps: minStepsFor([...task.writeScope, ...task.files], task.behaviors) }),
     sourceIds: knownSourceIds(world),
     downstreamTaskIds: new Set(world.tasks.filter((other) => other.dependsOn.includes(taskId)).map((other) => other.id)),
   };
@@ -76,6 +86,8 @@ export function validationContextFor(world: AuthorWorld, taskId: string): Valida
 /** Lint list from the task-author phase. Returns one message per problem; empty means the detail passes. */
 export function validateTaskDetail(detail: TaskDetail, context: ValidateContext): string[] {
   const problems: string[] = [];
+  const min = context.minSteps ?? SMALL_TASK_MIN_STEPS;
+  if (detail.scope_steps.length < min) problems.push(`scope_steps has ${String(detail.scope_steps.length)} items, need ${String(min)} to ${String(TASK_DETAIL_LIMITS.steps.max)}`);
   for (const [index, step] of detail.scope_steps.entries()) {
     if (!inScope(step.file, context.writeScope)) {
       problems.push(`scope_steps[${String(index)}].file ${step.file} is outside the write scope (${context.writeScope.join(", ")})`);

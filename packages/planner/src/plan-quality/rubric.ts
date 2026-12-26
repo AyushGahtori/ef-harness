@@ -92,7 +92,8 @@ function inScope(token: string, scope: readonly string[]): boolean {
 }
 
 function checkScope(task: ParsedTask): string | null {
-  if (task.steps.length < 5) return `scope: ${String(task.steps.length)} steps, need at least 5`;
+  const floor = task.writeScope.filter((file) => !file.startsWith("tests/") && !TASK_TEST_FILE.test(file)).length <= 1 ? 3 : 5;
+  if (task.steps.length < floor) return `scope: ${String(task.steps.length)} steps, need at least ${String(floor)}`;
   const named = task.steps.filter((step) => (step.match(FILE_TOKEN) ?? []).some((token) => inScope(token, task.writeScope)));
   const needed = Math.ceil(task.steps.length / 4);
   return named.length >= needed ? null : `scope: ${String(named.length)} of ${String(task.steps.length)} steps name a file in the write scope, need ${String(needed)}`;

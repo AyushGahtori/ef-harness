@@ -167,7 +167,13 @@ State on 25 December, 20:00 UTC: done. The to-do list (`todo5`) was built to "co
 Where the two days stand (update this list):
 - A1 to A7 are in: false alarms gone, plan check (18 of the 19 old faults), causes fixed, decisions with their other option and price, readable plan, first connection, result page.
 - Hair salon (first new kind of app): EF listed "nobody can sign in" under "Comes later". Fixed: each table says how its first row comes to exist, and what stops a case of version 1 is always repaired. A new plan from zero has to show it.
-- Open: plain interview questions, start file and safety, the desktop walk on GitHub's Windows machine, six apps planned (A8), bakery built on the new code (B4), five plan changes (B6), README and examples (B8), freeze (B9).
+- Hair salon planned again: staff can set a password and sign in, services and hairdressers can be added. Gaps left (made-up opening hours, "too many requests" without a number, no address that says who is signed in) are with a helper.
+- Bakery planned on the new code: no contradiction found by code, but 30 feature tasks instead of 19. The planner now has a rule for what belongs in one task; no real run has shown its effect yet.
+- A fresh review found eight faults in the first day's work; all fixed. The plan check acts on structure only (0 false alarms in seven correct plans, 75 of 114 planted faults); what rests on words goes to the walk to judge.
+- Interview: "come or not" was read as a denial and lost the purpose; fixed. A password is recommended, not an e-mail link.
+- In: start file, READ ME FIRST, package installs without EF's keys, safe plan changes (helper finishing), README, SECURITY, CONTRIBUTING, CHANGELOG.
+- Open: judo club plan (running), stock list, German app (A8), one app built on the new code (B4), the desktop walk on GitHub's Windows machine (B5), example plan and real pictures in the README (B8), freeze (B9).
+- The owner wants to be reminded of the DeepSeek test later. No yes so far: do not use it.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.
 
