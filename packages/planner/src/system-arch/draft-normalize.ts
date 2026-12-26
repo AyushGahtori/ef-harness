@@ -135,5 +135,15 @@ export function normalizeArchitectDraft(value: Record<string, unknown>): {
       }
     }
   }
+  // An address nobody else uses is used by the feature that offers it.
+  for (const item of Array.isArray(out.contracts) ? (out.contracts as unknown[]) : []) {
+    if (typeof item !== "object" || item === null) continue;
+    const contract = item as Record<string, unknown>;
+    const empty = contract.consumers === undefined || (Array.isArray(contract.consumers) && contract.consumers.length === 0);
+    if (empty && typeof contract.producer === "string" && contract.producer !== "") {
+      contract.consumers = [contract.producer];
+      count(cleanups, "filled_consumers");
+    }
+  }
   return { value: out, cleanups };
 }

@@ -199,10 +199,10 @@ export function buildFeatureArchitectureContext(input: {
   const owned = input.contracts
     .filter((c) => c.featureId === input.feature.id)
     .flatMap((c) => endpointOf(c) ?? []);
+  // What its own pages call counts too: a page that changes another feature's thing has to know that address.
+  const called = new Set((input.screens ?? []).flatMap((screen) => screen.calls));
   const consumed = input.contracts
-    .filter(
-      (c) => c.featureId !== input.feature.id && (c.consumers ?? []).includes(input.feature.id),
-    )
+    .filter((c) => c.featureId !== input.feature.id && ((c.consumers ?? []).includes(input.feature.id) || called.has(c.id)))
     .flatMap((c) => endpointOf(c) ?? []);
   const upstreamExports = input.upstream.map((featureId) => {
     const produced = input.contracts
