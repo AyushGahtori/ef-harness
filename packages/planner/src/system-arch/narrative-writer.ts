@@ -271,7 +271,8 @@ async function askSection(
         continue;
       }
       try {
-        base = applyJsonPatch(base, parsePatchResponse(unwrapReply(response))) as Record<string, unknown>;
+        // The whole section sent again instead of a patch is read, not refused.
+        base = "problems" in validateNarrative(response, known) ? (applyJsonPatch(base, parsePatchResponse(unwrapReply(response))) as Record<string, unknown>) : response;
       } catch (error) {
         verdict = { problems: [`the patch was rejected: ${error instanceof JsonPatchError ? error.message : String(error)}`] };
         continue;

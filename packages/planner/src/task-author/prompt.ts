@@ -1,7 +1,7 @@
-import { TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
+import { SMALL_TASK_MIN_STEPS, TASK_DETAIL_LIMITS, TASK_DETAIL_SCHEMA } from "./schema.js";
 
 /** Bump when the guide, the example or the rules below change: it is part of the cache key of every task. */
-export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.10";
+export const TASK_AUTHOR_PROMPT_VERSION = "task-author@1.11";
 
 /** One compact, generic web-app task. Written for the prompt only; it names nothing from any real plan. */
 const EXAMPLE = {
@@ -36,7 +36,7 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   "",
   "Keys (exactly these): schema, basis, scope_steps, edge_cases, invariants, exports, handoff_to, acceptance.",
   `- schema is "${TASK_DETAIL_SCHEMA}" and basis is "model".`,
-  `- scope_steps: ${String(TASK_DETAIL_LIMITS.steps.min)}-${String(TASK_DETAIL_LIMITS.steps.max)} items {title, file, detail}. file is a real file inside the task's write scope. detail says what to build in that file: names, types, limits, order.`,
+  `- scope_steps: ${String(TASK_DETAIL_LIMITS.steps.min)}-${String(TASK_DETAIL_LIMITS.steps.max)} items {title, file, detail}; a task with one file and few behaviors may have ${String(SMALL_TASK_MIN_STEPS)}. file is a real file inside the task's write scope. detail: what to build there (names, types, limits, order).`,
   `- edge_cases: ${String(TASK_DETAIL_LIMITS.edgeCases.min)}-${String(TASK_DETAIL_LIMITS.edgeCases.max)} items {case, handling}. Concrete inputs and the exact outcome, with status codes where an endpoint is involved.`,
   `- invariants: ${String(TASK_DETAIL_LIMITS.invariants.min)}-${String(TASK_DETAIL_LIMITS.invariants.max)} items {name, rule, source_id}. source_id must be one of the ids listed under "citable" in the feature or task context; never invent one.`,
   "- exports: items {name, kind, signature} for what this task makes available to later tasks.",
@@ -60,4 +60,4 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
 
 export const TASK_AUTHOR_ROLE_PROMPT = "You are task-author@1. You write the build detail of one planned task, from the plan's own facts.";
 
-export const TASK_AUTHOR_STAGE_GUIDE = `Return strictly one valid JSON object. No markdown prose. Its keys are schema, basis, scope_steps (${String(TASK_DETAIL_LIMITS.steps.min)} to ${String(TASK_DETAIL_LIMITS.steps.max)}), edge_cases (${String(TASK_DETAIL_LIMITS.edgeCases.min)} to ${String(TASK_DETAIL_LIMITS.edgeCases.max)}), invariants (${String(TASK_DETAIL_LIMITS.invariants.min)} to ${String(TASK_DETAIL_LIMITS.invariants.max)}), exports, handoff_to, acceptance.`;
+export const TASK_AUTHOR_STAGE_GUIDE = `Return strictly one valid JSON object. No markdown prose. Its keys are schema, basis, scope_steps (${String(SMALL_TASK_MIN_STEPS)} to ${String(TASK_DETAIL_LIMITS.steps.max)}), edge_cases (${String(TASK_DETAIL_LIMITS.edgeCases.min)} to ${String(TASK_DETAIL_LIMITS.edgeCases.max)}), invariants (${String(TASK_DETAIL_LIMITS.invariants.min)} to ${String(TASK_DETAIL_LIMITS.invariants.max)}), exports, handoff_to, acceptance.`;
