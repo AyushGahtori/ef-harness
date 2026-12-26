@@ -116,18 +116,23 @@ async function submitCard() {
   return false;
 }
 
-/** Answers the question in front: the recommended choice, or the first one. */
+/** Answers the question in front: the recommended choice, or the first one, or a typed line when it has no choices. */
 async function answerCard() {
+  const choices = main.getByRole("radio").or(main.getByRole("checkbox"));
   const recommended = main.getByRole("radio", { name: /\(Recommended\)/ }).or(main.getByRole("checkbox", { name: /\(Recommended\)/ }));
-  if (await recommended.first().isVisible().catch(() => false)) {
-    await recommended.first().click({ timeout: 5000 });
-  } else {
-    const words = main.getByText(/\(Recommended\)\s*$/).last();
-    const first = main.getByRole("radio").first();
-    if (await words.isVisible().catch(() => false)) await words.click({ timeout: 5000 });
-    else if (await first.isVisible().catch(() => false)) await first.click({ timeout: 5000 });
-    else return false;
+  const pick = (await recommended.first().isVisible().catch(() => false)) ? recommended.first() : choices.first();
+  if ((await pick.isVisible().catch(() => false)) && (await pick.isEnabled())) {
+    await pick.click({ timeout: 5000 });
+    await sleep(800);
+    // A choice of one moves on by itself; pressing "Next" then would pass over the question after it. Only a card
+    // where the choice is still marked waits for its button.
+    const waiting = main.getByRole("radio", { checked: true }).or(main.getByRole("checkbox", { checked: true }));
+    if (await waiting.first().isVisible().catch(() => false)) await submitCard();
+    return true;
   }
+  const field = main.getByPlaceholder(/^Type your answer/);
+  if (!(await field.isVisible().catch(() => false))) return false;
+  await field.fill("Only me, to keep track of my own tasks");
   await sleep(500);
   return submitCard();
 }
@@ -246,6 +251,7 @@ const STEPS = [
     run: async () => {
       const text = await screen();
       if (!/Plan ready: \d+ tasks?/.test(text) || !/Estimated build/.test(text) || !/Start build/.test(text)) throw new Error("the card does not show the plan, its cost and Start build");
+      if (/\(no answer\)/.test(text)) throw new Error("a question was passed over without an answer");
       const page = await openCenter();
       await press(page, "Plan");
       await press(page, "Spec & Plan");
