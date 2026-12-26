@@ -289,7 +289,7 @@ const STEPS = [
     run: async () => {
       const page = await openCenter();
       await press(page, "Result");
-      await press(page, "Ship");
+      await press(page, "Your app");
       await until_("the card that says the app is ready", 60_000, async () => /Your app is ready|nobody has tried/.test(await bodyOf(page)));
       await shot("open-my-app-card");
       await press(page, "Open my app");
@@ -321,7 +321,7 @@ const STEPS = [
       if (projectHas("src/add/list.ts")) throw new Error("the code was already in the folder before the click");
       const page = await openCenter();
       await press(page, "Result");
-      await press(page, "Ship");
+      await press(page, "Your app");
       await press(page, "Put it in my folder");
       await until_("the code to be in the folder", 120_000, async () => projectHas("src/add/list.ts"));
       await until_("the page to say so", 60_000, async () => /It is in your folder/.test(await bodyOf(page)));
