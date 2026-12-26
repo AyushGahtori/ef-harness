@@ -33,6 +33,12 @@ describe("what a task is written again for", () => {
     expect(changed(withTask("board", { behaviors: ["board works", "board refreshes"] }))).toEqual(["board"]);
   });
 
+  it("is not for a new decision that the task does not build on: a change elsewhere rewrites nothing here", () => {
+    const decisions = [1, 2, 3, 4, 5].map((n) => ({ id: `D-${String(n)}`, title: `Answer ${String(n)}`, value: "yes" }));
+    const before = { ...BASE, decisions: decisions.slice(0, 4) };
+    expect(hashes({ ...BASE, decisions })).toEqual(hashes(before));
+  });
+
   it("is not for another feature's final check on pages it does not draw", () => {
     const more = { feature: "F-a", steps: [{ do: "goto" as const, path: "/admin" }, { do: "expectText" as const, text: "Removed" }] };
     expect(changed({ ...BASE, finalChecks: [more] })).toEqual(["store"]);
