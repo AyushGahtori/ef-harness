@@ -9,7 +9,7 @@ export {
   LockfileMutationError,
 } from "./errors.js";
 export { createGuardedJobRunner, spawnInstallerCommand, isSecretPath } from "./guard.js";
-export { packageManagerEnv } from "./env.js";
+export { keptOutTokenNotice, packageManagerEnv } from "./env.js";
 export { KernelPackageInstaller } from "./installer.js";
 export { verifyLockfileIntegrity, DEFAULT_REGISTRY_HOSTS, tarballHostAllowed, readLockfilePackages } from "./lockfile.js";
 export { POPULAR_PACKAGES } from "./popular-packages.js";

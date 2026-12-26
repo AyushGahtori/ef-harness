@@ -6,7 +6,7 @@
  * there itself, after the developer allows it once for the project (the Start card, the card after a build, or
  * `/build install`), and again when a package.json changes. With TypeScript installed, a task's own type errors then fail its verification.
  */
-import { packageManagerEnv } from "@ef-harness/sandbox";
+import { keptOutTokenNotice, packageManagerEnv } from "@ef-harness/sandbox";
 import { spawn, spawnSync } from "node:child_process";
 import { execGit } from "./git-exec.js";
 import { createHash } from "node:crypto";
@@ -217,7 +217,10 @@ async function lockfileAt(
       fs.writeFileSync(target, out.bytes);
     }
     const run = self.opts.lockfileRunner ?? writeLockfile;
-    await run(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime)));
+    await run(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime))).catch((error: unknown) => {
+      const notice = keptOutTokenNotice(stage, error instanceof Error ? error.message : String(error));
+      throw notice === null ? error : new Error(notice);
+    });
     return fs.readFileSync(path.join(stage, lockName), "utf8");
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
