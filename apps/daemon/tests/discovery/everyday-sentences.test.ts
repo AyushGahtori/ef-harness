@@ -60,6 +60,8 @@ describe("everyday sentences", () => {
     expect(whoSees("A shop where people order without an account and the owner has a list of orders")).toBe("owner");
     expect(whoSees("Customers book an appointment. Everyone can see all our prices.")).toBe("owner");
     expect(whoSees("People order their lunch.")).toBe("open");
+    // "Others order or book with you" is only said where it is so.
+    expect(whoSees("It is my shop. Customers cannot order in the app, they only look.")).toBe("none");
     expect(whoSees("A to-do list where I order them by date.")).toBe("none");
   });
 });

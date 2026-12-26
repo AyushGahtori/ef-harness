@@ -185,7 +185,7 @@ export const NEVER_DEFAULTED: ReadonlySet<string> = new Set(["product.purpose", 
 const ALL_SEE_RE =
   /(?<!\bnot )\b(?:everyone|everybody|all of us|we all|each of us|they all)\s+(?:(?:can|should|may|will)\s+)?(?:also\s+)?(?:see|sees|view|views)\s+(?:(?:all|the whole|the full|the complete|the same|one shared)\s+(?:of\s+)?(?:(?:the|our|their|these|those)\s+)?(?:(?:\w+\s+)?(?:orders?|bookings?|reservations?|entries)\b|lists?\b(?!\s+of\b))|(?:each other|everyone|everybody)['’]?s?\b|everything(?=\s*(?:[.!?,;]|$)))|\bsees? (?:each other|one another)['’]?s\b/i;
 
-const ORDERS = `(?:order(?:s|ing)?(?!\\s+(?:them|it|these|those|by|of)\\b)|reserv(?:e|es|ing)|${BOOK_VERB})`;
+const ORDERS = `(?<!\\b(?:not|cannot|never|can['’]t|don['’]t) )(?:order(?:s|ing)?(?!\\s+(?:them|it|these|those|by|of)\\b)|reserv(?:e|es|ing)|${BOOK_VERB})`;
 /** Customers and the like are not the person's own household: what they send in is for the person to handle. */
 const OUTSIDERS_ORDER_RE = new RegExp(`\\b(?:customers?|clients?|visitors?|guests?)\\b[^.!?]{0,80}\\b(?:${ORDERS}|buy(?:s|ing)?\\b)`, "i");
 const SOME_ORDER_RE = new RegExp(`\\b(?:people|we|they|everyone|family|friends|colleagues|staff|team|members?)\\b[^.!?]{0,80}\\b${ORDERS}`, "i");

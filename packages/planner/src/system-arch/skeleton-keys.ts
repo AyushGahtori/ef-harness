@@ -121,7 +121,7 @@ function firstRowViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
   const empty = skeleton.entities.filter((entity) => {
     if (KEPT_ON_THE_WAY.test(entity.table)) return false;
     const said = entity.first_row ?? "";
-    if (/^start\b/i.test(said)) return said.replace(/^start\W*/i, "").length < 10;
+    if (/^start\b/i.test(said)) return said.replace(/^start\W*/i, "").trim() === "";
     const named = writes.find((contract) => contract.id === said || contract.id === `contract:${said}`);
     if (named !== undefined) return ONLY_SIGNS_IN.test(named.route ?? "") && /account|user|staff|member|owner|person|people/i.test(entity.table) && entity.fields.some((field) => /password/i.test(field.name) && field.nullable);
     // Nothing is said: a POST on the same thing is clear enough.
