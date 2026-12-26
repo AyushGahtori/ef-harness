@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 import { driver } from "./driver.mjs";
+import { bodyText, evaluate, name, targets } from "./raw-cdp.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -118,19 +119,21 @@ async function submitCard() {
 
 /** Answers the question in front: the recommended choice, or the first one, or a typed line when it has no choices. */
 async function answerCard() {
-  const choices = main.getByRole("radio").or(main.getByRole("checkbox"));
-  const recommended = main.getByRole("radio", { name: /\(Recommended\)/ }).or(main.getByRole("checkbox", { name: /\(Recommended\)/ }));
-  const pick = (await recommended.first().isVisible().catch(() => false)) ? recommended.first() : choices.first();
-  if ((await pick.isVisible().catch(() => false)) && (await pick.isEnabled())) {
+  const card = main.locator('[data-component="session-question-dock"]').last();
+  if (!(await card.isVisible().catch(() => false))) return false;
+  const choices = card.getByRole("option").or(card.getByRole("radio", { disabled: false })).or(card.getByRole("checkbox", { disabled: false }));
+  const recommended = choices.filter({ hasText: /\(Recommended\)/ });
+  const pick = (await recommended.count()) > 0 ? recommended.first() : choices.first();
+  if (await pick.isVisible().catch(() => false)) {
     await pick.click({ timeout: 5000 });
     await sleep(800);
     // A choice of one moves on by itself; pressing "Next" then would pass over the question after it. Only a card
     // where the choice is still marked waits for its button.
-    const waiting = main.getByRole("radio", { checked: true }).or(main.getByRole("checkbox", { checked: true }));
-    if (await waiting.first().isVisible().catch(() => false)) await submitCard();
+    const marked = card.locator('[data-slot="question-option"][data-picked="true"]');
+    if (await marked.first().isVisible().catch(() => false)) await submitCard();
     return true;
   }
-  const field = main.getByPlaceholder(/^Type your answer/);
+  const field = card.getByPlaceholder(/^Type your answer/);
   if (!(await field.isVisible().catch(() => false))) return false;
   await field.fill("Only me, to keep track of my own tasks");
   await sleep(500);
@@ -350,20 +353,29 @@ const STEPS = [
       // Then a real restart: every program of EF ends, and the next start has only what was saved.
       await app.endAll();
       await browser.close().catch(() => undefined);
+      browser = undefined;
       app.start();
-      await connect();
-      await until_("the project in the window", 120_000, async () => {
-        return projectShown(await screen());
-      });
+      // Read page by page from here: see raw-cdp.mjs.
+      const window_ = await until_("the app's window after the restart", 180_000, async () => (await targets(PORT)).find((target) => target.url.includes("renderer/index")), 2000);
+      main = {
+        url: () => window_.url,
+        evaluate: (fn) => evaluate(window_, fn),
+        locator: () => ({ innerText: () => evaluate(window_, bodyText) }),
+      };
+      await app.frameWindow(main);
+      await until_("the project in the window", 120_000, async () => projectShown(await screen()));
       await shot("close-and-open-first-sight");
-      if (!(await screen()).includes(IDEA)) {
-        await main.getByText(/EF Harness project|to-do list/).first().click({ timeout: 30_000 });
-      }
-      await efReady();
       await until_("the chat from before", 60_000, async () => (await screen()).includes("Your app is ready") || (await screen()).includes(IDEA));
-      const page = await openCenter();
-      await press(page, "Now");
-      await until_("the page to say the build is complete", 90_000, async () => /Build complete/.test(await bodyOf(page)));
+      // The backend's own state must be back too: the EF page says it, or, with that page closed, the header does.
+      let answers = [];
+      try {
+        await until_("EF to say the build is complete", 90_000, async () => {
+          answers = await Promise.all((await targets(PORT)).map(async (target) => ({ target, text: await evaluate(target, bodyText, 5000).catch(() => undefined) })));
+          return answers.some(({ text }) => /Build complete|· Complete ·/.test(text ?? ""));
+        });
+      } finally {
+        console.log(`pages after the restart: ${answers.map(({ target, text }) => `${name(target)} ${text === undefined ? "(no answer)" : "answers"}`).join(", ")}`);
+      }
       if (!projectHas("src/add/list.ts")) throw new Error("the code is gone from the folder");
     },
   },

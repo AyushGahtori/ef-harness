@@ -162,7 +162,7 @@ function dev({ port, out, projectDir }) {
       });
     },
     async frameWindow(page) {
-      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.setViewportSize?.({ width: 1280, height: 800 });
     },
     async picture(page, file) {
       const at = await page.evaluate(() => [window.screenX, window.screenY]);

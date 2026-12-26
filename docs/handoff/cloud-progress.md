@@ -204,3 +204,6 @@ with a stand-in AI (`scripts/ci/walk/`). Start it by changing `.github/windows-w
 - The window's close button does not end EF: it stays in the tray and builds go on. A script that waits for the program
   to end after closing the window will fail. The walk closes the window, opens EF again, and then ends every program of
   the installed app to try a real restart. The tray menu's Quit is not tried.
+- After a restart Playwright's `connectOverCDP` did not finish on that machine, so the walk asks each page over the
+  debugging port by itself (`scripts/ci/walk/raw-cdp.mjs`) and logs which pages answer.
+- In the question card a click on a single choice moves on by itself. Do not press "Next" after it.
