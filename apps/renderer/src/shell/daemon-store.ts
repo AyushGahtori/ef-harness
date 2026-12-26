@@ -410,11 +410,14 @@ export class DaemonStore {
     const link = this.viewState?.link;
     // What a panel read for itself is not in a snapshot, and the panel does not ask twice. Each reply names its project.
     const replies = this.viewState?.replies;
+    // The money spent and the limit are read the same way, and name their project too.
+    const budget = this.viewState?.budget;
     this.viewState = cloneSnapshot(snapshot);
     this.viewState = {
       ...this.viewState,
       actions,
       ...(replies ? { replies } : {}),
+      ...(snapshot.budget === undefined && budget !== undefined ? { budget } : {}),
       ...(link ? { link } : {}),
       liveActivity: snapshot.liveActivity
         ? parseLiveActivity(snapshot.liveActivity, previous)

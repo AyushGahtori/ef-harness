@@ -94,6 +94,8 @@ async function press(page, name, ms = 20_000) {
   });
 }
 
+const projectShown = (text) => text.includes(path.basename(projectDir)) || text.includes("EF Harness project");
+
 const composer = () => main.getByRole("textbox").last();
 
 async function say(text) {
@@ -114,18 +116,23 @@ async function submitCard() {
   return false;
 }
 
-/** Answers the question in front: the recommended choice, or the first one. */
+/** Answers the question in front: the recommended choice, or the first one, or a typed line when it has no choices. */
 async function answerCard() {
+  const choices = main.getByRole("radio").or(main.getByRole("checkbox"));
   const recommended = main.getByRole("radio", { name: /\(Recommended\)/ }).or(main.getByRole("checkbox", { name: /\(Recommended\)/ }));
-  if (await recommended.first().isVisible().catch(() => false)) {
-    await recommended.first().click({ timeout: 5000 });
-  } else {
-    const words = main.getByText(/\(Recommended\)\s*$/).last();
-    const first = main.getByRole("radio").first();
-    if (await words.isVisible().catch(() => false)) await words.click({ timeout: 5000 });
-    else if (await first.isVisible().catch(() => false)) await first.click({ timeout: 5000 });
-    else return false;
+  const pick = (await recommended.first().isVisible().catch(() => false)) ? recommended.first() : choices.first();
+  if ((await pick.isVisible().catch(() => false)) && (await pick.isEnabled())) {
+    await pick.click({ timeout: 5000 });
+    await sleep(800);
+    // A choice of one moves on by itself; pressing "Next" then would pass over the question after it. Only a card
+    // where the choice is still marked waits for its button.
+    const waiting = main.getByRole("radio", { checked: true }).or(main.getByRole("checkbox", { checked: true }));
+    if (await waiting.first().isVisible().catch(() => false)) await submitCard();
+    return true;
   }
+  const field = main.getByPlaceholder(/^Type your answer/);
+  if (!(await field.isVisible().catch(() => false))) return false;
+  await field.fill("Only me, to keep track of my own tasks");
   await sleep(500);
   return submitCard();
 }
@@ -244,6 +251,7 @@ const STEPS = [
     run: async () => {
       const text = await screen();
       if (!/Plan ready: \d+ tasks?/.test(text) || !/Estimated build/.test(text) || !/Start build/.test(text)) throw new Error("the card does not show the plan, its cost and Start build");
+      if (/\(no answer\)/.test(text)) throw new Error("a question was passed over without an answer");
       const page = await openCenter();
       await press(page, "Plan");
       await press(page, "Spec & Plan");
@@ -329,16 +337,23 @@ const STEPS = [
   },
   {
     name: "close-and-open",
-    title: "EF is closed and opened again: the project is still there",
+    title: "EF is closed and opened again, and after a full restart: the project is still there",
     run: async () => {
       await sleep(5000);
-      await app.close(main, () => shot("close-and-open-dialog"));
+      // First as a person does it: the close button, then opening EF again.
+      const tray = await app.closeWindow(main);
+      if (tray) {
+        await app.openAgain();
+        await until_("the project after opening EF again", 60_000, async () => projectShown(await screen()));
+        await shot("close-and-open-from-the-tray");
+      }
+      // Then a real restart: every program of EF ends, and the next start has only what was saved.
+      await app.endAll();
       await browser.close().catch(() => undefined);
       app.start();
       await connect();
       await until_("the project in the window", 120_000, async () => {
-        const text = await screen();
-        return text.includes(path.basename(projectDir)) || text.includes("EF Harness project");
+        return projectShown(await screen());
       });
       await shot("close-and-open-first-sight");
       if (!(await screen()).includes(IDEA)) {

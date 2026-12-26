@@ -313,6 +313,36 @@ describe("the walk before the task texts are written", () => {
     }
   });
 
+  it("shows what the other features build, and refuses a page that is built there", async () => {
+    const other = planFor("F-List");
+    const list = { ...other, featureId: "F-List", tasks: [{ ...other.tasks[0]!, id: "list-page", goal: "The list of tools at /.", files: ["src/features/list/ui/list-page.tsx"], exports: ["ToolListPage"] }] };
+    const texts: string[] = [];
+    const again = { ...patchFor("F-Loans"), addTasks: [{ id: "list-again", goal: "The list of tools at /.", files: ["src/features/loans/ui/tool-list.tsx"], writeScope: ["src/features/loans/ui/tool-list.tsx"], touches: ["route"], requirementIds: ["REQ-lend"], dependsOn: [], level: "Mid", behaviors: ["shows the tools"], exports: ["ToolListPage"], checks: [] }] };
+    const gateway = {
+      routingSummary: () => ({ configured: true }),
+      adapterForRole: () => ({
+        completeJson: async (call: { activityLabel: string; messages: { text: string }[] }) => {
+          texts.push(call.messages[0]!.text);
+          return { parsed: call.activityLabel.endsWith("repair") ? again : call.activityLabel.startsWith("F-Loans") ? { findings: [FINDING] } : { findings: [] } };
+        },
+      }),
+    } as unknown as ModelGateway;
+    const refused: string[] = [];
+    const changed = await reviewBeforeTexts({
+      gateway,
+      stateDb: { writer: { all: () => [] }, getMeta: () => null } as never,
+      completedFeatures: Object.fromEntries([["F-Loans", planFor("F-Loans")], ["F-List", list]].map(([id, featurePlan]) => [id, { completedAt: 1, featurePlan, sealReceipt: {}, workerBriefs: [] }])) as never,
+      requirements: [{ id: "REQ-lend", featureId: "F-Loans", title: "Lend", ears: "When a tool is lent, the app shall keep the loan.", oracleSketch: "" }],
+      contracts: [],
+      keep: () => undefined,
+      check: async () => null,
+      log: (_event, data) => void refused.push(String(data.why)),
+    });
+    expect(texts[0]).toContain('"builds":"The list of tools at /."');
+    expect(changed).toBe(0);
+    expect(refused.join(" ")).toContain("ToolListPage is already built by the task list-page of F-List");
+  });
+
   it("keeps the plan as it was when the checks refuse the repair", async () => {
     const run = await early([{ findings: [FINDING] }], (goal) => (goal.includes("toolId") ? "traceability_gate_failed: no" : null));
     expect(run.changed).toBe(0);

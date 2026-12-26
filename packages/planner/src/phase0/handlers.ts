@@ -17,7 +17,8 @@ export function usesStarterRoutes(projectKind: string, stack: string): boolean {
 }
 
 /** The starter's limit on writes that anyone may send, per address. Reading is never limited. */
-export const SAVE_LIMIT = 10;
+/** High enough for a busy owner on a phone or a family behind one address, low enough to stop a flood. */
+export const SAVE_LIMIT = 100;
 export const SAVE_LIMIT_MINUTES = 10;
 export const SAVE_LIMIT_WORDS = `${String(SAVE_LIMIT)} saves in ${String(SAVE_LIMIT_MINUTES)} minutes for each address`;
 export const SAVE_LIMIT_CODE = "TOO_MANY_REQUESTS";

@@ -154,3 +154,13 @@ describe("sections the screen reads straight from a reply", () => {
     expect(store.view().work).toEqual(work);
   });
 });
+
+describe("money read from the backend", () => {
+  it("stays on screen when a new snapshot arrives, since a snapshot does not carry it", () => {
+    const store = new DaemonStore({ clock: new ManualClock(), initial: snapshotFromDaemonResult({}) });
+    const budget = { projectId: "proj-1", spentMicroUsd: 140_000, capMicroUsd: 10_000_000, dailySpentMicroUsd: null, dailyCapMicroUsd: null };
+    store.setBudget(budget);
+    store.hydrate(snapshotFromDaemonResult({}));
+    expect(store.view().budget).toEqual(budget);
+  });
+});

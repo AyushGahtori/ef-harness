@@ -11,16 +11,16 @@ describe("too many saves", () => {
   it("is one of the shared building blocks, with the numbers and the code", () => {
     const lines = buildingBlocks({ database: true, routes: true }).filter((line) => line.startsWith("Too many saves"));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("10 saves in 10 minutes for each address, then answers 429 TOO_MANY_REQUESTS");
+    expect(lines[0]).toContain("100 saves in 10 minutes for each address, then answers 429 TOO_MANY_REQUESTS");
     expect(buildingBlocks({ database: true, routes: true, saveLimit: false }).join(" ")).not.toContain("tooManySaves");
   });
 
   it("is what a risk that names no number says", () => {
     const [flood, password] = withOwnRisks({ contracts: [contract], entities: [], risks: [{ ...vague, covers: [contract.id] }, guess] }, { dataFile: false, overWifi: false, saveLimit: true });
-    expect(flood!.mitigation).toBe("The server refuses an address that sends too many in a short time. The limit is 10 saves in 10 minutes for each address.");
+    expect(flood!.mitigation).toBe("The server refuses an address that sends too many in a short time. The limit is 100 saves in 10 minutes for each address.");
     expect(password).toEqual(guess);
     const [own] = withOwnRisks({ contracts: [contract], entities: [], risks: [] }, { dataFile: false, overWifi: false, saveLimit: true });
-    expect(own!.mitigation).toContain("10 saves in 10 minutes");
+    expect(own!.mitigation).toContain("100 saves in 10 minutes");
     expect(withOwnRisks({ contracts: [contract], entities: [], risks: [] }, { dataFile: false, overWifi: false })[0]!.mitigation).toContain("Accepted");
   });
 });
