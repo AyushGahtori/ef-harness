@@ -14,6 +14,8 @@ import {
   markCodeRules,
   NEWEST_CHANGE,
   keepSettings,
+  keepUnconcerned,
+  namesTheChange,
   quotedSentence,
   withoutCodeWritten,
   protectManagers,
@@ -301,6 +303,7 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
             return `lifecycle ${item.thing}: the plan before had ${[...item.states.map((state) => `state "${state}"`), ...moves.map((move) => `the move ${move}`)].join(", ")}. Keep that. Only when a change the owner asked for takes it out, list the thing in "removed".`;
           }),
           ...reworded(settled),
+          ...(before && !namesTheChange(settled, changed) ? [`Nothing in your plan names ${[...changed].join(", ")} as its reason. Put it in "basis" of everything that change alters or adds, or in "removed" with what it takes out.`] : []),
           ...(keepBuilt(settled, built) === settled ? [] : [`capabilities: every feature in "already_built" is a capability of version 1 with that title. Missing: ${keepBuilt(settled, built).capabilities.slice(settled.capabilities.length).map((item) => item.title).join(", ")}.`]),
         ];
         for (const item of settled.capabilities) if (inVersionOne(item.priority) && !seen.has(item.id.toLowerCase())) seen.set(item.id.toLowerCase(), item);
@@ -344,7 +347,11 @@ export async function makeProductPlan(input: ProductPlanInput): Promise<StoredPr
   const complete = keepBuilt(restored, built);
   const reviewed = before ? keepReviewLater(before, complete, factsFor(best.plan)) : complete;
   // Told and told again: what the model still leaves open to strangers is closed by code.
-  const whole = withoutEmptyPromises(protectManagers(reviewed, [facts.ownerWords], decisions.map((item) => item.value)));
+  const written = withoutEmptyPromises(protectManagers(reviewed, [facts.ownerWords], decisions.map((item) => item.value)));
+  // What the change does not concern is the plan before, letter by letter.
+  const whole = before
+    ? keepUnconcerned(before, written, { changed, known: new Set(asked.map((item) => item.id)), words: asked.filter((item) => changed.has(item.id)).map((item) => item.value) }, (item) => !best!.plan.capabilities.some((one) => one.id === item.id))
+    : written;
   if (whole !== best.plan) input.onLog?.("warn", "product_plan.capabilities_kept", { count: whole.capabilities.length - best.plan.capabilities.length + gone.rules.length + gone.lifecycles.length });
   // Built features and what a review put off, added by code where the model left them out.
   const added = whole.capabilities.filter((item) => !restored.capabilities.some((one) => one.id === item.id));

@@ -20,6 +20,7 @@ How to judge version 1:
 - "runs_on": where the owner wants it to run now: "local_machine" (their own computer, also the default), "managed_host" or "own_servers". Set it again with every change the owner asks for: it is the only thing read, so a change that moves the app changes it.
 - A rule that is true of the whole app because nothing of the kind is built (no online payment, no visitor accounts) gets "holds_by": "leaving_out". Only a single plain statement can: anything with a condition, a reminder, a check or a refusal is built and gets no mark.
 - An assumption that says the owner can do something names the capability that does it in "offers".
+- With an earlier plan, everything a change alters or adds names that change's decision id in its "basis". Everything else comes back word for word: what names no change stays as it was before.
 - With an earlier plan, what a change takes out is listed: "removed": [{"id": "CAP-... or RULE-... or a lifecycle's thing (the whole lifecycle), or \"thing: state\" or \"thing: from -> to\" for one state or move of it", "by": "the decision id of the change"}]. Without that entry, and with nothing in its basis changed, it is kept.
 - What a person sees is what they pay and get. When what one screen shows is saved by a later action and may have changed meanwhile (a price, a free place, the content of a request sent twice), a failure case says that nothing is saved without their knowing, and what they see instead.
 - What shows on a screen and the owner did not say (currency, language, how dates and times look, opening hours, units) is decided by you and is the first thing in "assumptions".
@@ -63,7 +64,7 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
  "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.14.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.15.0", text: PRODUCT_PLAN_PROMPT_TEXT });
 
 /** product-plan.open-pages: one question about one sentence, asked before any password is left out. */
 export const PRODUCT_OPEN_PAGES_PROMPT = definePrompt({
