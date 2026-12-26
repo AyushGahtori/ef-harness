@@ -79,16 +79,33 @@ function detailsOf(stateDb: ProjectStateDb): ReadonlyMap<string, string[]> {
   );
 }
 
+/** What the other features build: what is there already is no hole here, and must not be built twice. */
+function builtElsewhere(features: TaskReviewInput["completedFeatures"], featureId: string): { task: string; feature: string; builds: string; files: readonly string[]; exports: readonly string[] }[] {
+  return Object.entries(features).flatMap(([id, feature]) =>
+    id === featureId
+      ? []
+      : tasksOf(feature.featurePlan).map((task) => ({
+          task: task.id,
+          feature: id,
+          builds: task.goal.length > 200 ? `${task.goal.slice(0, 199)}…` : task.goal,
+          files: task.files.filter((file) => !file.startsWith("tests/")),
+          exports: task.exports ?? [],
+        })),
+  );
+}
+
 /** What one feature's walk needs: its cases, its contracts, its task texts and its journey. */
 export function featureForWalk(
   plan: FeaturePlanDocument,
-  input: Pick<TaskReviewInput, "requirements" | "contracts"> & { readonly stateDb?: Pick<TaskReviewInput["stateDb"], "getMeta"> },
+  input: Pick<TaskReviewInput, "requirements" | "contracts" | "completedFeatures"> & { readonly stateDb?: Pick<TaskReviewInput["stateDb"], "getMeta"> },
   details: ReadonlyMap<string, string[]>,
 ): Record<string, unknown> {
   const used = new Set(tasksOf(plan).flatMap((task) => task.contractIds));
   const ids = new Set(tasksOf(plan).map((task) => task.id));
   const unsettled = input.stateDb ? readUnsettledMoves(input.stateDb).filter((item) => ids.has(item.task)) : [];
+  const others = builtElsewhere(input.completedFeatures, plan.featureId);
   return {
+    ...(others.length > 0 ? { other_features: others } : {}),
     ...(unsettled.length > 0 ? { contradicts_contract: unsettled } : {}),
     feature: plan.featureId,
     cases: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ case: item.id, text: item.ears })),
@@ -122,6 +139,8 @@ async function inBatches<T, R>(items: readonly T[], run: (item: T) => Promise<R>
   return out;
 }
 
+const PAGE_NAME = /^[A-Z]\w*(?:Page|Screen|View)$/;
+
 /** An empty patch is an answer: asking the same again only costs money. */
 function changesNothing(patch: unknown): boolean {
   if (typeof patch !== "object" || patch === null || !Array.isArray((patch as { changeTasks?: unknown }).changeTasks)) return false;
@@ -131,17 +150,18 @@ function changesNothing(patch: unknown): boolean {
 
 /** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
-  input: Pick<TaskReviewInput, "gateway" | "signal" | "requirements" | "contracts">,
+  input: Pick<TaskReviewInput, "gateway" | "signal" | "requirements" | "contracts" | "completedFeatures">,
   current: DevCompletedFeature,
   blocks: readonly WalkFinding[],
   knownTaskIds: ReadonlySet<string>,
   refused?: string,
 ): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string; readonly nothing?: true }> {
   const plan = current.featurePlan;
+  const others = builtElsewhere(input.completedFeatures, plan.featureId);
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
       systemPrompt: REPAIR_PATCH_GUIDE,
-      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, journey: plan.journey, ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
+      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, journey: plan.journey, ...(others.length > 0 ? { other_features: others } : {}), ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
       stage: "planning",
       feature: plan.featureId,
       activityLabel: `${plan.featureId} · walk repair`,
@@ -154,6 +174,12 @@ async function patchFeature(
       contracts: input.contracts,
     });
     if (typeof patched === "string") return { why: patched };
+    const had = new Set(plan.tasks.map((task) => task.id));
+    for (const task of patched.plan.tasks.filter((item) => !had.has(item.id))) {
+      const page = (task.exports ?? []).find((name) => PAGE_NAME.test(name));
+      const owner = page === undefined ? undefined : others.find((item) => item.exports.includes(page));
+      if (owner !== undefined) return { why: `${page!} is already built by the task ${owner.task} of ${owner.feature}: link to that page, and let the task that needs it depend on ${owner.task}` };
+    }
     // A patch rewrites what a task does, not where the app reaches it.
     const before = new Map(tasksOf(plan).map((task) => [task.id, task] as const));
     const keep = (task: PlannedTask): PlannedTask => {
