@@ -155,6 +155,11 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
+  // The starter's own router (see phase0/handlers.ts): only where the first setup writes it.
+  const starterRoutes =
+    input.masterPlan !== undefined &&
+    usesStarterRoutes(input.masterPlan.projectKind, stack.map((item) => item.name).join(", ")) &&
+    (input.masterPlan.phase0.find((recipe) => recipe.id === "P0.1")?.writeScope.includes(ROUTER_MODULE) ?? false);
   // With a product plan the risks no app may leave unsaid are there, in EF's words where the design has none.
   const risks = input.product === undefined ? drafted : withOwnRisks(
     {
@@ -168,14 +173,10 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     {
       dataFile: entities.length > 0 && input.masterPlan?.brownfield !== true && stack.some((item) => /sqlite/i.test(item.name)),
       overWifi: usedByOthers(input.product.plan) && !hosted(input.product.plan, Object.values(input.product.sources)),
+      saveLimit: starterRoutes,
     },
   );
   const flows = mergeFlows(active);
-  // The starter's own router (see phase0/handlers.ts): only where the first setup writes it.
-  const starterRoutes =
-    input.masterPlan !== undefined &&
-    usesStarterRoutes(input.masterPlan.projectKind, stack.map((item) => item.name).join(", ")) &&
-    (input.masterPlan.phase0.find((recipe) => recipe.id === "P0.1")?.writeScope.includes(ROUTER_MODULE) ?? false);
   const rule =
     input.masterPlan === undefined || input.masterPlan.brownfield ? null : sidesOf(input.masterPlan.projectKind, stack.map((item) => item.name).join(", "));
   // A Vite app shows its pages and menu from one file, which no feature has: the wiring task's.

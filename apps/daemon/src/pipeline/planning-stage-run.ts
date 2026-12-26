@@ -414,7 +414,8 @@ export async function run(
   const sides = existing ? null : sidesOf(projectKind, architectureFacts.stack.map((item) => item.name).join(", "));
   const pageNav = sides === null ? null : navPlan(navScreens([...screensByFeature.values()].flat()), input.contracts ?? []);
   const blocks = [
-    ...buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides }),
+    // A router from before the save limit does not have it.
+    ...buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides, saveLimit: !databaseExists || (starterRoutes && fs.readFileSync(path.join(self.workspaceDir, ROUTER_MODULE), "utf8").includes("tooManySaves")) }),
     ...(pageNav === null || sides === null ? [] : navLines(pageNav, menuFile(sides))),
   ];
   const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };

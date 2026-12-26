@@ -16,6 +16,12 @@ export function usesStarterRoutes(projectKind: string, stack: string): boolean {
   return /\bvite\b|\breact\b/i.test(stack) || !/\b(?:html|vanilla)\b/i.test(stack) || /\bserver\b/i.test(stack);
 }
 
+/** The starter's limit on writes that anyone may send, per address. Reading is never limited. */
+export const SAVE_LIMIT = 10;
+export const SAVE_LIMIT_MINUTES = 10;
+export const SAVE_LIMIT_WORDS = `${String(SAVE_LIMIT)} saves in ${String(SAVE_LIMIT_MINUTES)} minutes for each address`;
+export const SAVE_LIMIT_CODE = "TOO_MANY_REQUESTS";
+
 export const HTTP_METHODS = /^(?:GET|POST|PUT|PATCH|DELETE)$/;
 
 export const handlerSignature = (method: string): string => `${method}(request: Request, context: { params: Record<string, string> }): Promise<Response>`;
@@ -42,10 +48,10 @@ const SIDES = {
 
 /** Said to the architect, who plans before a stack is fixed. */
 export const STARTER_HAS =
-  "already there (a new TypeScript app on Node starts with these): one database, opened by getDatabase() in db/app.sqlite; the router; the one error shape of every answer; the setup code of a hosted app. Design no component, contract, rule or feature whose work is only to provide one of these.";
+  `already there (a new TypeScript app on Node starts with these): one database, opened by getDatabase() in db/app.sqlite; the router; the one error shape of every answer; the setup code of a hosted app; a limit on writes anyone may send (${SAVE_LIMIT_WORDS}, then 429 ${SAVE_LIMIT_CODE}, never on reading; say these numbers wherever too many requests are mentioned). Design no component, contract, rule or feature whose work is only to provide one of these.`;
 
 /** The lines the architecture, the planners, the task author and the workers all get. */
-export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null }): string[] {
+export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null; readonly saveLimit?: boolean }): string[] {
   return [
     ...(has.sides ? [SIDES[has.sides]] : []),
     ...(has.database
@@ -55,6 +61,9 @@ export function buildingBlocks(has: { readonly database: boolean; readonly route
       ? [
           `Router (${ROUTER_MODULE}): every route handler is one export per method, ${handlerSignature("METHOD")}. It reads the body and the cookie from request and the :name parts of its path from context.params. Only src/server.ts lists the handlers, in its routes table (the final wiring task). It also exports fromThisComputer(request): boolean, true only for a request sent from the computer the app runs on (a test sets the header "x-from-this-computer": "1"). And isSetupCode(typed): boolean, true for the setup code the server prints in its log: the only source of that code, asked for when the first password of a hosted app is chosen (a test reads setupCode()).`,
           `Error shape (${ENVELOPE_MODULE}): it is there already, so no task builds an error shape of its own. A handler answers ok(data, status) as { ok: true, data } or fail(code, message, status) as { ok: false, error: { code, message } }. Several cookies are several "set-cookie" headers on the Response.`,
+          ...(has.saveLimit === false
+            ? []
+            : [`Too many saves (${ROUTER_MODULE}): a POST, PUT, PATCH or DELETE that anyone may send without signing in starts with const refused = tooManySaves(request, new Date().toISOString()); if (refused) return refused; It allows ${SAVE_LIMIT_WORDS}, then answers 429 ${SAVE_LIMIT_CODE}. The computer the app runs on and reading are never limited. Use these numbers and this code, and take no address from any header yourself; a test of the limit sets "x-client-address".`]),
           "Clock: a function that depends on the present time takes it as a parameter nowUtc: string; the route handler passes new Date().toISOString().",
         ]
       : []),
@@ -98,6 +107,30 @@ const LOCAL_HEADER = "x-from-this-computer";
 
 /** Whether the request was sent from the computer the app runs on: only then may the first password be chosen. */
 export const fromThisComputer = (request: Request): boolean => request.headers.get(LOCAL_HEADER) === "1";
+
+/** Set by serve() from the connection itself; a value sent by the browser is thrown away. */
+const ADDRESS_HEADER = "x-client-address";
+const THIS_COMPUTER = /^(?:127\\.|::1$|::ffff:127\\.)/;
+
+export const clientAddress = (request: Request): string => request.headers.get(ADDRESS_HEADER) ?? "";
+
+export const SAVE_LIMIT = ${SAVE_LIMIT};
+export const SAVE_WINDOW_MS = ${SAVE_LIMIT_MINUTES} * 60_000;
+const saves = new Map<string, number[]>();
+
+/**
+ * For a write that anyone may send without signing in: the 429 answer when this address has saved too often, else null.
+ * Counted in memory, so a restart clears it. The computer the app runs on and reading are never limited.
+ */
+export function tooManySaves(request: Request, nowUtc: string): Response | null {
+  const address = clientAddress(request);
+  if (address === "" || THIS_COMPUTER.test(address) || request.method === "GET" || request.method === "HEAD") return null;
+  const now = Date.parse(nowUtc);
+  const recent = (saves.get(address) ?? []).filter((at) => now - at < SAVE_WINDOW_MS);
+  if (recent.length >= SAVE_LIMIT) return fail("${SAVE_LIMIT_CODE}", "Too many saves from here. Try again in a few minutes.", 429);
+  saves.set(address, [...recent, now]);
+  return null;
+}
 
 let code = "";
 
@@ -188,8 +221,13 @@ export async function serve(routes: readonly Route[], incoming: IncomingMessage,
     else {
       const url = new URL(\`http://\${host}\${incoming.url ?? "/"}\`);
       const headers = headersOf(incoming);
+      const peer = incoming.socket.remoteAddress ?? "";
+      // Only a proxy on this computer may say whom it speaks for: the last name in its list, which it added itself.
+      const forwarded = THIS_COMPUTER.test(peer) ? (headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "") : "";
       headers.delete(LOCAL_HEADER);
-      if (/^(?:127\\.|::1$|::ffff:127\\.)/.test(incoming.socket.remoteAddress ?? "")) headers.set(LOCAL_HEADER, "1");
+      headers.delete(ADDRESS_HEADER);
+      headers.set(ADDRESS_HEADER, forwarded || peer);
+      if (THIS_COMPUTER.test(peer)) headers.set(LOCAL_HEADER, "1");
       response = await answer(routes, new Request(url, { method, headers, ...(body && body.length > 0 ? { body: new Uint8Array(body) } : {}) }));
     }
   } catch (error) {
