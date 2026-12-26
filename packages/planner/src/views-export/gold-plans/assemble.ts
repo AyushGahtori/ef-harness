@@ -27,6 +27,9 @@ import { exportModules, resolveBareExport } from "../../feature-plan/journey-scr
 import { isViteReactStack } from "../../phase0/foundation-files.js";
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
+/** What EF tells the architect, stored as decisions. None of it is a choice of the owner's, or of EF's for them. */
+const ARCHITECT_NOTES: ReadonlySet<string> = new Set(["D-existing-features", "D-dev-context-bundle", "D-continuation-reconciliation"]);
+
 export interface GoldFeature {
   readonly id: string;
   readonly title: string;
@@ -135,7 +138,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     .filter((node) => node.fields.arch_role === "diagram")
     .map((node) => ({ slug: diagramSlug(node.id, String(node.fields.kind ?? node.title)), source: node.text }));
   const decisions = active
-    .filter((node) => node.kind === "decision")
+    .filter((node) => node.kind === "decision" && !ARCHITECT_NOTES.has(node.id))
     .map((node) => ({
       id: node.id,
       title: node.title,

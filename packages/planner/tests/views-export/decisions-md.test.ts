@@ -64,6 +64,12 @@ describe("DECISIONS.md", () => {
     expect(section("Other")).toContain("| Deployment target |");
   });
 
+  it("does not show the owner what EF tells its own architect", () => {
+    const md = render([decision("D-existing-features", "Features already designed", "Names from the earlier design: reuse an id.", "derived")]);
+    expect(md).not.toContain("Features already designed");
+    expect(md).not.toContain("reuse an id");
+  });
+
   it("puts the owner's answers first, groups EF's choices after them and leaves out what does not apply", () => {
     const md = render([
       decision("D-corpus-data-backup", "Backups", "copy_the_file", "delegated"),
