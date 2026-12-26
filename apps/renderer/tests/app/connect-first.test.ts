@@ -24,4 +24,14 @@ describe("the first AI connection", () => {
     }
     expect(other).not.toContain("<details open");
   });
+
+  it("asks for the address when the key is for another service, and names no website to make one", () => {
+    const view = { projectInfo: null, project: { id: "m1" }, link: null } as never;
+    const other = { ...catalog, apiProviders: [{ ...catalog.apiProviders[0]!, id: "custom", displayName: "Another service (OpenAI-compatible)", consoleUrl: "" }] };
+    const draw = (initialKeyProvider: string, shown: unknown) => renderToStaticMarkup(createElement(ConnectionsPanel, { view, callRpc: async () => null, cliLogsLive: [], initialCatalog: shown, initialKeyProvider }));
+    const html = draw("custom", other).split("Other ways to connect")[0]!;
+    expect(html).toContain('data-field="key-address"');
+    expect(html).not.toContain("Make one at");
+    expect(draw("deepseek", catalog)).not.toContain('data-field="key-address"');
+  });
 });

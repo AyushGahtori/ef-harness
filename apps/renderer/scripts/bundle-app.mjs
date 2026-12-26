@@ -12,8 +12,9 @@ const serverBrowser = require.resolve("react-dom/server.browser");
 const elkBrowser = require.resolve("elkjs/lib/elk.bundled.js");
 
 // frame-ancestors is set on the response header. A meta policy cannot deliver it and Chromium logs an error.
+// frame-src: the Preview shows the person's own app, which runs on this computer. Without it the box stays empty.
 const SHELL_META_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 const NODE_SHIM = `
 const chain = new Proxy(function chain() { return chain; }, {

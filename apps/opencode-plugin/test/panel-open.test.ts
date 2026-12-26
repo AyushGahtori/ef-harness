@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { focusOrOpenPanel, panelRequestTargetsWindow, type PanelLayout, type PanelStateLike } from "../src/gui/panel-open.js";
+import { focusOrOpenPanel, openConnect, panelRequestTargetsWindow, type PanelLayout, type PanelStateLike } from "../src/gui/panel-open.js";
 
 /**
  * `focusOrOpenPanel` decides whether `/reef` adds the panel's tab or focuses the one already open. The layout is a named
@@ -86,5 +86,14 @@ describe("panelRequestTargetsWindow: which window shows a panel request", () => 
   it("with no directory on the request, the session alone decides (the menu items)", () => {
     expect(panelRequestTargetsWindow({ directory: null, sessionID: null }, { sessionID: "S1", directory: DIR })).toBe(true);
     expect(panelRequestTargetsWindow({ directory: null, sessionID: null }, { sessionID: null, directory: null })).toBe(false);
+  });
+});
+
+describe("openConnect: where \"Connect a model\" leads", () => {
+  it("opens the connections page, and the settings only when no panel can open", () => {
+    const opened: string[] = [];
+    openConnect((panel) => (opened.push(panel), true), () => opened.push("settings"));
+    openConnect(() => false, () => opened.push("settings"));
+    expect(opened).toEqual(["connections", "settings"]);
   });
 });

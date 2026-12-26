@@ -144,6 +144,8 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               <iframe
                 key={reloadKey}
                 src={previewUrl}
+                // The app may run its own scripts and keep its data; it may not take this window somewhere else.
+                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
                 title="EF Live App Preview"
                 style={{ width: frameWidth, flex: 1, minHeight: 440, border: "none", background: "#ffffff" }}
               />

@@ -130,7 +130,7 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
   },
   {
     id: "custom",
-    displayName: "Custom OpenAI-Compatible",
+    displayName: "Another service (OpenAI-compatible)",
     billingKind: "api_key",
     billingLabel: "Custom Endpoint / Gateway",
     keyPrefixHint: "any key",

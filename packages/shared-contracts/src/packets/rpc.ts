@@ -364,6 +364,8 @@ export const ConnectionsSaveKeyParamsSchema = z
     label: z.string().min(1).max(256),
     rawKey: z.string().min(1).max(4096),
     provider: z.string().min(1).max(64),
+    /** The address of an OpenAI-compatible service; only for the provider "custom". */
+    customBaseUrl: z.string().min(1).max(2048).optional(),
   })
   .strict();
 
