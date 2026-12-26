@@ -53,6 +53,8 @@ describe("plan summary", () => {
     const summary = readPlanSummary({ plan: { planId: "plan-9" }, planPreview: { available: true, approved: false, taskCount: 18, peakWorkers: 3, plannedCostLabel: "$2.40", wallClockLabel: "35 min", preset: "balanced" } });
     expect(summary.planId).toBe("plan-9");
     expect(describePlan(summary)).toBe("Plan ready: 18 tasks, up to 3 workers at once, about 35 min, estimated cost $2.40.");
+    // The planner's own label, said once and without the comparison.
+    expect(describePlan({ ...summary, wallClock: "~44 min with 5 parallel workers vs ~193 min sequential" })).toContain("at once, about 44 min, estimated");
     expect(describePlan(readPlanSummary({}))).toMatch(/not ready/);
   });
 });

@@ -48,6 +48,14 @@ describe("following up a status", () => {
     expect(queued).toHaveLength(0);
   });
 
+  it("asks on while no AI is connected, so the line that says so goes when one is", () => {
+    const { queued, follow } = setup();
+    follow("a", { ...ready, models: { known: true, roleModels: 0, connections: 0 } });
+    expect(queued).toHaveLength(1);
+    follow("b", { ...ready, models: { known: true, roleModels: 0, connections: 1 } });
+    expect(queued).toHaveLength(1);
+  });
+
   it("counts an ask that never answers as failed, and asks again", async () => {
     vi.useFakeTimers();
     const retries: number[] = [];

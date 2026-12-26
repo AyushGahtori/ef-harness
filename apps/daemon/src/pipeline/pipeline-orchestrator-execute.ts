@@ -40,10 +40,11 @@ import {
   META_PIPELINE_THREAD,
   emptyPlanSnapshot,
   estimateCostMicroUsd,
+  noteShownPlan,
   productText,
   toPersistedPlanSnapshot,
 } from "./pipeline-plan-snapshot.js";
-import { markPlanChangesUsed, readPlanChanges } from "../chat/plan-revision.js";
+import { markPlanChangesUsed, planChangeStates, readPlanChanges } from "../chat/plan-revision.js";
 import { isPlanOnly, planFinishedText } from "../discovery/plan-only.js";
 import { writtenInAnotherLanguage } from "../discovery/discovery-catalog.js";
 import { priceCall } from "../models/model-catalog.js";
@@ -1049,7 +1050,9 @@ export async function executePipeline(
 
   const walked = readPlanReview(stateDb);
   addReviewLaterItems(stateDb, [...(walked.architecture?.later ?? []), ...(walked.tasks?.later ?? [])], path.join(runtime.workspaceDir, ".ef-harness", "plans"));
-  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
+  const shownRecord = specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null;
+  const sinceShown = noteShownPlan(stateDb, shownRecord);
+  const planSummary = toPersistedPlanSnapshot(planResult, workItemId, projectKind, self.now(), shownRecord, reviewNotes(readPlanReview(stateDb)), sinceShown);
   const estimatedCostMicroUsd = estimateCostMicroUsd(planResult);
   const approval = new ApprovalGateStore(stateDb, self.now).prepareForPreview({
     planId: planResult.masterPlan.planId,
@@ -1065,6 +1068,7 @@ export async function executePipeline(
     completedAt: self.now(),
   });
   self.savePlanSnapshot(stateDb, planSummary);
+  const newChanges = planChangeStates(stateDb).filter((change) => change.state === "waiting");
   markPlanChangesUsed(stateDb, planChanges.map((change) => change.id));
   self.onLog?.("info", "pipeline.stage.complete", {
     projectId,
@@ -1077,8 +1081,9 @@ export async function executePipeline(
   self.setPhaseSafe("plan_preview");
   if (approval.decision.waitingForExplicitStart) {
     const tasks = planResult.compiledTasks.length;
-    const inPlan = planChanges.length > 0 ? ` It has your change${planChanges.length === 1 ? "" : "s"}: ${planChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
-    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)));
+    // Only the changes this plan takes in: the earlier ones were said when they arrived.
+    const inPlan = newChanges.length > 0 ? ` It has your change${newChanges.length === 1 ? "" : "s"}: ${newChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
+    const product = productText(specResult.expandedSpec.productPlan ? readProductPlan(stateDb) : null, reviewNotes(readPlanReview(stateDb)), sinceShown);
     const promptText = isPlanOnly(stateDb)
       ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}${product}`
       : `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}.${inPlan} ` +

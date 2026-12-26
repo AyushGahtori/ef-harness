@@ -107,6 +107,7 @@ function productSummaryHtml({ product }: PlanPreviewSnapshotSection): string {
   const list = (title: string, lines: readonly string[]): string =>
     lines.length === 0 ? "" : `<h3>${title}</h3><ul>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`;
   return [
+    list("What your change does", product.changes ?? []),
     list("What version 1 does", product.version1),
     list("Comes later", product.later.map((item) => `${item.title}. ${item.reason}`)),
     list("What EF assumed", product.assumptions.map((item) => (item.ifWrong === "" ? item.text : `${item.text} If not: ${item.ifWrong}`))),

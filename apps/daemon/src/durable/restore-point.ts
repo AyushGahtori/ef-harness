@@ -11,6 +11,7 @@ import {
   APP_SUPPORTED_SCHEMA_VERSION,
   assertDatabaseFileHealthy,
   codeFileOf,
+  deleteOwnedFolder,
   planCopyOf,
   PRODUCTION_SCHEMA_VERSION,
   restoreVacuumBackup,
@@ -243,15 +244,16 @@ function putPlanBack(copy: string, planDir: string, dataDir: string): void {
   for (const folder of WRITTEN_PER_PART) {
     const current = path.join(planDir, folder);
     if (!fs.existsSync(current) || !fs.existsSync(path.join(copy, folder))) continue;
-    for (const name of fs.readdirSync(current)) {
-      if (!fs.existsSync(path.join(copy, folder, name))) fs.rmSync(path.join(current, name), { recursive: true, force: true });
+    // Files only: EF writes no folder in there, so one is the person's and stays.
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !fs.existsSync(path.join(copy, folder, entry.name))) fs.rmSync(path.join(current, entry.name), { force: true });
     }
   }
   const steps = path.join(copy, CHECKPOINTS_IN_COPY);
   fs.cpSync(copy, planDir, { recursive: true, force: true, filter: (source) => path.basename(source) !== CHECKPOINTS_IN_COPY });
   if (!fs.existsSync(steps)) return;
   dropHeldCheckpoints(dataDir);
-  fs.rmSync(checkpointFolder(dataDir), { recursive: true, force: true });
+  deleteOwnedFolder(checkpointFolder(dataDir), dataDir);
   fs.cpSync(steps, checkpointFolder(dataDir), { recursive: true });
 }
 
