@@ -39,6 +39,7 @@ Rules:
 - Give every screen its own name and use that name everywhere. Two places with different access never share a name, even if the owner used one word for both (say "order page" and "product management page", not twice "products page").
 - "permissions" is the only authority on who may do what. List what each actor may and may not do; "action" is the verb and "object" what it is done to, without repeating it. Every "must" and "should" capability is named in "capability" of a permission that allows its own actor to do it. An actor with "signs_in": false is never asked to sign in or make an account.
 - Every "must" has at least two acceptance cases and one failure case, and says what the person sees.
+- A lifecycle's states are what somebody chose or did; one state replaces another, and the old one is gone. What only follows from the clock or from another record (answers are locked once the training starts, a loan is overdue) is a rule, not a state: else "locked" wipes out the "coming" it should keep.
 - A lifecycle's first state is where a new one starts. A move's actor is an actor name or "system".
 - Ids: "CAP-..." and "RULE-...", short words with dashes, unique. With an earlier plan, keep the id of everything that stays.
 - Only if there truly is no "later" step, add "nothing_left_out" saying why.
@@ -67,7 +68,7 @@ Example for a neighbourhood tool library (shape only, shortened; yours is comple
  "settled_conflicts": [{"inputs": ["D4", "D5"], "winner": "D5", "reason": "The newer answer lends for seven days, not fourteen."}]
 }`;
 
-export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.17.0", text: PRODUCT_PLAN_PROMPT_TEXT });
+export const PRODUCT_PLAN_PROMPT = definePrompt({ id: "product-plan.role", version: "1.18.0", text: PRODUCT_PLAN_PROMPT_TEXT });
 
 /** product-plan.open-pages: one question about one sentence, asked before any password is left out. */
 export const PRODUCT_OPEN_PAGES_PROMPT = definePrompt({

@@ -80,7 +80,7 @@ describe("an app one person uses", () => {
   });
 
   it("is not told how long personal details are kept when it keeps none", () => {
-    const line = "are kept until you remove them";
+    const line = "Names and contact details people give are kept";
     const none = { ...alone(), rules: [{ id: "RULE-none", text: "No personal details of customers are kept.", basis: ["D1"] }], capabilities: [] };
     expect(JSON.stringify(withRetentionAssumption(none, []))).not.toContain(line);
     expect(JSON.stringify(withRetentionAssumption({ ...none, rules: [{ ...none.rules[0]!, text: "A phone number is kept with each order." }] }, []))).toContain(line);

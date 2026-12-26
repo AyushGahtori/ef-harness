@@ -139,8 +139,10 @@ function keptFor(plan: ProductPlan, answers: readonly string[]): string | undefi
 export function withRetentionAssumption(plan: ProductPlan, answers: readonly string[]): ProductPlan {
   const covered = keptFor(plan, answers) !== undefined || plan.assumptions.some((item) => /personal|details|name|phone|e-?mail/i.test(item.text) && /\b(?:kept|keep|delet|remov)/i.test(item.text));
   if (covered || !keepsPersonalDetails(plan, answers)) return plan;
+  // Only what version 1 can do is promised.
+  const removable = plan.capabilities.some((item) => inVersionOne(item.priority) && /\b(?:remov|delet|eras)/i.test(`${item.title} ${item.story}`));
   const assumption = {
-    text: "Names and contact details people give are kept until you remove them; nothing is deleted on a timer.",
+    text: `Names and contact details people give are kept${removable ? " until you remove them" : "; version 1 has no page that removes them"}, and nothing is deleted on a timer.`,
     why: "You did not say how long to keep them",
     if_wrong: "They would be removed after the time you choose",
   };

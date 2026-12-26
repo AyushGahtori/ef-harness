@@ -285,6 +285,11 @@ questions:
         meaning: "The session ends after a short idle period, and one device can sign out."
         stage_suitability: [prototype, mvp, production]
         consequences: "A stolen open browser stops being useful quickly."
+      - id: stay_signed_in
+        label: "People stay signed in on their own device"
+        meaning: "A sign-in lasts until the person signs out, or 30 days without use; a changed password ends every other sign-in."
+        stage_suitability: [prototype, mvp, production]
+        consequences: "Each sign-in is kept on the server, so that it can be ended there."
       - id: logout_all
         label: "Longer sessions with sign-out everywhere"
         meaning: "Sessions can last longer, and the person can end every device at once."
@@ -297,11 +302,11 @@ questions:
         consequences: "Sign-in is not complete without that factor."
     stage_recommendations:
       prototype:
-        option: short_session
-        rationale: "A prototype can use a short session and skip MFA."
+        option: stay_signed_in
+        rationale: "Nobody wants to type a password on their phone each time they open the app."
       mvp:
-        option: short_session
-        rationale: "An MVP keeps a short session until you require MFA or many devices."
+        option: stay_signed_in
+        rationale: "People stay signed in on their own device; signing out and a changed password end it on the server."
       production:
         option: logout_all
         rationale: "Production should let a person end every device when sessions last beyond a quick demo."

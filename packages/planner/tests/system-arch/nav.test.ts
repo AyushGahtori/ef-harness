@@ -40,6 +40,12 @@ describe("how people get around", () => {
     expect(open_.problems.join(" ")).toContain("no way to sign out");
   });
 
+  it("lands on what the app is for after signing in, not on the password page", () => {
+    const club = (home: string) => navPlan([screen("/change-password", { signed_in: true }), screen(home, { signed_in: true }), screen("/sign-in")], [{ route: "DELETE /api/session" }]).starts.join(" ");
+    expect(club("/")).toContain("land on /.");
+    expect(club("/trainings")).toContain("land on /trainings.");
+  });
+
   it("writes the exact words for whoever draws the menu", () => {
     const lines = navLines(nav, "src/App.tsx").join("\n");
     expect(lines).toContain('"Order for pickup" to /order');

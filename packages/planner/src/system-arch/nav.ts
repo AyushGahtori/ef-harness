@@ -95,6 +95,7 @@ function entrancesOf(screens: readonly NavScreen[], contracts: readonly NavContr
   return out;
 }
 
+const ASIDE = /password|passwort|setting|einstellung|account|konto|profile?\b|^\/me\b/i;
 const fixed = (route: string): boolean => !/[:[{*]/.test(route);
 
 function nameOf(route: string): string {
@@ -122,7 +123,8 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
   const signed = screens.filter(signedIn).map((item) => item.route);
   const open = screens.filter((item) => !signedIn(item)).map((item) => item.route);
   const words = (route: string): string => links.find((link) => link.to === route)?.words ?? titles.get(route)!;
-  const home = signed.find(fixed);
+  // After signing in people want what the app is for, not their password or settings.
+  const home = signed.includes("/") ? "/" : (signed.find((route) => fixed(route) && !ASIDE.test(route)) ?? signed.find(fixed));
   // A menu of one entry is no menu. Without a sign-in page, a sign-up page is like any other.
   const publicPages = open.filter((route) => fixed(route) && !(entry(route) && (route !== signUp || signIn !== undefined))).map((route) => ({ route, words: words(route) }));
   const publicMenu = [...publicPages, ...(signed.length > 0 && signIn !== undefined ? [{ route: signIn, words: words(signIn) }] : [])];

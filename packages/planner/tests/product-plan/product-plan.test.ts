@@ -165,7 +165,9 @@ describe("sample data and how long details are kept", () => {
 
   it("tell the owner the assumption when they did not say", () => {
     expect(withRetentionAssumption(plan, [])).toBe(plan);
-    expect(withRetentionAssumption(plan, ["basic_contact_data"]).assumptions.at(-1)!.text).toContain("kept until you remove them");
+    expect(withRetentionAssumption(plan, ["basic_contact_data"]).assumptions.at(-1)!.text).toContain("version 1 has no page that removes them");
+    const removing = { ...plan, capabilities: plan.capabilities.map((item, index) => (index === 0 ? { ...item, story: "The owner removes a customer." } : item)) };
+    expect(withRetentionAssumption(removing, ["basic_contact_data"]).assumptions.at(-1)!.text).toContain("kept until you remove them");
     expect(withRetentionAssumption(plan, ["basic_contact_data", "We delete orders after 30 days."])).toBe(plan);
   });
 });
