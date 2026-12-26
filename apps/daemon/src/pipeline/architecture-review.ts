@@ -51,6 +51,8 @@ export function designForWalk(draftRaw: string): Json | null {
     screens: list(draft.screens).map((screen) => pick(screen, "route", "purpose", "states", "calls")),
     contracts: list(draft.contracts).map((contract) => ({
       ...pick(contract, "id", "method", "route", "request_type", "response_type"),
+      // What the address does, in words. The walk's own repairs are written here: unseen, they stayed "open".
+      ...(typeof contract.schema === "string" ? { does: contract.schema.slice(0, 500) } : {}),
       statuses: list(contract.statuses).map((status) => `${String(status.code)} ${String(status.when ?? "")}`),
     })),
     entities: list(draft.entities).map((entity) => ({ ...pick(entity, "table", "unique_together", "state_machine", "append_only", "first_row"), columns: list(entity.fields).map(column) })),

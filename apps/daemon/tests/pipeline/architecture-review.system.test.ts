@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { ModelGateway } from "../../src/models/model-gateway.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
-import { runReviewedArchitecture } from "../../src/pipeline/architecture-review.js";
+import { designForWalk, runReviewedArchitecture } from "../../src/pipeline/architecture-review.js";
 import { readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
 import { kitchenInput, kitchenJson } from "../../../../packages/planner/tests/system-arch/kitchen-fixture.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
@@ -75,6 +75,12 @@ describe("the walk through the design", () => {
     expect(run.asked).toHaveLength(3);
     expect(run.columns().find((field) => field.name === "kind")!.unique).toBeFalsy();
     expect(run.record).toMatchObject({ repaired: 1, open: [] });
+  });
+
+  it("shows the reviewer what each address does, where its own repairs are written", () => {
+    const does = "lists the bookings with status booked; cancelled ones are left out";
+    const design = designForWalk(JSON.stringify({ contracts: [{ id: "contract:day", method: "GET", route: "/api/bookings", schema: does, response_type: "{ status: string }[]" }] }));
+    expect(JSON.stringify(design!.contracts)).toContain(does);
   });
 
   it("changes nothing when the walk works", async () => {

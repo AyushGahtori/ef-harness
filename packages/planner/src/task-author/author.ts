@@ -265,6 +265,9 @@ function derived(taskId: string, packet: TaskContextPacket, hash: string, modelC
   };
 }
 
+const isWhole = (raw: Record<string, unknown>): boolean =>
+  !("patch" in raw) && Array.isArray(raw.scope_steps) && Array.isArray(raw.edge_cases) && Array.isArray(raw.invariants) && typeof raw.acceptance === "string";
+
 async function authorOne(
   world: AuthorWorld,
   packet: TaskContextPacket,
@@ -317,9 +320,9 @@ async function authorOne(
   // check is then changed by code.
   let usable: TaskDetail | undefined;
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
-    const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
+    const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" }, context.minSteps);
     if (parsed.detail === null) return { problems: [...parsed.errors] };
-    const fixed = correctTestSteps(parsed.detail, context.writeScope, context.efRunner);
+    const fixed = correctTestSteps(parsed.detail, context.writeScope, context.efRunner, context.minSteps);
     // A handoff to a task that does not exist or does not build on this one says nothing: dropped, not asked again.
     const detail = { ...fixed, handoff_to: fixed.handoff_to.filter((item) => context.downstreamTaskIds.has(item.task)) };
     const problems = validateTaskDetail(detail, context);
@@ -346,8 +349,10 @@ async function authorOne(
         verdict = { problems: ["the repair reply was not a JSON object"] };
         continue;
       }
+      // A model may send the whole object again instead of a patch: a complete one is read, not refused.
+      const whole = canonical(response);
       try {
-        base = applyJsonPatch(base, parsePatchResponse(response)) as Record<string, unknown>;
+        base = isWhole(whole) ? whole : (applyJsonPatch(base, parsePatchResponse(response)) as Record<string, unknown>);
       } catch (error) {
         verdict = { problems: [`the patch was rejected: ${error instanceof JsonPatchError ? error.message : String(error)}`] };
         continue;

@@ -3,6 +3,7 @@
  * The architect is asked for them; what it still leaves out is said by code, as accepted, which is always true.
  * The data file and passwords over Wi-Fi get EF's own sentences, which promise nothing that nobody does.
  */
+import { SAVE_LIMIT_WORDS } from "../phase0/handlers.js";
 import { type ArchitectureViolation, type SystemSkeleton, violation } from "./types.js";
 
 export interface CoverContract {
@@ -101,7 +102,12 @@ export interface Running {
   readonly dataFile: boolean;
   /** Others open it from their own devices on the owner's Wi-Fi, without https. */
   readonly overWifi: boolean;
+  /** The app has the starter's router, which limits the writes anyone may send. */
+  readonly saveLimit?: boolean;
 }
+
+const TOO_MANY = /too many|in a short time|again and again|rate.?limit/i;
+const ABOUT_PASSWORDS = /password|passcode|sign.?in|log.?in|setup code/i;
 
 /** The risk of losing what the app keeps: it says so in its own text, or covers the file. */
 const DATA = "(?:data ?base(?: file)?|data file|db/app\\.sqlite|all (?:the )?data|the data)";
@@ -122,12 +128,20 @@ export function withOwnRisks(plan: CoverPlan, running: Running): CoverRisk[] {
     if (at < 0) risks.push({ id: "risk:data-file", text: "The data file is lost or damaged, and everything the app keeps with it.", mitigation: DATA_FILE_STEP, covers: ["data-file"] });
     else risks = risks.map((risk, index) => (index === at ? { ...risk, mitigation: DATA_FILE_STEP } : risk));
   }
+  // A risk that speaks of too many requests says how many, unless it is about guessing a password.
+  if (running.saveLimit) {
+    risks = risks.map((risk) =>
+      TOO_MANY.test(said(risk)) && !ABOUT_PASSWORDS.test(said(risk)) && !/\d/.test(risk.mitigation ?? "") && (risk.mitigation ?? "").trim() !== ""
+        ? { ...risk, mitigation: `${risk.mitigation!.replace(/[.\s]*$/, "")}. The limit is ${SAVE_LIMIT_WORDS}.` }
+        : risk,
+    );
+  }
   const { writes, tables } = uncovered({ ...plan, risks });
   for (const contract of writes) {
     risks.push({
       id: `risk:open-${contract.id.replace(/^contract:/, "")}`,
       text: `Anyone who can open the app can send ${contract.method.toUpperCase()} ${contract.route}, also with made-up data or again and again.`,
-      mitigation: "Accepted for this version: the design plans nothing against it.",
+      mitigation: running.saveLimit && !WAY_IN.test(contract.route) ? `The app refuses more than ${SAVE_LIMIT_WORDS}; the computer it runs on is not limited.` : "Accepted for this version: the design plans nothing against it.",
       ownerFeature: contract.producer,
       covers: [contract.id],
     });

@@ -109,6 +109,13 @@ describe("Q08 narrative writer", () => {
     for (const doc of docs) for (const paragraph of doc.paragraphs) expect(paragraph.cites.length).toBeGreaterThan(0);
   });
 
+  it("takes a whole section sent again in reply to a patch request", async () => {
+    const good = { paragraphs: [{ text: "The deck opens.", cites: ["FLOW-browse"] }] };
+    const answers = { "flow-browse-deck": [{ paragraphs: [{ text: "The deck opens.", cites: [] }] }, good] };
+    const docs = await writeNarrative({ facts: facts(false), port: recordedPort(answers) });
+    expect(docs.find((doc) => doc.slug === "flow-browse-deck")?.basis).toBe("model");
+  });
+
   it("derives a fully cited narrative offline", () => {
     const docs = deriveNarrative(facts(true));
     const known = knownIdsOf(facts(true));
