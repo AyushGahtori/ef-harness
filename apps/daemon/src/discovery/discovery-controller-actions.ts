@@ -45,7 +45,7 @@ import {
   extractNegativeConstraints,
 } from "./discovery-catalog.js";
 import { delegateTheRest } from "./discovery-controller-entailment.js";
-import { delegatesTheRest } from "./topic-signals.js";
+import { HOW_PAID, delegatesTheRest } from "./topic-signals.js";
 import { findCatalogQuestion } from "./discovery-readiness.js";
 import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
 import { englishOf } from "./owner-language.js";
@@ -241,9 +241,11 @@ export async function answer(
     });
     try {
       self.advanceOrCloseOpenBatch(runtime, decision.id);
-      const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
+      // How people pay decides which points follow, whether it was picked or typed.
+      const describesMore = shouldReevaluateDiscoveryForAnswer(freeText);
+      const retriggerDiscovery = describesMore || decision.fields.criterion === HOW_PAID;
       if (retriggerDiscovery) {
-        await englishOf(runtime.stateDb, self.modelGateway, freeText);
+        if (freeText.length > 0) await englishOf(runtime.stateDb, self.modelGateway, freeText);
         const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
         await self.activateCorpusAndSeamsAndCritic(
           runtime,
@@ -251,6 +253,8 @@ export async function answer(
           null,
           startedAt,
           usableTurnIds(runtime, threadId),
+          // Picking how people pay brings in the points about paying and nothing else.
+          describesMore ? null : "payments",
         );
       }
       // Documents the owner said yes to between two cards are read before the next one; read text is not read again.
@@ -273,6 +277,8 @@ export async function answer(
           combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId })),
           threadId,
         );
+        // "Pick the rest" covers what this answer has only now brought up.
+        if (delegatesTheRest(freeText)) delegateTheRest(self, runtime, depth, catalogData, freeText, threadId);
       }
       self.emitActivity(runtime.workItemId, {
         active: true,

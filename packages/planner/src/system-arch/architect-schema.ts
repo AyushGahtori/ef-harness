@@ -321,7 +321,7 @@ function readEntity(value: unknown, path: string, errors: string[]) {
   if (!record) return null;
   exactKeys(
     record,
-    ["id", "table", "fields", "relations", "owner", "indexes", "unique_together", "append_only", "state_machine"],
+    ["id", "table", "fields", "relations", "owner", "indexes", "unique_together", "append_only", "state_machine", "first_row"],
     path,
     errors,
   );
@@ -351,6 +351,8 @@ function readEntity(value: unknown, path: string, errors: string[]) {
     ...(indexes !== undefined ? { indexes } : {}),
     ...(uniqueTogether !== undefined ? { unique_together: uniqueTogether } : {}),
     ...(appendOnly !== undefined ? { append_only: appendOnly } : {}),
+    // A wrong one is asked for again by the check of the design, it never spoils the whole answer.
+    ...(typeof record.first_row === "string" && record.first_row.trim() !== "" ? { first_row: record.first_row.trim() } : {}),
     ...(stateMachine !== undefined ? { state_machine: stateMachine } : {}),
   };
 }

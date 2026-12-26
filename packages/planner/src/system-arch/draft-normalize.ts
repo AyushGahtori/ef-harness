@@ -22,7 +22,7 @@ const FIELD: Shape = {
 };
 
 const ENTITY: Shape = {
-  keys: ["id", "table", "fields", "relations", "owner", "indexes", "unique_together", "append_only", "state_machine"],
+  keys: ["id", "table", "fields", "relations", "owner", "indexes", "unique_together", "append_only", "state_machine", "first_row"],
   emptyWhenMissing: ["relations"],
   children: {
     fields: FIELD,

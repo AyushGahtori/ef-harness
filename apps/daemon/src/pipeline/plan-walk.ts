@@ -50,6 +50,14 @@ export function parseFindings(parsed: unknown): WalkFinding[] | null {
   return [...found.filter((item) => item.severity === "blocks"), ...found.filter((item) => item.severity === "weak")].slice(0, MAX_FINDINGS);
 }
 
+/**
+ * Whether a finding may wait for a later version. What stops a case of version 1 never may, whatever the reviewer says of
+ * the size of the repair: "nobody can sign in" is not an idea for later.
+ */
+export function putOff(item: WalkFinding, versionOne: ReadonlySet<string>): boolean {
+  return item.needsNewFeature && !(item.severity === "blocks" && versionOne.has(item.case));
+}
+
 /** One call to the reviewer in a fresh conversation. A failure is an answer, not an error, unless the run was stopped. */
 export function walkAsk(
   gateway: ModelGateway | undefined,

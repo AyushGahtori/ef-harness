@@ -1,5 +1,10 @@
-/** D3: an error from the database that names no cause, said so you know what to do. Other messages pass unchanged. */
+/**
+ * D3: an error from the database or the network that names no cause, said so you know what to do. Other messages pass
+ * unchanged.
+ */
 export function plainError(message: string): string {
+  // What Node says when nothing on the other side answers: two words, or the name of an address.
+  if (/^(?:TypeError: )?fetch failed$|getaddrinfo (?:ENOTFOUND|EAI_AGAIN)/.test(message)) return "EF could not reach the internet for this. Check your internet connection, then try again.";
   return /attempt to write a readonly database/i.test(message)
     ? "This project cannot be saved to right now: another EF window has it open, or its file is read-only. Close the other window, or remove the read-only setting, then try again."
     : message;

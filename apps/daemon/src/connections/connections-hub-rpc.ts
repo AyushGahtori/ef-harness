@@ -618,7 +618,9 @@ export async function startBrowserOAuthRpc(
         provider: "copilot",
         status: "failed",
         authUrl: "https://github.com/login/device",
-        message: "Could not start GitHub Device Flow. You can still sign in via Copilot CLI (`copilot` → `/login`).",
+        message: res
+          ? "GitHub did not start the sign-in. You can still sign in with the Copilot command line tool (type copilot, then /login)."
+          : "EF could not reach GitHub. Check your internet connection, then try again.",
         startedAt: Date.now(),
         completedAt: Date.now(),
       };

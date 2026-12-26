@@ -12,7 +12,7 @@ import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
 import type { PlanningContractSpec, PlanningRequirementSpec, PlanningStageResult, PlanningStageSuccess } from "./planning-stage.js";
 import { readUnsettledMoves } from "./plan-moves.js";
-import { saveConsistency, saveWalkFixes, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
+import { saveConsistency, saveWalkFixes, putOff, savePlanReview, walkAsk, type WalkFinding } from "./plan-walk.js";
 
 const AT_ONCE = 3;
 const MAX_ROUNDS = 3;
@@ -121,6 +121,13 @@ async function inBatches<T, R>(items: readonly T[], run: (item: T) => Promise<R>
   return out;
 }
 
+/** An empty patch is an answer: asking the same again only costs money. */
+function changesNothing(patch: unknown): boolean {
+  if (typeof patch !== "object" || patch === null || !Array.isArray((patch as { changeTasks?: unknown }).changeTasks)) return false;
+  const { reasons: _reasons, schema: _schema, ...rest } = patch as Record<string, unknown>;
+  return Object.values(rest).every((value) => value === null || value === undefined || (Array.isArray(value) && value.length === 0));
+}
+
 /** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
   input: TaskReviewInput,
@@ -128,7 +135,7 @@ async function patchFeature(
   blocks: readonly WalkFinding[],
   knownTaskIds: ReadonlySet<string>,
   refused?: string,
-): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string }> {
+): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string; readonly nothing?: true }> {
   const plan = current.featurePlan;
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
@@ -140,6 +147,7 @@ async function patchFeature(
       taskProfile: { kind: "patch_repair" },
       ...(input.signal ? { signal: input.signal } : {}),
     });
+    if (changesNothing(reply.parsed)) return { why: "the planner sees nothing the tasks can change here", nothing: true };
     const patched = applyValidatedPatch(plan, reply.parsed, [], knownTaskIds, {
       requirements: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ id: item.id, title: item.title, text: item.ears })),
       contracts: input.contracts,
@@ -221,10 +229,11 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
 
   const failed = walks.flatMap((walk) => (Array.isArray(walk.found) ? [] : [{ featureId: walk.featureId, why: walk.found.failed }]));
   const found = walks.flatMap((walk) => (Array.isArray(walk.found) ? walk.found.map((item) => ({ featureId: walk.featureId, item })) : []));
-  const later = found.filter(({ item }) => item.needsNewFeature).map(({ item }) => item);
+  const versionOne = new Set(["journey", ...input.requirements.map((item) => item.id)]);
+  const later = found.filter(({ item }) => putOff(item, versionOne)).map(({ item }) => item);
   const ownerOf = new Map(features.flatMap(([id, feature]) => tasksOf(feature.featurePlan).map((task) => [task.id, id] as const)));
   const place = (walked: string, item: WalkFinding): Found => ({ walked, owner: ownerOf.get(item.section) ?? walked, item });
-  const now = found.filter(({ item }) => !item.needsNewFeature).map(({ featureId, item }) => place(featureId, item));
+  const now = found.filter(({ item }) => !putOff(item, versionOne)).map(({ featureId, item }) => place(featureId, item));
   let open = now.map(({ item }) => item);
   let repaired = 0;
   let handed = 0;
@@ -286,6 +295,12 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       solved.push(...gone);
       if (blocking.length === 0 || gone.length === 0 || back || spent(input.gateway)) break;
     }
+    // A later round is for features where a case still stops. A mere blemish had its repair: it is said, not paid for again.
+    if (round > 1) {
+      const stops = new Set(remaining.filter(({ item }) => item.severity === "blocks").map(({ owner }) => owner));
+      stuck.push(...remaining.filter(({ owner }) => !stops.has(owner)));
+      remaining = remaining.filter(({ owner }) => stops.has(owner));
+    }
     previous = blocking.filter((item) => !byCheck.has(item));
     const groups = new Map<string, Found[]>();
     for (const one of remaining) groups.set(one.owner, [...(groups.get(one.owner) ?? []), one]);
@@ -297,7 +312,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     for (const featureId of groups.keys()) {
       const current = input.completedFeatures[featureId]!;
       let patch = await patchFeature(input, current, faults(featureId), known);
-      if ("why" in patch) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
+      if ("why" in patch && patch.nothing !== true) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
       if ("why" in patch) {
         notUsed(featureId, patch.why);
         continue;
@@ -374,7 +389,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       if (!Array.isArray(found2)) return mine;
       const weakCases = new Set(mine.filter(({ item }) => item.severity === "weak").map(({ item }) => item.case));
       return found2
-        .filter((item) => !item.needsNewFeature && named.has(item.case) && (item.severity === "blocks" || weakCases.has(item.case)))
+        .filter((item) => !putOff(item, versionOne) && named.has(item.case) && (item.severity === "blocks" || weakCases.has(item.case)))
         .map((item) => place(walked, item));
     });
     remaining = rechecked.flat();

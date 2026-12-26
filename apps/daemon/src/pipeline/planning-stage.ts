@@ -166,6 +166,8 @@ export interface PlanningEntitySpec {
   readonly title: string;
   readonly touches?: readonly string[];
   readonly table?: string;
+  /** How its first row comes to exist, as the design says it. */
+  readonly firstRow?: string;
   readonly columns?: readonly EntityColumnInput[];
   readonly relations?: readonly unknown[];
 }

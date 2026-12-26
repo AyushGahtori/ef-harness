@@ -103,10 +103,13 @@ describe("the walk through a feature's tasks", () => {
     expect(run.record).toMatchObject({ repaired: 1, open: [expect.objectContaining({ section: "returns-form" })], refused: [expect.stringContaining("F-Returns")] });
   });
 
-  it("never repairs what needs a new feature, and says when it could not run", async () => {
-    const extra = await reviewed([{ findings: [{ ...FINDING, needs_new_feature: true }] }]);
+  it("repairs what stops a case of version 1, however large; only a nice thing more waits; and says when it could not run", async () => {
+    const extra = await reviewed([{ findings: [{ ...FINDING, severity: "weak", needs_new_feature: true }] }]);
     expect(extra.asked).toHaveLength(1);
     expect(extra.record).toMatchObject({ open: [], later: [expect.objectContaining({ case: "REQ-lend" })] });
+    const large = await reviewed([{ findings: [{ ...FINDING, needs_new_feature: true }] }, { findings: [] }]);
+    expect(large.asked.map((call) => call.label)).toContain("F-Loans · walk repair");
+    expect(large.record).toMatchObject({ repaired: 1, later: [] });
 
     const off = await reviewed([], { configured: false });
     expect(off.asked).toEqual([]);
@@ -165,6 +168,19 @@ describe("a fault is repaired where it can be", () => {
     const run = await reviewed([{ findings: [A] }, { findings: [B] }, { findings: [C] }, { findings: [] }], { patches: patches(3) });
     expect(repairs(run)).toBe(3);
     expect(run.record).toMatchObject({ repaired: 3, open: [] });
+  });
+
+  it("pays for a later round only where a case still stops: a blemish in another feature is said, not patched again", async () => {
+    const blemish = { ...blocker("returns-form", "The page says Return, but the case says Give back.", "Say Give back."), severity: "weak" };
+    const run = await reviewed([{ findings: [A, B] }, { findings: [blemish] }, { findings: [B] }, { findings: [blemish] }, { findings: [] }], { features: ["F-Loans", "F-Returns"] });
+    expect(labels(run).filter((label) => label.endsWith("repair"))).toEqual(["F-Loans · walk repair", "F-Returns · walk repair", "F-Loans · walk repair"]);
+    expect(run.record).toMatchObject({ repaired: 2, open: [expect.objectContaining({ problem: blemish.problem })] });
+  });
+
+  it("does not ask again when the planner says there is nothing the tasks can change", async () => {
+    const run = await reviewed([{ findings: [A] }], { patch: { addTasks: [], changeTasks: [], removeTaskIds: [], reasons: ["The owner has to choose the words."] } });
+    expect(repairs(run)).toBe(1);
+    expect(run.record).toMatchObject({ repaired: 0, open: [expect.objectContaining({ problem: A.problem })] });
   });
 
   it("stops when a blocker that was gone comes back", async () => {
