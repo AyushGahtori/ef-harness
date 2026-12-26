@@ -173,6 +173,55 @@ describe("a change typed before the build", () => {
     }
   });
 
+  it("asks once before a change that turns an earlier answer round, and a plain yes makes it", async () => {
+    const { revisePlan, answersAskedChange, onlyAcknowledges, asksOnly } = await import("../../src/chat/plan-revision.js");
+    const { profile, workspace } = await seed("plan_preview");
+    const opened = openHarnessDatabases(globalDatabasePath(profile), stateDatabasePath(profile), "0.0.0");
+    const projects = new ProjectRuntimeManager({ profileDir: profile, appVersion: "0.0.0", broker: opened.broker });
+    try {
+      const runtime = await projects.openProject({ workspaceDir: workspace });
+      const retry = vi.fn(async () => undefined);
+      const beforeChange = vi.fn();
+      const say = (text: string, against?: string) =>
+        revisePlan({ runtime, text, sorted: { kind: "change", targets: [], ...(against ? { against } : {}) }, beforeChange, pipeline: { isRunning: () => false, stop: async () => undefined, retry } });
+      const words = "Customers should sign in before they order.";
+
+      const asked = await say(words, "Customers need no account.");
+      expect(asked.reply).toBe("Earlier you said: “Customers need no account.” You now ask: “Customers should sign in before they order.” Shall the new one replace the earlier one? Say yes or no. Nothing has changed yet.");
+      expect([retry.mock.calls.length, beforeChange.mock.calls.length, readPlanChanges(runtime.stateDb).length]).toEqual([0, 0, 0]);
+
+      expect(answersAskedChange(runtime.stateDb, "no")).toBe(true);
+      expect((await say("no")).reply).toBe("Kept as it was. Nothing has changed.");
+      expect(answersAskedChange(runtime.stateDb, "yes")).toBe(false);
+      expect(retry).not.toHaveBeenCalled();
+
+      await say("Orders need an account.", "Customers need no account.");
+      await say("yes");
+      expect(readPlanChanges(runtime.stateDb).map((change) => change.text)).toEqual(["Orders need an account."]);
+      expect(retry).toHaveBeenCalledTimes(1);
+    } finally {
+      projects.close();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+    }
+    expect(["looks good", "Looks good, thanks!", "ok, that all sounds fine.", "perfect"].map(onlyAcknowledges)).toEqual([true, true, true, true]);
+    expect(["looks good but add a map", "make it look good", "no"].map(onlyAcknowledges)).toEqual([false, false, false]);
+    expect(["How long does the build take?", "What can a customer do?"].map(asksOnly)).toEqual([true, true]);
+    expect(["Can you add a map?", "What about a map?", "How about dark mode?", "Why not add a map?", "Add a map. How long?"].map(asksOnly)).toEqual([false, false, false, false, false]);
+  });
+
+  it("answers looks good about a finished plan without asking a model, and changes nothing", async () => {
+    const retry = vi.spyOn(PipelineOrchestrator.prototype, "retry").mockResolvedValue({ started: true, status: "running" });
+    const classify = vi.spyOn(SteeringHandler.prototype, "classify");
+    const { profile, workspace } = await seed("plan_preview");
+    const client = await boot(profile, workspace);
+    const sent = (await client.request("chat.send", { text: "Looks good, thanks!" })) as { messages: { text: string }[] };
+    expect(sent.messages.at(-1)!.text).toBe("Good. Nothing has changed. Press Start build when you are ready.");
+    expect(classify).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
   it("is told apart from a change to a build that was already started", () => {
     expect(planIsRevisable("stopped", false)).toBe(true);
     expect(planIsRevisable("stopped", true)).toBe(false);

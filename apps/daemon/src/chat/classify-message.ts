@@ -2,6 +2,7 @@
  * B7: what a message typed during or after a build asks for. A cheap model call decides; keywords are used only when no
  * model answers, and then an unrecognised message is "unclear" (EF asks), never dropped.
  */
+import { quotedSentence } from "@ef-harness/planner";
 import { router as steeringRouter } from "@ef-harness/steering";
 import type { ModelGateway } from "../models/model-gateway.js";
 
@@ -17,6 +18,8 @@ export interface Classification {
   readonly small?: boolean;
   /** For "unclear": the one question to ask. */
   readonly question?: string;
+  /** For a change that asks for the opposite of something the person said before: that sentence of theirs. */
+  readonly against?: string;
 }
 
 export interface ClassifyInput {
@@ -26,6 +29,8 @@ export interface ClassifyInput {
   readonly openQuestions?: readonly string[];
   /** The message before this one, when EF had to ask what it meant. */
   readonly previous?: string;
+  /** What the person said before, while the plan can still change. */
+  readonly said?: readonly string[];
 }
 
 export const DEFAULT_QUESTION =
@@ -48,6 +53,8 @@ const PROMPT = [
   'Answer with JSON only: {"kind":"change"|"add"|"undo"|"control"|"question"|"answer"|"talk"|"unclear","targets":["id"],"small":false,"question":""}',
 ].join("\n");
 
+const AGAINST = 'When the message asks for the opposite of something listed under "Said before", add "against": that one sentence, copied exactly. Only a real opposite: something new, a new name or more detail is not one.';
+
 export async function classifyMessage(
   gateway: Pick<ModelGateway, "adapterForRole">,
   input: ClassifyInput,
@@ -60,6 +67,7 @@ export async function classifyMessage(
       `Tasks:\n${input.tasks.slice(0, 200).map((t) => `${t.taskId}: ${t.title} (feature ${t.featureId})`).join("\n") || "(none yet)"}`,
       ...(input.openQuestions?.length ? [`Open questions:\n${input.openQuestions.join("\n")}`] : []),
       ...(input.previous ? [`Their message before this one, which was unclear:\n${input.previous}`] : []),
+      ...(input.said?.length ? [AGAINST, `Said before:\n${input.said.join("\n").slice(0, 3_000)}`] : []),
     ];
     const { parsed } = await gateway.adapterForRole("planner").completeJson({
       systemPrompt: [PROMPT, ...context].join("\n\n"),
@@ -79,7 +87,9 @@ export async function classifyMessage(
       const targets = (Array.isArray(parsed.targets) ? parsed.targets : []).filter((id): id is string => typeof id === "string" && known.has(id));
       const asked = typeof parsed.question === "string" ? parsed.question.trim().slice(0, 300) : "";
       const small = parsed.small === true && (kind === "change" || kind === "add");
-      return { kind: kind as MessageKind, targets, ...(small ? { small } : {}), ...(kind === "unclear" ? { question: asked.endsWith("?") ? asked : DEFAULT_QUESTION } : {}) };
+      // Only words the person really wrote are quoted back to them.
+      const against = typeof parsed.against === "string" && (kind === "change" || kind === "undo" || kind === "add") ? quotedSentence(parsed.against.slice(0, 300), input.said ?? []) : undefined;
+      return { kind: kind as MessageKind, targets, ...(against ? { against } : {}), ...(small ? { small } : {}), ...(kind === "unclear" ? { question: asked.endsWith("?") ? asked : DEFAULT_QUESTION } : {}) };
     }
   } catch {
     // No model answered: sorted by the words below.

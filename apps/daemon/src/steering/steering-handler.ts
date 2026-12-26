@@ -26,6 +26,15 @@ const META_WELCOME_BACK = "welcome_back_gate_state";
 const META_STEERING_ROUTES = "steering_recent_routes";
 /** The last message EF had to ask about, so the answer to the question is read with it. */
 const META_UNCLEAR = "steering_unclear_message";
+
+/** The person's own messages and settled answers before this message, the newest last. */
+function saidBefore(stateDb: ProjectStateDb, now: string): string[] {
+  const rows = stateDb.writer.all(
+    `SELECT text FROM chat_turns WHERE role = 'user'
+     UNION ALL SELECT text FROM nodes WHERE kind = 'decision' AND status = 'active' AND json_extract(fields, '$.basis') = 'explicit' AND json_extract(fields, '$.criterion') IS NOT NULL`,
+  ) as readonly { readonly text?: unknown }[];
+  return [...new Set(rows.map((row) => String(row.text ?? "").trim()).filter((text) => text !== "" && text !== now))];
+}
 /** More tasks than this matched by shared words alone is a guess: EF asks which one instead. */
 const MAX_WORD_MATCHES = 3;
 /** States in which a task has not been started, so it can still be changed or held back. */
@@ -384,6 +393,7 @@ export class SteeringHandler {
       tasks: this.plannedTasks(runtime.stateDb),
       openQuestions: ownerQuestions(runtime.stateDb).map((item) => `${String(item.number)}: ${item.question}`),
       ...(previous ? { previous } : {}),
+      ...(["spec_expansion", "research", "architecture", "planning", "plan_preview", "stopped"].includes(runtime.phase) ? { said: saidBefore(runtime.stateDb, key) } : {}),
     });
     this.classified.set(runtime.projectId, { text: key, result });
     return result;
