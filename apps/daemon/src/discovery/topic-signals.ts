@@ -55,6 +55,14 @@ export function onlinePaymentStance(text: string): TopicStance {
   return stance;
 }
 
+/** "Order them by date" sorts, and "things to buy" is a shopping list: neither means that the app sells something. */
+const NOT_SELLING_RE =
+  /\border(?:s|ed|ing)? (?:(?:them|it|these|those)\b|the \w+ by\b)|\b(?:in|into) (?:(?:the|alphabetical|date|reverse|any|some|a) ){0,2}order\b|\b(?:things?|stuff|items?|what|something|anything|groceries|food)\b[^.!?;,]{0,30}?\bto (?:buy|order)\b|\b(?:i|we) (?:\w+ )?(?:need|needs|have|want|forget|forgot|remember)s? to (?:buy|order)\b|\bshopping lists?\b[^.!?;]*/gi;
+
+export function withoutShoppingAndSorting(text: string): string {
+  return text.replace(NOT_SELLING_RE, " ");
+}
+
 /** The app sells or charges something: only then is the person asked how people pay. */
 export const SELLS_RE =
   /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|sell(?:s|ing)?|for sale|buy(?:s|ing|er|ers)?|purchas\w*|(?<!in )orders?(?! (?:by|of)\b)|charg(?:e|es|ing)(?! (?:my|the|a) (?:phone|battery))|checkout|invoic\w*|billing|subscri\w*|fees?|tickets? (?:for|to)|donat\w*|deposits?)\b/i;
@@ -94,7 +102,10 @@ export const NAMES_TECHNOLOGY_RE =
 
 export const OPENING_HOURS = "time.opening_hours";
 
-const TAKES_BOOKINGS_RE = /\b(?:bookings?|appointments?|reservations?|reserv(?:e|es|ing)|book(?:s|ing)? (?:a|an|in|their|my|the|us|me)\b)/i;
+/** To book, as a verb: "the books in my library" and "the title of the book a friend has" are no bookings. */
+export const BOOK_VERB =
+  "(?<!\\b(?:the|a|an|my|our|your|their|his|her|each|every|which|this|that|of|one) )book(?:s|ing)?(?=\\s+(?:a|an|in\\b(?!\\s+(?:a|an|the|my|our)\\b)|their|my|the|us|me|one|appointments?|tables?|rooms?|slots?|lessons?|classes)\\b)";
+const TAKES_BOOKINGS_RE = new RegExp(`\\b(?:bookings?|appointments?|reservations?|reserv(?:e|es|ing)|${BOOK_VERB})\\b`, "i");
 const NAMES_HOURS_RE =
   /\bopen(?:ing)? (?:hours?|times?)\b|\bopen (?:from|on|every|daily)\b|\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b\d{1,2}(?::\d{2})? ?(?:am|pm|o['’]clock)\b|\bfrom \d{1,2}(?::\d{2})? (?:to|until|till) \d{1,2}\b/i;
 
@@ -113,10 +124,10 @@ export function runsOnOneClock(said: string): boolean {
 }
 
 export const AUTH_RE =
-  /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
+  /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|(?:signs|logs|signing|logging|signed|logged) in(?! (?:a|an|the|my|our|one)\b)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 
 export const PRIVACY_RE =
-  /\b(?:privacy|personal (?:data|information|details)|data protection|gdpr|ccpa|hipaa|erasure|consent|delete (?:my|their) (?:data|account|details)|moderat\w*|report (?:abuse|users?|posts?|a (?:user|post))|block (?:users?|people)|abuse|rate[- ]?limit\w*|medical|patients?|health (?:data|records?|information))\b/i;
+  /\b(?:privacy(?! (?:hedge|screen|fence|film|glass))|personal (?:data|information|details)|data protection|gdpr|ccpa|hipaa|erasure|consent|delete (?:my|their) (?:data|account|details)|moderat\w*|report (?:abuse|users?|posts?|a (?:user|post))|block (?:users?|people)|abuse|rate[- ]?limit\w*|medical|patients?|health (?:data|records?|information))\b/i;
 
 export const API_RE = /\b(?:apis?|endpoints?|restful|graphql|webhooks?)\b/i;
 
@@ -169,3 +180,34 @@ export function delegatesTheRest(text: string): boolean {
 
 /** Points no default can stand in for: only the owner knows what the app is. */
 export const NEVER_DEFAULTED: ReadonlySet<string> = new Set(["product.purpose", "product.audience", "workflows.primary"]);
+
+/** A statement that the others see the same things: what the person said, and nothing has to be asked. */
+const ALL_SEE_RE =
+  /(?<!\bnot )\b(?:everyone|everybody|all of us|we all|each of us|they all)\s+(?:(?:can|should|may|will)\s+)?(?:also\s+)?(?:see|sees|view|views)\s+(?:(?:all|the whole|the full|the complete|the same|one shared)\s+(?:of\s+)?(?:(?:the|our|their|these|those)\s+)?(?:(?:\w+\s+)?(?:orders?|bookings?|reservations?|entries)\b|lists?\b(?!\s+of\b))|(?:each other|everyone|everybody)['’]?s?\b|everything(?=\s*(?:[.!?,;]|$)))|\bsees? (?:each other|one another)['’]?s\b/i;
+
+const ORDERS = `(?:order(?:s|ing)?(?!\\s+(?:them|it|these|those|by|of)\\b)|reserv(?:e|es|ing)|${BOOK_VERB})`;
+/** Customers and the like are not the person's own household: what they send in is for the person to handle. */
+const OUTSIDERS_ORDER_RE = new RegExp(`\\b(?:customers?|clients?|visitors?|guests?)\\b[^.!?]{0,80}\\b(?:${ORDERS}|buy(?:s|ing)?\\b)`, "i");
+const SOME_ORDER_RE = new RegExp(`\\b(?:people|we|they|everyone|family|friends|colleagues|staff|team|members?)\\b[^.!?]{0,80}\\b${ORDERS}`, "i");
+/** The person speaks as the one who takes the orders. */
+const TAKES_THEM_RE =
+  /\b(?:i|we|the owner) (?:(?:can|will|then) )?(?:see|sees|get|gets|check|checks|manage|manages|mark|marks|has|have|keep|keeps)\b[^.!?]{0,40}\b(?:orders?|bookings?|reservations?|appointments?)\b|\b(?:my|our) (?:(?:small|little|own) )?(?:shop|store|bakery|caf[eé]|restaurant|salon|business|studio|practice|stall|farm)\b|\b(?:i|we) sell\b|\bthe owner\b/i;
+const NO_ACCOUNT_RE =
+  /\b(?:without (?:(?:an?|any|having|needing|creating|making) )*(?:accounts?|sign(?:ing)?[- ]?(?:in|up)|log(?:ging)?[- ]?in)|no accounts? (?:needed|required)|need(?:s)? no (?:account|sign[- ]?in)|(?:do not|don['’]?t|never) (?:need|have) (?:to )?(?:(?:create|make) )?(?:an? )?(?:account|sign[- ]?(?:in|up)|log[- ]?in))\b/i;
+
+/**
+ * Who sees what others send in. "shared": the person said everyone does. "owner": outsiders order or book and the person
+ * handles it. "open": people order and neither was said, so it is asked. "none": nobody orders or books.
+ */
+export function whoSees(text: string): "shared" | "owner" | "open" | "none" {
+  const said = ownWords(text);
+  if (ALL_SEE_RE.test(said)) return "shared";
+  const some = SOME_ORDER_RE.test(said);
+  if (OUTSIDERS_ORDER_RE.test(said) || (some && TAKES_THEM_RE.test(said))) return "owner";
+  return some ? "open" : "none";
+}
+
+/** Customers order or book with no account of their own. */
+export function ordersWithoutAccount(text: string): boolean {
+  return NO_ACCOUNT_RE.test(ownWords(text));
+}

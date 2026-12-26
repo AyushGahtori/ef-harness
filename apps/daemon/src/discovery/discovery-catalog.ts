@@ -21,6 +21,8 @@ import {
   GUESS_NEEDS_WORDS,
   HOW_PAID,
   SELLS_RE,
+  BOOK_VERB,
+  withoutShoppingAndSorting,
   AUTH_RE,
   PERSONAL_DETAILS_RE,
   PRIVACY_RE,
@@ -397,7 +399,7 @@ export function paysInApp(said: string, decisions: readonly DecisionRecord[]): b
 export function asksHowPaid(said: string, readable: boolean, modelSawMoney: boolean): boolean {
   if (onlinePaymentStance(said) !== "none") return false;
   if (/\b(?:free and local only|no payments?|no billing|without payment)\b/i.test(said)) return false;
-  return SELLS_RE.test(said) || (!readable && modelSawMoney);
+  return SELLS_RE.test(withoutShoppingAndSorting(said)) || (!readable && modelSawMoney);
 }
 
 const DOMAIN_RETRIGGER_KEYWORD_RE =
@@ -421,7 +423,7 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
 > = {
   "tenancy.model": { words: B2B_MULTI_TENANT_SIGNAL_RE },
   "time.jobs_and_zones": {
-    words: /\b(?:schedul\w*|remind\w*|deadlines?|due|cut-?offs?|time ?zones?|calendar|appointments?|bookings?|book (?:a|an|in|appointments?)|daily|weekly|monthly|cron|notif\w*|expir\w*|recurring|timers?|alarms?|shifts?)\b/i,
+    words: new RegExp(String.raw`\b(?:schedul\w*|remind\w*|deadlines?|due|cut-?offs?|time ?zones?|calendar|appointments?|bookings?|daily|weekly|monthly|cron|notif\w*|expir\w*|recurring|timers?|alarms?|shifts?|`.concat(BOOK_VERB, String.raw`)\b`), "i"),
     plain: "no_clock_rules",
   },
   "audit.history": {
@@ -437,7 +439,7 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
     plain: "no_personal_data",
   },
   "deploy.target": {
-    words: /\b(?:host\w*|deploy\w*|online|cloud|domain|public|website|server|vercel|netlify|internet|anyone|everyone|customers?|visitors?)\b/i,
+    words: /\b(?:host\w*|deploy\w*|online|cloud|domain|public|website|server|vercel|netlify|internet|anyone|customers?|visitors?)\b/i,
   },
   "actors.roles": {
     words: /\b(?:admins?|owners?|staff|managers?|roles?|permissions?|customers?|clients?|members?|teams?|employees?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|users)\b/i,
@@ -456,7 +458,7 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<
   },
   "data.storage.engine": { words: /\b(?:database|sqlite|postgres\w*|mysql|mongo\w*|firebase|supabase|sql)\b/i },
   "data.concurrency": {
-    words: /\b(?:same time|concurren\w*|collaborat\w*|multiple users|multi[- ]?user|shared?|teams?|staff|book(?:ing|ings)?|inventory|stock|tickets?|seats?)\b/i,
+    words: /\b(?:same time|concurren\w*|collaborat\w*|multiple users|multi[- ]?user|shared?|teams?|staff|bookings?|booking|inventory|stock|tickets?|seats?)\b/i,
     plain: "last_save_wins",
   },
   "data.backup": { words: /\b(?:back(?:s|ed)?[- ]?up\w*|restore|recovery|migrat\w*)\b/i, plain: "copy_the_file" },

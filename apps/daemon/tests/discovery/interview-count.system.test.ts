@@ -14,6 +14,10 @@ const OPENINGS: Record<string, string> = {
   stock: "A stock list for my small shop. I write down what we have, count it, and see what is running low.",
   gallery: "A photo gallery for my family. We put our holiday photos in albums and look at them together.",
   courses: "An app that sells my online courses. People look at the courses, pay in the app, and then watch the lessons.",
+  lunch: "People order their lunch here every day and everyone can see all the orders of the day.",
+  family: "The people in my family add things to buy, and everyone sees the whole list on their phone.",
+  cakes: "A shop where people order cakes without an account and the owner has a list of the orders.",
+  open: "People order their lunch in this app, one dish each, and the dishes are written on a list.",
   german: "Eine App für meinen Laden. Es ist eine Bäckerei. Die Leute sehen unser Brot und unsere Kuchen mit Preisen und können etwas zum Abholen bestellen. Ich sehe die Bestellungen und markiere sie als fertig.",
 };
 const ENGLISH: Record<string, string> = { german: OPENINGS.bakery! };
@@ -29,7 +33,8 @@ function reply(name: string, prompt: string): string {
   const text = OPENINGS[name]!;
   const quote = { turn: "turn-0001", start: 0, end: text.length, quote: text };
   if (prompt.includes("prompt_id: opening-review@1")) {
-    const claim = (criterion: string, value: string) => ({ criterion, kind: "value", value, evidence: [quote] });
+    // A claim on a sentence with "without" in it has to keep that word, so the whole description is its value.
+    const claim = (criterion: string, value: string) => ({ criterion, kind: "value", value: name === "cakes" ? text : value, evidence: [quote] });
     return JSON.stringify({
       rubrics: [
         { rubric: "opening.1", covered: ["purpose"], claims: [claim("product.purpose", "What the description says")], smallest_gap: null },
@@ -60,6 +65,20 @@ const EXPECTED: Record<string, readonly string[]> = {
   gallery: [],
   courses: ["auth.needed", "billing.activation", "billing.refunds", "billing.tax_receipts"],
   german: ["money.how_paid"],
+  lunch: ["money.how_paid"],
+  family: [],
+  cakes: ["money.how_paid"],
+  open: ["money.how_paid", "actors.roles"],
+};
+
+/** What "Chosen for you" says about who sees what and about signing in. */
+const CHOSEN: Record<string, { readonly roles?: string; readonly auth?: string }> = {
+  bakery: { roles: "No, some things are only for me", auth: "Only you sign in" },
+  german: { roles: "No, some things are only for me", auth: "Only you sign in" },
+  cakes: { roles: "No, some things are only for me", auth: "Only you sign in" },
+  lunch: { roles: "Yes, the same for all", auth: "No sign-in" },
+  family: { roles: "Yes, the same for all", auth: "No sign-in" },
+  todo: { auth: "No sign-in" },
 };
 
 /** Sends one opening and takes the recommended answer to every card, or `pick` where a card offers it. */
@@ -89,12 +108,16 @@ async function interview(name: string, pick = "") {
   await daemon.close();
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   fs.rmSync(ws, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
-  return { asked, cards, ready: end.readiness.canStart.ready };
+  return { asked, cards, ready: end.readiness.canStart.ready, chosen: end.chosenForYou };
 }
 
 describe("how many questions an app gets", () => {
   it.each(Object.keys(OPENINGS))("%s", async (name) => {
-    const { asked, cards, ready } = await interview(name);
+    const { asked, cards, ready, chosen } = await interview(name);
+    const value = (criterion: string) => chosen.find((item) => item.criterionId === criterion)?.value;
+    const want = CHOSEN[name] ?? {};
+    if (want.roles) expect(value("actors.roles"), "who sees what").toContain(want.roles);
+    if (want.auth) expect(value("auth.needed"), "signing in").toContain(want.auth);
     expect(ready).toBe(true);
     expect([...asked].sort()).toEqual([...EXPECTED[name]!].sort());
     expect(asked.length).toBeLessThanOrEqual(6);
