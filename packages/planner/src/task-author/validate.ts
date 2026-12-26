@@ -1,6 +1,6 @@
 import { TASK_TEST_FILE, testFileOf } from "../feature-plan/task-tests.js";
 import { knownSourceIds, type AuthorWorld } from "./context-packet.js";
-import { SMALL_TASK_MIN_STEPS, TASK_DETAIL_LIMITS, type TaskDetail } from "./schema.js";
+import { SMALL_TASK_MIN_STEPS, TASK_DETAIL_LIMITS, tooFew, type TaskDetail } from "./schema.js";
 
 /**
  * Phrases that mark boilerplate. A task that says any of these has not said anything about itself.
@@ -87,7 +87,7 @@ export function validationContextFor(world: AuthorWorld, taskId: string): Valida
 export function validateTaskDetail(detail: TaskDetail, context: ValidateContext): string[] {
   const problems: string[] = [];
   const min = context.minSteps ?? SMALL_TASK_MIN_STEPS;
-  if (detail.scope_steps.length < min) problems.push(`scope_steps has ${String(detail.scope_steps.length)} items, need ${String(min)} to ${String(TASK_DETAIL_LIMITS.steps.max)}`);
+  if (detail.scope_steps.length < tooFew(min, SMALL_TASK_MIN_STEPS)) problems.push(`scope_steps has ${String(detail.scope_steps.length)} items, need ${String(min)} to ${String(TASK_DETAIL_LIMITS.steps.max)}`);
   for (const [index, step] of detail.scope_steps.entries()) {
     if (!inScope(step.file, context.writeScope)) {
       problems.push(`scope_steps[${String(index)}].file ${step.file} is outside the write scope (${context.writeScope.join(", ")})`);

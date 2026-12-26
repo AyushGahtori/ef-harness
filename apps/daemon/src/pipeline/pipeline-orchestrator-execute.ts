@@ -65,7 +65,7 @@ import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { draftFiles } from "./draft-files.js";
 import { settledAccess } from "./settled-access.js";
 import { runReviewedArchitecture } from "./architecture-review.js";
-import { reviewTasks } from "./task-review.js";
+import { reviewBeforeTexts, reviewTasks } from "./task-review.js";
 import { readPlanReview, reviewNotes } from "./plan-walk.js";
 
 export interface BriefTurnSource {
@@ -882,9 +882,55 @@ export async function executePipeline(
         self.noteDevFeature(dev, featureId, data);
       },
     });
+  /** The plan as it stands, checked without writing a task text. */
+  const checkPlans = async (): ReturnType<typeof guardPlanning> => {
+    checkOnly = true;
+    try {
+      return await guardPlanning();
+    } finally {
+      checkOnly = false;
+    }
+  };
+  const walkInput = {
+    gateway: self.modelGateway,
+    stateDb,
+    completedFeatures,
+    requirements: planningInputs.requirements,
+    contracts: repairContracts,
+    check: async (): Promise<string | null> => {
+      const checked = await checkPlans();
+      return checked.ok || checked.reason === "checks_passed" ? null : `${checked.reason}: ${checked.message}`;
+    },
+    log: (event: string, data: Record<string, unknown>) => self.onLog?.("warn", event, { projectId, ...data }),
+    keep: (featureId: string, feature: DevCompletedFeature) => {
+      self.noteDevFeature(dev, featureId, feature);
+      // Notes are written on a delay; this one must be on disk now.
+      flushCheckpointWrites();
+      planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
+    },
+    say: (text: string) => activity({ stage: "planning", kind: "check", status: "started", text }),
+  };
+  /** Newly planned features are walked through before their texts are written. A stop ends the walk's own calls too. */
+  const planThenWalk = async (): ReturnType<typeof guardPlanning> => {
+    const planned = await checkPlans();
+    if (planned.ok || planned.reason !== "checks_passed" || self.stopRequested) return planned;
+    const walk = new AbortController();
+    const stopBefore = self.stopActiveStage;
+    self.stopActiveStage = () => {
+      walk.abort();
+      cancelPlanning();
+    };
+    try {
+      await reviewBeforeTexts({ ...walkInput, signal: walk.signal });
+    } finally {
+      self.stopActiveStage = stopBefore;
+    }
+    return self.stopRequested ? planned : guardPlanning();
+  };
   try {
     const spendAtStart = readPlanningSpend(() => self.modelGateway.spentMicroUsd());
-    planResult = await guardPlanning();
+    // A plan taken up again after a stop has had its first walk.
+    planResult = await (planningInputs.features.some((feature) => completedFeatures[feature.id] === undefined) ? planThenWalk() : guardPlanning());
     const spendAfterFirst = readPlanningSpend(() => self.modelGateway.spentMicroUsd());
     const firstPassMicroUsd =
       spendAtStart.known && spendAfterFirst.known && spendAtStart.value !== null && spendAfterFirst.value !== null
@@ -1024,20 +1070,7 @@ export async function executePipeline(
     cancelPlanning();
   };
   try {
-    planResult = await reviewTasks({ signal: walking.signal, gateway: self.modelGateway, stateDb, result: planResult, completedFeatures, requirements: planningInputs.requirements, contracts: repairContracts, rerun: guardPlanning, check: async () => {
-      checkOnly = true;
-      try {
-        const checked = await guardPlanning();
-        return checked.ok || checked.reason === "checks_passed" ? null : `${checked.reason}: ${checked.message}`;
-      } finally {
-        checkOnly = false;
-      }
-    }, log: (event, data) => self.onLog?.("warn", event, { projectId, ...data }), keep: (featureId, feature) => {
-      self.noteDevFeature(dev, featureId, feature);
-      // Notes are written on a delay; this one must be on disk now.
-      flushCheckpointWrites();
-      planningStage.writeFeaturePlanFile(featureId, feature.featurePlan);
-    }, say: (text) => activity({ stage: "planning", kind: "check", status: "started", text }), findings: () => (planningStage.planInput === null ? null : findInconsistencies(consistencyPlanOf(planningStage.planInput))) });
+    planResult = await reviewTasks({ ...walkInput, signal: walking.signal, result: planResult, rerun: guardPlanning, findings: () => (planningStage.planInput === null ? null : findInconsistencies(consistencyPlanOf(planningStage.planInput))) });
   } catch (error) {
     if (!self.stopRequested && !walking.signal.aborted) {
       self.noteDevFailure(dev, "planning", error);

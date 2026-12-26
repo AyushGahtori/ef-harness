@@ -220,7 +220,8 @@ import { keepLongMessage, META_LONG_MESSAGES } from "../chat/long-message.js";
 import { FULL_LIMITS, keepAttachedFiles, META_ATTACHED_FILES, META_ATTACHED_FILES_FULL } from "../chat/attached-files.js";
 import { plainError, plainZodError } from "./plain-error.js";
 import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
-import { HOW_TO_START, planIsRevisable, planningNote, revisePlan, START_BUILD_WORDS } from "../chat/plan-revision.js";
+import type { Classification } from "../chat/classify-message.js";
+import { answersAskedChange, HOW_TO_START, asksOnly, onlyAcknowledges, planIsRevisable, planningNote, revisePlan, START_BUILD_WORDS } from "../chat/plan-revision.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -3616,7 +3617,15 @@ export class HarnessDaemon {
         reply: revised.reply,
       };
     }
-    if (runtime.phase === "plan_preview" && START_BUILD_WORDS.test(effectiveText)) {
+    // "Looks good" about a finished plan asks for nothing: answered without a model, and nothing changes.
+    if (runtime.phase === "plan_preview" && onlyAcknowledges(effectiveText) && !answersAskedChange(runtime.stateDb, effectiveText)) {
+      const projectRuntime = this.requireProjectRuntime();
+      const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+      const reply = isPlanOnly(runtime.stateDb) ? "Good. Nothing has changed." : "Good. Nothing has changed. Press Start build when you are ready.";
+      projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+      return { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, reply, null, begun.assistant.id) };
+    }
+    if (runtime.phase === "plan_preview" && START_BUILD_WORDS.test(effectiveText) && !answersAskedChange(runtime.stateDb, effectiveText)) {
       const projectRuntime = this.requireProjectRuntime();
       const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
       projectRuntime.completeAssistantTurn(opId, { text: HOW_TO_START, target });
@@ -3684,6 +3693,9 @@ export class HarnessDaemon {
     // A stopped build takes changes to its tasks, as a running one does.
     if (runtime.phase === "stopped" && !revisable) return "steering";
     if (!revisable && runtime.phase !== "complete") return "chat";
+    if (revisable && answersAskedChange(runtime.stateDb, text)) return "revision";
+    // A plain question costs one call, the answer: it is not sorted first.
+    if (revisable && asksOnly(text)) return "chat";
     const { kind } = await this.requireSteeringHandler().classify(runtime, text);
     if (kind === "question" || kind === "talk" || kind === "answer") return "chat";
     return revisable ? "revision" : "steering";
@@ -3746,7 +3758,9 @@ export class HarnessDaemon {
       let result: Record<string, unknown>;
       if (mode === "revision") {
         const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
-        const sorted = await this.requireSteeringHandler().classify(runtime, effectiveText);
+        const sorted: Classification = answersAskedChange(runtime.stateDb, effectiveText)
+          ? { kind: "answer", targets: [] }
+          : await this.requireSteeringHandler().classify(runtime, effectiveText);
         const beforeChange = (): void => this.backupBefore(runtime, "plan-change");
         const revised = await revisePlan({ runtime, text: effectiveText, sorted, pipeline: this.requirePipelineOrchestrator(), beforeChange });
         projectRuntime.completeAssistantTurn(opId, { text: revised.reply, target });

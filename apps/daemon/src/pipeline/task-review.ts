@@ -108,6 +108,7 @@ export function featureForWalk(
       files: task.files,
       depends_on: task.dependsOn,
       behaviors: task.behaviors,
+      exports: task.exports,
       checks: task.checks.map((check) => `${check.entryPoint} ${check.example.input} => ${check.example.expected}`),
       steps: details.get(task.id),
     })),
@@ -130,7 +131,7 @@ function changesNothing(patch: unknown): boolean {
 
 /** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
-  input: TaskReviewInput,
+  input: Pick<TaskReviewInput, "gateway" | "signal" | "requirements" | "contracts">,
   current: DevCompletedFeature,
   blocks: readonly WalkFinding[],
   knownTaskIds: ReadonlySet<string>,
@@ -232,6 +233,100 @@ function fromCheck(input: TaskReviewInput, found: readonly ConsistencyFinding[])
   });
 }
 
+type Change = (featureId: string, feature: DevCompletedFeature) => void;
+
+/** Patches each feature once and keeps what the checks accept. Returns the plans as they were, of the features changed. */
+async function patchFeatures(
+  input: Pick<TaskReviewInput, "gateway" | "signal" | "requirements" | "contracts" | "completedFeatures" | "check">,
+  owners: readonly string[],
+  faults: (featureId: string) => WalkFinding[],
+  known: ReadonlySet<string>,
+  use: Change,
+  notUsed: (featureId: string, why: string) => void,
+): Promise<Map<string, DevCompletedFeature>> {
+  const originals = new Map<string, DevCompletedFeature>();
+  const patches = new Map<string, DevCompletedFeature>();
+  for (const featureId of owners) {
+    const current = input.completedFeatures[featureId]!;
+    let patch = await patchFeature(input, current, faults(featureId), known);
+    if ("why" in patch && patch.nothing !== true) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
+    if ("why" in patch) {
+      notUsed(featureId, patch.why);
+      continue;
+    }
+    originals.set(featureId, current);
+    patches.set(featureId, patch.next);
+    use(featureId, patch.next);
+  }
+  if (patches.size > 0 && (await input.check()) !== null) {
+    // One of them is wrong: each is tried on its own beside those already accepted. Checking costs no model call.
+    for (const [featureId, original] of originals) use(featureId, original);
+    for (const [featureId, next] of patches) {
+      const original = originals.get(featureId)!;
+      use(featureId, next);
+      let why = await input.check();
+      if (why !== null) {
+        use(featureId, original);
+        const second = await patchFeature(input, original, faults(featureId), known, why);
+        if ("why" in second) why = second.why;
+        else {
+          use(featureId, second.next);
+          why = await input.check();
+          if (why !== null) use(featureId, original);
+        }
+      }
+      if (why !== null) {
+        originals.delete(featureId);
+        notUsed(featureId, why);
+      }
+    }
+    // What the checks recorded matches the plans that are kept again.
+    if (originals.size === 0) await input.check();
+  }
+  return originals;
+}
+
+/**
+ * The same walk before any task text is written. A hole found here costs one patch; found later, it costs the text of
+ * every task the patch touches a second time. It records nothing: the walk through the written tasks has the last word.
+ */
+export async function reviewBeforeTexts(input: Omit<TaskReviewInput, "result" | "rerun" | "findings">): Promise<number> {
+  const features = Object.entries(input.completedFeatures);
+  if (features.length === 0 || input.gateway?.routingSummary?.().configured !== true || spent(input.gateway)) return 0;
+  input.say?.("Walking through the plan before the task texts are written");
+  const ask = walkAsk(input.gateway, TASK_WALK_PROMPT, "planning", input.signal);
+  const none = new Map<string, string[]>();
+  const walks = await inBatches(features, async ([featureId, feature]) => ({
+    featureId,
+    found: await ask({ texts_written: false, ...featureForWalk(feature.featurePlan, input, none) }, `${featureId} · first walk-through`),
+  }));
+  const versionOne = new Set(["journey", ...input.requirements.map((item) => item.id)]);
+  const ownerOf = new Map(features.flatMap(([id, feature]) => tasksOf(feature.featurePlan).map((task) => [task.id, id] as const)));
+  const groups = new Map<string, WalkFinding[]>();
+  for (const { featureId, found } of walks) {
+    for (const item of Array.isArray(found) ? found : []) {
+      if (item.section === APP_TASK || putOff(item, versionOne)) continue;
+      const owner = ownerOf.get(item.section) ?? featureId;
+      groups.set(owner, [...(groups.get(owner) ?? []), item]);
+    }
+  }
+  const owners = [...groups.keys()].filter((owner) => groups.get(owner)!.some((item) => item.severity === "blocks" || disagrees(item)));
+  if (owners.length === 0 || input.signal?.aborted) return 0;
+  input.say?.("Repairing the tasks that stop a case");
+  const changed = await patchFeatures(
+    input,
+    owners,
+    (owner) => once(groups.get(owner)!),
+    new Set(ownerOf.keys()),
+    (featureId, feature) => {
+      input.completedFeatures[featureId] = feature;
+      input.keep(featureId, feature);
+    },
+    (featureId, why) => input.log?.("planning.first_walk_repair.refused", { featureId, why }),
+  );
+  return changed.size;
+}
+
 /** Walks every feature's tasks and returns the plan to show: the repaired one, or the one given. */
 export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStageSuccess> {
   const ask = walkAsk(input.gateway, TASK_WALK_PROMPT, "planning", input.signal);
@@ -329,45 +424,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     const faults = (owner: string): WalkFinding[] => once(groups.get(owner)!.map((one) => one.item));
 
     input.say?.("Repairing the tasks that stop a case");
-    const originals = new Map<string, DevCompletedFeature>();
-    const patches = new Map<string, DevCompletedFeature>();
-    for (const featureId of groups.keys()) {
-      const current = input.completedFeatures[featureId]!;
-      let patch = await patchFeature(input, current, faults(featureId), known);
-      if ("why" in patch && patch.nothing !== true) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
-      if ("why" in patch) {
-        notUsed(featureId, patch.why);
-        continue;
-      }
-      originals.set(featureId, current);
-      patches.set(featureId, patch.next);
-      use(featureId, patch.next);
-    }
-    if (patches.size > 0 && (await input.check()) !== null) {
-      // One of them is wrong: each is tried on its own beside those already accepted. Checking costs no model call.
-      for (const [featureId, original] of originals) use(featureId, original);
-      for (const [featureId, next] of patches) {
-        const original = originals.get(featureId)!;
-        use(featureId, next);
-        let why = await input.check();
-        if (why !== null) {
-          use(featureId, original);
-          const second = await patchFeature(input, original, faults(featureId), known, why);
-          if ("why" in second) why = second.why;
-          else {
-            use(featureId, second.next);
-            why = await input.check();
-            if (why !== null) use(featureId, original);
-          }
-        }
-        if (why !== null) {
-          originals.delete(featureId);
-          notUsed(featureId, why);
-        }
-      }
-      // What the checks recorded matches the plans that are kept again.
-      if (originals.size === 0) await input.check();
-    }
+    const originals = await patchFeatures(input, [...groups.keys()], faults, known, use, notUsed);
     stuck.push(...remaining.filter(({ owner }) => !originals.has(owner)));
     remaining = remaining.filter(({ owner }) => originals.has(owner));
     if (originals.size === 0) break;

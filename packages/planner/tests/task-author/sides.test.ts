@@ -42,6 +42,19 @@ describe("which side a planned file is on", () => {
     expect(sideMisfits(PLAN, "orders", detail([], "Show the orders."))).toEqual([]);
   });
 
+  it("knows a server file by a plain name, by what it answers, and by what it builds on", () => {
+    const plan = [
+      task("store", "src/features/stock/store.ts", ["openStock"]),
+      task("change", "src/features/stock/count-change.ts", ["takeOne"], ["store"]),
+      task("api", "src/features/stock/take-one-api.ts", ["POST", "readCount"], ["change"]),
+      task("alone", "src/features/stock/ping.ts", ["GET"]),
+      task("page", "src/features/stock/ui/part-page.tsx", ["PartPage"], ["change"]),
+    ];
+    const sides = fileSides(plan);
+    for (const name of ["store", "count-change", "take-one-api", "ping"]) expect(sides.get(`src/features/stock/${name}.ts`), name).toBe("server");
+    expect(browserImports(plan, "page")).toEqual([{ name: "takeOne", from: "src/features/stock/count-change.ts", side: "server" }]);
+  });
+
   it("says the rule of the stack", () => {
     expect(sidesOf("web_saas", "Vite React SQLite")).toBe("vite");
     expect(sidesOf("web_saas", "Next.js React")).toBe("next");

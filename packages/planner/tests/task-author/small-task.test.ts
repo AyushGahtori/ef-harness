@@ -36,12 +36,22 @@ describe("a task of one file and few behaviors", () => {
     }
   });
 
-  it("still needs five when it owns two files or does many things", async () => {
+  it("needs four at least when it owns two files or does many things", async () => {
     for (const extra of [{ writeScope: [file, "src/other.ts"] }, { behaviors: ["a", "b", "c", "d"] }]) {
-      const { written, told } = await write(answer(4), null, extra);
+      const { written, told } = await write(answer(3), null, extra);
       expect(written.basis).toBe("derived");
-      expect(told.join(" ")).toContain("scope_steps has 4 items, need 5 to 9");
+      expect(told.join(" ")).toContain("scope_steps has 3 items, need 5 to 9");
+      expect((await write(answer(4), null, extra)).told).toEqual([]);
     }
+  });
+
+  it("is not paid for twice over one item, and is when it is thin", async () => {
+    const { edge_cases, invariants, ...rest } = answer(3);
+    const near = { ...rest, edge_cases: edge_cases.slice(1), invariants: invariants.slice(1) };
+    expect((await write(near, null)).told).toEqual([]);
+    const { told } = await write({ ...rest, edge_cases: edge_cases.slice(2), invariants: invariants.slice(2) }, null);
+    expect(told.join(" ")).toContain("edge_cases has 2 items, need 4 to 8");
+    expect(told.join(" ")).toContain("invariants has 1 items, need 3 to 6");
   });
 
   it("takes the whole object sent again in reply to a patch request", async () => {

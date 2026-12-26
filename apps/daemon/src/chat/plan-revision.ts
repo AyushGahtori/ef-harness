@@ -38,6 +38,14 @@ export const START_BUILD_WORDS =
 /** Typed words never start a build: the button does. Said without a model call, so the plan is never redone by mistake. */
 export const HOW_TO_START = "Press the build button on the plan card, or type /build. Nothing has started yet.";
 
+const ACKNOWLEDGES = /^(?:(?:ok(?:ay)?|great|nice|cool|good|perfect|awesome|fine)[,.! ]*)*(?:(?:that |this |it )?(?:all )?(?:looks?|sounds?|is) (?:good|great|fine|right|perfect)(?: to me)?|ok(?:ay)?|great|nice|cool|good|perfect|awesome|fine)(?:[,.! ]+(?:thanks?(?: you)?))?\s*[.!]*$/i;
+
+/** The whole message only says the plan is all right. */
+export const onlyAcknowledges = (text: string): boolean => ACKNOWLEDGES.test(text.split("\n[")[0]!.trim());
+
+/** A question that cannot be read as an order: it opens with a question word and ends as a question. */
+export const asksOnly = (text: string): boolean => /^(?!(?:what|how) about\b|why not\b)(?:how|what|why|where|when|which|who)\b[^.!]*\?$/i.test(text.split("\n[")[0]!.trim());
+
 /** Planning states: there is no running or started build whose tasks a change could be made to. */
 export function planIsRevisable(phase: string, buildApproved: boolean): boolean {
   if (phase === "stopped") return !buildApproved;
@@ -54,6 +62,31 @@ export function readPlanChanges(stateDb: ProjectStateDb): readonly { readonly id
   } catch {
     return [];
   }
+}
+
+/** A change that turns an earlier answer round waits here for a yes or no. It is asked once. */
+const META_ASKED = "plan_change_asked";
+const SAYS_YES = /^(?:yes|y|yes,? please|yes,? (?:change|replace) it|do it|go ahead)\s*[.!]*$/i;
+const SAYS_NO = /^(?:no|n|no,? thanks|no,? keep it|keep it(?: as it was)?|cancel)\s*[.!]*$/i;
+
+interface AskedChange {
+  readonly words: string;
+  readonly sorted: Classification;
+  readonly open: boolean;
+}
+
+function askedChange(stateDb: ProjectStateDb): AskedChange | null {
+  try {
+    return JSON.parse(stateDb.getMeta(META_ASKED) || "null") as AskedChange | null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the message answers that question, so no model has to read it. */
+export function answersAskedChange(stateDb: ProjectStateDb, text: string): boolean {
+  const words = text.split("\n[")[0]!.trim();
+  return askedChange(stateDb)?.open === true && (SAYS_YES.test(words) || SAYS_NO.test(words));
 }
 
 const META_CHANGES_USED = "owner_plan_changes_used";
@@ -110,8 +143,21 @@ export async function revisePlan(input: {
   /** Saves a copy to go back to. Called only when something is about to change. */
   readonly beforeChange?: () => void;
 }): Promise<{ readonly reply: string; readonly restarted: boolean }> {
-  const { runtime, sorted, pipeline } = input;
-  const words = input.text.trim();
+  const { runtime, pipeline } = input;
+  let words = input.text.trim();
+  let sorted = input.sorted;
+  const asked = askedChange(runtime.stateDb);
+  const answered = answersAskedChange(runtime.stateDb, words);
+  // Any other message closes the question: the person has moved on.
+  if (asked?.open) runtime.stateDb.setMeta(META_ASKED, JSON.stringify({ ...asked, open: false }));
+  if (answered) {
+    if (SAYS_NO.test(words.split("\n[")[0]!.trim())) return { reply: "Kept as it was. Nothing has changed.", restarted: false };
+    ({ words, sorted } = asked!);
+  } else if (sorted.against !== undefined && asked?.words !== words) {
+    // Said again after the question, the same words are taken as meant.
+    runtime.stateDb.setMeta(META_ASKED, JSON.stringify({ words, sorted, open: true } satisfies AskedChange));
+    return { reply: `Earlier you said: “${sorted.against}” You now ask: “${words.slice(0, 200)}” Shall the new one replace the earlier one? Say yes or no. Nothing has changed yet.`, restarted: false };
+  }
   if (sorted.kind === "control") {
     const running = pipeline.isRunning();
     if (running) await pipeline.stop();
