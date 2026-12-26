@@ -127,26 +127,34 @@ export function userConfirmsBaseline(quote: string): boolean {
   );
 }
 
+/** "if they come or not" and "not only the owner" deny nothing: they name two cases, or add one. */
+const DENIES_NOTHING = /\bor\s+not\b|\bnot\s+(?:only|just)\b/gi;
+
+/** The negations that can deny what stands beside them. Whether a quote is copied exactly is still judged on every token. */
+function denyingTokens(input: string): readonly string[] {
+  return extractNegationTokens(input.replace(DENIES_NOTHING, (match) => " ".repeat(match.length)));
+}
+
 export function negationGovernsValue(quote: string, value: string): boolean {
   const foldedQuote = foldWhitespace(quote);
   const foldedValue = foldWhitespace(value);
   if (!foldedValue) return false;
   if (extractNegationTokens(foldedValue).length > 0) return false;
-  if (extractNegationTokens(foldedQuote).includes("scrap") && foldedQuote.includes(foldedValue)) return true;
+  if (denyingTokens(foldedQuote).includes("scrap") && foldedQuote.includes(foldedValue)) return true;
   const valueIndex = foldedQuote.indexOf(foldedValue);
   if (valueIndex >= 0) {
-    return extractNegationTokens(foldedQuote.slice(0, valueIndex)).length > 0;
+    return denyingTokens(foldedQuote.slice(0, valueIndex)).length > 0;
   }
   const tokens = foldedValue.split(" ").filter((token) => token.length > 0);
   if (tokens.length === 0) return false;
   let cursor = 0;
   for (const token of tokens) {
     const at = foldedQuote.indexOf(token, cursor);
-    if (at < 0) return extractNegationTokens(foldedQuote).length > 0;
+    if (at < 0) return denyingTokens(foldedQuote).length > 0;
     cursor = at + token.length;
   }
   const first = foldedQuote.indexOf(tokens[0] ?? "");
-  return extractNegationTokens(foldedQuote.slice(0, Math.max(first, 0))).length > 0;
+  return denyingTokens(foldedQuote.slice(0, Math.max(first, 0))).length > 0;
 }
 
 export function mentionsPhoneLink(quote: string): boolean {
@@ -271,8 +279,8 @@ export function sentenceStart(text: string, index: number): number {
 
 export function governingNegationDropped(text: string, start: number, end: number): boolean {
   const prefix = text.slice(sentenceStart(text, start), start);
-  if (extractNegationTokens(prefix).length === 0) return false;
-  return extractNegationTokens(text.slice(start, end)).length === 0;
+  if (denyingTokens(prefix).length === 0) return false;
+  return denyingTokens(text.slice(start, end)).length === 0;
 }
 
 export function autoRetractedRanges(text: string): readonly { readonly start: number; readonly end: number }[] {

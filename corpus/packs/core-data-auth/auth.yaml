@@ -48,11 +48,11 @@ questions:
         consequences: "The provider is the identity source."
     stage_recommendations:
       prototype:
-        option: magic_link
-        rationale: "When sign-in is required, a magic link avoids inventing a password system for a prototype."
+        option: password
+        rationale: "A password works at once. A sign-in link needs an e-mail service that has to be set up first."
       mvp:
-        option: magic_link
-        rationale: "An MVP can keep magic link until you name SSO or passwords."
+        option: password
+        rationale: "A password works at once. A sign-in link needs an e-mail service that has to be set up first."
       production:
         option: magic_link
         rationale: "Production changes the sign-in method only by an explicit choice."
