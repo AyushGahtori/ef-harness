@@ -28,11 +28,11 @@
     "sha256": "747fa78269f7dbd022b9a8454f13cfe7375506fa756246a7de7f5c25b5b76843"
   },
   "task-author.schema-guide": {
-    "version": "1.5.0",
+    "version": "1.6.0",
     "sha256": "3f6658010d0a2a4321ff067b6c153efb1ef91b84141ca5ef396f5184153df505"
   },
   "task-author.stage-guide": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "sha256": "09d813604704575d54f9f447918ec925d99d9e9d9d04258eead4b4a1daa9fdb3"
   }
 }
