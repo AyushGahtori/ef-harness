@@ -1447,6 +1447,8 @@
 .ef-pill-badge.ef-status { white-space: normal; text-align: left; }
 .ef-plan-details > summary { cursor: pointer; font-weight: 600; margin: 4px 0 12px; }
 
-[data-plan-changes] {
-  margin-bottom: 14px;
+/* Each heading of the plan stands clear of the list above it. */
+[data-plan-changes] + .ef-section-title,
+[data-plan-product] ul + .ef-section-title {
+  margin-top: 14px;
 }
