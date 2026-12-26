@@ -108,6 +108,24 @@ describe("recordPlannedTasks", () => {
     }
   });
 
+  it("takes out the design's copy of a requirement the plan no longer has", () => {
+    const { state, records } = seeded();
+    try {
+      const item = (id: string) => ({ op: "create" as const, id, kind: "spec_item" as const, title: id, text: id, status: "active" as const, fields: {} });
+      bindKnowledgeGraph(state).commitChangeSet({
+        origin: "planner",
+        author: "seed",
+        summary: "items",
+        nodes: [item("CAP-news"), item("SI-CAP-news"), item("CAP-orders"), item("SI-CAP-orders")],
+        edges: [],
+      });
+      bindKnowledgeGraph(state).commitChangeSet({ origin: "planner", author: "seed", summary: "news taken out", nodes: [{ op: "retire", id: "CAP-news" }], edges: [] });
+      expect(recordPlannedTasks(state, records, [], []).replaced).toEqual(["SI-CAP-news"]);
+    } finally {
+      state.close();
+    }
+  });
+
   it("takes out an endpoint EF once guessed when the architect has a contract for the path, and keeps the only record of a path", () => {
     const { state, records } = seeded();
     try {

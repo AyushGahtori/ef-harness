@@ -53,7 +53,7 @@ export function keepUnconcerned(before: ProductPlan, plan: ProductPlan, facts: C
   const takenOut = (id: string): boolean => (plan.removed ?? []).some((item) => facts.changed.has(item.by) && sameName(item.id.split(":")[0]!.trim(), id));
   const concerned = new Set<string>();
 
-  function merge<T extends Cited>(old: readonly T[], now: readonly T[], key: (item: T) => string, out: (item: T) => boolean, extra: (item: T) => boolean = () => false): T[] {
+  function merge<T extends Cited>(old: readonly T[], now: readonly T[], key: (item: T) => string, out: (item: T) => boolean, extra: (item: T) => boolean = () => false, removes: (item: T) => boolean = () => false): T[] {
     const newer = new Map(now.map((item) => [key(item), item]));
     const kept = old.flatMap((item) => {
       const next = newer.get(key(item));
@@ -61,16 +61,18 @@ export function keepUnconcerned(before: ProductPlan, plan: ProductPlan, facts: C
       const touched = stale(item.basis) || (next !== undefined && named(next.basis)) || out(item);
       if (!touched) return [item];
       concerned.add(key(item));
-      return next === undefined ? [] : [next];
+      // Taken out by the change: the model cannot write it back in the same breath without saying why.
+      return next === undefined || (out(item) && !named(next.basis) && removes(item)) ? [] : [next];
     });
     return [...kept, ...[...newer.values()].filter((item) => named(item.basis) || extra(item))];
   }
 
-  const capabilities = merge(before.capabilities, plan.capabilities, (item) => item.id.toLowerCase(), (item) => takenOut(item.id), byCode);
+  const whole = (id: string): boolean => (plan.removed ?? []).some((item) => facts.changed.has(item.by) && sameName(item.id, id));
+  const capabilities = merge(before.capabilities, plan.capabilities, (item) => item.id.toLowerCase(), (item) => takenOut(item.id), byCode, (item) => whole(item.id));
   const touchedCapability = (id: string): boolean => concerned.has(id.toLowerCase()) || capabilities.some((item) => sameName(item.id, id) && named(item.basis));
   const permissions = merge(before.permissions, plan.permissions, permissionKey, (item) => item.capability.some(touchedCapability), (item) => item.capability.some(touchedCapability));
   const lifecycles = merge(before.lifecycles, plan.lifecycles, (item) => item.thing.toLowerCase(), (item) => takenOut(item.thing));
-  const rules = merge(before.rules, plan.rules, (item) => item.id.toLowerCase(), (item) => takenOut(item.id), (item) => item.by_code === true);
+  const rules = merge(before.rules, plan.rules, (item) => item.id.toLowerCase(), (item) => takenOut(item.id), (item) => item.by_code === true, (item) => whole(item.id));
 
   // Who the change concerns, as a person: by what they may do or move now that they could not, or the other way round.
   const people = new Set(
