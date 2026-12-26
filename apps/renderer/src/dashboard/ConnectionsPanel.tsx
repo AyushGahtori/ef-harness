@@ -138,6 +138,7 @@ export interface ConnectionsPanelProps {
   readonly cliLogsLive: readonly CliRunLogEntry[];
   /** What a test draws the screen with; the panel reads its own otherwise. */
   readonly initialCatalog?: unknown;
+  readonly initialKeyProvider?: string;
 }
 
 const EF_ROLES: readonly { readonly id: string; readonly label: string; readonly hint: string }[] = [
@@ -173,6 +174,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
   callRpc,
   cliLogsLive,
   initialCatalog,
+  initialKeyProvider,
 }: ConnectionsPanelProps) {
   const [subTab, setSubTab] = useState<"subs" | "keys" | "routing" | "console">("subs");
   const [catalog, setCatalog] = useState<CatalogPayload | null>((initialCatalog as CatalogPayload | undefined) ?? null);
@@ -186,7 +188,9 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
   const [customModels, setCustomModels] = useState<Record<string, string>>({});
 
   // API key form state
-  const [keyProvider, setKeyProvider] = useState("deepseek");
+  const [keyProvider, setKeyProvider] = useState(initialKeyProvider ?? "deepseek");
+  /** Only another service has an address of its own. */
+  const [keyAddress, setKeyAddress] = useState("");
   const [keyLabel, setKeyLabel] = useState("");
   const [rawKey, setRawKey] = useState("");
   const [savingKey, setSavingKey] = useState(false);
@@ -608,13 +612,14 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       const res = (await callRpc("connections.saveKey", {
         projectId,
         provider: keyProvider,
-        label: keyLabel.trim() || `${keyProvider.toUpperCase()} API Key`,
+        label: keyLabel.trim() || `${catalog?.apiProviders.find((p) => p.id === keyProvider)?.displayName ?? keyProvider} key`,
         rawKey: rawKey.trim(),
+        ...(keyProvider === "custom" && keyAddress.trim() ? { customBaseUrl: keyAddress.trim() } : {}),
       })) as { outcome?: string; message?: string };
       if (res?.outcome === "saved") {
         setRawKey("");
         setKeyLabel("");
-        setNotice({ kind: "ok", text: `Saved ${keyProvider.toUpperCase()} key securely in Windows DPAPI vault.` });
+        setNotice({ kind: "ok", text: "Your key is saved on this computer, locked by Windows. EF can use it now." });
         await loadCatalog(true);
       } else {
         setNotice({ kind: "error", text: res?.message || "Key could not be validated or saved." });
@@ -687,6 +692,12 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
             <span>Name for this key (you may leave it empty)</span>
             <input type="text" className="ef-conn-input" value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} />
           </label>
+          {keyProvider === "custom" ? (
+            <label className="ef-conn-field" style={{ gridColumn: "span 2" }}>
+              <span>Address of the service (it is in that service's instructions and often ends in /v1)</span>
+              <input type="text" className="ef-conn-input" data-field="key-address" placeholder="http://127.0.0.1:8080/v1" value={keyAddress} onChange={(e) => setKeyAddress(e.target.value)} />
+            </label>
+          ) : null}
           <label className="ef-conn-field" style={{ gridColumn: "span 2" }}>
             <span>Your key (it is stored on this computer, locked by Windows)</span>
             <div style={{ display: "flex", gap: 8 }}>
@@ -709,7 +720,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
             </div>
           </label>
         </div>
-        {chosenCompany ? (
+        {chosenCompany?.consoleUrl ? (
           <p style={{ fontSize: 12, color: "var(--efd-text-muted)", margin: "8px 0 0" }}>No key yet? Make one at {chosenCompany.consoleUrl.replace(/^https:\/\//, "")}</p>
         ) : null}
       </div>

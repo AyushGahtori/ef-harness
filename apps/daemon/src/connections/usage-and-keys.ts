@@ -29,6 +29,7 @@ export interface ConnectionKeyParams {
   readonly label: string;
   readonly rawKey: string;
   readonly provider: string;
+  readonly customBaseUrl?: string | undefined;
 }
 
 export interface SafeConnectionMetadata {
@@ -199,7 +200,9 @@ export async function saveConnectionKey(
     .filter((row) => row.provider === provider)
     .sort((a, b) => b.createdAt - a.createdAt);
   const enabledExisting = matching.find((row) => row.enabled);
-  const existing = enabledExisting ?? matching[0];
+  // A new address is a new connection: rotating would keep the old address.
+  const address = params.customBaseUrl?.trim();
+  const existing = address ? undefined : (enabledExisting ?? matching[0]);
 
   const saved = existing
     ? await (async () => {
@@ -217,6 +220,7 @@ export async function saveConnectionKey(
         rawKey,
         label: params.label,
         providerOverride: provider,
+        ...(address ? { customBaseUrl: address } : {}),
         offline: true,
       });
   if (saved.outcome !== "saved") return saved;

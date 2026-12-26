@@ -44,3 +44,11 @@ export function panelRequestTargetsWindow(request: PanelRequest, window: WindowS
   if (request.sessionID !== null) return window.sessionID === request.sessionID;
   return true;
 }
+
+/**
+ * Where "Connect a model" leads: the page with the one plain way (System, Connections, paste a key). The settings page
+ * starts with a model for each of eight roles, so it is only the fallback when no panel can open.
+ */
+export function openConnect(openPanel: (panel: "connections") => boolean, openSettings: () => void): void {
+  if (!openPanel("connections")) openSettings();
+}

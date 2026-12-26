@@ -1,7 +1,8 @@
 // covers: AREA-CONN — connections: rejected oauth pastes and public usage rows
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
 import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
 import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers/policy/compliance-policy-locks.js";
 import {
@@ -12,11 +13,13 @@ import {
 } from "../../src/connections/usage-and-keys.js";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
 import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { ApiKeyGlobalDbConnections } from "@ef-harness/providers";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const close of closers.splice(0)) close();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -66,6 +69,27 @@ describe("connections IPC", () => {
       provider: "anthropic",
     });
     expect(rejected).toEqual({ outcome: "rejected", message: ANTHROPIC_COMPLIANCE_MESSAGE });
+  });
+
+  it("saves another service's key with its address, and a new address replaces the old one", async () => {
+    vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", "1");
+    const rootDir = tempDir("ef-c55-custom");
+    dirs.push(rootDir);
+    const broker = GlobalBrokerDb.open({ root: path.join(rootDir, "global") });
+    const project = openProjectStateDb({ projectId: "custom-address", rootDir: path.join(rootDir, "state"), appVersion: "0.0.0" });
+    closers.push(() => {
+      project.close();
+      broker.close();
+    });
+    const context = { broker, project, profileDir: rootDir };
+    const params = { projectId: "harbor", label: "Mine", rawKey: "test-key-for-a-local-service", provider: "custom" };
+    const addresses = () => new ApiKeyGlobalDbConnections(rootDir, broker).list().map((row) => row.customBaseUrl);
+
+    expect(await saveConnectionKey(context, params)).toMatchObject({ outcome: "rejected" });
+    expect(await saveConnectionKey(context, { ...params, customBaseUrl: "http://127.0.0.1:4177/v1" })).toMatchObject({ outcome: "saved" });
+    expect(addresses()).toEqual(["http://127.0.0.1:4177/v1"]);
+    expect(await saveConnectionKey(context, { ...params, customBaseUrl: "http://127.0.0.1:4178/v1" })).toMatchObject({ outcome: "saved" });
+    expect(addresses()).toEqual(["http://127.0.0.1:4178/v1"]);
   });
 
   it("stores public usage rows in telemetry.db and leaves the secret out", () => {

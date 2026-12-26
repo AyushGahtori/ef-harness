@@ -14,7 +14,7 @@ import { keyOutcomeText } from "./key-outcome.js";
 import { askStatusUntilAnswered, createStatusFollow } from "./status-retry.js";
 import { permissionAnswerInput, permissionCardRow, readPermissionCards, type PermissionCardInput, type PermissionDecision } from "./permission-cards.js";
 import { main } from "./main.js";
-import { focusOrOpenPanel, panelRequestTargetsWindow } from "./panel-open.js";
+import { focusOrOpenPanel, openConnect, panelRequestTargetsWindow } from "./panel-open.js";
 import { STAGE_WHAT_CHANGES, stageChipLabel, stageRows } from "./stage-picker.js";
 import { watchHostTheme } from "./theme-colors.js";
 import { levelRows, readPlanningEffort, THINKING_HELP, thinkingChipLabel, type PlanningEffortView, type PlanningStageId } from "./thinking-picker.js";
@@ -872,6 +872,10 @@ export function setup(ctx: Context): void {
     // The model settings page holds no spending limit: EF Center does.
     if (item.action === "budget") {
       if (!openPanel("center")) ctx.toast.show({ title: "Open a session first", variant: "error" });
+      return;
+    }
+    if (item.action === "connect") {
+      openConnect(openPanel, openSettings);
       return;
     }
     if (item.action !== "retry") {
