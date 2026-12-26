@@ -15,7 +15,7 @@ const ORIGIN = "http://ef-harness.localhost";
 
 // Copied from scripts/bundle-app.mjs (SHELL_META_CSP). The shell serves it as a meta tag and as a response header.
 const SHELL_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 const PROCESS_SHIM =
   'var process = globalThis.process || { env: { NODE_ENV: "production" }, platform: "browser", uptime: function () { return 0; }, cwd: function () { return "/"; }, versions: {}, nextTick: function (fn) { Promise.resolve().then(fn); } };';
