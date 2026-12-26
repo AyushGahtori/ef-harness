@@ -194,3 +194,11 @@ Lint: 485 old findings, nearly all unused names and import paths. None is a prov
 ## Tests that only mean something on Windows
 Launcher tests that read Windows paths (20 cases in `scripts/bin/ef*.test.mjs`), the guard, the key store, job objects.
 Five more cases need an account that is not root, because root can write to a read-only file.
+
+## The walk through the installed app (windows-walk)
+`.github/workflows/windows-walk.yml` installs the unsigned installer on GitHub's Windows machine and clicks through it
+with a stand-in AI (`scripts/ci/walk/`). Start it by changing `.github/windows-walk-trigger` or by hand; a line
+`until: <step>` there stops after that step. Pictures are also printed into the job log as `PICTURE <name> <base64>`.
+- The window's close button does not end EF: it stays in the tray and builds go on. A script that waits for the program
+  to end after closing the window will fail. The walk closes the window, opens EF again, and then ends every program of
+  the installed app to try a real restart. The tray menu's Quit is not tried.

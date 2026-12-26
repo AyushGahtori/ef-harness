@@ -82,9 +82,14 @@ describe("planning with a product plan", () => {
       expect(walked("architecture-walk")).toHaveLength(1);
       expect(walked("architecture-walk")[0]!.text).toContain('"not_in_version_1"');
       const features = new Set((await planNow(run)).plan.tasks.map((task) => task.featureId));
+      // A feature is walked once before its task texts are written and at most once after.
+      for (const before of [true, false]) {
+        const walks = walked("task-walk").filter((item) => /"texts_written":\s*false\}\s*<\/data>/.test(item.text) === before);
+        expect(walks.length).toBeLessThanOrEqual(features.size);
+      }
       expect(walked("task-walk").length).toBeGreaterThan(0);
-      expect(walked("task-walk").length).toBeLessThanOrEqual(features.size);
-      expect(preview).not.toHaveProperty("reviewNotes");
+      // The walks found nothing. The stand-in writes no task texts, and the plan screen says so.
+      expect(preview.reviewNotes).toEqual([expect.stringContaining("only a general description")]);
     } finally {
       await run.close();
     }

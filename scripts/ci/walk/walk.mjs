@@ -94,6 +94,8 @@ async function press(page, name, ms = 20_000) {
   });
 }
 
+const projectShown = (text) => text.includes(path.basename(projectDir)) || text.includes("EF Harness project");
+
 const composer = () => main.getByRole("textbox").last();
 
 async function say(text) {
@@ -329,16 +331,23 @@ const STEPS = [
   },
   {
     name: "close-and-open",
-    title: "EF is closed and opened again: the project is still there",
+    title: "EF is closed and opened again, and after a full restart: the project is still there",
     run: async () => {
       await sleep(5000);
-      await app.close(main, () => shot("close-and-open-dialog"));
+      // First as a person does it: the close button, then opening EF again.
+      const tray = await app.closeWindow(main);
+      if (tray) {
+        await app.openAgain();
+        await until_("the project after opening EF again", 60_000, async () => projectShown(await screen()));
+        await shot("close-and-open-from-the-tray");
+      }
+      // Then a real restart: every program of EF ends, and the next start has only what was saved.
+      await app.endAll();
       await browser.close().catch(() => undefined);
       app.start();
       await connect();
       await until_("the project in the window", 120_000, async () => {
-        const text = await screen();
-        return text.includes(path.basename(projectDir)) || text.includes("EF Harness project");
+        return projectShown(await screen());
       });
       await shot("close-and-open-first-sight");
       if (!(await screen()).includes(IDEA)) {

@@ -65,6 +65,7 @@ function createHorseTinderSkeleton(overrides: {
       {
         id: "entity:HorseProfile",
         table: "horse_profiles",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Profiles",
         fields: [
           { name: "id", type: "text", nullable: false },
@@ -76,6 +77,7 @@ function createHorseTinderSkeleton(overrides: {
       {
         id: "entity:SwipeDecision",
         table: "swipe_decisions",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Swipe",
         fields: [
           { name: "horse_id", type: "text", nullable: false },
@@ -86,6 +88,7 @@ function createHorseTinderSkeleton(overrides: {
       {
         id: "entity:HorseMatch",
         table: "horse_matches",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Matches",
         fields: [
           { name: "match_id", type: "text", nullable: false },
@@ -951,6 +954,7 @@ describe("architecture persistence replaces a previous skeleton", () => {
       {
         id: "entity:ProfileRecord",
         table: "horse_profiles",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Onboarding",
         fields: [
           { name: "id", type: "text", nullable: false },
@@ -962,6 +966,7 @@ describe("architecture persistence replaces a previous skeleton", () => {
       {
         id: "entity:SwipeDecision",
         table: "swipe_decisions",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Deck",
         fields: [
           { name: "horse_id", type: "text", nullable: false },
@@ -972,6 +977,7 @@ describe("architecture persistence replaces a previous skeleton", () => {
       {
         id: "entity:HorseMatch",
         table: "horse_matches",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Deck",
         fields: [
           { name: "match_id", type: "text", nullable: false },

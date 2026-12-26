@@ -1,7 +1,7 @@
 # The walk's hands outside the web page, on Windows: give the app's window the size 1280x800, photograph what is on the
 # screen there, fill the system's "choose a folder" window, and close the app as its close button does.
 param(
-  [Parameter(Mandatory = $true)] [ValidateSet('size', 'shot', 'folder-wait', 'folder-type', 'folder-ok', 'close', 'enter')] [string] $Action,
+  [Parameter(Mandatory = $true)] [ValidateSet('size', 'shot', 'folder-wait', 'folder-type', 'folder-ok', 'close', 'window-count', 'stop-all')] [string] $Action,
   [string] $Path = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -137,12 +137,19 @@ switch ($Action) {
     [void][Win]::PostMessage((Get-MainWindow), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
     Write-Output 'asked the window to close'
   }
-  'enter' {
-    $dialog = Get-Dialog 5
-    if (-not $dialog) { Write-Output 'nothing was asked'; return }
-    [void][Win]::SetForegroundWindow($dialog)
-    Start-Sleep -Milliseconds 500
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Write-Output 'pressed Enter on the question'
+  # How many windows of the app a person can see: none while it only sits in the tray.
+  'window-count' {
+    $pids = Get-AppPids
+    if (-not $pids) { Write-Output 'not running'; return }
+    Write-Output ([Win]::Of($pids, 'Chrome_WidgetWin_1').Count)
+  }
+  # Ends every program that runs from the installed app's folder, as switching the computer off would. -Path is the
+  # app's .exe in that folder, so nothing the test did not install is touched.
+  'stop-all' {
+    $folder = (Split-Path -Parent $Path) + '\'
+    $mine = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [System.StringComparison]::OrdinalIgnoreCase) })
+    $mine | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    Write-Output "ended $($mine.Count) programs of the app"
   }
 }

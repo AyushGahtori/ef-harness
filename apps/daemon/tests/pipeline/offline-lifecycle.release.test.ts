@@ -46,6 +46,7 @@ function twoWaveSkeleton(): SystemSkeleton {
       {
         id: "entity:Product",
         table: "products",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Catalog",
         fields: [
           { name: "id", type: "text", nullable: false },
@@ -56,6 +57,7 @@ function twoWaveSkeleton(): SystemSkeleton {
       {
         id: "entity:CheckoutOrder",
         table: "checkout_orders",
+        first_row: "start: the app saves a first one when it first starts",
         owner: "F-Checkout",
         fields: [
           { name: "id", type: "text", nullable: false },

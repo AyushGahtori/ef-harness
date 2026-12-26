@@ -49,17 +49,32 @@ function installed({ exe, port, out }) {
       await seen();
       console.log(await windows("folder-ok"));
     },
-    async close(_page, seen) {
-      const exited = new Promise((resolve) => child.once("exit", resolve));
-      await windows("close");
-      const gone = await Promise.race([exited.then(() => true), sleep(8000).then(() => false)]);
-      if (gone) return;
-      // Something is asking before it closes: a picture of it, then its own default answer.
-      await seen();
-      console.log(await windows("enter"));
-      if (await Promise.race([exited.then(() => true), sleep(20_000).then(() => false)])) return;
+    // The window's own close button. EF then stays in the tray by design (system-tray.ts: builds keep running), so
+    // the program does not end: only the window goes away.
+    async closeWindow() {
       console.log(await windows("close"));
-      if (!(await Promise.race([exited.then(() => true), sleep(20_000).then(() => false)]))) throw new Error("the app did not close when its window was closed");
+      const end = Date.now() + 20_000;
+      while (Date.now() < end) {
+        const count = await windows("window-count");
+        if (count === "not running") throw new Error("closing the window ended EF: it should stay in the tray");
+        if (count === "0") return true;
+        await sleep(1000);
+      }
+      throw new Error("the window did not close");
+    },
+    // Opening EF again while it is in the tray, as a person does from the Start menu.
+    async openAgain() {
+      spawn(exe, [], { stdio: "ignore" });
+      const end = Date.now() + 30_000;
+      while (Date.now() < end) {
+        if (Number(await windows("window-count")) > 0) return;
+        await sleep(1000);
+      }
+      throw new Error("opening EF again did not bring its window back");
+    },
+    // Every program of the app ends, so that the next start has only what is on the disk.
+    async endAll() {
+      console.log(await windows("stop-all", ["-Path", exe]));
     },
     stop() {
       // Only the process this test started, with its children.
@@ -157,7 +172,12 @@ function dev({ port, out, projectDir }) {
       // X has no way to fill the system's folder window here, so the folder is given at start, as `ef <folder>` does.
       await page.getByRole("button", { name: "Open project", exact: true }).click({ timeout: 90_000 });
     },
-    async close() {
+    // Linux has no tray here: only the full restart is tried.
+    async closeWindow() {
+      return false;
+    },
+    async openAgain() {},
+    async endAll() {
       stopAll();
       await sleep(3000);
       fs.rmSync(path.join(profile, "ef-profile", "global.db.lock"), { force: true });
