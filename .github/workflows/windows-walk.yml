@@ -1,0 +1,143 @@
+# The walk through the desktop app on GitHub's Windows machine, as a first user would go: the unsigned installer is
+# built (or taken from the cache), installed silently, and the installed app is driven step by step with a stand-in AI
+# on the same machine (scripts/ci/walk/). A picture and the text of the screen after every step. It publishes nothing,
+# uses no secrets and calls no AI service.
+# Started by hand, or by changing .github/windows-walk-trigger. A line "until: <step>" there stops after that step.
+name: windows-walk
+
+on:
+  workflow_dispatch:
+    inputs:
+      until:
+        description: Stop after this step (empty walks them all)
+        required: false
+        default: ""
+  push:
+    branches: [feat/backend-plan]
+    paths:
+      - .github/windows-walk-trigger
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-walk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Enable long paths
+        run: git config --global core.longpaths true
+      - name: A temp folder spelled in full
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opencode/package.json
+      - name: Install EF Harness
+        run: pnpm install --frozen-lockfile
+      - name: An installer built from the same sources before
+        id: installer
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/win-installer/EF-Harness-Setup.exe
+          key: walk-installer-${{ runner.os }}-${{ hashFiles('apps/*/src/**', 'apps/*/scripts/**', 'apps/*/package.json', 'packages/*/src/**', 'packages/*/package.json', 'opencode/**', 'scripts/packaging/**', 'pnpm-lock.yaml', 'package.json') }}
+      # The stand-in AI needs the packages built, with or without a new installer.
+      - name: Build EF Harness
+        shell: bash
+        run: |
+          npx tsc -b
+          if [ "${{ steps.installer.outputs.cache-hit }}" != "true" ]; then
+            pnpm --filter @ef-harness/renderer build
+            pnpm --filter @ef-harness/opencode-plugin build
+          fi
+      - name: Build the UNSIGNED installer
+        if: steps.installer.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          (cd opencode && bun install --frozen-lockfile)
+          node scripts/packaging/fetch-release-tools.mjs "$RUNNER_TEMP/ef-tools"
+          bun scripts/packaging/build-win-installer.ts --app opencode --release --tools-dir "$RUNNER_TEMP/ef-tools"
+      - name: Keep the installer for the next run
+        if: steps.installer.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dist/win-installer/EF-Harness-Setup.exe
+          key: ${{ steps.installer.outputs.cache-primary-key }}
+      - name: Install it silently, and open the port in the test's copy only
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $install = Start-Process -FilePath (Resolve-Path dist\win-installer\EF-Harness-Setup.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer ended with $($install.ExitCode)" }
+          $exe = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Depth 2 -Filter 'EF Harness.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the installed app was not found' }
+          node scripts/ci/walk/patch-for-test.mjs (Join-Path $exe.DirectoryName 'resources\app.asar')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "EF_WALK_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Walk through the app
+        shell: bash
+        env:
+          ASKED: ${{ inputs.until }}
+        run: |
+          mkdir -p walk-out
+          until="${ASKED:-$(sed -n 's/^until: *\([a-z-]*\).*/\1/p' .github/windows-walk-trigger)}"
+          node --import tsx scripts/ci/walk/stand-in.mts 4177 walk-out/stand-in-ai.log > walk-out/stand-in-ai.out 2>&1 &
+          stand_in=$!
+          status=0
+          node scripts/ci/walk/walk.mjs --mode installed --exe "$EF_WALK_EXE" --out walk-out --until "$until" \
+            --project "$USERPROFILE\\Documents\\My Apps\\my first app" || status=$?
+          kill "$stand_in" || true
+          exit $status
+      - name: The logs, and the pictures as a film
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path walk-out\logs | Out-Null
+          $secrets = Join-Path $env:RUNNER_TEMP 'walk-secrets.txt'
+          $sources = @{ backend = (Join-Path $env:LOCALAPPDATA 'EFHarness'); app = (Join-Path $env:APPDATA 'com.efharness.desktop'); service = (Join-Path $env:USERPROFILE '.local\share\ef-harness') }
+          # The run's own passwords, so that none of them is uploaded.
+          foreach ($file in Get-ChildItem -Path $env:APPDATA, (Join-Path $env:USERPROFILE '.local\state') -Recurse -File -Filter 'service*.json' -Force -ErrorAction SilentlyContinue) {
+            try { $password = (Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json).password; if ($password) { Add-Content $secrets $password } } catch { }
+          }
+          $token = Join-Path $env:LOCALAPPDATA 'EFHarness\session.token'
+          if (Test-Path $token) { Add-Content $secrets (Get-Content $token -Raw).Trim() }
+          foreach ($name in $sources.Keys) {
+            $n = 0
+            foreach ($file in Get-ChildItem -LiteralPath $sources[$name] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(log|jsonl)$' }) {
+              $n += 1
+              Copy-Item -LiteralPath $file.FullName -Destination "walk-out\logs\$name-$n-$($file.Name)" -ErrorAction SilentlyContinue
+            }
+          }
+          $pictures = @(Get-ChildItem walk-out\steps -Filter *.png -ErrorAction SilentlyContinue | Sort-Object Name)
+          if ($pictures) {
+            choco install ffmpeg --no-progress --yes | Out-Null
+            $list = foreach ($picture in $pictures) { "file '$($picture.FullName -replace '\\', '/')'"; 'duration 2.5' }
+            $list += "file '$($pictures[-1].FullName -replace '\\', '/')'"
+            Set-Content -Path "$env:RUNNER_TEMP\walk-list.txt" -Value $list
+            ffmpeg -loglevel error -f concat -safe 0 -i "$env:RUNNER_TEMP\walk-list.txt" -vf "scale=1280:800:force_original_aspect_ratio=decrease,pad=1280:800:(ow-iw)/2:(oh-ih)/2,format=yuv420p" -r 10 walk-out\walk.mp4
+          }
+      - name: No secrets in what is uploaded
+        id: secrets
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-artifacts.mjs --secrets "${{ runner.temp }}/walk-secrets.txt" walk-out
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.secrets.outcome != 'skipped' }}
+        with:
+          name: windows-walk
+          path: walk-out/
+          if-no-files-found: warn
