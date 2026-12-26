@@ -91,12 +91,14 @@ interface Case {
   readonly gone?: RegExp;
 }
 
+const KEPT = "Nothing you entered is deleted, also not for what is taken out.";
+
 const CASES: readonly Case[] = [
   { key: "add", concerns: /opening-hours|^ACTOR-customer$/, says: ["New: See opening hours", "Stays: See breads and cakes; Order for pickup; Mark orders ready; Post news"] },
-  { key: "remove", concerns: /post-news|news-short|^ACTOR-owner$/, says: ['Taken out: Post news; the rule "A news note is at most 200 letters"', "Stays: See breads and cakes; Order for pickup; Mark orders ready"], gone: /post-news|news-short|news_note|F-News|news part/i },
+  { key: "remove", concerns: /post-news|news-short|^ACTOR-owner$/, says: ['Taken out: Post news; the rule "A news note is at most 200 letters"', "Stays: See breads and cakes; Order for pickup; Mark orders ready", KEPT], gone: /post-news|news-short|news_note|F-News|news part/i },
   { key: "rename", concerns: /mark-ready/, says: ["Changed: Pickup list (was Mark orders ready)", "Stays: See breads and cakes; Order for pickup; Post news"] },
   { key: "turn", concerns: /sign-in|place-order|^ACTOR-customer$|QUAL-/, says: ["New: Sign in", "Changed: Order for pickup; the customer now signs in", "Stays: See breads and cakes; Mark orders ready; Post news"] },
-  { key: "later", concerns: /mark-ready|^ACTOR-owner$/, says: ["Taken out: Mark orders ready (now for later)", "Stays: See breads and cakes; Order for pickup; Post news"] },
+  { key: "later", concerns: /mark-ready|^ACTOR-owner$/, says: ["Taken out: Mark orders ready (now for later)", "Stays: See breads and cakes; Order for pickup; Post news", KEPT] },
 ];
 
 describe.each([
@@ -126,7 +128,8 @@ describe.each([
           const left = Object.entries(after.files).filter(([name, text]) => !/^(?:DECISIONS|PRODUCT)\.md$/.test(name) && item.gone!.test(text.replace(ASK[item.key], "")));
           expect(left.map(([name]) => name), what).toEqual([]);
         }
-        expect(calls["architect"], what).toBeLessThanOrEqual(12);
+        // Each feature planned again is also walked once before its task texts are written.
+        expect(calls["architect"], what).toBeLessThanOrEqual(12 + (calls["featurePlanner"] ?? 0));
         expect(calls["featurePlanner"], what).toBeLessThanOrEqual(3);
 
         await goBack(run);

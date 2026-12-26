@@ -50,7 +50,8 @@ function host() {
       seen.written.push(task.id);
       return { text: JSON.stringify(detailOf(task)) };
     }
-    if (t.includes("You are task-walk@1") && seen.blocked === "" && t.includes("F-Alpha")) {
+    // Only the walk through the written tasks: the one before the task texts finds nothing here.
+    if (t.includes("You are task-walk@1") && !/"texts_written":\s*false\}\s*<\/data>/.test(t) && seen.blocked === "" && t.includes("F-Alpha")) {
       const walk = JSON.parse(/<data source="walk">\n([\s\S]*?)\n<\/data>/.exec(t)![1]!.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")) as { tasks: { id: string }[]; cases: { case: string }[] };
       seen.blocked = walk.tasks.find((task) => task.id.includes("standup"))!.id;
       return { text: JSON.stringify({ findings: [{ case: walk.cases[0]!.case, step: "s", section: seen.blocked, problem: "broken", change: "fix", severity: "blocks" }] }) };
