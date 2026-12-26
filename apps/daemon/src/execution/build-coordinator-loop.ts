@@ -43,6 +43,7 @@ import fs from "node:fs";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
+import { takeOutDroppedFeatures } from "./take-out.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, type BehaviourReport } from "./journey-check.js";
 import { capReachedMessage, mergeRefusedMessage } from "./build-outcome.js";
 import { closeSolvedNotes, markSetupTasksDone } from "./build-coordinator-records.js";
@@ -170,6 +171,8 @@ async function runClaimedBuild(
 
   self.crew = readBuildCrew(self.opts.getBroker?.());
   await self.ensureIntegrationBranch(runtime.workspaceDir);
+  // What the plan dropped and an earlier build made goes before anything new is built on it.
+  const takenOut = !options.skipPhase0 && (await takeOutDroppedFeatures(self, runtime, git, planSnapshot));
   const governor = await ThreePoolCapacityScheduler.create({
     totalRamGb: self.totalRamGb,
     dagDisjointWidth: self.crew.maxAgents ?? 4,
@@ -550,7 +553,8 @@ async function runClaimedBuild(
     const wired = lastTaskOpen ? null : await wireSharedFiles(self, runtime, git, planSnapshot.wiringNeeds ?? [], Object.keys(landing.landed));
     // The audit checks out the last integration commit, which is now the wired one.
     const last = Object.keys(integrationCommits).at(-1);
-    if (wired !== null && last !== undefined) integrationCommits[last] = wired;
+    // After a removal the features landed long ago: the newest commit is the one to judge.
+    if ((wired !== null || takenOut) && last !== undefined) integrationCommits[last] = wired ?? git.head("harness/integration");
     unlandedFeatures = landing.refused;
     if (Object.keys(landing.refused).length > 0) {
       self.emit([

@@ -148,7 +148,8 @@ async function turnCodeBack(
   if ((await git("symbolic-ref", "-q", "HEAD")).stdout.trim() === INTEGRATION) {
     return stay("your folder is on harness/integration itself. Switch to your own branch, then restore this copy again.");
   }
-  const changes = await git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).ef-harness");
+  // Planning writes and removes the features' journey checks itself, so those are no work of yours either.
+  const changes = await git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).ef-harness", ":(exclude,glob)features/*/journey.test.mjs");
   if (changes.status !== 0 || changes.stdout.trim() !== "") {
     return stay("your folder has changes that are not saved in git. Commit or undo them, then restore this copy again.");
   }
