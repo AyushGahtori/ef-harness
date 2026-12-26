@@ -134,6 +134,19 @@ describe("a change typed before the build", () => {
     }
   });
 
+  it("saves a copy to go back to only when something is about to change, also after a stop", async () => {
+    vi.spyOn(PipelineOrchestrator.prototype, "retry").mockResolvedValue({ started: true, status: "running" });
+    const { profile, workspace } = await seed("stopped");
+    const client = await boot(profile, workspace);
+    const points = async (): Promise<number> =>
+      ((await client.request("backups.list", {})) as { versions: { description: string }[] }).versions.filter((item) => item.description.startsWith("Before a plan change")).length;
+
+    await client.request("chat.send", { text: "hmm" });
+    expect(await points()).toBe(0);
+    await client.request("chat.send", { text: "continue, and add a dark mode" });
+    expect(await points()).toBe(1);
+  });
+
   it("is told apart from a change to a build that was already started", () => {
     expect(planIsRevisable("stopped", false)).toBe(true);
     expect(planIsRevisable("stopped", true)).toBe(false);

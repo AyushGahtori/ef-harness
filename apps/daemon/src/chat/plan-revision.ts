@@ -107,6 +107,8 @@ export async function revisePlan(input: {
   readonly text: string;
   readonly sorted: Classification;
   readonly pipeline: PlanRevisionPipeline;
+  /** Saves a copy to go back to. Called only when something is about to change. */
+  readonly beforeChange?: () => void;
 }): Promise<{ readonly reply: string; readonly restarted: boolean }> {
   const { runtime, sorted, pipeline } = input;
   const words = input.text.trim();
@@ -118,6 +120,7 @@ export async function revisePlan(input: {
   if (sorted.kind === "unclear") return { reply: `${sorted.question ?? DEFAULT_QUESTION} Nothing has changed yet.`, restarted: false };
 
   const id = `dec-user-change-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  input.beforeChange?.();
   bindKnowledgeGraph(runtime.stateDb).commitChangeSet({
     origin: "chat",
     author: "user",
