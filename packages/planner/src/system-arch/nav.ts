@@ -28,6 +28,8 @@ export interface NavContract {
   readonly route?: string | undefined;
   readonly request_type?: string | undefined;
   readonly requestType?: string | undefined;
+  readonly response_type?: string | undefined;
+  readonly responseType?: string | undefined;
   readonly statuses?: readonly { readonly code: number; readonly errorCode?: string | undefined; readonly error_code?: string | undefined }[] | undefined;
 }
 
@@ -50,7 +52,18 @@ export interface NavPlan {
   /** Links inside a page, as the architect named them. */
   readonly links: readonly (PageLink & { readonly to: string })[];
   readonly problems: readonly string[];
+  /** The address that says whether someone is signed in, where pages ask for a sign-in. */
+  readonly session?: string;
 }
+
+const SESSION_ROUTE = /\/(?:[\w-]*session[\w-]*|me|whoami|signed-?in|auth)\/?$/i;
+const SIGNED_ANSWER = /signed_?in|logged_?in|authenticated/i;
+
+export const sessionRead = <T extends NavContract>(contracts: readonly T[]): T | undefined =>
+  contracts.find((item) => item.method === "GET" && (SESSION_ROUTE.test(item.route ?? "") || SIGNED_ANSWER.test(item.response_type ?? item.responseType ?? "")));
+
+/** The route a password goes to, to get in. */
+export const signInContract = <T extends NavContract>(contracts: readonly T[]): T | undefined => contracts.find(signsIn);
 
 // Addresses are the second witness: what a page and its routes do counts first.
 const SIGN_IN = /(?:sign|log)-?in\b/i;
@@ -162,7 +175,8 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
     ...(start === undefined ? [] : [`Visitors start at ${start}.`]),
     ...(signed.length > 0 && signIn !== undefined ? [`Signed-in people start at ${signIn}${home === undefined ? "" : ` and land on ${home}`}.`] : []),
   ];
-  return { starts, pages, publicMenu, signedMenu, signOut, entrances: [signIn, signUp, setup].filter((route) => route !== undefined), links, problems };
+  const session = signed.length > 0 ? sessionRead(contracts)?.route : undefined;
+  return { starts, pages, publicMenu, signedMenu, signOut, entrances: [signIn, signUp, setup].filter((route) => route !== undefined), links, problems, ...(session === undefined ? {} : { session }) };
 }
 
 /** What whoever draws the menu and the pages is told: the exact links with their words. */
@@ -175,6 +189,7 @@ export function navLines(nav: NavPlan, frame: string): string[] {
   const leave = english ? '"Sign out", which goes to /' : "a button to sign out, in the app's language, which goes to /";
   return [
     `Menu (${frame}, on every page): ${signed ? "signed out: " : ""}${list(nav.publicMenu)}.${signed ? ` Signed in: ${list(nav.signedMenu)}${nav.signOut ? `, and ${leave}` : ""}.` : ""} ${nav.starts.join(" ")}`,
+    ...(nav.session === undefined ? [] : [`Signed in or not: the menu and the pages ask GET ${nav.session} and go by its answer; they keep no flag of their own in the browser.`]),
     ...nav.links.map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
   ];
 }
