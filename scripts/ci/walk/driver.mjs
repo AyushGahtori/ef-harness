@@ -40,7 +40,10 @@ function installed({ exe, port, out }) {
       await windows("shot", ["-Path", file]);
     },
     async chooseFolder(page, folder, seen) {
-      await page.getByRole("button", { name: "Add project" }).first().click();
+      // A first start opens on a "Default Project"; another folder is added from the project name under the box.
+      const chip = page.locator('[data-action="prompt-project"]');
+      if (await chip.isVisible()) await chip.click();
+      await page.getByText("Add project", { exact: true }).first().click();
       console.log(await windows("folder-wait"));
       console.log(await windows("folder-type", ["-Path", folder]));
       await seen();

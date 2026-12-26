@@ -131,6 +131,24 @@ jobs:
             Set-Content -Path "$env:RUNNER_TEMP\walk-list.txt" -Value $list
             ffmpeg -loglevel error -f concat -safe 0 -i "$env:RUNNER_TEMP\walk-list.txt" -vf "scale=1280:800:force_original_aspect_ratio=decrease,pad=1280:800:(ow-iw)/2:(oh-ih)/2,format=yuv420p" -r 10 walk-out\walk.mp4
           }
+      # Not every reader can fetch an artifact, but all can read the job's log: the pictures go there too, as JPEG in
+      # base64. They show the runner's account and the stand-in AI only.
+      - name: The pictures, in the log as well
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+          $quality = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $quality.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long] 72)
+          foreach ($picture in @(Get-ChildItem walk-out\steps -Filter *.png -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $image = [System.Drawing.Image]::FromFile($picture.FullName)
+            $stream = New-Object System.IO.MemoryStream
+            $image.Save($stream, $jpeg, $quality)
+            $image.Dispose()
+            $text = [Convert]::ToBase64String($stream.ToArray())
+            for ($at = 0; $at -lt $text.Length; $at += 8000) { Write-Output "PICTURE $($picture.BaseName) $($text.Substring($at, [Math]::Min(8000, $text.Length - $at)))" }
+          }
       - name: No secrets in what is uploaded
         id: secrets
         if: ${{ !cancelled() }}
