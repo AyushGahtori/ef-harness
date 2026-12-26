@@ -13,8 +13,10 @@ export const TASK_DETAIL_LIMITS = {
   invariants: { min: 3, max: 6 },
 } as const;
 
-/** The writer aims at the numbers above. One edge case more is no reason to pay for the text again; this many is. */
+/** The writer aims at the numbers above. One item more or less is no reason to pay for the text again; this far off is. */
 const TOO_MANY = { steps: 12, edgeCases: 12, invariants: 10 } as const;
+/** Fewer items than this is too thin: one below the goal, and never below what a small task may have. */
+export const tooFew = (goal: number, floor = 1): number => Math.max(floor, goal - 1);
 
 export interface ScopeStep {
   readonly title: string;
@@ -70,7 +72,7 @@ const KEYS = ["schema", "basis", "scope_steps", "edge_cases", "invariants", "exp
  * Strict parse: exact keys, string fields, and the 3-9 / 4-8 / 3-6 ranges. A stored text is read with the lowest
  * floor; the author passes the floor of the task it writes (see `validationContextFor`).
  */
-export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_STEPS): ParsedTaskDetail {
+export function parseTaskDetail(raw: unknown, goalSteps: number = SMALL_TASK_MIN_STEPS): ParsedTaskDetail {
   const errors: string[] = [];
   if (!isRecord(raw)) return { detail: null, errors: ["task-detail@1 must be a JSON object"] };
   for (const key of Object.keys(raw)) {
@@ -102,7 +104,8 @@ export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_
   }));
   const acceptance = typeof raw.acceptance === "string" ? raw.acceptance.trim() : "";
   if (acceptance === "") errors.push("acceptance must be a non-empty sentence");
-  range(steps.length, { min: minSteps, max: TASK_DETAIL_LIMITS.steps.max }, TOO_MANY.steps, "scope_steps", errors);
+  const fewest = tooFew(goalSteps, SMALL_TASK_MIN_STEPS);
+  if (steps.length < fewest || steps.length > TOO_MANY.steps) errors.push(`scope_steps has ${String(steps.length)} items, need ${String(goalSteps)} to ${String(TASK_DETAIL_LIMITS.steps.max)}`);
   range(edgeCases.length, TASK_DETAIL_LIMITS.edgeCases, TOO_MANY.edgeCases, "edge_cases", errors);
   range(invariants.length, TASK_DETAIL_LIMITS.invariants, TOO_MANY.invariants, "invariants", errors);
   if (errors.length > 0) return { detail: null, errors };
@@ -122,7 +125,7 @@ export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_
 }
 
 function range(count: number, limit: { readonly min: number; readonly max: number }, tooMany: number, label: string, errors: string[]): void {
-  if (count < limit.min || count > tooMany) errors.push(`${label} has ${String(count)} items, need ${String(limit.min)} to ${String(limit.max)}`);
+  if (count < tooFew(limit.min) || count > tooMany) errors.push(`${label} has ${String(count)} items, need ${String(limit.min)} to ${String(limit.max)}`);
 }
 
 function list<T>(value: unknown, label: string, errors: string[], read: (item: Record<string, unknown>, at: string) => T): T[] {

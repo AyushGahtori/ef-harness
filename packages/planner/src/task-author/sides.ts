@@ -15,14 +15,15 @@ interface Planned {
 
 const CODE = /^src\/(?!.*\.(?:test|spec|d)\.)[^*]+\.[jt]sx?$/;
 const BROWSER = /\/ui\/|\.[jt]sx$/;
-const SERVER = /\/api\/|^src\/server\.ts$|^src\/db\/|\/index\.ts$|-(?:store|query|repository|service)\.ts$/;
+const SERVER = /\/api\/|^src\/server\.ts$|^src\/db\/|\/index\.ts$|[-/](?:store|query|queries|repository|service|handlers?|server|db|database)\.ts$/;
+const VERB = /^(?:GET|POST|PUT|PATCH|DELETE)$/;
 const DOOR = /^src\/features\/[^/]+\/index\.ts$/;
 
 export function fileSides(tasks: readonly Planned[], signatures: (taskId: string) => readonly string[] = () => []): Map<string, Side> {
   const out = new Map<string, Side>();
   const files = (task: Planned): string[] => task.writeScope.filter((file) => CODE.test(file));
   for (const task of tasks) {
-    const takes = signatures(task.id).some((signature) => /\b(?:DatabaseSync|IncomingMessage)\b/.test(signature));
+    const takes = signatures(task.id).some((signature) => /\b(?:DatabaseSync|IncomingMessage)\b/.test(signature)) || task.exports.some((name) => VERB.test(name));
     for (const file of files(task)) out.set(file, BROWSER.test(file) ? "browser" : SERVER.test(file) || takes ? "server" : "shared");
   }
   const byId = new Map(tasks.map((task) => [task.id, task] as const));

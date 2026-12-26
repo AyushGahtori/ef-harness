@@ -21,7 +21,7 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "Every text column a person types into has max_length, and a request that carries an idempotency key is stored in a unique column.",
   'Every entity has "first_row": the contract that adds its first row, or "start: " and the rows the first start saves. A list nobody can fill is a dead end.',
   "Include both context and data_flow Mermaid diagrams.",
-  "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create.",
+  "Every screen a person needs is in screens with its owner feature. Add sign-in only when the brief or a decision needs it. When there is sign-in, every account has a way to come into being: a sign-up screen, or for a single owner a first visit that sets the password. Never rely on an account that nobody can create. A sign-in is a row in its own table (a random value kept hashed, whose account, until when): signing out deletes that row, and a changed or reset password deletes every row of that account, so an old cookie stops working. Say so in auth.session.",
   'A screen may say how people get to it: "title": its short name in the language of the brief, "signed_in": true when it needs sign-in, and "reached_from": [{"from": "/", "words": "Order for pickup"}] for each link or button inside another page that leads to it. Name such a link wherever a person would look for it; menus and the way to sign in and out are added by code.',
   "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
   "When the input has a product section, it is the agreed first version. Design that version and nothing more: what is listed as later gets no table, route, screen or feature, but the design must not block it.",
@@ -30,5 +30,5 @@ const SYSTEM_ARCHITECT_PROMPT_TEXT = [
   "What people see is what they pay and get: a saved value they saw earlier is sent along and refused if changed; a contract with an idempotency key says what the same key with other content does.",
 ].join(" ");
 
-export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.10.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
+export const SYSTEM_ARCHITECT_PROMPT_ENTRY = definePrompt({ id: "system-architect.role", version: "1.11.0", text: SYSTEM_ARCHITECT_PROMPT_TEXT });
 
