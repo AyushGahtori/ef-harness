@@ -40,12 +40,27 @@ describe("how people get around", () => {
     expect(open_.problems.join(" ")).toContain("no way to sign out");
   });
 
+  it("lands on what the app is for after signing in, not on the password page", () => {
+    const club = (home: string) => navPlan([screen("/change-password", { signed_in: true }), screen(home, { signed_in: true }), screen("/sign-in")], [{ route: "DELETE /api/session" }]).starts.join(" ");
+    expect(club("/")).toContain("land on /.");
+    expect(club("/trainings")).toContain("land on /trainings.");
+  });
+
   it("writes the exact words for whoever draws the menu", () => {
     const lines = navLines(nav, "src/App.tsx").join("\n");
     expect(lines).toContain('"Order for pickup" to /order');
     expect(lines).toContain('"Sign out"');
     expect(lines).toContain('The page / has a link "Order for pickup" to /order.');
     expect(navLines(navPlan([screen("/")], []), "src/App.tsx")).toEqual([]);
+  });
+
+  it("does not ask a page for a link the menu already shows there", () => {
+    const open = navPlan([screen("/", { title: "Tasks" }), screen("/done", { reached_from: [{ from: "/", words: "Done list" }] })], []);
+    expect(navLines(open, "src/App.tsx").join("\n")).toContain('"Done list" to /done');
+    expect(navLines(open, "src/App.tsx").join("\n")).not.toContain('has a link "Done list"');
+    // Other words are another link than the one in the menu.
+    const other = navPlan([screen("/", { title: "Tasks" }), screen("/done", { reached_from: [{ from: "/", words: "Done list" }, { from: "/", words: "See what is done" }] })], []);
+    expect(navLines(other, "src/App.tsx")).toContain('The page / has a link "See what is done" to /done.');
   });
 
   it("lets one journey use a link instead of typing the address", () => {

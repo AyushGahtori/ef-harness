@@ -35,6 +35,7 @@ import {
   saveOpeningReviewSnapshot,
   shouldInvokeClarify,
 } from "./discovery-controller-support.js";
+import { inOwnerLanguage } from "./owner-language.js";
 import { onceClarified } from "./clarify-cache.js";
 import type { DepthRuntime } from "./discovery-depth-store.js";
 import { buildCriterionStates, findCatalogQuestion } from "./discovery-readiness.js";
@@ -408,6 +409,7 @@ export async function runSilentBatchLoop(
     const batchCriteria: BatchCriterion[] = snapQuestions.map((item) => ({
       id: item.primaryCriterionId,
       questionId: item.questionId,
+      text: item.text,
       mustAsk: item.targetCriteria.some((id) =>
         catalogData.depthCatalog.some(
           (entry) => entry.criterionId === id && entry.mustAskClass !== null,
@@ -715,7 +717,8 @@ export async function refreshVisibleQuestionCard(
     batchId,
     cursor: 0,
     status: "open",
-    questions: items,
+    // The card only: what is stored for EF's own word rules keeps the English words.
+    questions: self.connectionDown ? items : await inOwnerLanguage(runtime.stateDb, self.modelGateway, runtime.discovery.repo.listTurns(), items),
   };
   self.projectRuntime.saveActiveCard(card);
   return card;

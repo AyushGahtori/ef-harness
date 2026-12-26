@@ -20,16 +20,16 @@
     "sha256": "f92de1aa1e48359cb4fd9a524e691e8c80c522dd4fed7cebdf787bb01b7069aa"
   },
   "plan.task-walk": {
-    "version": "1.4.0",
-    "sha256": "599667c04efa199b94927ac531ea76bd842d7d1b541aa5ab70ac2ec7b8dc8024"
+    "version": "1.5.0",
+    "sha256": "a12ac3d0efb8017b2b39c5f41e165e2b85f3b6c59622b4e67b13138b879664c4"
   },
   "product-plan.open-pages": {
     "version": "1.1.0",
     "sha256": "bd5cc55f7e12655a090d9100e9730a96849d63c4cf18ea266c7f47ab4bdab0d4"
   },
   "product-plan.role": {
-    "version": "1.16.0",
-    "sha256": "20a8cf993701f032b732d4ff49df06dad707e59ae65a2c5840d71a23e8f789ff"
+    "version": "1.18.0",
+    "sha256": "de6d796408b5a81472eddf04026916117282f421693a40eefafd66c70fe913b4"
   },
   "product-research.role": {
     "version": "1.2.0",

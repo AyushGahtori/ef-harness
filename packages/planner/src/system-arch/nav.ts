@@ -95,6 +95,7 @@ function entrancesOf(screens: readonly NavScreen[], contracts: readonly NavContr
   return out;
 }
 
+const ASIDE = /password|passwort|setting|einstellung|account|konto|profile?\b|^\/me\b/i;
 const fixed = (route: string): boolean => !/[:[{*]/.test(route);
 
 function nameOf(route: string): string {
@@ -122,7 +123,8 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
   const signed = screens.filter(signedIn).map((item) => item.route);
   const open = screens.filter((item) => !signedIn(item)).map((item) => item.route);
   const words = (route: string): string => links.find((link) => link.to === route)?.words ?? titles.get(route)!;
-  const home = signed.find(fixed);
+  // After signing in people want what the app is for, not their password or settings.
+  const home = signed.includes("/") ? "/" : (signed.find((route) => fixed(route) && !ASIDE.test(route)) ?? signed.find(fixed));
   // A menu of one entry is no menu. Without a sign-in page, a sign-up page is like any other.
   const publicPages = open.filter((route) => fixed(route) && !(entry(route) && (route !== signUp || signIn !== undefined))).map((route) => ({ route, words: words(route) }));
   const publicMenu = [...publicPages, ...(signed.length > 0 && signIn !== undefined ? [{ route: signIn, words: words(signIn) }] : [])];
@@ -179,6 +181,16 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
   return { starts, pages, publicMenu, signedMenu, signOut, entrances: [signIn, signUp, setup].filter((route) => route !== undefined), links, problems, ...(session === undefined ? {} : { session }) };
 }
 
+/** Whether whoever stands on the link's page surely sees the same link in the menu. */
+function inMenu(nav: NavPlan, link: NavPlan["links"][number]): boolean {
+  const signed = nav.pages.some((page) => page.signedIn);
+  const fromSigned = nav.pages.find((page) => page.route === link.from)?.signedIn === true;
+  // A page open to all, in an app with a sign-in, shows either menu: neither is sure.
+  if (signed && !fromSigned) return false;
+  const menu = fromSigned ? nav.signedMenu : nav.publicMenu;
+  return menu.length > 1 && menu.some((item) => item.route === link.to && item.words === link.words);
+}
+
 /** What whoever draws the menu and the pages is told: the exact links with their words. */
 export function navLines(nav: NavPlan, frame: string): string[] {
   if (nav.pages.length < 2) return [];
@@ -190,7 +202,8 @@ export function navLines(nav: NavPlan, frame: string): string[] {
   return [
     `Menu (${frame}, on every page): ${signed ? "signed out: " : ""}${list(nav.publicMenu)}.${signed ? ` Signed in: ${list(nav.signedMenu)}${nav.signOut ? `, and ${leave}` : ""}.` : ""} ${nav.starts.join(" ")}`,
     ...(nav.session === undefined ? [] : [`Signed in or not: the menu and the pages ask GET ${nav.session} and go by its answer; they keep no flag of their own in the browser.`]),
-    ...nav.links.map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
+    // A page does not draw a second time what the menu above it already shows.
+    ...nav.links.filter((link) => !inMenu(nav, link)).map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
   ];
 }
 

@@ -23,6 +23,7 @@ describe("the lines that say what a change did", () => {
       "Changed: Our bakes (was See breads and cakes); the customer now signs in",
       'Taken out: Mark orders ready (now for later); the rule "There is no online payment in the app"',
       "Stays: Order for pickup",
+      "Nothing you entered is deleted, also not for what is taken out.",
     ]);
     expect(lines.join("\n")).not.toMatch(/CAP-|RULE-/);
   });

@@ -17,7 +17,8 @@ const numberOf = (requirementId: string): number => Number(/\d+$/.exec(requireme
 const stepName = (requirementId: string): string => `standup${String(numberOf(requirementId))}`;
 
 export function replanModel(options: { readonly fail?: () => string | null } = {}) {
-  const state = { shape: FIRST, silentWorkers: false };
+  // `extraField`: the feature whose table has one more column and whose steps ask for one thing more.
+  const state = { shape: FIRST, silentWorkers: false, extraField: null as string | null, unmet: null as string | null };
   const steps = new Map<string, Set<string>>();
 
   const reply = (value: unknown): Said => ({ text: JSON.stringify(value) });
@@ -52,7 +53,7 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
       }));
       base.entities = features.map((slug) => ({
         id: `entity:${slug}_note`, table: `${slug}_notes`, owner: featureId(slug), relations: [],
-        fields: [{ name: "id", type: "text", required: true, unique: true }, { name: "body", type: "text", required: true }],
+        fields: [{ name: "id", type: "text", required: true, unique: true }, { name: "body", type: "text", required: true }, ...(state.extraField === slug ? [{ name: "title", type: "text", required: false }] : [])],
       }));
       base.routes = [{ kind: "page_route", value: "/", owner: featureId(features[0]!) }];
       base.diagrams = [
@@ -88,9 +89,11 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
 
   function featurePlan(input: { featureId: string; requirements: { id: string }[] }) {
     const slug = input.featureId.slice(2).toLowerCase();
+    const mark = state.unmet === slug ? "!" : "";
     const unit = (id: string, requirementIds: string[], file: string, name: string) => ({
       id, kind: "unit", requirement_ids: requirementIds, visibility: "visible", entry_point: file, export_name: name,
-      example: { input: "x", expected: `"${name}:x"`, assertion: `expect(${name}("x")).toBe("${name}:x")` },
+      // `unmet`: a feature whose checks now expect what its code does not give, and no worker of the stand-in writes.
+      example: { input: "x", expected: `"${name}:x${mark}"`, assertion: `expect(${name}("x")).toBe("${name}:x${mark}")` },
     });
     const own = new Set<string>();
     steps.set(slug, own);
@@ -100,7 +103,7 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
       const file = `src/${slug}/${name}.ts`;
       return {
         id: `task-${slug}-${name}`, goal: `Add the ${slug} step ${name}`, files: [file], touches: ["route"], requirements: [requirement.id],
-        depends_on: [], level: "Junior", behaviors: [`${name} returns its input tagged with its name`], task_type: "leaf",
+        depends_on: [], level: "Junior", behaviors: [`${name} returns its input tagged with its name${state.extraField === slug ? ", also an input with spaces" : ""}`], task_type: "leaf",
         checks: [unit(`visible-${slug}-${name}`, [requirement.id], file, name)], contract_ids: [], entity_ids: own.size === 1 ? [`entity:${slug}_note`] : [], exports: [name],
       };
     });

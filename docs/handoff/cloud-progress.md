@@ -172,7 +172,9 @@ Where the two days stand (update this list):
 - A fresh review found eight faults in the first day's work; all fixed. The plan check acts on structure only (0 false alarms in seven correct plans, 75 of 114 planted faults); what rests on words goes to the walk to judge.
 - Interview: "come or not" was read as a denial and lost the purpose; fixed. A password is recommended, not an e-mail link.
 - In: start file, READ ME FIRST, package installs without EF's keys, safe plan changes (helper finishing), README, SECURITY, CONTRIBUTING, CHANGELOG.
-- Open: judo club plan (running), stock list, German app (A8), one app built on the new code (B4), the desktop walk on GitHub's Windows machine (B5), example plan and real pictures in the README (B8), freeze (B9).
+- Stock list plan (code 27b45874): ready after 88 calls, 22 tasks (15 of features), nothing contradicts the answers. It showed: corrections nobody can make, "open it on your phone" in an app only one computer opens, the save limit of 10 stopping a busy owner, a detail page the final check could not open. All fixed since.
+- Since then also in: the plan is walked through before the task texts are written, that walk sees what other features build, sign-out ends on the server, EF asks in the owner's language, one item too many or too few no longer costs a call.
+- Open: judo club plan (old code, last texts), German garden club (running on newer code, then built: B4), the desktop walk on GitHub's Windows machine (B5), example plan and real pictures in the README (B8), freeze (B9).
 - The owner wants to be reminded of the DeepSeek test later. No yes so far: do not use it.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.

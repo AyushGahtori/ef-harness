@@ -14,7 +14,7 @@ const saysTheSame = (a: ProductCapability, b: ProductCapability): boolean =>
   JSON.stringify([a.title, a.actor, a.story, a.acceptance, a.failure_cases]) === JSON.stringify([b.title, b.actor, b.story, b.acceptance, b.failure_cases]);
 
 /**
- * At most four lines: New, Changed, Taken out, Stays. Empty when version 1 is what it was before.
+ * At most five lines: New, Changed, Taken out, Stays, and that data is kept when a thing version 1 did is gone. Empty when version 1 is what it was before.
  */
 export function planChangeLines(before: ProductPlan, after: ProductPlan): string[] {
   const added: string[] = [];
@@ -47,10 +47,14 @@ export function planChangeLines(before: ProductPlan, after: ProductPlan): string
     if (old !== undefined && old.signs_in !== actor.signs_in) changed.push(`the ${actor.name} ${actor.signs_in ? "now signs in" : "no longer signs in"}`);
   }
   if (added.length + changed.length + out.length === 0) return [];
+  // Asked at once by whoever takes something out: what becomes of what was typed into it.
+  const dataStays = before.capabilities.some((old) => inVersionOne(old.priority) && !after.capabilities.some((now) => (sameName(now.id, old.id) || sameName(now.title, old.title)) && inVersionOne(now.priority)));
   return [
     ["New", added],
     ["Changed", changed],
     ["Taken out", out],
     ["Stays", stays],
-  ].flatMap(([label, items]) => ((items as string[]).length === 0 ? [] : [`${label as string}: ${listed(items as string[])}`]));
+  ]
+    .flatMap(([label, items]) => ((items as string[]).length === 0 ? [] : [`${label as string}: ${listed(items as string[])}`]))
+    .concat(dataStays ? ["Nothing you entered is deleted, also not for what is taken out."] : []);
 }

@@ -40,6 +40,7 @@ Check:
 5. Every lookup a step needs is exported by some task. A step that needs a loan's borrower, where the store can only find a borrower by name, is a finding for the store task.
 6. "maybe_wrong", when given, lists places where two texts of the plan may disagree. It was made by comparing words, so many entries are harmless. Read both places. Report one only when two programmers would really build things that do not fit, or a person would see something false.
 7. "texts_written": false means that no step texts exist yet. Judge goals, behaviors, exports, dependencies and contracts, and never report that a text or a detail is missing.
+8. "other_features" is what the tasks of the other features build. What is there is there: a page, a store or a route in that list is never missing and is never built a second time here.
 
 The app's starter already starts the server, opens it on the Wi-Fi, serves the pages and creates the tables: that is never a finding.
 
@@ -49,4 +50,4 @@ Example from a tool library. Task "loan-form" sends {"tool": id} to POST /api/lo
 ${ANSWER}`;
 
 export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.3.0", text: ARCHITECTURE_WALK_TEXT });
-export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.4.0", text: TASK_WALK_TEXT });
+export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.5.0", text: TASK_WALK_TEXT });

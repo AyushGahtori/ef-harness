@@ -72,7 +72,7 @@ describe("planning with a product plan", () => {
       expect(preview.product.assumptions.map((item: { text: string }) => item.text)).toEqual([
         "Any pickup time in opening hours is possible",
         "The pages of the owner are protected by a password.",
-        expect.stringContaining("kept until you remove them"),
+        expect.stringContaining("Names and contact details people give are kept"),
       ]);
       expect(preview.product.later).toEqual([{ title: "Look up older orders", reason: expect.stringContaining("Today's orders are enough") }]);
       expect((await planNow(run)).plan.tasks.length).toBeGreaterThan(0);

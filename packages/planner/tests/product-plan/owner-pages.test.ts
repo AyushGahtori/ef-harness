@@ -1,6 +1,6 @@
 // covers: AREA-PLAN — strangers and a manager in one app: the manager's pages are not left open
 import { describe, expect, it } from "vitest";
-import { architectProductLines, renderProductMd, workerQualityLines, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, type ProductPlanFacts } from "../../src/product-plan/index.js";
+import { architectProductLines, renderProductMd, workerQualityLines, parseProductPlan, protectManagers, usedByOthers, validateProductPlan, withRetentionAssumption, type ProductPlanFacts } from "../../src/product-plan/index.js";
 import { bakeryPlan } from "./bakery.js";
 
 const facts: ProductPlanFacts = { decisions: [{ id: "D1", title: "Accounts", value: "Customers do not need an account", basis: "explicit" }], exclusions: ["no_payments"] };
@@ -42,6 +42,48 @@ describe("owner pages in an app strangers use", () => {
     expect(protectManagers(plan, [])).toEqual(plan);
     expect(usedByOthers(plan)).toBe(false);
     expect(usedByOthers(open())).toBe(true);
+  });
+});
+
+describe("an app one person uses", () => {
+  const alone = (more: object = {}, assumption = "Parts are listed by name") => {
+    const raw = bakeryPlan();
+    const keep = raw.capabilities[1]!;
+    return parseProductPlan({
+      ...raw,
+      ...more,
+      actors: [{ name: "owner", wants: "to keep a list", signs_in: false }],
+      permissions: raw.capabilities.filter((item) => item.priority !== "later" && item.priority !== "no").map((item) => ({ actor: "owner", capability: item.id, action: "do", object: item.title, allowed: true, basis: ["D1"] })),
+      capabilities: raw.capabilities.map((item) => ({ ...item, actor: "owner" })),
+      assumptions: [{ text: assumption, why: "Not said", if_wrong: `Then ${keep.title} changes` }],
+    })!;
+  };
+  const wifi = "Anyone who can open the app's address on the shop's Wi-Fi can see and change the counts; there is no password.";
+
+  it("does not promise the Wi-Fi when only one computer can open it", () => {
+    const said = (text: string): string => validateProductPlan(alone({}, text), facts).join(" ");
+    expect(said(wifi)).toContain('set "own_devices": true');
+    expect(said("The owner uses it on their phone at the shelf")).toContain('"own_devices"');
+    expect(said("It cannot be opened over the Wi-Fi")).not.toContain("own_devices");
+    expect(said("Parts are listed by name")).not.toContain("own_devices");
+    expect(renderProductMd({ plan: alone(), problems: [], sources: {}, screens: true })).toContain("If you want to use it on your phone too, say so");
+  });
+
+  it("is open to their phone behind a password when they need that", () => {
+    const plan = alone({ own_devices: true });
+    expect(usedByOthers(plan)).toBe(true);
+    expect(validateProductPlan(plan, facts).join(" ")).toContain("anyone on the same Wi-Fi could open the app");
+    const locked = protectManagers(plan, []);
+    expect(locked.actors[0]!.signs_in).toBe(true);
+    expect(locked.rules.map((item) => item.id)).toEqual(expect.arrayContaining(["RULE-owner-password", "RULE-owner-first-password"]));
+    expect(architectProductLines(locked, { screens: true, answers: [] }).join("\n")).toContain("People use the app from their own devices");
+  });
+
+  it("is not told how long personal details are kept when it keeps none", () => {
+    const line = "Names and contact details people give are kept";
+    const none = { ...alone(), rules: [{ id: "RULE-none", text: "No personal details of customers are kept.", basis: ["D1"] }], capabilities: [] };
+    expect(JSON.stringify(withRetentionAssumption(none, []))).not.toContain(line);
+    expect(JSON.stringify(withRetentionAssumption({ ...none, rules: [{ ...none.rules[0]!, text: "A phone number is kept with each order." }] }, []))).toContain(line);
   });
 });
 

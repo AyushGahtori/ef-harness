@@ -1,5 +1,5 @@
 /** The checks of section 3. Every message says what to change and where, so one repair round can do it. */
-import { leftOpen, managers, shutsOthersOut, usedByOthers } from "./owner-pages.js";
+import { hosted, leftOpen, managers, opensElsewhere, shutsOthersOut, usedByOthers } from "./owner-pages.js";
 import { unnamedValues, unsettable } from "./owner-values.js";
 import { inVersionOne } from "./parse.js";
 import type { ProductDecision, ProductPlan } from "./types.js";
@@ -44,6 +44,12 @@ export function validateProductPlan(plan: ProductPlan, facts: ProductPlanFacts):
   if (usedByOthers(plan)) {
     for (const line of [...plan.rules.map((rule) => [`rule ${rule.id}`, rule.text]), ...plan.assumptions.map((item, i) => [`assumptions[${String(i)}]`, item.text])]) {
       if (shutsOthersOut(line[1]!)) say(`${line[0]!}: "${line[1]!.slice(0, 100)}" shuts out the others who use the app. Where it runs is not who reaches it: they open it from their own devices on the same network. Change or remove it.`);
+    }
+  }
+  else if (!hosted(plan, facts.decisions.map((item) => item.value))) {
+    const lines = [...plan.rules.map((rule) => [`rule ${rule.id}`, rule.text]), ...plan.assumptions.map((item, i) => [`assumptions[${String(i)}]`, item.text]), ...plan.capabilities.filter((item) => item.priority === "must" || item.priority === "should").map((item) => [`capability ${item.id}`, item.story])];
+    for (const line of lines) {
+      if (opensElsewhere(line[1]!)) say(`${line[0]!}: "${line[1]!.slice(0, 100)}" says the app is opened from another device, but as planned only the computer it runs on can open it. When the owner needs it on a phone or a second device set "own_devices": true, otherwise write it so that it is true for that one computer.`);
     }
   }
   checkLifecycles(plan, say);
@@ -202,14 +208,15 @@ export const ownerSaid = (facts: ProductPlanFacts): string[] => [facts.ownerWord
 
 /** A manager beside others in one app: their pages are not left open unless the owner's own words say so. */
 function checkOpenPages(plan: ProductPlan, facts: ProductPlanFacts, say: (message: string) => void): void {
-  if (usedByOthers(plan)) {
+  if (plan.actors.length > 1 && usedByOthers(plan)) {
     plan.permissions.forEach((item, i) => {
       if (item.allowed && item.reaches === undefined) say(`permissions[${String(i)}]: add "reaches": "own" (only what this actor entered), "others" (what another actor entered), "shared_view" (only looks at what everybody uses) or "shared_change" (changes it).`);
     });
   }
   if (plan.actors.length > 1) checkManagedBy(plan, say);
   for (const { actor, does, other } of managers(plan).filter((item) => !item.actor.signs_in && !leftOpen(plan, item.actor.name, ownerSaid(facts)))) {
-    say(`actors: the ${actor.name} may ${does.slice(0, 3).join(", ") || "manage things"}, in the same app as the ${other}, so anyone who opens those pages could do it too. Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password sees the sign-in instead, and add to "assumptions" that the pages are protected by a password. Only the owner's own words leave them open: "access": [{"actor": "${actor.name}", "open_by": "their exact words"}].`);
+    const others = other === "" ? "\"own_devices\" is true, so anyone on the same Wi-Fi could open the app and change everything." : `the ${actor.name} may ${does.slice(0, 3).join(", ") || "manage things"}, in the same app as the ${other}, so anyone who opens those pages could do it too.`;
+    say(`actors: ${others} Set "signs_in": true for the ${actor.name}, add to one of their capabilities an acceptance case where somebody without the password sees the sign-in instead, and add to "assumptions" that the pages are protected by a password. Only the owner's own words leave them open: "access": [{"actor": "${actor.name}", "open_by": "their exact words"}].`);
   }
 }
 
