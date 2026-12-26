@@ -40,3 +40,9 @@ describe.each(tabs.filter((tab) => tab !== "canvas"))("an empty project on the %
     expect(html).not.toMatch(/ef-pill-badge emerald|glow-emerald|data-tone="green"/);
   });
 });
+
+describe("the Result group", () => {
+  it("opens on the finished app's own card, under a plain name", () => {
+    expect(DASHBOARD_GROUPS.find((group) => group.id === "result")?.pages[0]).toEqual({ id: "ship", label: "Your app" });
+  });
+});

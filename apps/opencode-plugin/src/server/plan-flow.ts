@@ -82,7 +82,8 @@ export function describePlan(summary: PlanSummary, planOnly = false): string {
   const bits = [
     summary.taskCount !== undefined ? `${summary.taskCount} tasks` : undefined,
     summary.peakWorkers !== undefined ? `up to ${summary.peakWorkers} workers at once` : undefined,
-    summary.wallClock ? `about ${summary.wallClock}` : undefined,
+    // The planner's label ("~44 min with 5 parallel workers vs ~193 min sequential") is cut to the time itself.
+    summary.wallClock ? `about ${summary.wallClock.replace(/^~/, "").replace(/ with .*$/, "")}` : undefined,
     summary.estimate === undefined && summary.cost ? `estimated cost ${summary.cost}` : undefined,
   ].filter((bit): bit is string => bit !== undefined);
   const opening = planOnly ? `${PLAN_ONLY_TEXT}. The plan` : "Plan ready";

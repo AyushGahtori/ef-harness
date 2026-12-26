@@ -18,7 +18,8 @@ export const DASHBOARD_GROUPS: readonly DashboardGroup[] = [
   { id: "now", label: "Now", pages: [{ id: "now", label: "Now" }] },
   { id: "plan", label: "Plan", pages: [{ id: "spec-plan", label: "Spec & Plan" }, { id: "canvas", label: "Canvas" }, { id: "xray", label: "X-Ray" }] },
   { id: "build", label: "Build", pages: [{ id: "board", label: "Board" }, { id: "office", label: "Team", also: ["swarm"] }] },
-  { id: "result", label: "Result", pages: [{ id: "preview", label: "Preview" }, { id: "ship", label: "Ship" }, { id: "combination", label: "Combination" }] },
+  // The finished app's card comes first: "Result" opens on "Open my app", not on the developer's preview.
+  { id: "result", label: "Result", pages: [{ id: "ship", label: "Your app" }, { id: "preview", label: "Preview" }, { id: "combination", label: "Combination" }] },
   { id: "system", label: "System", pages: [{ id: "connections", label: "Connections" }, { id: "diagnostics", label: "Diagnostics" }, { id: "models", label: "Models & Budget" }] },
 ];
 
