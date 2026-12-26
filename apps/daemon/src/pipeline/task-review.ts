@@ -121,6 +121,13 @@ async function inBatches<T, R>(items: readonly T[], run: (item: T) => Promise<R>
   return out;
 }
 
+/** An empty patch is an answer: asking the same again only costs money. */
+function changesNothing(patch: unknown): boolean {
+  if (typeof patch !== "object" || patch === null || !Array.isArray((patch as { changeTasks?: unknown }).changeTasks)) return false;
+  const { reasons: _reasons, schema: _schema, ...rest } = patch as Record<string, unknown>;
+  return Object.values(rest).every((value) => value === null || value === undefined || (Array.isArray(value) && value.length === 0));
+}
+
 /** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
   input: TaskReviewInput,
@@ -128,7 +135,7 @@ async function patchFeature(
   blocks: readonly WalkFinding[],
   knownTaskIds: ReadonlySet<string>,
   refused?: string,
-): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string }> {
+): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string; readonly nothing?: true }> {
   const plan = current.featurePlan;
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
@@ -140,6 +147,7 @@ async function patchFeature(
       taskProfile: { kind: "patch_repair" },
       ...(input.signal ? { signal: input.signal } : {}),
     });
+    if (changesNothing(reply.parsed)) return { why: "the planner sees nothing the tasks can change here", nothing: true };
     const patched = applyValidatedPatch(plan, reply.parsed, [], knownTaskIds, {
       requirements: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ id: item.id, title: item.title, text: item.ears })),
       contracts: input.contracts,
@@ -287,6 +295,12 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
       solved.push(...gone);
       if (blocking.length === 0 || gone.length === 0 || back || spent(input.gateway)) break;
     }
+    // A later round is for features where a case still stops. A mere blemish had its repair: it is said, not paid for again.
+    if (round > 1) {
+      const stops = new Set(remaining.filter(({ item }) => item.severity === "blocks").map(({ owner }) => owner));
+      stuck.push(...remaining.filter(({ owner }) => !stops.has(owner)));
+      remaining = remaining.filter(({ owner }) => stops.has(owner));
+    }
     previous = blocking.filter((item) => !byCheck.has(item));
     const groups = new Map<string, Found[]>();
     for (const one of remaining) groups.set(one.owner, [...(groups.get(one.owner) ?? []), one]);
@@ -298,7 +312,7 @@ export async function reviewTasks(input: TaskReviewInput): Promise<PlanningStage
     for (const featureId of groups.keys()) {
       const current = input.completedFeatures[featureId]!;
       let patch = await patchFeature(input, current, faults(featureId), known);
-      if ("why" in patch) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
+      if ("why" in patch && patch.nothing !== true) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
       if ("why" in patch) {
         notUsed(featureId, patch.why);
         continue;
