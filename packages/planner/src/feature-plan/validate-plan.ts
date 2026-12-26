@@ -376,7 +376,7 @@ function assertScreensAndData(document: FeaturePlanDocument, context: PlanContex
   if (untried.length > 0) {
     found.push({
       code: "screen_not_tried",
-      text: `The journey never opens ${untried.map((screen) => screen.route).join(", ")}. Add {"do":"goto","path":"<the page address>"} for each, use what is on the page, and expect what it shows.`,
+      text: `The journey never opens ${untried.map((screen) => screen.route).join(", ")}. Add {"do":"goto","path":"<the page address>"} for each ({id} in the address is the id of what was saved last), use what is on the page, and expect what it shows.`,
     });
   }
   const used = new Set(document.tasks.flatMap((task) => task.entityIds));
