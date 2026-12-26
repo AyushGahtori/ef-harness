@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { ModelGateway } from "../../src/models/model-gateway.js";
 import { fixesForWorker, readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
-import { reviewTasks } from "../../src/pipeline/task-review.js";
+import { reviewBeforeTexts, reviewTasks } from "../../src/pipeline/task-review.js";
 
 const task = (id: string, goal: string, extra: object = {}) => ({
   id, goal, writeScope: [`src/loans/${id}.ts`], files: [`src/loans/${id}.ts`], touches: ["route"], requirementIds: [], dependsOn: [], level: "Junior",
@@ -267,5 +267,56 @@ describe("what code finds contradicting itself in the finished plan", () => {
     const run = await reviewed([], { configured: false, findings: () => [found] });
     expect(run.asked).toEqual([]);
     expect(run.consistency).toEqual([found.plain]);
+  });
+});
+
+describe("the walk before the task texts are written", () => {
+  const early = async (walks: unknown[], check: (goal: string) => string | null = () => null) => {
+    const asked: { label: string; text: string }[] = [];
+    const gateway = {
+      routingSummary: () => ({ configured: true }),
+      adapterForRole: () => ({
+        completeJson: async (call: { activityLabel: string; messages: { text: string }[] }) => {
+          asked.push({ label: call.activityLabel, text: call.messages[0]!.text });
+          return { parsed: call.activityLabel.endsWith("repair") ? patchFor("F-Loans") : walks.shift() };
+        },
+      }),
+    } as unknown as ModelGateway;
+    const completedFeatures = { "F-Loans": { completedAt: 1, featurePlan: planFor("F-Loans"), sealReceipt: {}, workerBriefs: [] } } as never;
+    const goal = (): string => (completedFeatures as any)["F-Loans"].featurePlan.tasks[0].goal as string;
+    const kept: string[] = [];
+    const changed = await reviewBeforeTexts({
+      gateway,
+      stateDb: { writer: { all: () => [] }, getMeta: () => null, setMeta: () => { throw new Error("the first walk records nothing"); } } as never,
+      completedFeatures,
+      requirements: [{ id: "REQ-lend", featureId: "F-Loans", title: "Lend", ears: "When a tool is lent, the app shall keep the loan.", oracleSketch: "" }],
+      contracts: [],
+      keep: () => void kept.push(goal()),
+      check: async () => check(goal()),
+    });
+    return { asked, changed, goal: goal(), kept };
+  };
+
+  it("repairs a hole once and leaves the judging to the walk through the written tasks", async () => {
+    const run = await early([{ findings: [FINDING] }]);
+    expect(run.asked.map((call) => call.label)).toEqual(["F-Loans · first walk-through", "F-Loans · walk repair"]);
+    expect(run.asked[0]!.text).toContain('"texts_written":false');
+    expect(run.changed).toBe(1);
+    expect(run.goal).toBe("Send toolId to POST /api/loans.");
+  });
+
+  it("asks once and changes nothing when the walk works, or only finds a blemish", async () => {
+    for (const findings of [[], [{ ...FINDING, problem: "The button has no colour.", severity: "weak" }]]) {
+      const run = await early([{ findings }]);
+      expect(run.asked).toHaveLength(1);
+      expect(run.changed).toBe(0);
+    }
+  });
+
+  it("keeps the plan as it was when the checks refuse the repair", async () => {
+    const run = await early([{ findings: [FINDING] }], (goal) => (goal.includes("toolId") ? "traceability_gate_failed: no" : null));
+    expect(run.changed).toBe(0);
+    expect(run.goal).toBe(form.goal);
+    expect(run.kept.at(-1)).toBe(form.goal);
   });
 });

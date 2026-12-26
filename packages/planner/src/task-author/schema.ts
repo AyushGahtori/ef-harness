@@ -13,6 +13,9 @@ export const TASK_DETAIL_LIMITS = {
   invariants: { min: 3, max: 6 },
 } as const;
 
+/** The writer aims at the numbers above. One edge case more is no reason to pay for the text again; this many is. */
+const TOO_MANY = { steps: 12, edgeCases: 12, invariants: 10 } as const;
+
 export interface ScopeStep {
   readonly title: string;
   /** A concrete file inside the task's write scope. */
@@ -99,9 +102,9 @@ export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_
   }));
   const acceptance = typeof raw.acceptance === "string" ? raw.acceptance.trim() : "";
   if (acceptance === "") errors.push("acceptance must be a non-empty sentence");
-  range(steps.length, { min: minSteps, max: TASK_DETAIL_LIMITS.steps.max }, "scope_steps", errors);
-  range(edgeCases.length, TASK_DETAIL_LIMITS.edgeCases, "edge_cases", errors);
-  range(invariants.length, TASK_DETAIL_LIMITS.invariants, "invariants", errors);
+  range(steps.length, { min: minSteps, max: TASK_DETAIL_LIMITS.steps.max }, TOO_MANY.steps, "scope_steps", errors);
+  range(edgeCases.length, TASK_DETAIL_LIMITS.edgeCases, TOO_MANY.edgeCases, "edge_cases", errors);
+  range(invariants.length, TASK_DETAIL_LIMITS.invariants, TOO_MANY.invariants, "invariants", errors);
   if (errors.length > 0) return { detail: null, errors };
   return {
     detail: {
@@ -118,8 +121,8 @@ export function parseTaskDetail(raw: unknown, minSteps: number = SMALL_TASK_MIN_
   };
 }
 
-function range(count: number, limit: { readonly min: number; readonly max: number }, label: string, errors: string[]): void {
-  if (count < limit.min || count > limit.max) errors.push(`${label} has ${String(count)} items, need ${String(limit.min)} to ${String(limit.max)}`);
+function range(count: number, limit: { readonly min: number; readonly max: number }, tooMany: number, label: string, errors: string[]): void {
+  if (count < limit.min || count > tooMany) errors.push(`${label} has ${String(count)} items, need ${String(limit.min)} to ${String(limit.max)}`);
 }
 
 function list<T>(value: unknown, label: string, errors: string[], read: (item: Record<string, unknown>, at: string) => T): T[] {
