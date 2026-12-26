@@ -30,12 +30,16 @@ export interface FollowedStatus {
   readonly connected: boolean;
   readonly busy?: boolean | undefined;
   readonly backend: { readonly state: string };
+  readonly models?: { readonly known: boolean; readonly roleModels: number; readonly connections: number } | undefined;
 }
 
 /** Whether the header can stay as it is until an event says otherwise. A failed start waits for the person's Retry. */
 export function statusSettled(status: FollowedStatus): boolean {
   if (status.backend.state === "failed") return true;
-  return status.connected && status.busy !== true;
+  // With no AI connected yet, ask on: a key saved on the Connections page sends no event, and the "Connect a model"
+  // line would stay after the person had connected one.
+  const unconnected = status.models?.known === true && status.models.roleModels === 0 && status.models.connections === 0;
+  return status.connected && status.busy !== true && !unconnected;
 }
 
 /** Asks a folder again while its last status is not settled. One pending ask per folder, however many answers arrive. */
