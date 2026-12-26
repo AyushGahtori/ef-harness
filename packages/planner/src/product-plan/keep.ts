@@ -304,6 +304,7 @@ export function keepSettings(before: ProductPlan, plan: ProductPlan): ProductPla
     ...plan,
     ...(plan.managed_by === undefined && named ? { managed_by: before.managed_by, ...(before.nobody_manages ? { nobody_manages: before.nobody_manages } : {}) } : {}),
     ...(plan.runs_on === undefined && before.runs_on !== undefined ? { runs_on: before.runs_on } : {}),
+    ...(plan.own_devices === undefined && before.own_devices !== undefined ? { own_devices: before.own_devices } : {}),
     ...(plan.access === undefined && before.access !== undefined && !closed ? { access: before.access } : {}),
   };
 }
