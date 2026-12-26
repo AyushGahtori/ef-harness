@@ -147,6 +147,32 @@ describe("a change typed before the build", () => {
     expect(await points()).toBe(1);
   });
 
+  it("keeps every feature plan when something new is added, and none when a change cannot be placed", async () => {
+    const { revisePlan } = await import("../../src/chat/plan-revision.js");
+    const { loadCheckpoint, patchStage } = await import("../../src/resume/checkpoint-store.js");
+    const { profile, workspace } = await seed("plan_preview");
+    const opened = openHarnessDatabases(globalDatabasePath(profile), stateDatabasePath(profile), "0.0.0");
+    const projects = new ProjectRuntimeManager({ profileDir: profile, appVersion: "0.0.0", broker: opened.broker });
+    try {
+      const runtime = await projects.openProject({ workspaceDir: workspace });
+      const dir = path.dirname(runtime.stateDbPath);
+      const ids = { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: "h" };
+      const plan = async (kind: "add" | "change"): Promise<string[]> => {
+        patchStage(dir, ids, { stage: "planning", featureId: "F-Orders", feature: { completedAt: 1, inputsHash: "x", featurePlan: { featureId: "F-Orders" }, sealReceipt: {}, workerBriefs: [], hiddenChecks: [] } as never, now: 1 });
+        await revisePlan({ runtime, text: `a ${kind}`, sorted: { kind, targets: [] }, pipeline: { isRunning: () => false, stop: async () => undefined, retry: async () => undefined } });
+        const loaded = loadCheckpoint(dir, runtime.workItemId);
+        return loaded.ok ? Object.keys(loaded.checkpoint.stages.planning?.completedFeatures ?? {}) : [];
+      };
+      expect(await plan("add")).toEqual(["F-Orders"]);
+      expect(await plan("change")).toEqual([]);
+    } finally {
+      projects.close();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+    }
+  });
+
   it("is told apart from a change to a build that was already started", () => {
     expect(planIsRevisable("stopped", false)).toBe(true);
     expect(planIsRevisable("stopped", true)).toBe(false);
