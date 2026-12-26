@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { openProjectStateDb } from "@ef-harness/db";
 import { describe, expect, it, vi } from "vitest";
 import { answerQuestions, planEnd, planNow, projectDir, sendIdea, settled, snapshot, waitFor } from "./gate-steps.js";
 import { bootRun, type GateRun } from "./scripted-host.js";
@@ -25,15 +26,25 @@ function filesUnder(dir: string, prefix = ""): [string, string][] {
   });
 }
 
-function records(run: GateRun, sql: string): Record<string, unknown>[] {
+function stateFile(run: GateRun): string {
   const profile = path.join(path.dirname(run.workspaceDir), "profile");
-  const file = fs.readdirSync(profile, { recursive: true, encoding: "utf8" }).find((name) => /^projects[\\/]proj-[^\\/]+[\\/]state\.db$/.test(name))!;
-  const db = new DatabaseSync(path.join(profile, file), { readOnly: true });
+  return path.join(profile, fs.readdirSync(profile, { recursive: true, encoding: "utf8" }).find((name) => /^projects[\\/]proj-[^\\/]+[\\/]state\.db$/.test(name))!);
+}
+
+function records(run: GateRun, sql: string): Record<string, unknown>[] {
+  const db = new DatabaseSync(stateFile(run), { readOnly: true });
   try {
     return db.prepare(sql).all() as Record<string, unknown>[];
   } finally {
     db.close();
   }
+}
+
+/** Takes every task as built, through the daemon's own connection: a second one would read as a foreign writer. */
+function markBuilt(run: GateRun): void {
+  const projectId = path.basename(path.dirname(stateFile(run)));
+  const db = openProjectStateDb({ rootDir: path.join(path.dirname(run.workspaceDir), "profile"), projectId });
+  db.writer.run("UPDATE task_runtime SET state = 'ACCEPTED' WHERE task IN (SELECT id FROM nodes WHERE kind = 'task')");
 }
 
 async function state(run: GateRun): Promise<State> {
@@ -128,4 +139,21 @@ describe.each([
       await run.close();
     }
   });
+});
+
+it("does not open built work again when something is added", async () => {
+  const run = { ...(await bootRun({ answer: shopModel().answer })), idea: SHOP_IDEA };
+  try {
+    await sendIdea(run);
+    await answerQuestions(run);
+    expect((await planEnd(run, 240_000)).available).toBe(true);
+    await settled(run);
+    markBuilt(run);
+    await change(run, ASK.add);
+    const open = records(run, "SELECT task FROM task_runtime WHERE state = 'READY'").map((row) => String(row.task));
+    expect(open).toContain("task-hours-work");
+    expect(open.filter((task) => task === "task-orders-work" || task === "task-products-work")).toEqual([]);
+  } finally {
+    await run.close();
+  }
 });

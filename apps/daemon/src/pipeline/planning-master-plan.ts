@@ -607,10 +607,25 @@ export function persistCompiledTaskBrief(
   }
 
   const rev = kg.currentRevision();
+  // What is built and still asks for the same work stays built: planning again must not build it a second time.
+  const built = existing !== null && existing !== undefined && sameWork(parseJsonRecord(existing.fields).brief_packet, info.packet);
   self.stateDb.writer.run(
-    `UPDATE task_runtime SET state = 'READY', level = ?, updated_rev = ? WHERE task = ?`,
-    [info.level, rev, taskId],
+    `UPDATE task_runtime SET state = CASE WHEN ? AND state IN ('ACCEPTED', 'MERGED_TO_FEATURE') THEN state ELSE 'READY' END, level = ?, updated_rev = ? WHERE task = ?`,
+    [built ? 1 : 0, info.level, rev, taskId],
   );
+}
+
+/** Without what another feature's change moves: group numbers, and the list of all a person may do. */
+const ownWords = (value: unknown): string => String(value).replace(/LEAFGROUP-\d+/g, "LEAFGROUP").replace(/ May: [^.]*\./g, "");
+
+/** Whether two briefs ask a worker for the same: the goal, the files, the checks and every line it must meet. */
+function sameWork(before: unknown, after: unknown): boolean {
+  const work = (packet: unknown): string | null => {
+    const brief = packet as { readonly goal?: unknown; readonly write_scope?: unknown; readonly checks_visible?: unknown; readonly checks_hidden_count?: unknown; readonly must?: readonly { readonly id?: unknown; readonly text?: unknown }[] } | null | undefined;
+    return brief?.must ? JSON.stringify([brief.goal, brief.write_scope, brief.checks_visible, brief.checks_hidden_count, brief.must.map((item) => [ownWords(item.id), ownWords(item.text)])]) : null;
+  };
+  const was = work(before);
+  return was !== null && was === work(after);
 }
 
 export function buildDependencyGraph(
