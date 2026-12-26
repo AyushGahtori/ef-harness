@@ -179,6 +179,16 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
   return { starts, pages, publicMenu, signedMenu, signOut, entrances: [signIn, signUp, setup].filter((route) => route !== undefined), links, problems, ...(session === undefined ? {} : { session }) };
 }
 
+/** Whether whoever stands on the link's page surely sees the same link in the menu. */
+function inMenu(nav: NavPlan, link: NavPlan["links"][number]): boolean {
+  const signed = nav.pages.some((page) => page.signedIn);
+  const fromSigned = nav.pages.find((page) => page.route === link.from)?.signedIn === true;
+  // A page open to all, in an app with a sign-in, shows either menu: neither is sure.
+  if (signed && !fromSigned) return false;
+  const menu = fromSigned ? nav.signedMenu : nav.publicMenu;
+  return menu.length > 1 && menu.some((item) => item.route === link.to && item.words === link.words);
+}
+
 /** What whoever draws the menu and the pages is told: the exact links with their words. */
 export function navLines(nav: NavPlan, frame: string): string[] {
   if (nav.pages.length < 2) return [];
@@ -190,7 +200,8 @@ export function navLines(nav: NavPlan, frame: string): string[] {
   return [
     `Menu (${frame}, on every page): ${signed ? "signed out: " : ""}${list(nav.publicMenu)}.${signed ? ` Signed in: ${list(nav.signedMenu)}${nav.signOut ? `, and ${leave}` : ""}.` : ""} ${nav.starts.join(" ")}`,
     ...(nav.session === undefined ? [] : [`Signed in or not: the menu and the pages ask GET ${nav.session} and go by its answer; they keep no flag of their own in the browser.`]),
-    ...nav.links.map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
+    // A page does not draw a second time what the menu above it already shows.
+    ...nav.links.filter((link) => !inMenu(nav, link)).map((link) => `The page ${link.from} has a link "${link.words}" to ${link.to}.`),
   ];
 }
 

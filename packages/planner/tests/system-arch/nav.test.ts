@@ -48,6 +48,15 @@ describe("how people get around", () => {
     expect(navLines(navPlan([screen("/")], []), "src/App.tsx")).toEqual([]);
   });
 
+  it("does not ask a page for a link the menu already shows there", () => {
+    const open = navPlan([screen("/", { title: "Tasks" }), screen("/done", { reached_from: [{ from: "/", words: "Done list" }] })], []);
+    expect(navLines(open, "src/App.tsx").join("\n")).toContain('"Done list" to /done');
+    expect(navLines(open, "src/App.tsx").join("\n")).not.toContain('has a link "Done list"');
+    // Other words are another link than the one in the menu.
+    const other = navPlan([screen("/", { title: "Tasks" }), screen("/done", { reached_from: [{ from: "/", words: "Done list" }, { from: "/", words: "See what is done" }] })], []);
+    expect(navLines(other, "src/App.tsx")).toContain('The page / has a link "See what is done" to /done.');
+  });
+
   it("lets one journey use a link instead of typing the address", () => {
     const journeys = [
       [{ do: "goto", path: "/order" }, { do: "expectText", text: "a" }],
