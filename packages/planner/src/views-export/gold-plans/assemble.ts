@@ -98,6 +98,8 @@ export interface AssembledPlan {
   readonly narrative: readonly NarrativeSectionDoc[];
   /** WP14 content the architect was asked for; each list is empty and `product`/`operations` absent when not given. */
   readonly architect: ArchitectKeys;
+  /** Others open the app on their own devices over the Wi-Fi. */
+  readonly overWifi?: boolean;
   /** Capabilities and rules of the product plan with the tasks that deliver them. Empty without one, and for older plans. */
   readonly asked?: readonly AskedFor[];
 }
@@ -129,7 +131,9 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const adrs = mergeAdrs(active, draft.adrs);
   const env = mergeEnv(active, draft.env_manifest);
   const drafted = mergeRisks(active, draft.risks);
-  const architect = architectKeys(active);
+  // Others open the app over the Wi-Fi: what is said about running it is the start command, not the development server.
+  const overWifi = input.product !== undefined && usedByOthers(input.product.plan) && !hosted(input.product.plan, Object.values(input.product.sources));
+  const architect = overWifi ? forTheOwner(architectKeys(active)) : architectKeys(active);
   const stack = realStack(arrayOf(draft.stack).flatMap(stackRow), input.testCommand !== undefined);
   const topology = isRecord(draft.topology) && Array.isArray(draft.topology.directories)
     ? draft.topology.directories.filter((item): item is string => typeof item === "string")
@@ -172,7 +176,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
     },
     {
       dataFile: entities.length > 0 && input.masterPlan?.brownfield !== true && stack.some((item) => /sqlite/i.test(item.name)),
-      overWifi: usedByOthers(input.product.plan) && !hosted(input.product.plan, Object.values(input.product.sources)),
+      overWifi,
       saveLimit: starterRoutes,
     },
   );
@@ -213,7 +217,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
   const asked = askedFor(input, tasks);
-  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), nav, sides, blocks, asked, entities, contracts: used, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
+  return { ...(input.testCommand !== undefined ? { testCommand: input.testCommand } : {}), nav, sides, blocks, asked, entities, contracts: used, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect, ...(overWifi ? { overWifi } : {}) };
 }
 
 function askedFor(input: GoldPlanInput, tasks: readonly GoldTask[]): AskedFor[] {
@@ -560,6 +564,15 @@ const NOT_ASKED_QUESTIONS = {
  * Reads the WP14 nodes persisted by persist-skeleton.ts. A key the architect left out has no node, so it
  * gets a "Not decided yet" open question here; the renderer prints the same fallback in its section.
  */
+export const SERVES_WIFI = "The start command serves the app on the Wi-Fi: others open it on their own devices at the address it prints.";
+
+function forTheOwner(keys: ArchitectKeys): ArchitectKeys {
+  if (keys.operations === undefined) return keys;
+  const kept = (text: string): string => text.split(/(?<=[.!?])\s+/).filter((sentence) => !/\bdev(?:elopment)? server\b/i.test(sentence)).join(" ");
+  const { environments, deploy, logging, backup, rollback } = keys.operations;
+  return { ...keys, operations: { environments: environments.map(kept).filter(Boolean), deploy: kept(deploy) || SERVES_WIFI, logging: kept(logging), backup: kept(backup), rollback: kept(rollback) } };
+}
+
 function architectKeys(nodes: GoldPlanInput["nodes"]): ArchitectKeys {
   const byRole = (role: string): GoldPlanInput["nodes"] => nodes.filter((node) => node.fields.arch_role === role);
   const productNode = byRole("product")[0];

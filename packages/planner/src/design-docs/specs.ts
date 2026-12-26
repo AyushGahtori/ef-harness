@@ -2,6 +2,7 @@ import { inVersionOne } from "../product-plan/parse.js";
 import { draftWithNodes } from "../views-export/gold-plans/draft-from-nodes.js";
 import {
   assembleGoldPlan,
+  SERVES_WIFI,
   type AssembledPlan,
   type GoldFeature,
 } from "../views-export/gold-plans/assemble.js";
@@ -565,6 +566,7 @@ export function buildDesignDocumentBundle(
       businessRules: arrayOf(draft.rules),
       responseConvention: textOf(draft.response_convention),
       operations: plan.architect.operations ?? null,
+      ...(plan.overWifi ? { reachedBy: SERVES_WIFI } : {}),
     },
     counts: {
       features: plan.features.length,
