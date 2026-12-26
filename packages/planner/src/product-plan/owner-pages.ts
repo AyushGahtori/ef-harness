@@ -34,6 +34,8 @@ const saysWhoManages = (plan: ProductPlan): boolean =>
  */
 export function managers(plan: ProductPlan): Manager[] {
   const using = usingActors(plan);
+  // Alone, but reached over a network: whoever else is on it is the stranger.
+  if (using.length === 1 && plan.own_devices === true) return [{ actor: using[0]!, does: [], other: "" }];
   if (using.length < 2) return [];
   const others = using.filter((actor) => reachesOthers(plan, actor.name));
   let found: ProductActor[];
@@ -144,7 +146,8 @@ export function protectManagers(plan: ProductPlan, said: readonly string[], answ
     const quote = entriesFor(next, actor.name, words).find((entry) => entry.confirmed === true)!.open_by;
     tell(`The pages of the ${actor.name} are open without a password, because you said: "${quote}"`, "You asked for it", "Say that these pages need a password");
   }
-  for (const { actor } of locked) {
+  for (const item of locked) {
+    const { actor } = item;
     const add = (id: string, text: string): void => {
       if (next.rules.some((rule) => isPasswordRule(rule) && rule.text === text)) return;
       // A rule of the owner's with this id stays; EF's gets one of its own.
@@ -170,14 +173,14 @@ export function protectManagers(plan: ProductPlan, said: readonly string[], answ
         "EF was not sure that this means these pages are open to anyone",
         `Say that anyone may open the pages of the ${actor.name} without a password`,
       );
-    } else tell(`The pages of the ${actor.name} are protected by a password.`, "Others use the same app, and you did not say to leave it open", "Say that you want no password, and anyone who can reach the app can see and change what is there");
+    } else tell(`The pages of the ${actor.name} are protected by a password.`, item.other === "" ? "It can be opened from other devices on the same Wi-Fi" : "Others use the same app, and you did not say to leave it open", "Say that you want no password, and anyone who can reach the app can see and change what is there");
   }
   return !saysWhoManages(next) && usingActors(next).length > 1 ? withDecision(next, locked.map((item) => item.actor.name)) : next;
 }
 
-/** Whether more than one kind of person uses it, so it has to be reachable from their own devices. */
+/** Whether it has to be reachable from other devices: more than one kind of person uses it, or one with a phone too. */
 export function usedByOthers(plan: ProductPlan): boolean {
-  return usingActors(plan).length > 1;
+  return usingActors(plan).length > 1 || plan.own_devices === true;
 }
 
 const ONE_MACHINE = /\b(?:loopback|localhost|127\.0\.0\.1)\b|\bonly\b[^.]{0,30}\b(?:on|from) (?:this|that|the(?: owner's)?) (?:one )?computer\b/i;
@@ -185,10 +188,15 @@ const ONE_MACHINE = /\b(?:loopback|localhost|127\.0\.0\.1)\b|\bonly\b[^.]{0,30}\
 /** A line of the plan that would shut others out of an app they are meant to use. */
 export const shutsOthersOut = (text: string): boolean => ONE_MACHINE.test(text);
 
+const OTHER_DEVICE = /\b(?:on|over|from|in|through)\b[^.]{0,30}(?:\bwi-?fi\b|\b(?:local|same|home|shop) network\b)|\bon (?:the|their|his|her|your) (?:[a-z]+(?:'s)? )?(?:phone|tablet|smartphone)\b/i;
+
+/** A line of a plan for one person at one computer that has them open it somewhere else. */
+export const opensElsewhere = (text: string): boolean => text.split(/[;.!?]\s*/).some((part) => OTHER_DEVICE.test(part) && !/\b(?:no|not|never|cannot|nobody|only (?:the|this) computer)\b/i.test(part));
+
 /** Who can open an app that runs on the owner's computer, in the owner's words. */
 export function reachLine(plan: ProductPlan): string {
   const start = "To use it, run \"npm run start\" in the app's folder.";
   return usedByOthers(plan)
     ? `${start} Anyone on the same Wi-Fi as that computer can open it, at the address printed as Network; only the built pages and /api are sent to them. From the internet nobody can: for that it has to be put on a hosting service. EF's Preview shows it on this computer only.`
-    : `${start} Only the computer it runs on can open it.`;
+    : `${start} Only the computer it runs on can open it. If you want to use it on your phone too, say so: then it can be opened on your Wi-Fi and asks for a password.`;
 }

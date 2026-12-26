@@ -121,10 +121,13 @@ export function productRequirements(
 const PERSONAL = /contact_data|personal (?:data|details|information)|\b(?:phone|e-?mail|postal address|home address|date of birth)\b/i;
 const KEPT_FOR = /\b(?:keep|kept|delete|deleted|remove|removed|retain|retained|erase|erased)\b[^.\n]*\b(?:days?|weeks?|months?|years?)\b|\bafter \d+ (?:days?|weeks?|months?|years?)\b[^.\n]*(?:delete|remove|erase)/i;
 
+const NONE_KEPT = /\b(?:no|not any|without|never|none)\b[^.]{0,30}(?:personal|contact|phone|e-?mail|address|date of birth)/i;
+
 /** Whether the app keeps details about people, as far as the answers and the plan say. */
 export function keepsPersonalDetails(plan: ProductPlan, answers: readonly string[] = []): boolean {
   const said = [...answers, ...plan.rules.map((rule) => rule.text), ...plan.capabilities.filter((item) => inVersionOne(item.priority)).map((item) => item.story)];
-  return said.some((line) => PERSONAL.test(line));
+  // "No personal details are kept" is the opposite of keeping them.
+  return said.some((line) => line.split(/(?<=[.!?;])\s+/).some((part) => PERSONAL.test(part) && !NONE_KEPT.test(part)));
 }
 
 /** What the owner or the plan said about how long personal details are kept, or undefined. */
@@ -162,7 +165,7 @@ function alwaysLines(plan: ProductPlan, screens: boolean, answers: readonly stri
         ] as [string, string][])
       : []),
     ...(screens && usedByOthers(plan) && !hosted(plan, answers)
-      ? ([["QUAL-reachable", "Others use the app from their own devices: the start command serves the built pages and /api on the local network and prints the address to open. A development server stays on 127.0.0.1, and no file of the project or its data is ever sent."]] as [string, string][])
+      ? ([["QUAL-reachable", "People use the app from their own devices: the start command serves the built pages and /api on the local network and prints the address to open. A development server stays on 127.0.0.1, and no file of the project or its data is ever sent."]] as [string, string][])
       : []),
     ["QUAL-checked-input", "Everything a person types is checked on the server too: a wrong value is refused with a message that says what to fix, spaces around text are trimmed, and any language and symbols are kept."],
     ...(plan.lifecycles.length > 0 ? ([["QUAL-moves", "A move that the states do not allow is refused on the server and the person is told why."]] as [string, string][]) : []),

@@ -26,6 +26,7 @@ export function parseProductPlan(raw: unknown, fetchedSources: ReadonlySet<strin
     ...(text(raw["nobody_manages"]) === "" ? {} : { nobody_manages: text(raw["nobody_manages"]) }),
     ...(records(raw["removed"]).length > 0 ? { removed: records(raw["removed"]).map((item) => ({ id: text(item["id"]), by: text(item["by"]) })) } : {}),
     ...(["local_machine", "managed_host", "own_servers"].includes(text(raw["runs_on"])) ? { runs_on: text(raw["runs_on"]) as "local_machine" } : {}),
+    ...(typeof raw["own_devices"] === "boolean" ? { own_devices: raw["own_devices"] } : {}),
     nothing_left_out: text(raw["nothing_left_out"]),
     actors: records(raw["actors"]).map((item) => ({
       name: text(item["name"]),
