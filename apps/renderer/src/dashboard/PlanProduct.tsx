@@ -40,6 +40,16 @@ export function ReviewNotes({ notes }: { readonly notes: readonly string[] }) {
 export function Product({ product }: { readonly product: NonNullable<NonNullable<DaemonView["planPreview"]>["product"]> }) {
   return (
     <section className="ef-card ef-notes" aria-label="What version 1 does" data-plan-product="true">
+      {product.changes?.length ? (
+        <div data-plan-changes="true">
+          <h3 className="ef-section-title">What your change does</h3>
+          <ul>
+            {product.changes.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <h3 className="ef-section-title">What version 1 does</h3>
       <ul>
         {product.version1.map((title) => (

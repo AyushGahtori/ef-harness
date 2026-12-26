@@ -125,6 +125,8 @@ export const PlanProductSummarySchema = z
     assumptions: z.array(z.object({ text: noteSchema, ifWrong: noteSchema }).strict()).max(60),
     /** What the checks still found wrong in the plan. */
     openPoints: z.array(noteSchema).max(60),
+    /** After a change: what is new, changed, taken out and what stays. */
+    changes: z.array(noteSchema).max(10).optional(),
   })
   .strict();
 export type PlanProductSummary = z.infer<typeof PlanProductSummarySchema>;

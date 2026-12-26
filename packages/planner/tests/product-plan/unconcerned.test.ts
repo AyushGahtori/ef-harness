@@ -39,6 +39,12 @@ describe("a plan made again after a change", () => {
     expect(kept.capabilities.map((item) => item.id)).toEqual(without.capabilities.filter((item) => item.id !== "CAP-mark-ready").map((item) => item.id));
   });
 
+  it("does not let a thing the change takes out stand in the plan that says so", () => {
+    const written = { ...before, removed: [{ id: "CAP-mark-ready", by: "D2" }], rules: [{ ...before.rules[0]!, basis: ["D2"] }] };
+    const kept = keepUnconcerned(before, written, facts("Nobody marks orders any more."));
+    expect(kept.capabilities.map((item) => item.id)).not.toContain("CAP-mark-ready");
+  });
+
   it("changes the people a change concerns, and an assumption it speaks of", () => {
     const written: ProductPlan = {
       ...before,

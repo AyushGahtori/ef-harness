@@ -32,7 +32,7 @@ export function recordPlannedTasks(
 ): RecordedTasks {
   const tasks = plans.flatMap((plan) => [...plan.tasks, plan.integration]);
   const planned = new Set(tasks.map((task) => task.id));
-  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...recordsOfDroppedFeatures(state), ...guessedEndpoints(state)].filter((id) => !planned.has(id)));
+  const replaced = supersede(state, [...renames.map((rename) => rename.from), ...recordsOfDroppedFeatures(state), ...copiesOfDroppedItems(state), ...guessedEndpoints(state)].filter((id) => !planned.has(id)));
   const added: string[] = [];
   let dependencies = 0;
 
@@ -109,6 +109,15 @@ function guessedEndpoints(state: ProjectStateDb): string[] {
           AND json_extract(c.fields, '$.route') LIKE '/%')
         AND NOT EXISTS (SELECT 1 FROM edges l JOIN task_runtime tr ON tr.task = CASE WHEN l.src = e.id THEN l.dst ELSE l.src END
           WHERE l.valid_to_rev IS NULL AND (l.src = e.id OR l.dst = e.id) AND tr.state NOT IN ('DRAFTED', 'READY', 'SUPERSEDED'))`,
+  ) as readonly { readonly id: string }[];
+  return rows.map((row) => row.id);
+}
+
+/** The design's copy of a requirement (`SI-…`) that the plan no longer has would still say it is wanted. */
+function copiesOfDroppedItems(state: ProjectStateDb): string[] {
+  const rows = state.writer.all(
+    `SELECT c.id AS id FROM nodes c JOIN nodes item ON item.id = substr(c.id, 4)
+      WHERE c.kind = 'spec_item' AND c.status = 'active' AND c.id LIKE 'SI-%' AND item.kind = 'spec_item' AND item.status <> 'active'`,
   ) as readonly { readonly id: string }[];
   return rows.map((row) => row.id);
 }
