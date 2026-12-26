@@ -9,6 +9,7 @@ import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import { stackOverviewOf } from "./stack-overview.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
+import { alreadyFits } from "./already-fits.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -646,11 +647,21 @@ export async function runSingleTask(
         });
         if (stop) return holdForModel(self, runtime, task.taskId, stop);
       }
+      // Built before and opened again: the code can be there already, and then the checks say the task is done.
+      const fit = await alreadyFits(self, runtime, git, sandbox, task, plan.checks, baseCommitSha);
+      if (fit.kind === "fits") {
+        self.updateTaskState(runtime.stateDb, task.taskId, "MERGED_TO_FEATURE", null, false);
+        sqlRun(runtime.stateDb, "UPDATE attempts SET state = 'accepted', ended_at = ?, outcome = ? WHERE id = ?", [self.now(), `already_built:${fit.sha}`, attemptId]);
+        self.emit([{ type: "build.task_accepted", payload: { taskId: task.taskId, attemptId, commitSha: fit.sha, featureSha: fit.sha, checkId, requirementId, alreadyBuilt: true } }]);
+        self.activeSessions.delete(attemptId);
+        return { taskId: task.taskId, outcome: "accepted" };
+      }
       // An empty candidate diff must never reach the static audit as a pass.
+      if (fit.kind === "no") self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", fit.why);
       self.emit([
         {
           type: "build.task_failed",
-          payload: { taskId: task.taskId, attemptId, reason: "empty_candidate_diff" },
+          payload: { taskId: task.taskId, attemptId, reason: "empty_candidate_diff", ...(fit.kind === "no" ? { detail: fit.why } : {}) },
         },
       ]);
       self.activeSessions.delete(attemptId);
