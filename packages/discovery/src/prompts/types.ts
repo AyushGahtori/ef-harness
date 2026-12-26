@@ -214,6 +214,8 @@ export interface PromptFailure {
 export interface BatchCriterion {
   readonly id: string;
   readonly questionId: string;
+  /** The question in words: by the id alone a full answer looks like half of one. */
+  readonly text?: string;
   readonly mustAsk?: boolean;
   readonly costly?: boolean;
   readonly hardToReverse?: boolean;

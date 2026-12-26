@@ -198,6 +198,7 @@ export const BATCH_RESOLVE_SCHEMA_GUIDE = [
   '- Top-level keys MUST be ONLY ["proposals", "proposed_gaps"] (one proposal per supplied criterion).',
   '- Every proposal MUST have ALL 11 keys and NO extra keys: criterion, question, status, basis, value, evidence, rule, premises, delegation, conflict, missing_detail.',
   '- status MUST be "settled", "partial", "missing", or "conflict".',
+  '- Judge each criterion by its "text", the question itself, not by its id. Words of the developer that answer that question, or say the same as one of its options, settle it. A finer point nobody asked about is no reason for "partial".',
   '- If status === "settled": basis MUST be "explicit", "derived", or "delegated", and value MUST be non-blank text.',
   '- If status !== "settled": basis MUST be null. If status is "missing" or "conflict", value MUST be null.',
   '- If basis === "delegated": delegation MUST be { "scope": "text", "limits": ["text"], "turn": "turn-XXXX" }; otherwise delegation MUST be null.',
