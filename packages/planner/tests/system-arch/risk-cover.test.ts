@@ -54,4 +54,12 @@ describe("the risks no app may leave unsaid", () => {
     expect(risks[0]).toMatchObject({ id: "risk:data-loss", mitigation: DATA_FILE_STEP });
     expect(risks.map((risk) => risk.mitigation).join(" ")).not.toMatch(/tested/);
   });
+
+  it("gives the copy-the-file text to the risk about losing the data file and to no other", () => {
+    const booking = { id: "risk:cancel", text: "A cancelled booking cannot be restored.", mitigation: "The page asks before cancelling." };
+    const reads = { id: "risk:names", text: "Whoever gets the data file can read the names.", mitigation: "The owner keeps the computer private." };
+    const risks = withOwnRisks({ ...plan, risks: [booking, reads] }, { dataFile: true, overWifi: false });
+    expect(risks.slice(0, 2)).toEqual([booking, reads]);
+    expect(risks.find((risk) => risk.id === "risk:data-file")?.mitigation).toBe(DATA_FILE_STEP);
+  });
 });
