@@ -23,7 +23,7 @@ export function isUntouchedAppFile(content: string): boolean {
   return found !== null && checkValue(text.slice(0, found.index) + text.slice(found.index + found[0].length)) === found[1];
 }
 
-/** Puts the mark after the first `after` lines of the text. */
+/** Puts the mark after the first `after` lines of the text; a negative number counts from the end. */
 function marked(text: string, after: number, open: string, close = ""): string {
   const lines = text.split("\n");
   lines.splice(after, 0, `${open} EF file, check value ${checkValue(text)}${close}`);
@@ -427,6 +427,7 @@ export function appFiles(facts: AppFacts): Readonly<Record<string, string>> {
     [START_CMD]: marked(CMD_SOURCE, 1, "rem").replaceAll("\n", "\r\n"),
     [START_SH]: marked(SH_SOURCE, 1, "#"),
     [START_SCRIPT]: marked(SCRIPT_SOURCE, 0, "//"),
-    [READ_ME]: marked(readMe(facts), 1, "<!--", " -->"),
+    // The mark is the last line: an editor that shows it as it is must not greet the reader with it.
+    [READ_ME]: marked(readMe(facts), -1, "<!--", " -->"),
   };
 }

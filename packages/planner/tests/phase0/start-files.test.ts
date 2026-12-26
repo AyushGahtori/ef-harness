@@ -24,6 +24,12 @@ describe("the start files of a built app", () => {
     expect(files[START_SH]).not.toContain("\r");
   });
 
+  it("start the page with words for the person, not with EF's check value", () => {
+    const lines = files[READ_ME]!.trimEnd().split("\n");
+    expect(lines.slice(0, 3).join(" ")).not.toContain("check value");
+    expect(lines.at(-1)).toMatch(/^<!-- EF file, check value [0-9a-f]{16} -->$/);
+  });
+
   it("say only what is true for this app", () => {
     const own = files[READ_ME]!;
     expect(own).toContain("http://127.0.0.1:3000/");

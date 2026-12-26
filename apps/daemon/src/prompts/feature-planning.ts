@@ -13,6 +13,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   'level is "Junior" | "Mid" | "Senior".',
   "Something the app does not do (no payment, no sign-in, no other service) is never a task or a module: no function that answers the same for every input.",
   "behaviors is an array of 1 to 6 short, individually verifiable behaviors. A task that covers several related behaviors lists each one.",
+  "How to cut the tasks: one task is one piece of work a person would hand over whole. Thin handlers that use the same store and the same access check (list, change, remove, bring back) are ONE task, as long as it stays within 5 files and 6 behaviors with nothing left out. Work with its own danger stays alone: saving several rows as one, money, passwords and sessions, two people changing the same thing. Each page is a task. A helper used by only one task belongs in that task.",
   "exports lists the names this task makes public to later tasks (for example a function or type name). consumes is [{ \"feature\": \"F-Other\", \"export\": \"name\" }] and may only cite upstream exports supplied in input.architectureContext.upstreamExports.",
   'wiring_needs is optional: [{"kind": "route" | "nav" | "export" | "provider", "path": string, "symbol": string}]. Declare it when a page must appear in the app\'s shared menu or route list, or a provider must wrap the app: path is the page address ("/books") for route and nav, or the module for export and provider. Never list the shared layout, nav or routes file in files; it is connected for you after the features are merged.',
   "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
@@ -47,7 +48,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.18.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.19.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

@@ -3606,6 +3606,7 @@ export class HarnessDaemon {
         text: resumeWithChange.change,
         sorted: { kind: "change", targets: [] },
         pipeline: this.requirePipelineOrchestrator(),
+        beforeChange: () => this.backupBefore(runtime, "plan-change"),
       });
       projectRuntime.completeAssistantTurn(opId, { text: revised.reply, target });
       return {
@@ -3745,9 +3746,9 @@ export class HarnessDaemon {
       let result: Record<string, unknown>;
       if (mode === "revision") {
         const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
-        this.backupBefore(runtime, "plan-change");
         const sorted = await this.requireSteeringHandler().classify(runtime, effectiveText);
-        const revised = await revisePlan({ runtime, text: effectiveText, sorted, pipeline: this.requirePipelineOrchestrator() });
+        const beforeChange = (): void => this.backupBefore(runtime, "plan-change");
+        const revised = await revisePlan({ runtime, text: effectiveText, sorted, pipeline: this.requirePipelineOrchestrator(), beforeChange });
         projectRuntime.completeAssistantTurn(opId, { text: revised.reply, target });
         result = {
           accepted: true,

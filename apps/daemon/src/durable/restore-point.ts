@@ -16,7 +16,8 @@ import {
   restoreVacuumBackup,
 } from "@ef-harness/db";
 import { execGit } from "../execution/git-exec.js";
-import { backupWithCode, readCode, type CodeRecord } from "./code-record.js";
+import { checkpointFolder, dropHeldCheckpoints } from "../resume/checkpoint-store.js";
+import { backupWithCode, CHECKPOINTS_IN_COPY, readCode, type CodeRecord } from "./code-record.js";
 
 export interface RestorePoint {
   readonly id: string;
@@ -231,6 +232,29 @@ async function keepUnknownFeatureBranches(dbPath: string, workspaceDir: string, 
   return { keptBranches, notKept, note: `These branches of the earlier build could not be renamed, so the next build would go on from them: ${names}.` };
 }
 
+/** The folders of the plan files that hold only what EF writes, one file per part of the plan. */
+const WRITTEN_PER_PART = ["tasks", "features", "diagrams"];
+
+/**
+ * The plan files become the copy's: a file written for a part the copy does not have would still say it is planned.
+ * The present files were saved just before, so nothing is lost. The saved planning steps go back with them.
+ */
+function putPlanBack(copy: string, planDir: string, dataDir: string): void {
+  for (const folder of WRITTEN_PER_PART) {
+    const current = path.join(planDir, folder);
+    if (!fs.existsSync(current) || !fs.existsSync(path.join(copy, folder))) continue;
+    for (const name of fs.readdirSync(current)) {
+      if (!fs.existsSync(path.join(copy, folder, name))) fs.rmSync(path.join(current, name), { recursive: true, force: true });
+    }
+  }
+  const steps = path.join(copy, CHECKPOINTS_IN_COPY);
+  fs.cpSync(copy, planDir, { recursive: true, force: true, filter: (source) => path.basename(source) !== CHECKPOINTS_IN_COPY });
+  if (!fs.existsSync(steps)) return;
+  dropHeldCheckpoints(dataDir);
+  fs.rmSync(checkpointFolder(dataDir), { recursive: true, force: true });
+  fs.cpSync(steps, checkpointFolder(dataDir), { recursive: true });
+}
+
 /**
  * Puts a copy back. `close` must release the database before it is replaced. The chosen copy is set aside first, because
  * saving the current state can push the oldest copy out.
@@ -256,7 +280,7 @@ export async function restorePoint(input: {
     backupWithCode({ dbPath: input.dbPath, backupsDir, step: "restore", planDir, workspaceDir: input.workspaceDir });
     await input.close();
     await restoreVacuumBackup(input.dbPath, aside);
-    if (hadPlans) fs.cpSync(asidePlans, planDir, { recursive: true, force: true });
+    if (hadPlans) putPlanBack(asidePlans, planDir, path.dirname(input.dbPath));
     return { restored: input.id, planFiles: hadPlans, ...(await fitCode(input.dbPath, input.workspaceDir, recorded)) };
   } catch (error) {
     // Saving the current state may have pushed the chosen copy out; a restore that failed must be able to run again.
@@ -339,6 +363,6 @@ export async function restoreOverNewerData(input: {
   const hadPlans = fs.existsSync(planCopyOf(source));
   if (fs.existsSync(planDir)) fs.cpSync(planDir, path.join(keptIn, "plans"), { recursive: true });
   await restoreVacuumBackup(input.dbPath, source);
-  if (hadPlans) fs.cpSync(planCopyOf(source), planDir, { recursive: true, force: true });
+  if (hadPlans) putPlanBack(planCopyOf(source), planDir, path.dirname(input.dbPath));
   return { restored: input.id, planFiles: hadPlans, keptIn, ...(await fitCode(input.dbPath, input.workspaceDir, readCode(source))) };
 }

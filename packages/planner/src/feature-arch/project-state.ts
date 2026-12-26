@@ -56,12 +56,28 @@ export class FeatureArchitectureSynthesizer {
     // Architecture synthesis is additive: requirements, spec items and edge cases may already
     // exist from discovery, spec expansion or an earlier wave, and must not be re-created.
     const existing = new Set<string>();
-    const existingRows = this.stateDb.writer.prepare("SELECT id FROM nodes").all() as ReadonlyArray<{
+    // A design made again supersedes what the earlier one drafted. A part drafted again under its own id is current again.
+    const superseded = new Set<string>();
+    const existingRows = this.stateDb.writer.prepare("SELECT id, status FROM nodes").all() as ReadonlyArray<{
       id?: unknown;
+      status?: unknown;
     }>;
     for (const row of existingRows) {
-      if (typeof row.id === "string") existing.add(row.id);
+      if (typeof row.id !== "string") continue;
+      existing.add(row.id);
+      if (row.status === "superseded") superseded.add(row.id);
     }
+    const revived = drafted.nodes
+      .filter((node) => superseded.has(node.id))
+      .map((node) => ({
+        op: "update" as const,
+        class: "compatible" as const,
+        id: node.id,
+        title: node.title,
+        text: node.text,
+        status: "active" as const,
+        fields: persistedFields(node.fields),
+      }));
     const nodes = drafted.nodes
       .filter((node) => !existing.has(node.id))
       .map((node) => ({
@@ -91,7 +107,7 @@ export class FeatureArchitectureSynthesizer {
         origin: "planner",
         author: "feature-architect@1",
         summary: `feature architecture wave ${String(request.targetWave)}`,
-        nodes,
+        nodes: [...nodes, ...revived],
         edges: edges.map((edge) => ({ op: "create" as const, src: edge.src, type: edge.type, dst: edge.dst })),
       });
     } catch (error) {
