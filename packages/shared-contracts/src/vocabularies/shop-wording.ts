@@ -237,7 +237,7 @@ export const SHOP_WORDING: Readonly<Record<string, ShopWording>> = {
     "Staying signed in",
     "How long should people stay signed in?",
     "A short time is safer if a phone gets lost.",
-    { short_session: "A short while", logout_all: "Longer, and they can sign out on all their devices", mfa_required: "They also confirm a code each time" },
+    { short_session: "A short while", stay_signed_in: "Until they sign out, or 30 days without use", logout_all: "Longer, and they can sign out on all their devices", mfa_required: "They also confirm a code each time" },
   ),
   "auth.tenant_isolation": wording(
     "Keeping businesses apart",
