@@ -2,21 +2,48 @@
 
 <h1 align="center">EF Harness</h1>
 
-<p align="center">Your AI company that plans, builds and checks your app.</p>
+<p align="center">Say what app you want in your own words. EF asks what it needs to know, plans it, builds it and checks it.</p>
 
-EF Harness is a Windows app. It interviews you until it understands the project, turns that into a plan, then builds the app on your PC with a team of AI workers and checks every piece before merging it.
+EF Harness is a Windows desktop app for people who do not write code. The part it cares about most is the one that usually gets skipped: **a real architecture and a plan you can read, before a single line is written.**
 
-**This is a developer preview. No release has been published yet.** In our own test it took "a simple to-do list app" from the first question to a working app, and later added due dates to it. It also built a small bakery shop with orders. Those tests ran on Linux, with an AI model answering through a test connection. A whole build with a normal AI account on a user's Windows PC has not been shown yet.
+**This is a developer preview. No release has been published yet.** What has and has not been shown is listed [below](#what-has-been-shown).
 
 <p align="center">
   <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
   <img src="docs/brand/screen-new-session-light.png" width="49%" alt="A new session in the light theme">
 </p>
 
-## What it does today
+## How it works
 
-- Asks you questions about your idea, then writes an architecture and a plan you can read before anything is built.
-- Has AI workers write the code in separate Git worktrees, and runs checks on each piece before merging it.
+```mermaid
+flowchart LR
+  A[Your idea] --> B[A few plain questions]
+  B --> C[Product plan:<br/>version 1, what waits, why]
+  C --> D[Architecture:<br/>data, pages, addresses, risks]
+  D --> E[Features and tasks]
+  E --> F[EF walks through its own plan<br/>and repairs the holes]
+  F --> G{You read it<br/>and say go}
+  G --> H[AI workers build,<br/>each in its own copy]
+  H --> I[Every piece is checked,<br/>then merged]
+  I --> J[The whole app is tried<br/>in a browser]
+```
+
+1. **It asks like a person.** "What happens when two people want the same time?", not "Which consistency model?". What you leave open, it decides and tells you.
+2. **It writes the plan down.** You get files you can open: what version 1 does and what waits (`PRODUCT.md`), how the app is built and what can go wrong (`ARCHITECTURE.md`), every decision with its other option and its price (`DECISIONS.md`), and one page per task.
+3. **It checks its own plan.** Code looks for contradictions, and a second AI pass walks through each thing a person will do and looks for the step nobody planned.
+4. **It builds in small pieces.** Each AI worker gets one task and its own Git worktree. A piece is merged only after its checks pass.
+5. **It tries the finished app** by using it in a real browser, and repairs what does not work.
+
+## What has been shown
+
+| | |
+| --- | --- |
+| A to-do list | Built twice from the first question to a working app. Later changes ("change the button text", "add due dates") worked too. |
+| A small bakery with orders | Built end to end. Every feature was tried in a browser. |
+| The Windows installer | Builds, installs and starts on GitHub's Windows machine. |
+| **Not shown yet** | A whole build with a normal, paid AI account, and a build on a user's own Windows PC. |
+
+The builds ran on Linux, with a small AI model answering through a test connection. Numbers, failures and known weak points: [final report](docs/handoff/final-report.md).
 
 ## Know this before you use it
 
@@ -24,7 +51,7 @@ EF Harness is a Windows app. It interviews you until it understands the project,
 - Code that the AI writes runs on your PC with your rights. It is not sandboxed.
 - Your AI provider charges you for what the app uses. Treat the amounts the app shows as estimates and watch your provider's bill.
 - Your idea, answers and code are sent to the AI provider you choose. See the [privacy notice draft](docs/privacy.md).
-- While planning, EF can look up apps like yours with your AI provider's web search (Anthropic API key only). Only the kind of product and common words for it are searched, never your own text. The provider charges for each search. It is on by default; turn it off with "Look things up on the web while planning" in the settings.
+- While planning, EF can look up apps like yours with your AI provider's web search (with an Anthropic or OpenAI API key). Only the kind of product and common words for it are searched, never your own text. The provider charges for each search. It is on by default; turn it off with "Look things up on the web while planning" in the settings.
 
 ## What it needs
 
@@ -42,28 +69,26 @@ When a release exists, it will be on the [releases page](https://github.com/ayus
 | `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) (MIT licence). Its source is copied here by `scripts/packaging/sync-app.mjs` |
 | `scripts/packaging/` | What turns both into one Windows installer |
 
-How to publish a version: [docs/release.md](docs/release.md).
+How to publish a version: [docs/release.md](docs/release.md). How to work on it: [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem: [SECURITY.md](SECURITY.md). What changed: [CHANGELOG.md](CHANGELOG.md).
 
 Tests: `pnpm test` fails on a failing test and only lists time budget overruns, which depend on the machine; `pnpm test:strict` (CI) fails on those too.
 
----
-
-# Architecture
+## The design behind it
 
 These documents are the design behind the app: research, architecture and a task plan live in one versioned knowledge database, AI workers build in isolated Git worktrees, and an independent verifier checks each piece before it is merged. They describe the design, and not all of it is built. The [roadmap](roadmap.md) says what is planned in which order.
 
-## The pattern in one paragraph
+### The pattern in one paragraph
 
 This is not a free-form “agents chatting with agents” system. A deterministic **kernel** (TypeScript, sole writer of a SQLite database) owns all state, budgets, permissions and Git branches. **Planners** (Manager and Senior models) propose decisions, architecture, plans and integrations as typed actions the kernel validates. **Workers** (Junior to Senior models, or another company's agent such as Codex or Claude Code) lease one task at a time with a self-contained brief and a narrow write scope. A **clean verifier** accepts work only from checks written before the code. Agents never trust each other's words; they exchange versioned artifacts.
 
-## Reading order
+### Reading order
 
 1. [architecture.md](architecture.md): the whole design on a few pages.
 2. [build-pipeline.md](build-pipeline.md): from complete information to a finished app, stage by stage.
 3. [roadmap.md](roadmap.md): what is planned in which order.
 4. Topic documents below, as needed.
 
-## Documents
+### Documents
 
 | Area | Documents |
 |---|---|
