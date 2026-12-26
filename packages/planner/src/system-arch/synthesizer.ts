@@ -17,7 +17,7 @@ import { openScreens, withoutEmptyFeatures, withoutSignIn } from "./not-needed.j
 import { mergeFeatures, smallFeatures } from "./feature-size.js";
 import { STARTER_HAS } from "../phase0/handlers.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
-import { openReads, REFUSED_READ, withRefusedReads } from "./protected-reads.js";
+import { openReads, REFUSED_READ, withRefusedReads, withCallersThatCan } from "./protected-reads.js";
 import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
 import {
   buildPlacementInstruction,
@@ -137,7 +137,7 @@ export class SystemArchitectureSynthesizer {
       if (input.product) skeleton = withoutEmptyFeatures(skeleton);
       // Kept merged in every pass, so a split feature is never stored; the architect is still told, and may redo it.
       split = input.product ? smallFeatures(skeleton) : new Map();
-      skeleton = withSessionRead(mergeFeatures(skeleton, split));
+      skeleton = withCallersThatCan(withSessionRead(mergeFeatures(skeleton, split)));
       const fatal = fatalPrecheck(skeleton, input);
       if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
         const found = await this.persistAndCheck(skeleton, input);
