@@ -260,7 +260,12 @@ export function keepReviewLater(before: ProductPlan, plan: ProductPlan, facts?: 
 }
 
 /** The starter already does these: the app listens on the network and `npm run start` starts it. */
-const EF_DOES_IT = /\breachable\b|\b(?:other|another) (?:devices?|phones?|computers?)\b|\bsame (?:wi-?fi|network)\b|\blocal network\b|\bstarts? the (?:running )?(?:app|server)\b/i;
+const DEVICES = "(?:(?:other|another) (?:devices?|phones?|computers?)|(?:the )?(?:same (?:wi-?fi|network)|local network))";
+const EF_DOES_IT = new RegExp(
+  `\\breachable (?:from|on|by|over|to) ${DEVICES}|\\b(?:app|server)\\b (?:is (?:not|never) |)(?:listens?|reachable)\\b(?! \\w+ (?:button|link|page))|` +
+    `\\b(?:reach|open)s? (?:the )?(?:running )?(?:app|server) (?:from|on|over) ${DEVICES}|\\b${DEVICES} (?:cannot|can't|can not) (?:reach|open) (?:the )?(?:app|server)\\b|\\bstarts? the (?:running )?(?:app|server)\\b|\\blisten\\w* on ${DEVICES}`,
+  "i",
+);
 const INTERNET = /\binternet\b|\bhost(?:ed|ing)\b|\bfrom anywhere\b|\boutside the (?:wi-?fi|network|shop|home)\b/i;
 const TITLE_CHARS = 160;
 

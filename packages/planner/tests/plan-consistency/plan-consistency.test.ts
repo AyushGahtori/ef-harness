@@ -35,8 +35,8 @@ const faults: readonly (readonly [CheckLetter, string, Plant, RegExp])[] = [
   ["e", "a change behind the sign-in with no rule", (p) => (p.contracts[1].statuses = p.contracts[1].statuses.slice(0, 2)) && (p.contracts[1].text = "adds a product"), /no rule that asks for a sign-in/],
   ["e", "a table that records no rule", (p) => (p.documents[0].text += "| POST | /api/orders | F-Orders | not recorded |\n"), /not recorded/],
   ["f", "a promised test that no task has", (p) => (p.risks[1].mitigation = "The rollback is tested once before launch."), /no task does it/],
-  ["g", "a second test runner", (p) => task(p, "menu-page").detail.steps.push({ file: "x", title: "Test", detail: "Test it with vitest." }), /One test runner/],
-  ["g", "a library that is not in the stack", (p) => task(p, "order-handler").detail.steps.push({ file: "x", title: "Check", detail: "Validate the body with zod." }), /stack is Node\.js/],
+  ["g", "a second test runner", (p) => task(p, "menu-page").detail.steps.push({ file: "x", title: "Test", detail: "Test it with `vitest`." }), /One test runner/],
+  ["g", "a library that is not in the stack", (p) => task(p, "order-handler").detail.steps.push({ file: "x", title: "Check", detail: "Validate the body with `zod`." }), /stack is Node\.js/],
   ["h", "two results of one action", (p) => (p.features[0].journeyCheck = { ...task(p, "menu-page").checks[1], expected: '"Saved"' }), /from the same action/],
   ["i", "a use without the dependency", (p) => (task(p, "order-handler").dependsOn = []), /does not wait for order-store/],
   ["i", "one file written by two tasks of a wave", (p) => task(p, "menu-page").writeScope.push("src/features/orders/ui/orders-page.tsx"), /writes it too/],
@@ -77,6 +77,21 @@ describe("n: a value that changed between seeing and saving", () => {
     for (const said of ["the same key with other content answers 409", "the page makes a new key whenever the basket changes"]) {
       expect(of(shop({ requestType: `${good.requestType.slice(0, -1)}; idempotencyKey: string }`, statuses: [...good.statuses, { code: 200, when: said }] }), "n"), said).toEqual([]);
     }
+  });
+});
+
+describe("tools are only what is written as code", () => {
+  const saying = (detail: string) => broken((p) => task(p, "menu-page").detail.steps.push({ file: "x", title: "Step", detail }));
+  it("reads no tool out of a sentence", () => {
+    for (const said of ['A coffee named "Mocha".', "One jest a day.", "Sent with express delivery.", "Kept with the moment it was made.", "Filled using the bootstrap rows."]) {
+      expect(of(saying(said), "g"), said).toEqual([]);
+    }
+  });
+  it("reads it from an import, a package.json entry, a command, a settings file and backticks", () => {
+    for (const said of ['import express from "express";', "const e = require('express');", '"express": "^5.0.0"', "npm install express", "Use `express` here."]) {
+      expect(of(saying(said), "g"), said).toHaveLength(1);
+    }
+    for (const said of ["Run npx vitest.", "Add vitest.config.ts.", "import { it } from 'jest'"]) expect(of(saying(said), "g"), said).toHaveLength(1);
   });
 });
 
@@ -130,19 +145,25 @@ describe("the bakery plan with 19 known faults", () => {
     [5, "d", /fromThisComputer/],
     [6, "d", /METHOD\(request: Request.*postOrder|place-order-handler.*METHOD\(request: Request/],
     [7, "c", /check-create-product-api.*no idempotencyKey/],
-    [8, "b", /no cut.*200 rows/],
-    [9, "m", /two identical new orders/],
     [12, "l", /orders\.customer_name/],
-    [14, "m", /No task makes the running app reachable/],
     [15, "j", /P0\.1, P0\.2.*same edge cases/],
     [16, "g", /vitest.*node:test/],
     [10, "n", /POST \/api\/orders.*sees the price.*409/],
+  ];
+  it.each(found)("finds fault %i (check %s)", (_number, check, says) => {
+    expect(said.filter((line) => line.startsWith(`${check} `)).join("\n")).toMatch(says);
+  });
+  // These rest on sentences alone, so they are warnings and start no repair.
+  const warned: readonly (readonly [number, CheckLetter, RegExp])[] = [
+    [8, "b", /no cut.*200 rows/],
+    [9, "m", /two identical new orders/],
+    [14, "m", /No task makes the running app reachable/],
     [11, "n", /api\/orders, sent again.*other content/],
     [17, "f", /restore is tested once/],
     [18, "o", /Which currency/],
   ];
-  it.each(found)("finds fault %i (check %s)", (_number, check, says) => {
-    expect(said.filter((line) => line.startsWith(`${check} `)).join("\n")).toMatch(says);
+  it.each(warned)("finds fault %i (check %s) as a warning only", (_number, check, says) => {
+    expect(all.filter((one) => one.check === check && one.trust === "warn").map(findingText).join("\n")).toMatch(says);
   });
   it("finds fault 13, code words, as a warning only", () => {
     expect(all.filter((one) => one.check === "k" && one.trust === "warn").map(findingText).join("\n")).toMatch(/last_save_wins/);

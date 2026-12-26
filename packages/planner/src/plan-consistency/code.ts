@@ -116,16 +116,30 @@ const LIBRARIES = [
   "express", "fastify", "koa", "hono", "nestjs", "next.js", "nuxt", "svelte", "angular", "vue", "prisma", "drizzle", "sequelize", "typeorm", "mongoose", "mongodb", "postgresql", "postgres", "mysql", "redis",
   "zod", "yup", "joi", "bcrypt", "argon2", "jsonwebtoken", "passport", "tailwind", "bootstrap", "material-ui", "redux", "zustand", "react-router", "axios", "lodash", "date-fns", "moment", "dayjs", "better-sqlite3", "stripe", "nodemailer", "twilio", "socket.io",
 ];
-const RUNNERS: readonly (readonly [string, RegExp])[] = [
-  ["vitest", /\bvitest\b/i],
-  ["node:test", /\bnode:test\b/i],
-  ["jest", /\bjest\b/i],
-  ["mocha", /\bmocha\b/i],
-];
-
 const escaped = (word: string): string => word.replace(/[.+-]/g, "\\$&");
-/** As an import or a tool is written: not the everyday word ("express the price", "a moment"). */
-const named = (library: string): RegExp => new RegExp(`(?:from\\s+['"\`]${escaped(library)}['"\`]|\\b(?:use|uses|using|with|install|import)\\s+(?:the\\s+)?${escaped(library)}\\b|['"\`]${escaped(library)}['"\`]\\s+(?:package|library))`, "i");
+const COMMAND = String.raw`\b(?:npx|(?:npm|pnpm|yarn) (?:install|add|i|exec|dlx)(?: -[\w-]+)*) +`;
+const QUOTE = "['\"`]";
+
+/**
+ * A tool or library counts only where it is written as code: an import or require, a package.json entry, a command, or
+ * the name in backticks. A coffee called "Mocha" and "with express delivery" are neither.
+ */
+const asCode = (name: string): string =>
+  [
+    `(?:\\bfrom|\\bimport|\\brequire\\(|\\bimport\\()\\s*${QUOTE}${name}(?:/[\\w./-]+)?${QUOTE}`,
+    `"${name}"\\s*:\\s*"[~^><=*]?\\d`,
+    `${COMMAND}${name}(?![\\w-])`,
+    `\`${name}\``,
+  ].join("|");
+const named = (library: string): RegExp => new RegExp(asCode(escaped(library)), "i");
+
+/** A test runner is also named by its settings file, and Node's own by its module name or `node --test`. */
+const RUNNERS: readonly (readonly [string, RegExp])[] = [
+  ["vitest", new RegExp(`${asCode("vitest")}|\\bvitest\\.(?:config|workspace)\\.\\w+`, "i")],
+  ["node:test", /\bnode:test\b|\bnode --test\b/i],
+  ["jest", new RegExp(`${asCode("jest")}|\\bjest\\.config\\.\\w+`, "i")],
+  ["mocha", new RegExp(`${asCode("mocha")}|\\.mocharc\\b`, "i")],
+];
 
 function stack(plan: ConsistencyPlan): Finding[] {
   if (plan.stack.length === 0) return [];

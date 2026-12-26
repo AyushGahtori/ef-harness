@@ -1,0 +1,69 @@
+// covers: AREA-PLAN — the run gives the task review the contradiction check, and settles the product plan by the design
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
+import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
+import { openCanvasDaemonSession } from "../../src/canvas/session.js";
+import { createModelGateway } from "../../src/models/model-gateway.js";
+import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
+import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { PlanningStage } from "../../src/pipeline/planning-stage.js";
+import { settleProductPlan } from "../../src/pipeline/product-plan-stage.js";
+import { ResearchStage } from "../../src/pipeline/research-stage.js";
+import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
+import { reviewTasks } from "../../src/pipeline/task-review.js";
+import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
+
+vi.mock("../../src/pipeline/product-plan-stage.js", async (original) => ({ ...(await original<object>()), settleProductPlan: vi.fn() }));
+vi.mock("../../src/pipeline/task-review.js", async (original) => ({ ...(await original<object>()), reviewTasks: vi.fn(async (input: { result: unknown }) => input.result) }));
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const close of cleanup.splice(0).reverse()) close();
+});
+
+describe("a planning run", () => {
+  it("is wired to the checks", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-connected-"));
+    const profileDir = path.join(root, "profile");
+    fs.mkdirSync(path.join(root, "workspace"), { recursive: true });
+    const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "0.1.0-test");
+    cleanup.push(() => {
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    });
+    const projects = new ProjectRuntimeManager({ profileDir, appVersion: "0.1.0-test", broker: opened.broker });
+    cleanup.push(() => projects.close());
+    await projects.createProject({ workspaceDir: path.join(root, "workspace"), title: "Connected" });
+    vi.spyOn(SpecExpansionStage.prototype, "run").mockResolvedValue({
+      status: "complete",
+      expandedSpec: { workItemId: "w", projectId: "p", title: "t", profile: "web_app", touches: [], decisions: [], cells: [], rules: [], requirements: [], fillMetrics: {}, z3Backend: "none", z3Status: "skipped" },
+      matrices: [],
+      readiness: { knownSettled: 0, openMustAsk: 0 },
+      degraded: [],
+    } as never);
+    vi.spyOn(ResearchStage.prototype, "run").mockResolvedValue({ status: "complete", citations: [] } as never);
+    vi.spyOn(ArchitectureStage.prototype, "run").mockResolvedValue({ status: "accepted", revisionId: "arch-1", nodes: [], edges: [] } as never);
+    vi.spyOn(PlanningStage.prototype, "run").mockResolvedValue({ ok: true, status: "accepted", projectId: "p", masterPlan: null, traceability: null, featurePlans: [], tasks: [] } as never);
+    const orchestrator = new PipelineOrchestrator({
+      projectRuntime: projects,
+      modelGateway: createModelGateway({ broker: opened.broker, telemetry: opened.telemetry }),
+      canvasSessionFor: (runtime) => openCanvasDaemonSession({ state: runtime.stateDb, profileDir }),
+      researchNetwork: "denied",
+      disableZ3Wasm: true,
+    });
+
+    // What comes after the review needs a real plan; only the two calls are under test.
+    await orchestrator.runIfReady().catch(() => null);
+
+    expect(settleProductPlan).toHaveBeenCalledTimes(1);
+    const input = vi.mocked(reviewTasks).mock.calls[0]![0];
+    expect(input.findings).toBeTypeOf("function");
+    expect(input.findings!()).toBeNull();
+  }, 30_000);
+});

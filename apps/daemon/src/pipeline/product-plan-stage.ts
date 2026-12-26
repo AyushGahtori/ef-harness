@@ -2,6 +2,7 @@
  * The product plan step at the end of spec expansion: one model call, checks by code, one repair round. Its result is
  * kept in the project and its items are stored as spec_item nodes, so features can implement them.
  */
+import { SHOP_WORDING } from "@ef-harness/shared-contracts";
 import { parseJsonRecord } from "./planning-stage-support.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -150,7 +151,7 @@ export interface ProductPlanInput {
 export async function makeProductPlan(input: ProductPlanInput): Promise<StoredProductPlan | null> {
   const stored = readProductPlan(input.stateDb);
   const decisions: ProductDecision[] = [
-    ...input.expandedSpec.decisions.map((item) => ({ id: item.id, title: item.title, value: item.value, basis: item.basis })),
+    ...input.expandedSpec.decisions.map((item) => ({ id: item.id, title: item.title, value: saidWhole(item.value), basis: item.basis })),
     ...input.changes.map((item) => ({ id: item.id, title: "Change the owner asked for (newer wins)", value: item.text, basis: "explicit" })),
   ];
   const sources = ownerSources(input.stateDb);
@@ -481,6 +482,11 @@ function forModelOf(plan: ProductPlan): ProductPlan {
 }
 
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter((part) => part !== "");
+
+/** "owner_only" says too little on its own: the plan writer is given the whole sentence. */
+export function saidWhole(value: string): string {
+  return value.trim() === "owner_only" ? SHOP_WORDING["auth.needed"]!.options.owner_only! : value;
+}
 
 /** An answer that is an option's id counts by the option's label; an id no question has is nobody's words. */
 function inOwnerWords(stateDb: ProjectStateDb, decisions: readonly ProductDecision[]): ProductDecision[] {

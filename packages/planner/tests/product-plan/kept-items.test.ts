@@ -66,6 +66,13 @@ describe("what comes later, in the owner's words", () => {
     expect(titles[1]).toBe("No reminder is sent");
   });
 
+  it("leaves out only what the starter really does", () => {
+    const stay = ["Staff have no reachable button to add a product.", "A customer cannot change an order from another phone.", "The app has no reachable button for refunds."];
+    const goes = ["Other devices cannot reach the app.", "Nothing starts the server.", "The server does not listen on the local network."];
+    const titles = addLaterItems(plan, [...stay, ...goes].map((problem) => ({ problem, change: "Add it" }))).capabilities.slice(plan.capabilities.length).map((item) => item.title);
+    expect(titles).toEqual(stay.map((one) => one.slice(0, -1)));
+  });
+
   it("says one order for a double tap where the design gives each order a key", () => {
     const two = { ...plan.capabilities[0]!, failure_cases: [{ goes_wrong: "a customer submits the order twice by tapping twice", sees: "the owner sees two identical new orders" }] };
     const calls = [{ method: "POST", route: "/api/orders", requestType: "{ idempotencyKey: string; items: string[] }" }];

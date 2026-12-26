@@ -25,7 +25,8 @@ describe("the first row of a table", () => {
   it("comes from a contract that adds it, or from rows the first start saves", () => {
     const more = [...salon, post("add-hairdresser", "/api/hairdressers")];
     expect(missing([entity("hairdressers", "contract:add-hairdresser"), account("start: one account with the role salon_owner and no password")], more)).toEqual([]);
-    expect(missing([entity("hairdressers", "start: x")], more)).toEqual(["entity:hairdressers"]);
+    expect(missing([entity("hairdressers", "start: Latte")], more)).toEqual([]);
+    expect(missing([entity("hairdressers", "start: ")], more)).toEqual(["entity:hairdressers"]);
   });
 
   it("is repaired, but never stops a plan", () => {
