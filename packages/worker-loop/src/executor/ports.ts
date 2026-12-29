@@ -91,6 +91,8 @@ export interface ModelInvokeOptions {
 
 export type LoopStreamEvent =
   | { type: "text_delta"; text: string }
+  | { type: "reasoning_delta"; text: string }
+  | { type: "heartbeat" }
   | { type: "reasoning_item"; encryptedContent: string; canonicalJson: string }
   | { type: "tool_call"; callId: string; name: string; arguments: Record<string, unknown>; rawArguments: string }
   | { type: "malformed_tool_args"; callId: string; name: string; rawArguments: string; error: string }

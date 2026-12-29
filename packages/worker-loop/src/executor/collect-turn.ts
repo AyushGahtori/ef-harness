@@ -25,6 +25,9 @@ export async function collectModelTurn(
   };
 
   for await (const event of stream) {
+    if (event.type === "heartbeat" || event.type === "reasoning_delta") {
+      continue;
+    }
     if (event.type === "text_delta") {
       text += event.text;
       continue;

@@ -225,6 +225,7 @@ class ChatTranslator implements SseTranslator {
       events.push(...this.flushTools());
     } else if (finish === "length" || finish === "max_tokens") {
       this.stop = "max_tokens";
+      events.push(...this.flushTruncatedTools());
     } else if (finish === "stop") {
       this.stop = "end_turn";
     } else if (finish === "content_filter") {
@@ -245,8 +246,23 @@ class ChatTranslator implements SseTranslator {
     return this.stop;
   }
 
+  private flushTruncatedTools(): StreamEvent[] {
+    if (this.flushed || this.tools.size === 0) return [];
+    this.flushed = true;
+    const events: StreamEvent[] = [];
+    for (const [index, tool] of this.tools) {
+      const callId = tool.id || `call_${index}`;
+      events.push({
+        type: "malformed_tool_args",
+        item: malformedToolArgs(callId, tool.name, tool.raw, "tool arguments truncated at max_tokens limit"),
+      });
+    }
+    return events;
+  }
+
   private flushTools(): StreamEvent[] {
     if (this.flushed || this.tools.size === 0) return [];
+    if (this.stop === "max_tokens") return this.flushTruncatedTools();
     this.flushed = true;
     const events: StreamEvent[] = [];
     for (const [index, tool] of this.tools) {

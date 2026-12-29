@@ -95,11 +95,13 @@ export interface ToolCallItem {
   readonly name: string;
   readonly arguments: Readonly<Record<string, unknown>>;
   readonly rawArguments: string;
+  readonly providerMeta?: Readonly<Record<string, unknown>>;
 }
 
 export type StreamEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
+  | { readonly type: "heartbeat" }
   /** A page the provider's own web search returned in this call. */
   | { readonly type: "search_result"; readonly url: string; readonly title: string; readonly citedText?: string }
   | { readonly type: "reasoning_item"; readonly item: OpaqueReplayItem }
@@ -139,6 +141,7 @@ export interface AssistantToolCall {
   readonly callId: string;
   readonly name: string;
   readonly rawArguments: string;
+  readonly providerMeta?: Readonly<Record<string, unknown>>;
 }
 
 export interface ConversationMessage {
@@ -149,6 +152,10 @@ export interface ConversationMessage {
   readonly toolCallId?: string;
   readonly name?: string;
   readonly toolCalls?: readonly AssistantToolCall[];
+  /** Plain-text reasoning trace to echo back on assistant turns (DeepSeek/Kimi/MiniMax/GLM `reasoning_content`). */
+  readonly reasoningText?: string;
+  /** Structured OpenRouter `reasoning_details` to preserve across multi-turn tool calls. */
+  readonly reasoningDetails?: unknown;
   readonly replayItems?: readonly OpaqueReplayItem[];
   readonly thinkingBlocks?: readonly ThinkingBlock[];
   readonly thoughtParts?: readonly OpaqueReplayItem[];

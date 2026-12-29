@@ -339,4 +339,53 @@ describe("OpenAICompatibleChatAdapter", () => {
       expect(body.temperature).toBeUndefined();
     }
   });
+
+  it("flags truncated tool calls on finish_reason=length as malformed_tool_args and preserves max_tokens stopReason", async () => {
+    await withMock(
+      (res) => {
+        writeSse(
+          res,
+          ": keep-alive\n\n" +
+            sseData({
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    reasoning_content: "checking file...",
+                    tool_calls: [{ index: 0, id: "call_trunc", function: { name: "write_new_file", arguments: '{"path":"a.ts","content":"x"}' } }],
+                  },
+                  finish_reason: "length",
+                },
+              ],
+            }) +
+            "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const events = await collect(
+          adapter.stream(
+            request({
+              model: "deepseek-flash",
+              profile: roster["openrouter-chat"]!,
+              route: "openrouter",
+            }),
+            callOptions(origin),
+          ),
+        );
+        expect(events.some((event) => event.type === "heartbeat")).toBe(true);
+        expect(events.some((event) => event.type === "reasoning_delta")).toBe(true);
+        expect(events.some((event) => event.type === "tool_call")).toBe(false);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "malformed_tool_args",
+            item: expect.objectContaining({
+              callId: "call_trunc",
+              parseError: "tool arguments truncated at max_tokens limit",
+            }),
+          }),
+        );
+        expect(events.at(-1)).toMatchObject({ type: "stop", stopReason: "max_tokens" });
+      },
+    );
+  });
 });

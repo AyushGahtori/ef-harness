@@ -11,7 +11,7 @@ import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { ownTestToRun, testReminder } from "./test-reminder.js";
 import { cachePolicyFor } from "../models/cache-policy.js";
-import { outputCeilingForProvider } from "../models/task-model-policy.js";
+import { OUTPUT_CEILINGS, outputCeilingForProvider } from "../models/task-model-policy.js";
 import { currentModel, findModel, isModelNotFound, modelOutputLimit } from "../models/model-catalog.js";
 import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION } from "../models/model-gateway.js";
 import { apiKeys } from "@ef-harness/providers";
@@ -488,6 +488,7 @@ function createProtocolModelStream(input: {
         lineageKey: `${input.projectId ?? "worker"}:task:${input.taskId ?? "worker"}`,
       });
       let maxAttempts = 2;
+      const effectiveMaxOutputTokens = Math.min(input.profile.maxOutputTokens, OUTPUT_CEILINGS.worker_code);
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const effort = input.reasoningEffort;
         const protocolRequest: ModelTurnRequest = {
@@ -498,8 +499,8 @@ function createProtocolModelStream(input: {
           messages,
           tools: buildToolDefinitions(request.tools),
           replayItems,
-          reservedOutputTokens: input.profile.maxOutputTokens,
-          ...(input.provider === "deepseek" ? { maxOutputTokens: input.profile.maxOutputTokens } : {}),
+          reservedOutputTokens: effectiveMaxOutputTokens,
+          ...(input.provider === "deepseek" ? { maxOutputTokens: effectiveMaxOutputTokens } : {}),
           clientRequestId: attempt === 0 ? request.clientRequestId : `${request.clientRequestId}-retry${String(attempt)}`,
           idempotencyKey: attempt === 0 ? request.idempotencyKey : `${request.idempotencyKey}-retry${String(attempt)}`,
           store: false,
@@ -518,10 +519,17 @@ function createProtocolModelStream(input: {
 
         let emittedOutput = false;
         let transientFailure = false;
+        let visibleTextBuffer = "";
+        let sawAnyToolCall = false;
         try {
         for await (const event of adapter.stream(protocolRequest, callOptions)) {
-          if (event.type === "text_delta") {
+          if (event.type === "reasoning_delta") {
+            yield { type: "reasoning_delta", text: event.text };
+          } else if (event.type === "heartbeat") {
+            yield { type: "heartbeat" };
+          } else if (event.type === "text_delta") {
             emittedOutput = true;
+            visibleTextBuffer += event.text;
             yield { type: "text_delta", text: event.text };
           } else if (event.type === "reasoning_item") {
             const parsed = JSON.parse(event.item.canonicalJson) as Record<string, unknown>;
@@ -532,6 +540,7 @@ function createProtocolModelStream(input: {
             };
           } else if (event.type === "tool_call") {
             emittedOutput = true;
+            sawAnyToolCall = true;
             if (input.onToolCall && input.taskId !== undefined) {
               input.onToolCall({
                 taskId: input.taskId,
@@ -549,6 +558,7 @@ function createProtocolModelStream(input: {
             };
           } else if (event.type === "malformed_tool_args") {
             emittedOutput = true;
+            sawAnyToolCall = true;
             yield {
               type: "malformed_tool_args",
               callId: event.item.callId,
@@ -615,10 +625,22 @@ function createProtocolModelStream(input: {
               outputTokens: event.usage.outputTokens,
             };
           } else if (event.type === "stop") {
+            // Retry DeepSeek's reasoning-only / whitespace-only empty-stop defect (opencode#49673).
+            const emptyStop =
+              event.stopReason === "end_turn" &&
+              !sawAnyToolCall &&
+              visibleTextBuffer.trim().length === 0;
+            if (emptyStop && attempt + 1 < maxAttempts) {
+              transientFailure = true;
+              await new Promise((r) => setTimeout(r, 1_500));
+              break;
+            }
             const mappedReason =
-              event.stopReason === "tool_use" || event.stopReason === "output_budget_cutoff"
-                ? event.stopReason
-                : "end_turn";
+              event.stopReason === "tool_use"
+                ? "tool_use"
+                : event.stopReason === "max_tokens" || event.stopReason === "output_budget_cutoff"
+                  ? "output_budget_cutoff"
+                  : "end_turn";
             yield { type: "stop", stopReason: mappedReason };
           } else if (event.type === "error") {
             const errKind = event.error.kind;

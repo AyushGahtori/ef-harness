@@ -170,7 +170,10 @@ export async function* postProviderStream(
   }
 
   const translator = createTranslator();
-  const parser = new SseByteParser();
+  let sawComment = false;
+  const parser = new SseByteParser(() => {
+    sawComment = true;
+  });
   let streamed = 0;
   let idleHandle: number | null = null;
   const clearIdle = (): void => {
@@ -248,12 +251,19 @@ export async function* postProviderStream(
       clearIdle();
       if (chunk.done) break;
       if (chunk.value) {
-        const crossed = yield* publish(
-          parser.push(chunk.value).flatMap((frame) => translator.push(frame)),
-        );
-        if (crossed) {
-          endSpan("ok", { stopReason: "output_budget_cutoff", outputTokens: streamed });
-          return;
+        const frames = parser.push(chunk.value);
+        if (sawComment) {
+          sawComment = false;
+          yield { type: "heartbeat" };
+        }
+        if (frames.length > 0) {
+          const crossed = yield* publish(
+            frames.flatMap((frame) => translator.push(frame)),
+          );
+          if (crossed) {
+            endSpan("ok", { stopReason: "output_budget_cutoff", outputTokens: streamed });
+            return;
+          }
         }
       }
       armIdle();
