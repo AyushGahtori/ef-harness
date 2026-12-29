@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
+import { ApiKeyGlobalDbConnections } from "@ef-harness/providers";
 import { saveConnectionKey } from "../../src/connections/usage-and-keys.js";
 import { tempDir } from "@ef-harness/test-kit";
 
@@ -58,5 +59,29 @@ describe("connections IPC", () => {
       vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", "");
       await expect(saveConnectionKey(context, params)).rejects.toThrow(/Windows DPAPI/);
     }
+  });
+
+  it("saves another service's key with its address, and a new address replaces the old one", async () => {
+    assertWindowsVaultSvcRunning();
+    if (process.platform !== "win32") {
+      vi.stubEnv("EF_HARNESS_TEST_PLAINTEXT_VAULT", "1");
+    }
+    const rootDir = tempDir("ef-c55-custom");
+    dirs.push(rootDir);
+    const broker = GlobalBrokerDb.open({ root: path.join(rootDir, "global") });
+    const project = openProjectStateDb({ projectId: "custom-address", rootDir: path.join(rootDir, "state"), appVersion: "0.0.0" });
+    closers.push(() => {
+      project.close();
+      broker.close();
+    });
+    const context = { broker, project, profileDir: rootDir };
+    const params = { projectId: "harbor", label: "Mine", rawKey: "test-key-for-a-local-service", provider: "custom" };
+    const addresses = () => new ApiKeyGlobalDbConnections(rootDir, broker).list().map((row) => row.customBaseUrl);
+
+    expect(await saveConnectionKey(context, params)).toMatchObject({ outcome: "rejected" });
+    expect(await saveConnectionKey(context, { ...params, customBaseUrl: "http://127.0.0.1:4177/v1" })).toMatchObject({ outcome: "saved" });
+    expect(addresses()).toEqual(["http://127.0.0.1:4177/v1"]);
+    expect(await saveConnectionKey(context, { ...params, customBaseUrl: "http://127.0.0.1:4178/v1" })).toMatchObject({ outcome: "saved" });
+    expect(addresses()).toEqual(["http://127.0.0.1:4178/v1"]);
   });
 });

@@ -15,6 +15,10 @@
 **Your finished app**
 - It comes with a start file and a page that says how to start it, where the data is and how to copy it.
 
+**Desktop & EF Center**
+- Redesigned the EF Center dashboard with clearer visual hierarchy and one-click Octopus Reef navigation.
+- Dropped features are cleanly removed from the built app without touching saved user data.
+
 **Safety**
 - Project commands and package installs no longer see EF's own settings and keys.
 
