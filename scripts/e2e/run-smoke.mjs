@@ -743,7 +743,12 @@ async function saveKeyIfFull(ctx, projectId) {
     rawKey: PROVIDER_KEY,
     provider: PROVIDER,
   });
-  assertThat(ctx, "vault accepted the provider key", saved?.outcome === "saved", `outcome=${String(saved?.outcome)}`);
+  assertThat(
+    ctx,
+    "vault accepted the provider key",
+    saved?.outcome === "saved",
+    `outcome=${String(saved?.outcome)}${saved?.message ? ` message=${String(saved.message)}` : ""}`,
+  );
   if (BUDGET_USD !== null) {
     const capMicroUsd = Math.round(BUDGET_USD * 1_000_000);
     await rpc(ctx.client, "budget.setCap", { capMicroUsd });

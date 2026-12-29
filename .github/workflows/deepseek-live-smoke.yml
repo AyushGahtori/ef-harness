@@ -35,17 +35,18 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - name: Put test account folders on the fast drive
+      - name: Prepare Windows TEMP and VaultSvc for DPAPI
         shell: pwsh
         run: |
-          $account = Join-Path $env:RUNNER_TEMP 'account'
-          $local = Join-Path $account 'AppData\Local'
-          $roaming = Join-Path $account 'AppData\Roaming'
-          $temp = Join-Path $local 'Temp'
-          New-Item -ItemType Directory -Force -Path $temp, $roaming | Out-Null
-          icacls $account /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          # Keep the runner's real USERPROFILE/APPDATA so Windows DPAPI & Credential Manager work natively.
+          $temp = Join-Path $env:RUNNER_TEMP 'ef-tmp'
+          New-Item -ItemType Directory -Force -Path $temp | Out-Null
+          icacls $temp /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "USERPROFILE=$account", "HOME=$account", "LOCALAPPDATA=$local", "APPDATA=$roaming", "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
+          "TEMP=$temp", "TMP=$temp" >> $env:GITHUB_ENV
+          Start-Service VaultSvc -ErrorAction SilentlyContinue
+          $svc = Get-Service VaultSvc -ErrorAction SilentlyContinue
+          Write-Host "VaultSvc status: $($svc.Status)"
 
       - name: Enable long paths
         run: git config --global core.longpaths true
