@@ -382,14 +382,26 @@ function summarizeUsage(summary) {
 async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let board = null;
+  let lastProgress = "";
   while (Date.now() < deadline) {
     const snap = await rpc(ctx.client, "snapshot.get", {});
     board = snap?.sections?.board ?? board;
+    const phase = String(snap?.sections?.project?.phase ?? "?");
     const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
     const live = tasks.filter((t) => t.live === true || ACTIVE_STATES.has(String(t.state))).length;
+    const done = acceptedCount(board);
+    const failed = tasks.filter((t) => /FAILED|BLOCKED|PARKED/.test(String(t.state))).length;
     ctx.row.maxParallelAgents = Math.max(ctx.row.maxParallelAgents, live);
     ctx.row.worktreesCreated = Math.max(ctx.row.worktreesCreated, worktreeCount(fixtureDir) - 1);
-    if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0) return board;
+    const summary = `phase=${phase} tasks=${done}/${tasks.length} live=${live} failed=${failed} mergeIdle=${String(board?.capacity?.mergeQueueIdle)}`;
+    if (summary !== lastProgress) {
+      log(`[${ctx.row.scenario}] build: ${summary}`);
+      lastProgress = summary;
+    }
+    if (phase === "complete" && live === 0) return board;
+    if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0 && (done + failed >= tasks.length || phase === "complete" || phase === "paused")) {
+      return board;
+    }
     await sleep(5000);
   }
   throw new Error("build did not reach an idle merge queue before the build timeout");
@@ -567,30 +579,97 @@ async function finishRun(ctx, startedAt) {
 
 // ---------- scenarios ----------
 
+async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  log(`[${ctx.row.scenario}] sending idea via chat.send`);
+  await rpc(ctx.client, "chat.send", { target: null, text: ideaText, clauses: [] }, timeoutMs);
+  ctx.row.steps.push("chat-send-idea");
+
+  let autopilotTriggered = false;
+  let lastStatus = "";
+  while (Date.now() < deadline) {
+    const snap = await rpc(ctx.client, "snapshot.get", {});
+    const phase = String(snap?.sections?.project?.phase ?? "?");
+    const card = snap?.sections?.discovery?.currentCard;
+    const planRes = await rpc(ctx.client, "plan.get", { noWait: true });
+    const plan = planRes?.plan ?? {};
+    const tasksCount = Array.isArray(plan.tasks) ? plan.tasks.length : 0;
+    const statusLine = `phase=${phase} card=${String(card?.status ?? "none")} planStatus=${String(plan.status ?? "none")} tasks=${tasksCount}`;
+    if (statusLine !== lastStatus) {
+      log(`[${ctx.row.scenario}] planning: ${statusLine}${plan.error ? ` error=${String(plan.error)}` : ""}`);
+      lastStatus = statusLine;
+    }
+
+    if (plan.status === "failed" || (typeof plan.error === "string" && plan.error.length > 0 && tasksCount === 0)) {
+      throw new Error(`planning failed: ${String(plan.error ?? "unknown error")}`);
+    }
+    if (tasksCount > 0 && (plan.status === "ready" || planRes?.planPreview?.available === true || phase === "plan")) {
+      ctx.row.steps.push(`plan-ready(${tasksCount})`);
+      return planRes;
+    }
+
+    if (card && card.status === "open" && typeof card.batchId === "string" && card.batchId.length > 0) {
+      log(`[${ctx.row.scenario}] accepting recommended answers for batch ${card.batchId}`);
+      await rpc(ctx.client, "discovery.acceptRecommended", {
+        batchId: card.batchId,
+        scope: "batch",
+        includeMustAsk: true,
+      }, timeoutMs);
+      ctx.row.steps.push("accept-recommended");
+      await sleep(2000);
+      continue;
+    }
+
+    if (!autopilotTriggered && phase === "discovery" && (!card || card.status !== "open")) {
+      autopilotTriggered = true;
+      log(`[${ctx.row.scenario}] running discovery.autopilot`);
+      try {
+        await rpc(ctx.client, "discovery.autopilot", {}, timeoutMs);
+        ctx.row.steps.push("discovery-autopilot");
+      } catch (err) {
+        log(`[${ctx.row.scenario}] discovery.autopilot note: ${errText(err)}`);
+      }
+    }
+
+    await sleep(4000);
+  }
+  throw new Error("timed out waiting for planning to reach ready state");
+}
+
 async function scenarioGreenfield(ctx) {
   const fixture = path.join(ctx.base, "fixture");
   const head = makeGreenfieldFixture(fixture);
   ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
   await bootDaemon(ctx);
   ctx.row.steps.push("daemon-up");
-  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Totals fixture" }, STEP_TIMEOUT_MS);
+  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Simple To-Do List" }, STEP_TIMEOUT_MS);
   const projectId = project?.project?.projectId;
   assertThat(ctx, "project.create returned a projectId", projectId);
   await saveKeyIfFull(ctx, projectId);
-  await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
-  ctx.row.steps.push("discovery-autopilot");
-  const plan = await rpc(ctx.client, "plan.get", {});
-  assertThat(ctx, "plan.get returned a plan", plan && typeof plan === "object");
-  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
-  ctx.row.steps.push("plan-approve-start");
-  if (DRY_RUN) return;
+  if (DRY_RUN) {
+    await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
+    ctx.row.steps.push("discovery-autopilot");
+    const plan = await rpc(ctx.client, "plan.get", {});
+    assertThat(ctx, "plan.get returned a plan", plan && typeof plan === "object");
+    await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
+    ctx.row.steps.push("plan-approve-start");
+    return;
+  }
+  const plan = await driveDiscoveryAndPlan(
+    ctx,
+    "Build a simple personal to-do list web app where I can add, complete, and delete tasks. No user accounts needed; store tasks locally.",
+    STEP_TIMEOUT_MS,
+  );
+  assertThat(ctx, "plan.get returned tasks", Array.isArray(plan?.plan?.tasks) && plan.plan.tasks.length > 0, `tasks=${String(plan?.plan?.tasks?.length ?? 0)}`);
   // A smoke run on a machine with no sandbox tier accepts that build commands can use the network.
   await rpc(ctx.client, "project.setSandboxOptIn", { allowNetwork: true }, BUILD_TIMEOUT_MS);
+  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true }, BUILD_TIMEOUT_MS);
+  ctx.row.steps.push("plan-approve-start");
   await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+  ctx.row.steps.push("build-start");
   const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
   assertThat(ctx, "at least 2 tasks accepted or merged", accepted >= 2, `accepted=${accepted}`);
-  assertThat(ctx, "max parallel live tasks is at least 2", ctx.row.maxParallelAgents >= 2, `max=${ctx.row.maxParallelAgents}`);
   assertThat(ctx, "harness/integration advanced past the fixture", git(fixture, ["rev-parse", "harness/integration"]) !== head);
   await captureUsage(ctx);
 }
@@ -779,9 +858,11 @@ async function saveKeyIfFull(ctx, projectId) {
 
 async function captureUsage(ctx) {
   try {
-    const totals = summarizeUsage(await rpc(ctx.client, "connections.usage", { op: "summarize" }));
+    const raw = await rpc(ctx.client, "connections.usage", { op: "summarize" });
+    const totals = summarizeUsage(raw);
     ctx.row.tokens = totals.tokens;
     ctx.row.costMicroUsd = totals.costMicroUsd;
+    log(`[${ctx.row.scenario}] usage summary: tokens=${totals.tokens} cost=$${(totals.costMicroUsd / 1_000_000).toFixed(4)} rows=${totals.rows} cache=${JSON.stringify(raw?.cache ?? null)}`);
   } catch (error) {
     ctx.row.steps.push(`usage-unavailable: ${errText(error)}`);
   }

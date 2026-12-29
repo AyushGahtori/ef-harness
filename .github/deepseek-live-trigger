@@ -1,5 +1,5 @@
 # Edit this file and push to feat/backend-plan to trigger one live DeepSeek V4.1-Flash-1214 smoke run.
-run: 3
+run: 4
 scenario: greenfield
 effort: medium
 budget_usd: 5
