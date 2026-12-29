@@ -84,6 +84,11 @@ if (EFFORT_ARG && !VALID_EFFORTS.has(EFFORT_ARG)) {
   throw new Error(`--effort must be off, low, medium, high, or max (got ${EFFORT_ARG})`);
 }
 const MODEL_ARG = (argValue("--model", process.env.EF_E2E_MODEL ?? "") || "").trim();
+const BUDGET_USD_ARG = argValue("--cap", process.env.EF_E2E_BUDGET_USD ?? "");
+const BUDGET_USD = BUDGET_USD_ARG ? Number(BUDGET_USD_ARG) : null;
+if (BUDGET_USD !== null && (!Number.isFinite(BUDGET_USD) || BUDGET_USD <= 0)) {
+  throw new Error(`--cap must be a positive USD number (got ${BUDGET_USD_ARG})`);
+}
 const STEP_TIMEOUT_MS = Number(process.env.EF_E2E_STEP_TIMEOUT_MIN ?? 30) * 60_000;
 const BUILD_TIMEOUT_MS = Number(process.env.EF_E2E_BUILD_TIMEOUT_MIN ?? 60) * 60_000;
 const XRAY_TIMEOUT_MS = 10 * 60_000;
@@ -739,6 +744,11 @@ async function saveKeyIfFull(ctx, projectId) {
     provider: PROVIDER,
   });
   assertThat(ctx, "vault accepted the provider key", saved?.outcome === "saved", `outcome=${String(saved?.outcome)}`);
+  if (BUDGET_USD !== null) {
+    const capMicroUsd = Math.round(BUDGET_USD * 1_000_000);
+    await rpc(ctx.client, "budget.setCap", { capMicroUsd });
+    log(`[${ctx.row.scenario}] spending cap set to $${BUDGET_USD.toFixed(2)} (${capMicroUsd} micro-USD)`);
+  }
   if (EFFORT_ARG || MODEL_ARG) {
     const model = MODEL_ARG || "default";
     const effort = EFFORT_ARG || "high";
