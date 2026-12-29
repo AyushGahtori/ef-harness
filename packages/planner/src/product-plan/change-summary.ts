@@ -8,7 +8,9 @@ const SHOWN = 6;
 const listed = (items: readonly string[]): string => (items.length <= SHOWN ? items.join("; ") : `${items.slice(0, SHOWN).join("; ")}; and ${String(items.length - SHOWN)} more`);
 const ruleName = (text: string): string => {
   const whole = text.trim().replace(/[.!?]+$/, "");
-  return `the rule "${whole.length <= 80 ? whole : `${whole.slice(0, whole.lastIndexOf(" ", 80))} ...`}"`;
+  if (whole.length <= 80) return `the rule "${whole}"`;
+  const cut = whole.lastIndexOf(" ", 80);
+  return `the rule "${whole.slice(0, cut > 0 ? cut : 80)} ..."`;
 };
 const saysTheSame = (a: ProductCapability, b: ProductCapability): boolean =>
   JSON.stringify([a.title, a.actor, a.story, a.acceptance, a.failure_cases]) === JSON.stringify([b.title, b.actor, b.story, b.acceptance, b.failure_cases]);

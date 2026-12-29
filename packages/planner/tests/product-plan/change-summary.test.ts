@@ -34,4 +34,10 @@ describe("the lines that say what a change did", () => {
     expect(lines.length).toBeLessThanOrEqual(10);
     expect(lines[0]).toMatch(/^New: Thing 0; .*; and 14 more$/);
   });
+
+  it("truncates a long spaceless rule to 80 characters", () => {
+    const longRule = "x".repeat(120);
+    const lines = planChangeLines(before, { ...before, rules: [...before.rules, { id: "RULE-long", text: longRule, basis: ["D1"] }] });
+    expect(lines[0]).toBe(`New: the rule "${"x".repeat(80)} ..."`);
+  });
 });

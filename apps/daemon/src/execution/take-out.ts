@@ -164,7 +164,7 @@ export async function takeOutDroppedFeatures(self: BuildCoordinator, runtime: Ac
   const before = self.parseJsonValue<string[] | null>(runtime.stateDb.getMeta(META_BUILT_ITEMS), null);
   const remember = (): void => runtime.stateDb.setMeta(META_BUILT_ITEMS, JSON.stringify(items));
   // Features regrouped under other names, with everything version 1 did still in it, take nothing out.
-  if (before !== null && items.length > 0 && before.every((id) => items.includes(id))) {
+  if (before !== null && before.length > 0 && items.length > 0 && before.every((id) => items.includes(id))) {
     remember();
     return false;
   }
@@ -211,7 +211,7 @@ export async function takeOutDroppedFeatures(self: BuildCoordinator, runtime: Ac
     // A plain helper that another part was written to use stays, with what it needs.
     for (let grew = true; grew; ) {
       grew = false;
-      const users = [...tree].filter((file) => !own.has(file) && CODE.test(file));
+      const users = [...tree].filter((file) => !own.has(file) && CODE.test(file) && fs.existsSync(path.join(slot, ...file.split("/"))));
       for (const file of users) {
         const author = added.get(file) ?? "";
         if (author === "" || isSharedRegistryFile(file)) continue;
@@ -223,6 +223,10 @@ export async function takeOutDroppedFeatures(self: BuildCoordinator, runtime: Ac
           }
         }
       }
+    }
+    if (own.size === 0) {
+      remember();
+      return false;
     }
     const routes = new Set<string>();
     for (const file of rest) {
@@ -270,6 +274,11 @@ export async function takeOutDroppedFeatures(self: BuildCoordinator, runtime: Ac
     else {
       const handedOver = await snapshot(slot);
       for (let attempt = 1; attempt <= TRIES && !self.paused && !self.stopped; attempt += 1) {
+        if (attempt > 1) {
+          // Reset any dirty or out-of-scope edits from the failed previous attempt before retrying.
+          await runGit(slot, ["read-tree", "--reset", "-u", handedOver]);
+          await runGit(slot, ["clean", "-fd"]);
+        }
         const attemptId = `att-takeout-${randomHex(4)}`;
         recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
         try {
@@ -309,7 +318,11 @@ export async function takeOutDroppedFeatures(self: BuildCoordinator, runtime: Ac
       self.emit([{ type: "build.task_debug", payload: { takeOutRefused: result.problem, features: titles } }]);
       return false;
     }
-    await runGit(git.repo, ["update-ref", REF, result.sha, base]);
+    const updated = await runGit(git.repo, ["update-ref", REF, result.sha, base]);
+    if (updated.status !== 0) {
+      self.emit([{ type: "build.task_debug", payload: { takeOutRefused: `could not advance ${REF}`, features: titles } }]);
+      return false;
+    }
     retire(runtime, droppedIds);
     remember();
     self.emit([{ type: "build.task_debug", payload: { takenOut: titles, removed: [...own], edited: [...edits.keys()], sha: result.sha } }]);

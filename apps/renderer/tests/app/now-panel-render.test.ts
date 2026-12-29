@@ -44,4 +44,26 @@ describe("Now page markup", () => {
     );
     for (const words of ["Allow once", "Deny", "npm install", "Stop", "Pause", "Planning failed.", "Build"]) expect(html).toContain(words);
   });
+
+  it("reads architecture.revision.nodes for Canvas shortcut count and guards UndoCard preview replies", () => {
+    const html = render({
+      projectInfo: {
+        projectId: "p1",
+        workItemId: "w1",
+        workspaceDir: "C:/work/todo",
+        title: "todo",
+        phase: "planning",
+        stateDbPath: "C:/profile/p1.db",
+        turnCount: 1,
+        hasActiveCard: false,
+      },
+      architecture: { revision: { nodes: [{ id: "f1", kind: "feature", title: "Tasks" }, { id: "s1", kind: "service", title: "API" }] } } as never,
+      replies: {
+        "undo.list": { projectId: "p1", body: { features: [{ featureId: "f1", title: "f1", undoable: true, reason: null }] } },
+        "undo.preview": { projectId: "p1", body: { featureId: "f1", plainEnglish: "Undo f1" } },
+      } as never,
+    });
+    expect(html).toContain("2 system parts mapped");
+    expect(html).toContain("Tasks");
+  });
 });

@@ -111,9 +111,9 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
       : null;
   const problem = view.plan?.status === "rejected" && !model.running ? (view.plan.error ?? "Planning failed.") : null;
 
-  const archNodes = Array.isArray((view.architecture as { nodes?: unknown } | null | undefined)?.nodes)
-    ? ((view.architecture as { nodes: unknown[] }).nodes.length)
-    : 0;
+  const archPayload = view.architecture as { revision?: { nodes?: unknown }; nodes?: unknown } | null | undefined;
+  const rawArchNodes = archPayload?.revision?.nodes ?? archPayload?.nodes;
+  const archNodes = Array.isArray(rawArchNodes) ? rawArchNodes.length : 0;
   const planTasks = view.plan?.tasks.length ?? 0;
   const doneCards = model.cards.filter((card) => card.lane === "Done").length;
   const totalCards = model.cards.length;

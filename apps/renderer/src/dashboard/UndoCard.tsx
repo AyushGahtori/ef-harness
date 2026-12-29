@@ -16,7 +16,8 @@ const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter(
 /** Feature id to the name the person knows it by, from the plan and the architecture. */
 function featureNames(view: DaemonView): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
-  const nodes = (view.architecture as { nodes?: unknown } | null | undefined)?.nodes;
+  const arch = view.architecture as { revision?: { nodes?: unknown }; nodes?: unknown } | null | undefined;
+  const nodes = arch?.revision?.nodes ?? arch?.nodes;
   for (const node of Array.isArray(nodes) ? (nodes as { id?: unknown; kind?: unknown; title?: unknown; label?: unknown }[]) : []) {
     const name = node.title ?? node.label;
     if (node.kind === "feature" && typeof node.id === "string" && typeof name === "string" && name) names.set(node.id, name);
@@ -61,7 +62,7 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
   const shown = preview !== null && preview.featureId === chosen ? preview : null;
   if (features.length === 0) return null;
 
-  const dependents = shown ? (shown.hardDependents as unknown[]).length : 0;
+  const dependents = shown ? list(shown.hardDependents).length : 0;
   const files = shown ? list(shown.filesToRemove) : [];
   const names = new Map(featureNames(view));
   // Every listed or dependent feature gets a name too, so the backend's sentences never show an id.
