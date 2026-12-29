@@ -68,18 +68,18 @@ export type TaskKind = (typeof TASK_KINDS)[number];
  * instead of burning the provider's whole output maximum.
  */
 export const OUTPUT_CEILINGS: Readonly<Record<TaskKind, number>> = Object.freeze({
-  architecture: 96_000,
-  planning: 64_000,
-  spec_expansion: 48_000,
-  worker_code: 48_000,
-  discovery_critic: 32_000,
-  final_audit: 32_000,
-  ci_repair: 32_000,
-  discovery_review: 16_000,
-  research: 16_000,
-  format_repair: 16_000,
-  patch_repair: 16_000,
-  discovery_clarify: 8_000,
+  architecture: 32_000,
+  planning: 24_000,
+  spec_expansion: 24_000,
+  worker_code: 32_000,
+  discovery_critic: 24_000,
+  final_audit: 24_000,
+  ci_repair: 24_000,
+  discovery_review: 12_000,
+  research: 12_000,
+  format_repair: 8_000,
+  patch_repair: 8_000,
+  discovery_clarify: 4_000,
   chat: 8_000,
 });
 export type TaskBand = "S" | "M" | "L";

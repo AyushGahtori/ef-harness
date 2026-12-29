@@ -144,8 +144,8 @@ describe("task-model-policy", () => {
     for (const kind of TASK_KINDS) {
       expect(OUTPUT_CEILINGS[kind]).toBeGreaterThan(0);
     }
-    expect(OUTPUT_CEILINGS.architecture).toBe(96_000);
-    expect(OUTPUT_CEILINGS.patch_repair).toBe(16_000);
+    expect(OUTPUT_CEILINGS.architecture).toBe(32_000);
+    expect(OUTPUT_CEILINGS.patch_repair).toBe(8_000);
     expect(OUTPUT_CEILINGS.chat).toBe(8_000);
   });
 });

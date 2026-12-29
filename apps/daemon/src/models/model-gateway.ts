@@ -1687,7 +1687,9 @@ export class ModelGateway {
 
       flushReasoning();
       const activeRequest = executedRequest!;
-      const rawOutput = (collectedText.length > 0 ? collectedText : structuredText).trim();
+      const rawText = collectedText.length > 0 ? collectedText : structuredText;
+      const rawOutput = rawText.trim();
+      const whitespaceOnly = rawText.length > 0 && rawOutput.length === 0;
       this.flightRecorder?.noteModelReply(this.activeProjectId(), model, rawOutput);
       const cleanedText =
         input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
@@ -1696,8 +1698,9 @@ export class ModelGateway {
       const contentTokens = Math.max(0, resolvedUsage.outputTokens - resolvedUsage.reasoningTokens);
       const elapsedMs = Math.max(0, this.now() - callStartedAt);
       const truncated =
-        stopReason === "max_tokens" ||
-        (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens);
+        !whitespaceOnly &&
+        (stopReason === "max_tokens" ||
+          (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens));
       activityUsage = {
         reasoningTokens: resolvedUsage.reasoningTokens,
         outputTokens: resolvedUsage.outputTokens,
@@ -1809,7 +1812,11 @@ export class ModelGateway {
         });
         if (empty || !input.allowUnparsedJson) {
           throw empty
-            ? new EmptyReplyError(truncated, undefined, roomier(effectiveMaxOutputTokens, outputCeiling))
+            ? new EmptyReplyError(
+                truncated,
+                whitespaceOnly ? "The provider returned only whitespace." : undefined,
+                truncated ? roomier(effectiveMaxOutputTokens, outputCeiling) : undefined,
+              )
             : new ModelGatewayError(message, "invalid_json");
         }
       }

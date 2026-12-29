@@ -803,6 +803,7 @@ describe("ModelGateway", () => {
     expect(await run([{ finish: "stop", content: "" }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
     expect(await run([{ finish: "stop", content: "" }])).toEqual({ outcome: "The provider returned an empty reply.", calls: 2, retried: true, billed: 2 });
     expect(await run([{ finish: "length", content: "" }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
+    expect(await run([{ finish: "length", content: "                " }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
   });
 
   it("lets an explicit maxOutputTokens win over the per-kind ceiling", async () => {

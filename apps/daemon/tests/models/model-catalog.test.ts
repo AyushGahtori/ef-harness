@@ -103,10 +103,12 @@ describe("model catalog", () => {
     };
     const options = { baseUrl: "http://127.0.0.1:9", apiKey: "k" } as never;
     const openai = prepareOpenAICompatibleChat({ ...base, model: "gpt-6-sol" }, options).body as Record<string, unknown>;
-    expect(openai).toMatchObject({ max_completion_tokens: 1_000, reasoning_effort: "none" });
+    expect(openai).toMatchObject({ max_completion_tokens: 1_000, reasoning_effort: "high" });
     expect(openai).not.toHaveProperty("max_tokens");
     expect(openai).not.toHaveProperty("thinking");
     expect(openai).not.toHaveProperty("temperature");
+    const openaiOff = prepareOpenAICompatibleChat({ ...base, model: "gpt-6-sol", reasoningEffort: "off" }, options).body as Record<string, unknown>;
+    expect(openaiOff).not.toHaveProperty("reasoning_effort");
     const claude = prepareAnthropicMessages({ ...base, model: "claude-sonnet-5-6" }, options).body as Record<string, unknown>;
     expect(claude).not.toHaveProperty("temperature");
   });
