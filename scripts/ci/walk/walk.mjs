@@ -351,12 +351,14 @@ const STEPS = [
         await shot("close-and-open-from-the-tray");
       }
       // Then a real restart: every program of EF ends, and the next start has only what was saved.
-      await app.endAll();
       await browser.close().catch(() => undefined);
       browser = undefined;
-      app.start();
+      await app.endAll();
+      // A fresh debugging port avoids a bind clash if Windows keeps the old socket in TIME_WAIT.
+      const restartPort = PORT + 2;
+      app.start(restartPort);
       // Read page by page from here: see raw-cdp.mjs.
-      const window_ = await until_("the app's window after the restart", 180_000, async () => (await targets(PORT)).find((target) => target.url.includes("renderer/index")), 2000);
+      const window_ = await until_("the app's window after the restart", 180_000, async () => (await targets(restartPort)).find((target) => target.url.includes("renderer/index")), 2000);
       main = {
         url: () => window_.url,
         evaluate: (fn) => evaluate(window_, fn),
@@ -370,7 +372,7 @@ const STEPS = [
       let answers = [];
       try {
         await until_("EF to say the build is complete", 90_000, async () => {
-          answers = await Promise.all((await targets(PORT)).map(async (target) => ({ target, text: await evaluate(target, bodyText, 5000).catch(() => undefined) })));
+          answers = await Promise.all((await targets(restartPort)).map(async (target) => ({ target, text: await evaluate(target, bodyText, 5000).catch(() => undefined) })));
           return answers.some(({ text }) => /Build complete|· Complete ·/.test(text ?? ""));
         });
       } finally {

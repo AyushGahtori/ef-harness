@@ -143,13 +143,26 @@ switch ($Action) {
     if (-not $pids) { Write-Output 'not running'; return }
     Write-Output ([Win]::Of($pids, 'Chrome_WidgetWin_1').Count)
   }
-  # Ends every program that runs from the installed app's folder, as switching the computer off would. -Path is the
-  # app's .exe in that folder, so nothing the test did not install is touched.
+  # Ends every program that runs from the installed app's folder or its staged CLI folder, as switching the computer off
+  # would. -Path is the app's .exe in that folder, so nothing the test did not install is touched.
   'stop-all' {
     $folder = (Split-Path -Parent $Path) + '\'
-    $mine = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [System.StringComparison]::OrdinalIgnoreCase) })
-    $mine | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 3
-    Write-Output "ended $($mine.Count) programs of the app"
+    $staged = (Join-Path $env:APPDATA 'com.efharness.desktop') + '\'
+    $roots = @($folder, $staged)
+    $find = {
+      @(Get-Process | Where-Object {
+        $p = $_.Path
+        $p -and ($roots | Where-Object { $p.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) })
+      })
+    }
+    $stopped = 0
+    for ($round = 0; $round -lt 5; $round++) {
+      $mine = & $find
+      if ($mine.Count -eq 0) { break }
+      $stopped += $mine.Count
+      $mine | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds 2
+    }
+    Write-Output "ended $stopped programs of the app"
   }
 }

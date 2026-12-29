@@ -28,10 +28,10 @@ function installed({ exe, port, out }) {
     return stdout.trim();
   };
   return {
-    start() {
+    start(overridePort = port) {
       const log = fs.openSync(path.join(out, "app-output.log"), "a");
       // The port is opened only here, by the test: see patch-for-test.mjs.
-      child = spawn(exe, [`--remote-debugging-port=${String(port)}`], { stdio: ["ignore", log, log] });
+      child = spawn(exe, [`--remote-debugging-port=${String(overridePort)}`], { stdio: ["ignore", log, log] });
     },
     async frameWindow() {
       console.log(await windows("size"));
@@ -152,12 +152,12 @@ function dev({ port, out, projectDir }) {
     }
   };
   return {
-    start() {
+    start(overridePort = port) {
       const log = fs.openSync(path.join(out, "app-output.log"), "a");
       const root = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
       child = spawn(path.join(desktop, "node_modules/electron/dist/electron"), [...root, ".", ...(starts++ === 0 ? ["--project", projectDir] : [])], {
         cwd: desktop,
-        env: env(),
+        env: { ...env(), OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: String(overridePort) },
         stdio: ["ignore", log, log],
       });
     },
