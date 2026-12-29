@@ -388,4 +388,268 @@ describe("OpenAICompatibleChatAdapter", () => {
       },
     );
   });
+
+  it("omits parallel_tool_calls and echoes reasoning_content on DeepSeek multi-turn tool calls", async () => {
+    let capturedBody: Record<string, unknown> = {};
+    await withMock(
+      (res, captured) => {
+        capturedBody = JSON.parse(captured.body) as Record<string, unknown>;
+        writeSse(
+          res,
+          sseData({
+            choices: [{ index: 0, delta: { content: "done" }, finish_reason: "stop" }],
+          }) + "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const deepseekProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "deepseek-flash",
+          provider: "deepseek" as const,
+          supportsParallelToolCalls: true,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "deepseek-flash",
+                profile: deepseekProfile,
+                route: "api_key",
+                tools: [
+                  {
+                    name: "read_file",
+                    description: "Read",
+                    parameters: { type: "object" },
+                    kind: "function",
+                  },
+                ],
+                messages: [
+                  { role: "user", text: "inspect a.ts" },
+                  {
+                    role: "assistant",
+                    text: "",
+                    reasoningText: "I should read a.ts first.",
+                    toolCalls: [
+                      {
+                        callId: "call_1",
+                        name: "read_file",
+                        arguments: { path: "a.ts" },
+                        rawArguments: '{"path":"a.ts"}',
+                      },
+                    ],
+                  },
+                  { role: "tool", toolCallId: "call_1", text: "export const a = 1;" },
+                ],
+              }),
+              reasoningEffort: "low",
+            },
+            callOptions(origin),
+          ),
+        );
+      },
+    );
+
+    expect(capturedBody.parallel_tool_calls).toBeUndefined();
+    const messages = capturedBody.messages as Array<Record<string, unknown>>;
+    const assistantMsg = messages.find((m) => m.role === "assistant");
+    expect(assistantMsg?.reasoning_content).toBe("I should read a.ts first.");
+  });
+
+  it("uses provider-specific reasoning dialects for OpenRouter, Gemini OpenAI-compat, xAI, and OpenAI GPT-6", async () => {
+    const capturedCalls: Array<{ headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
+    await withMock(
+      (res, captured) => {
+        capturedCalls.push({
+          headers: captured.headers,
+          body: JSON.parse(captured.body) as Record<string, unknown>,
+        });
+        writeSse(
+          res,
+          sseData({
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_gem",
+                      function: { name: "read_file", arguments: '{"path":"b.ts"}' },
+                      extra_content: { google: { thought_signature: "sig_123" } },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }) + "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const readTool = {
+          name: "read_file",
+          description: "Read",
+          parameters: { type: "object" },
+          kind: "function" as const,
+        };
+
+        // 1. OpenRouter: body.reasoning + session_id + reasoning_details
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "deepseek/deepseek-v4.1-flash-1214",
+                profile: roster["openrouter-chat"]!,
+                route: "openrouter",
+                messages: [
+                  { role: "user", text: "hi" },
+                  {
+                    role: "assistant",
+                    text: "hello",
+                    reasoningDetails: [{ type: "reasoning.text", text: "thought" }],
+                  },
+                ],
+                cache: { enabled: true, mode: "automatic", lineageKey: "lin-or-1" },
+              }),
+              reasoningEffort: "low",
+            },
+            callOptions(origin),
+          ),
+        );
+
+        // 2. Gemini OpenAI-compat: reasoning_effort xhigh, temperature 1.0, NO body.thinking, extra_content round-trip
+        const geminiProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "gemini-3-flash",
+          provider: "gemini" as const,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        const gemEvents = await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "gemini-3-flash",
+                profile: geminiProfile,
+                route: "api_key",
+                tools: [readTool],
+                messages: [
+                  { role: "user", text: "check b.ts" },
+                  {
+                    role: "assistant",
+                    text: "",
+                    toolCalls: [
+                      {
+                        callId: "call_prev",
+                        name: "read_file",
+                        arguments: { path: "a.ts" },
+                        rawArguments: '{"path":"a.ts"}',
+                        providerMeta: { extra_content: { google: { thought_signature: "prev_sig" } } },
+                      },
+                    ],
+                  },
+                  { role: "tool", toolCallId: "call_prev", text: "ok" },
+                ],
+              }),
+              reasoningEffort: "max",
+            },
+            callOptions(origin),
+          ),
+        );
+        expect(gemEvents).toContainEqual(
+          expect.objectContaining({
+            type: "tool_call",
+            call: expect.objectContaining({
+              callId: "call_gem",
+              providerMeta: { extra_content: { google: { thought_signature: "sig_123" } } },
+            }),
+          }),
+        );
+
+        // 3. xAI: x-grok-conv-id header, reasoning_effort xhigh, NO body.thinking
+        const xaiProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "grok-4.5",
+          provider: "xai" as const,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "grok-4.5",
+                profile: xaiProfile,
+                route: "api_key",
+                cache: { enabled: true, mode: "automatic", lineageKey: "grok-conv-42" },
+              }),
+              reasoningEffort: "max",
+            },
+            callOptions(origin),
+          ),
+        );
+
+        // 4. OpenAI GPT-6: omits reasoning_effort when off (never sends forbidden "none")
+        const openaiProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "gpt-6-astra",
+          provider: "openai" as const,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "gpt-6-astra",
+                profile: openaiProfile,
+                route: "api_key",
+                tools: [readTool],
+              }),
+              reasoningEffort: "off",
+            },
+            callOptions(origin),
+          ),
+        );
+      },
+    );
+
+    expect(capturedCalls).toHaveLength(4);
+
+    // OpenRouter
+    const orBody = capturedCalls[0]!.body;
+    expect(orBody.reasoning).toEqual({ effort: "low" });
+    expect(orBody.thinking).toBeUndefined();
+    expect(orBody.session_id).toBe("lin-or-1");
+    const orAssistant = (orBody.messages as Array<Record<string, unknown>>).find((m) => m.role === "assistant");
+    expect(orAssistant?.reasoning_details).toEqual([{ type: "reasoning.text", text: "thought" }]);
+
+    // Gemini OpenAI-compat
+    const gemBody = capturedCalls[1]!.body;
+    expect(gemBody.reasoning_effort).toBe("xhigh");
+    expect(gemBody.temperature).toBe(1.0);
+    expect(gemBody.thinking).toBeUndefined();
+    const gemAssistant = (gemBody.messages as Array<Record<string, unknown>>).find((m) => m.role === "assistant");
+    const gemToolCalls = gemAssistant?.tool_calls as Array<Record<string, unknown>>;
+    expect(gemToolCalls[0]?.extra_content).toEqual({ google: { thought_signature: "prev_sig" } });
+
+    // xAI
+    expect(capturedCalls[2]!.headers["x-grok-conv-id"]).toBe("grok-conv-42");
+    expect(capturedCalls[2]!.body.reasoning_effort).toBe("xhigh");
+    expect(capturedCalls[2]!.body.thinking).toBeUndefined();
+
+    // OpenAI GPT-6
+    expect(capturedCalls[3]!.body.reasoning_effort).toBeUndefined();
+    expect(capturedCalls[3]!.body.thinking).toBeUndefined();
+  });
 });

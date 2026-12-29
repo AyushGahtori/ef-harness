@@ -39,17 +39,153 @@ export class OpenAICompatibleChatAdapter implements ModelProtocolAdapter {
   }
 }
 
+export type ChatDialect =
+  | "deepseek"
+  | "openai_chat"
+  | "gemini_openai"
+  | "xai"
+  | "kimi"
+  | "qwen"
+  | "glm"
+  | "minimax"
+  | "openrouter"
+  | "local";
+
+export function detectChatDialect(request: ModelTurnRequest): ChatDialect {
+  if (request.route === "openrouter") return "openrouter";
+  if (request.route === "ollama" || request.route === "lm_studio") return "local";
+  const provider = request.profile.provider.toLowerCase();
+  const model = request.model.toLowerCase();
+  if (provider === "deepseek" || model.startsWith("deepseek")) return "deepseek";
+  if (provider === "gemini" || provider === "google" || model.startsWith("gemini")) return "gemini_openai";
+  if (provider === "xai" || model.startsWith("grok")) return "xai";
+  if (provider === "kimi" || provider === "moonshot" || model.includes("kimi")) return "kimi";
+  if (provider === "qwen" || provider === "dashscope" || model.includes("qwen")) return "qwen";
+  if (provider === "glm" || provider === "zhipu" || model.startsWith("glm")) return "glm";
+  if (provider === "minimax" || model.includes("minimax")) return "minimax";
+  if (provider === "openai") return "openai_chat";
+  return "local";
+}
+
+function applyReasoningDialect(
+  body: Record<string, unknown>,
+  dialect: ChatDialect,
+  request: ModelTurnRequest,
+): void {
+  const effort = request.reasoningEffort;
+  if (dialect === "deepseek") {
+    if (effort === "off") {
+      body.thinking = { type: "disabled" };
+      if (request.temperature !== undefined) body.temperature = request.temperature;
+    } else if (effort !== undefined) {
+      body.thinking = { type: "enabled" };
+      body.reasoning_effort = effort;
+    } else if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    return;
+  }
+
+  if (dialect === "openrouter") {
+    if (effort === "off") {
+      body.reasoning = { enabled: false };
+      if (request.temperature !== undefined) body.temperature = request.temperature;
+    } else if (effort !== undefined) {
+      body.reasoning = { effort };
+    } else if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    if (request.cache?.lineageKey) body.session_id = request.cache.lineageKey;
+    return;
+  }
+
+  if (dialect === "gemini_openai") {
+    const allowsMinimal = /(gemini-helium|gemini-3-flash|gemini-3\.1-flash-lite)/i.test(request.model);
+    if (effort && effort !== "off") {
+      body.reasoning_effort = effort === "max" ? "xhigh" : effort;
+    } else if (effort === "off" && allowsMinimal) {
+      body.reasoning_effort = "minimal";
+    }
+    body.temperature = 1.0;
+    return;
+  }
+
+  if (dialect === "xai") {
+    if (/^grok-4\.[3567]/i.test(request.model) && effort && effort !== "off") {
+      body.reasoning_effort = effort === "max" ? "xhigh" : effort;
+    } else if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    return;
+  }
+
+  if (dialect === "kimi") {
+    if (/k3/i.test(request.model)) {
+      if (effort && effort !== "off") body.reasoning_effort = effort;
+    } else if (effort !== undefined) {
+      body.thinking = { type: effort === "off" ? "disabled" : "enabled" };
+    }
+    if (effort === "off" && request.temperature !== undefined) body.temperature = request.temperature;
+    return;
+  }
+
+  if (dialect === "qwen") {
+    if (effort !== undefined) body.enable_thinking = effort !== "off";
+    if (effort === "off" && request.temperature !== undefined) body.temperature = request.temperature;
+    return;
+  }
+
+  if (dialect === "glm") {
+    if (effort !== undefined) body.thinking = { type: effort === "off" ? "disabled" : "enabled" };
+    if (effort && effort !== "off") body.reasoning_effort = effort;
+    if (request.tools.length > 0 && /glm-5\.2/i.test(request.model)) body.tool_stream = true;
+    return;
+  }
+
+  if (dialect === "minimax") {
+    if (effort && effort !== "off") body.reasoning_effort = effort === "max" ? "high" : effort;
+    body.temperature = request.temperature ?? 1.0;
+    return;
+  }
+
+  if (dialect === "openai_chat") {
+    const openAiReasoning = /^(gpt-[5-9]|o\d)/.test(request.model);
+    if (openAiReasoning) {
+      // GPT-6 Astra/Sol forbid reasoning_effort="none"; only send valid reasoning effort when thinking is requested.
+      if (effort && effort !== "off") {
+        body.reasoning_effort = effort === "max" ? "high" : effort;
+      }
+    } else if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    return;
+  }
+
+  // Local OpenAI-compatible servers (Ollama / LM Studio / custom)
+  if (effort === "off") {
+    body.thinking = { type: "disabled" };
+    if (request.temperature !== undefined) body.temperature = request.temperature;
+  } else if (effort !== undefined) {
+    body.thinking = { type: "enabled" };
+    body.reasoning_effort = effort;
+  } else if (request.temperature !== undefined) {
+    body.temperature = request.temperature;
+  }
+}
+
 export function prepareOpenAICompatibleChat(
   request: ModelTurnRequest,
   options: AdapterCallOptions,
 ): PreparedHttpRequest {
+  const dialect = detectChatDialect(request);
+  const hasTools = request.profile.supportsToolCalling && request.tools.length > 0;
   const messages: unknown[] = [
     {
       role: "system",
       content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n\n"),
     },
   ];
-  for (const message of request.messages) messages.push(toChatMessage(message));
+  for (const message of request.messages) messages.push(toChatMessage(message, dialect, hasTools));
   // Claude behind OpenRouter caches only what is marked; DeepSeek, OpenAI and Gemini cache on their own.
   if (request.route === "openrouter" && request.model.startsWith("anthropic/") && cachingEnabled(request.cache)) {
     markForClaude(messages as Record<string, unknown>[], anthropicCacheControl(request.cache));
@@ -71,26 +207,12 @@ export function prepareOpenAICompatibleChat(
   ) {
     body.response_format = { type: "json_object" };
   }
-  if (request.profile.supportsParallelToolCalls) body.parallel_tool_calls = true;
-  // OpenAI's reasoning models refuse `max_tokens`, the `thinking` field, a temperature, and (with function
-  // tools on this endpoint) any reasoning effort but "none".
-  const openAiReasoning = request.route === "api_key" && request.profile.provider === "openai" && /^(gpt-[5-9]|o\d)/.test(request.model);
+  // DeepSeek Chat Completions omits parallel_tool_calls from its request reference.
+  if (request.profile.supportsParallelToolCalls && dialect !== "deepseek") body.parallel_tool_calls = true;
+  const openAiReasoning = dialect === "openai_chat" && /^(gpt-[5-9]|o\d)/.test(request.model);
   if (request.maxOutputTokens !== undefined) body[openAiReasoning ? "max_completion_tokens" : "max_tokens"] = request.maxOutputTokens;
-  if (openAiReasoning) {
-    if (request.profile.supportsToolCalling && request.tools.length > 0) body.reasoning_effort = "none";
-    else if (request.reasoningEffort !== undefined && request.reasoningEffort !== "off") {
-      body.reasoning_effort = request.reasoningEffort === "max" ? "high" : request.reasoningEffort;
-    }
-  } else if (request.reasoningEffort === "off") {
-    body.thinking = { type: "disabled" };
-    if (request.temperature !== undefined) body.temperature = request.temperature;
-  } else if (request.reasoningEffort !== undefined) {
-    body.thinking = { type: "enabled" };
-    body.reasoning_effort = request.reasoningEffort;
-  } else if (request.temperature !== undefined) {
-    body.temperature = request.temperature;
-  }
-  if (request.profile.supportsToolCalling && request.tools.length > 0) {
+  applyReasoningDialect(body, dialect, request);
+  if (hasTools) {
     body.tools = request.tools
       .filter((tool) => tool.kind === "function")
       .map((tool) => ({
@@ -102,10 +224,14 @@ export function prepareOpenAICompatibleChat(
         },
       }));
   }
+  const extraHeaders: Record<string, string> = { authorization: `Bearer ${options.apiKey}` };
+  if (dialect === "xai" && request.cache?.lineageKey) {
+    extraHeaders["x-grok-conv-id"] = request.cache.lineageKey;
+  }
   return {
     url: chatCompletionsUrl(options.baseUrl),
     headers: identityHeaders(
-      { authorization: `Bearer ${options.apiKey}` },
+      extraHeaders,
       request.clientRequestId,
       request.idempotencyKey,
     ),
@@ -147,20 +273,44 @@ function supportsOpenAiJsonMode(route: ModelTurnRequest["route"], model: string)
   return false;
 }
 
-function toChatMessage(message: ConversationMessage): Record<string, unknown> {
+function toChatMessage(
+  message: ConversationMessage,
+  dialect: ChatDialect,
+  hasTools: boolean,
+): Record<string, unknown> {
   if (message.role === "tool") {
     return { role: "tool", tool_call_id: message.toolCallId ?? "", content: message.text };
   }
-  if (message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0) {
-    return {
+  if (message.role === "assistant") {
+    const hasToolCalls = Boolean(message.toolCalls && message.toolCalls.length > 0);
+    const out: Record<string, unknown> = {
       role: "assistant",
-      content: message.text.length > 0 ? message.text : null,
-      tool_calls: message.toolCalls.map((call) => ({
-        id: call.callId,
-        type: "function",
-        function: { name: wireToolName(call.name), arguments: call.rawArguments },
-      })),
+      content: message.text.length > 0 ? message.text : (hasToolCalls ? null : ""),
     };
+    if (
+      message.reasoningText !== undefined &&
+      (dialect === "deepseek" || dialect === "kimi" || dialect === "minimax" || dialect === "glm" || dialect === "local") &&
+      (hasTools || dialect === "kimi")
+    ) {
+      out.reasoning_content = message.reasoningText;
+    }
+    if (dialect === "openrouter" && message.reasoningDetails !== undefined) {
+      out.reasoning_details = message.reasoningDetails;
+    }
+    if (hasToolCalls && message.toolCalls) {
+      out.tool_calls = message.toolCalls.map((call) => {
+        const wire: Record<string, unknown> = {
+          id: call.callId,
+          type: "function",
+          function: { name: wireToolName(call.name), arguments: call.rawArguments },
+        };
+        if (dialect === "gemini_openai" && call.providerMeta?.extra_content !== undefined) {
+          wire.extra_content = call.providerMeta.extra_content;
+        }
+        return wire;
+      });
+    }
+    return out;
   }
   if (message.role === "user" && message.images?.length) {
     const pictures = message.images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.base64}` } }));
@@ -173,6 +323,7 @@ interface ToolAccumulator {
   id: string;
   name: string;
   raw: string;
+  extraContent?: unknown;
 }
 
 class ChatTranslator implements SseTranslator {
@@ -207,6 +358,7 @@ class ChatTranslator implements SseTranslator {
         const args = asString(asRecord(tool.function)?.arguments) ?? "";
         if (id) current.id = id;
         if (name) current.name = name;
+        if (tool.extra_content !== undefined) current.extraContent = tool.extra_content;
         current.raw += args;
         this.tools.set(index, current);
         if (args.length > 0) {
@@ -277,7 +429,13 @@ class ChatTranslator implements SseTranslator {
       }
       events.push({
         type: "tool_call",
-        call: { callId, name: tool.name, arguments: parsed.value, rawArguments: tool.raw },
+        call: {
+          callId,
+          name: tool.name,
+          arguments: parsed.value,
+          rawArguments: tool.raw,
+          ...(tool.extraContent !== undefined ? { providerMeta: { extra_content: tool.extraContent } } : {}),
+        },
       });
     }
     if (events.length > 0 && this.stop === "end_turn") this.stop = "tool_use";
