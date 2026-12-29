@@ -97,7 +97,6 @@ const ACTIVE_STATES = new Set(["LEASED", "CODING", "STATIC_AUDIT", "CLEAN_VERIFY
 /** Methods that take an op id in their params (mutating or retry-deduped on the daemon side). */
 const OP_ID_METHODS = new Set([
   "project.create",
-  "connections.saveKey",
   "discovery.autopilot",
   "plan.approveStart",
   "build.start",
