@@ -13,7 +13,17 @@ import { ConfirmButton } from "./ConfirmButton.js";
 import { ErrorCard } from "./ErrorCard.js";
 import { PlanNotes } from "./PlanNotes.js";
 import { StopPlanningButton } from "./RecoveryControls.js";
-import { nowModel, QUIET_NOTICE_MS, quietNotice, timeLeft } from "./now.js";
+import { nowModel, QUIET_NOTICE_MS, quietNotice, timeLeft, type StageStep } from "./now.js";
+import {
+  ArrowRightIcon,
+  BoardIcon,
+  CanvasIcon,
+  CheckMarkIcon,
+  OctopusBadge,
+  OfficeIcon,
+  PlanIcon,
+  ResultIcon,
+} from "./Icons.js";
 
 interface NowPanelProps {
   readonly view: DaemonView;
@@ -23,7 +33,16 @@ interface NowPanelProps {
   readonly onOpenTask: (taskId: string) => void;
 }
 
-const STAGE_MARK = { done: "✓", current: "●", failed: "✗", waiting: "○" } as const;
+const STAGE_TAB: Readonly<Record<string, CenterTabId>> = {
+  questions: "spec-plan",
+  spec: "spec-plan",
+  research: "spec-plan",
+  architecture: "canvas",
+  plan: "spec-plan",
+  build: "swarm",
+  check: "board",
+  ready: "ship",
+};
 
 function QuestionAnswer({ view, id, question, onCommand }: { readonly view: DaemonView; readonly id: string; readonly question: string; readonly onCommand: (command: DashboardCommand) => void }) {
   const [answer, setAnswer] = useState("");
@@ -39,6 +58,13 @@ function QuestionAnswer({ view, id, question, onCommand }: { readonly view: Daem
       </ActionButton>
     </div>
   );
+}
+
+function StageGlyph({ state }: { readonly state: StageStep["state"] }) {
+  if (state === "done") return <CheckMarkIcon size={12} />;
+  if (state === "current") return <span className="ef-stage-pulse" aria-hidden="true" />;
+  if (state === "failed") return <span aria-hidden="true">×</span>;
+  return <span className="ef-stage-hollow" aria-hidden="true" />;
 }
 
 export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }: NowPanelProps) {
@@ -79,7 +105,19 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
         budget.dailyCapMicroUsd && budget.dailySpentMicroUsd !== null ? ` · today, all projects: ${formatMicroUsd(budget.dailySpentMicroUsd)} of ${formatMicroUsd(budget.dailyCapMicroUsd)}` : ""
       }`
     : null;
+  const budgetRatio =
+    budget && budget.capMicroUsd !== null && budget.capMicroUsd > 0
+      ? Math.min(1, Math.max(0, budget.spentMicroUsd / budget.capMicroUsd))
+      : null;
   const problem = view.plan?.status === "rejected" && !model.running ? (view.plan.error ?? "Planning failed.") : null;
+
+  const archNodes = Array.isArray((view.architecture as { nodes?: unknown } | null | undefined)?.nodes)
+    ? ((view.architecture as { nodes: unknown[] }).nodes.length)
+    : 0;
+  const planTasks = view.plan?.tasks.length ?? 0;
+  const doneCards = model.cards.filter((card) => card.lane === "Done").length;
+  const totalCards = model.cards.length;
+  const activeWorkers = model.workers.length;
 
   const stopBuild = (
     <ConfirmButton view={view} command="stop-build" onCommand={onCommand} question="Stop the build? Tasks that are running end now and their unfinished work is not merged." confirmLabel="Stop build">
@@ -87,16 +125,51 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
     </ConfirmButton>
   );
 
+  const heroTone =
+    working
+      ? "is-working"
+      : model.status.key === "needs-you" || model.status.key === "paused"
+        ? "is-attention"
+        : model.status.key === "failed"
+          ? "is-error"
+          : "";
+
   return (
     <div className="ef-now">
-      <section className="ef-card ef-now-head">
-        <p className="ef-muted">{[model.title, model.stage, model.attempt].filter(Boolean).join(" · ")}</p>
-        <h2 className="ef-now-headline" aria-live="polite">
-          {model.headline}
-          {model.step ? <span className="ef-muted"> ({model.step})</span> : null}
-        </h2>
-        <p className="ef-muted">{[model.model, spend, estimate].filter(Boolean).join(" · ")}</p>
-        <div className="ef-row">
+      {/* Hero Status Banner */}
+      <section className={`ef-card ef-now-head ${heroTone}`}>
+        <div className="ef-now-hero-top">
+          <div className={`ef-now-mascot ${working ? "is-working" : ""}`} aria-hidden="true">
+            <OctopusBadge size={34} variant="head" color={working ? "#22d3ee" : "#2bb3a3"} seed={projectId || "ef-inko"} />
+          </div>
+          <div className="ef-now-hero-copy">
+            <div className="ef-now-kicker">
+              <span className="ef-now-kicker-project">{model.title}</span>
+              {model.stage ? <span className="ef-now-kicker-pill">{model.stage}</span> : null}
+              {model.attempt ? <span className="ef-now-kicker-pill">{model.attempt}</span> : null}
+            </div>
+            <h2 className="ef-now-headline" aria-live="polite">
+              {model.headline}
+              {model.step ? <span className="ef-now-step-tag">{model.step}</span> : null}
+            </h2>
+          </div>
+        </div>
+
+        {spend || model.model || estimate ? (
+          <div className="ef-now-meta-band">
+            {budgetRatio !== null ? (
+              <div className="ef-now-budget-bar" aria-hidden="true">
+                <div
+                  className={`ef-now-budget-fill ${budgetRatio >= 0.85 ? "warn" : ""}`}
+                  style={{ width: `${String(Math.round(budgetRatio * 100))}%` }}
+                />
+              </div>
+            ) : null}
+            <p className="ef-now-meta-text">{[model.model, spend, estimate].filter(Boolean).join(" · ")}</p>
+          </div>
+        ) : null}
+
+        <div className="ef-row ef-now-actions">
           {model.building && model.status.key !== "paused" ? (
             <ActionButton view={view} command="pause-build" onCommand={onCommand}>
               Pause
@@ -114,7 +187,14 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
               Review the plan
             </button>
           ) : null}
+          {working ? (
+            <button type="button" className="ef-btn ef-btn-reef" onClick={() => onSelectTab("swarm")}>
+              <OctopusBadge size={15} variant="octopus" color="#5eead4" seed="hero-reef" />
+              <span>Watch octopuses work</span>
+            </button>
+          ) : null}
         </div>
+
         {quiet ? (
           <p className="ef-now-quiet" role="status">
             {quiet.text}
@@ -127,14 +207,108 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
         ) : null}
       </section>
 
+      {/* Connected Stage Stepper */}
       <ol className="ef-card ef-stages" aria-label="Project stages">
-        {model.stages.map((stage) => (
-          <li key={stage.id} className={stage.state} {...(stage.state === "current" ? { "aria-current": "step" as const } : {})}>
-            {stage.label} <span aria-hidden="true">{STAGE_MARK[stage.state]}</span>
-            <span className="ef-sr-only"> {stage.state === "waiting" ? "not started" : stage.state}</span>
-          </li>
-        ))}
+        {model.stages.map((stage) => {
+          const targetTab = STAGE_TAB[stage.id];
+          return (
+            <li key={stage.id} className={stage.state} {...(stage.state === "current" ? { "aria-current": "step" as const } : {})}>
+              <button
+                type="button"
+                className="ef-stage-btn"
+                onClick={() => {
+                  if (targetTab) onSelectTab(targetTab);
+                }}
+              >
+                <span className="ef-stage-node">
+                  <StageGlyph state={stage.state} />
+                </span>
+                <span className="ef-stage-label">{stage.label}</span>
+                <span className="ef-sr-only"> {stage.state === "waiting" ? "not started" : stage.state}</span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
+
+      {/* Quick-Jump Workspace Destinations */}
+      <section className="ef-quick-grid" aria-label="Workspace shortcuts">
+        <button type="button" className="ef-quick-tile featured" onClick={() => onSelectTab("swarm")}>
+          <span className="ef-quick-ico reef">
+            <OctopusBadge size={22} variant="octopus" color="#2bb3a3" seed="quick-reef" />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Octopus Reef</span>
+            <span className="ef-quick-sub">
+              {activeWorkers > 0
+                ? `${String(activeWorkers)} ${activeWorkers === 1 ? "octopus" : "octopuses"} working live`
+                : "Watch your AI crew work live"}
+            </span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+
+        <button type="button" className="ef-quick-tile" onClick={() => onSelectTab("office")}>
+          <span className="ef-quick-ico indigo">
+            <OfficeIcon size={18} />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Office Floor</span>
+            <span className="ef-quick-sub">Rooms, agents &amp; step replay</span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+
+        <button type="button" className="ef-quick-tile" onClick={() => onSelectTab("canvas")}>
+          <span className="ef-quick-ico violet">
+            <CanvasIcon size={18} />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Architecture Canvas</span>
+            <span className="ef-quick-sub">
+              {archNodes > 0 ? `${String(archNodes)} system parts mapped` : "Interactive architecture map"}
+            </span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+
+        <button type="button" className="ef-quick-tile" onClick={() => onSelectTab("spec-plan")}>
+          <span className="ef-quick-ico blue">
+            <PlanIcon size={18} />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Spec &amp; Plan</span>
+            <span className="ef-quick-sub">
+              {planTasks > 0 ? `${String(planTasks)} planned tasks` : "Scope, decisions & tasks"}
+            </span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+
+        <button type="button" className="ef-quick-tile" onClick={() => onSelectTab("board")}>
+          <span className="ef-quick-ico cyan">
+            <BoardIcon size={18} />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Task Board</span>
+            <span className="ef-quick-sub">
+              {totalCards > 0 ? `${String(doneCards)} of ${String(totalCards)} tasks finished` : "Kanban lanes & checks"}
+            </span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+
+        <button type="button" className="ef-quick-tile" onClick={() => onSelectTab("ship")}>
+          <span className="ef-quick-ico amber">
+            <ResultIcon size={18} />
+          </span>
+          <span className="ef-quick-copy">
+            <span className="ef-quick-title">Your App</span>
+            <span className="ef-quick-sub">Open, preview &amp; save to folder</span>
+          </span>
+          <span className="ef-quick-arrow"><ArrowRightIcon size={14} /></span>
+        </button>
+      </section>
 
       {problem ? <ErrorCard view={view} title="Planning stopped" message={problem} onCommand={onCommand} onSelectTab={onSelectTab} /> : null}
 
@@ -173,8 +347,14 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
       ) : null}
 
       {model.workers.length > 0 ? (
-        <section className="ef-card">
-          <h3>Working now</h3>
+        <section className="ef-card ef-workers-card">
+          <div className="ef-card-head-row">
+            <h3>Working now</h3>
+            <button type="button" className="ef-btn ef-btn-reef" onClick={() => onSelectTab("swarm")}>
+              <OctopusBadge size={14} variant="octopus" color="#5eead4" seed="workers-reef" />
+              <span>Open Reef</span>
+            </button>
+          </div>
           <ul className="ef-workers">
             {model.workers.map((worker) => (
               <li key={worker.taskId}>

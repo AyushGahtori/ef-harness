@@ -167,6 +167,7 @@ export function DashboardShell(props: DashboardProps) {
     [onDispatchCanvasRpc],
   );
   const handleSwitchBoard = useCallback(() => onSelectTab("board"), [onSelectTab]);
+  const handleSwitchReef = useCallback(() => onSelectTab("swarm"), [onSelectTab]);
   const handleOpenPreview = useCallback(() => onSelectTab("preview"), [onSelectTab]);
   const handleSwitchCanvas = useCallback(() => onSelectTab("canvas"), [onSelectTab]);
 
@@ -213,7 +214,7 @@ export function DashboardShell(props: DashboardProps) {
             />
           </div>
         ) : activeTab === "office" ? (
-          <OfficePanel view={view} onOpenTask={setOpenTaskId} activity={activity} onSwitchToBoard={handleSwitchBoard} onCommand={onCommand} />
+          <OfficePanel view={view} onOpenTask={setOpenTaskId} activity={activity} onSwitchToBoard={handleSwitchBoard} onSwitchToReef={handleSwitchReef} onCommand={onCommand} />
         ) : activeTab === "spec-plan" ? (
           <SpecPlanPanel view={view} onCommand={onCommand} onOpenCanvas={handleSwitchCanvas} onSelectTab={onSelectTab} />
         ) : activeTab === "board" ? (

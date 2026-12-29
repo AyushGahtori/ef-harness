@@ -1,6 +1,19 @@
 import { useEffect, useRef } from "react";
 import { StatusPill } from "./StatusPill.js";
-import { DASHBOARD_GROUPS, groupOf, pageTitle } from "./groups.js";
+import { DASHBOARD_GROUPS, groupOf, pageTitle, type DashboardGroup } from "./groups.js";
+import {
+  BoardIcon,
+  BuildIcon,
+  CanvasIcon,
+  ConnectionsIcon,
+  FolderGridIcon,
+  NowIcon,
+  OctopusBadge,
+  OfficeIcon,
+  PlanIcon,
+  ResultIcon,
+  SystemIcon,
+} from "./Icons.js";
 import type { CenterTabId, DaemonView } from "../shell/types.js";
 import type { RunStatus } from "../shell/run-status.js";
 import type { DashboardProjectRow } from "./types.js";
@@ -16,6 +29,42 @@ interface DashboardNavProps {
 }
 
 const BADGE_WORDS: Readonly<Record<string, string>> = { now: "waiting for you", build: "failed tasks" };
+
+function GroupIcon({ id }: { readonly id: DashboardGroup["id"] }) {
+  switch (id) {
+    case "now":
+      return <NowIcon size={14} />;
+    case "plan":
+      return <PlanIcon size={14} />;
+    case "build":
+      return <BuildIcon size={14} />;
+    case "result":
+      return <ResultIcon size={14} />;
+    case "system":
+      return <SystemIcon size={14} />;
+  }
+}
+
+function PageIcon({ id }: { readonly id: CenterTabId }) {
+  switch (id) {
+    case "swarm":
+      return <OctopusBadge size={15} variant="octopus" color="#2bb3a3" seed="reef-nav" />;
+    case "office":
+      return <OfficeIcon size={14} />;
+    case "board":
+      return <BoardIcon size={14} />;
+    case "canvas":
+      return <CanvasIcon size={14} />;
+    case "spec-plan":
+      return <PlanIcon size={14} />;
+    case "ship":
+      return <ResultIcon size={14} />;
+    case "connections":
+      return <ConnectionsIcon size={14} />;
+    default:
+      return null;
+  }
+}
 
 /** Arrow keys move along a row of tabs, as a tab list is expected to. */
 function moveWithArrows(event: React.KeyboardEvent<HTMLElement>): void {
@@ -39,10 +88,21 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
     if (group) lastInGroup.current[group.id] = activeTab;
   }, [group, activeTab]);
   const open = projects.filter((row) => !row.archived || row.projectId === projectId);
+  const isReefActive = activeTab === "swarm";
+  const isWorking = status.key === "building" || status.key === "planning" || status.key === "checking" || status.key === "thinking";
 
   return (
     <header className="ef-dash-header" role="banner">
       <div className="ef-dash-crumb">
+        <button
+          type="button"
+          className="ef-dash-logo"
+          title="EF Center home"
+          aria-label="EF Center home"
+          onClick={() => onSelectTab("now")}
+        >
+          <OctopusBadge size={17} variant="head" color="#2bb3a3" seed="ef-brand" />
+        </button>
         {open.length > 0 ? (
           <select className="ef-input ef-dash-project" aria-label="Project" value={projectId} onChange={(event) => onOpenProject(event.target.value)}>
             {open.some((row) => row.projectId === projectId) ? null : <option value={projectId}>{projectName}</option>}
@@ -53,8 +113,14 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
         ) : (
           <span className="ef-dash-project" title={projectName}>{projectName}</span>
         )}
-        <button type="button" className="ef-link" aria-current={activeTab === "projects" ? "page" : undefined} onClick={() => onSelectTab("projects")}>
-          See all
+        <button
+          type="button"
+          className={`ef-dash-all-btn ${activeTab === "projects" ? "active" : ""}`}
+          aria-current={activeTab === "projects" ? "page" : undefined}
+          onClick={() => onSelectTab("projects")}
+        >
+          <FolderGridIcon size={13} />
+          <span>See all</span>
         </button>
       </div>
 
@@ -73,6 +139,7 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
               className="ef-dash-tab"
               onClick={() => onSelectTab(lastInGroup.current[entry.id] ?? entry.pages[0]!.id)}
             >
+              <span className="ef-dash-tab-ico"><GroupIcon id={entry.id} /></span>
               <span>{entry.label}</span>
               {badge > 0 ? (
                 <span className="ef-dash-tab-badge amber" aria-label={`${String(badge)} ${BADGE_WORDS[entry.id] ?? ""}`}>{badge}</span>
@@ -96,6 +163,16 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
       </select>
 
       <div className="ef-dash-header-right">
+        <button
+          type="button"
+          className={`ef-reef-shortcut ${isReefActive ? "active" : ""} ${isWorking ? "is-working" : ""}`}
+          aria-pressed={isReefActive}
+          title="Watch the octopus crew working live in the Reef"
+          onClick={() => onSelectTab("swarm")}
+        >
+          <OctopusBadge size={16} variant="octopus" color={isReefActive ? "#5eead4" : "#2bb3a3"} seed="reef-cta" />
+          <span>Reef</span>
+        </button>
         <StatusPill status={status} />
       </div>
 
@@ -103,22 +180,14 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
         <div className="ef-dash-subtabs" role="tablist" aria-label={`${group.label} pages`} onKeyDown={moveWithArrows}>
           {group.pages.map((page) => {
             const selected = page.id === activeTab || page.also?.includes(activeTab) === true;
+            const icon = <PageIcon id={page.id} />;
             return (
               <button key={page.id} type="button" role="tab" id={`ef-dash-tab-${page.id}`} aria-selected={selected} tabIndex={selected ? 0 : -1} className="ef-dash-tab" onClick={() => onSelectTab(page.id)}>
-                {page.label}
+                {icon}
+                <span>{page.label}</span>
               </button>
             );
           })}
-          {activeTab === "office" || activeTab === "swarm" ? (
-            <span className="ef-seg-group" role="group" aria-label="Team view">
-              <button type="button" className={`ef-seg-btn ${activeTab === "office" ? "active" : ""}`} aria-pressed={activeTab === "office"} onClick={() => onSelectTab("office")}>
-                Office
-              </button>
-              <button type="button" className={`ef-seg-btn ${activeTab === "swarm" ? "active" : ""}`} aria-pressed={activeTab === "swarm"} onClick={() => onSelectTab("swarm")}>
-                Reef
-              </button>
-            </span>
-          ) : null}
         </div>
       ) : null}
     </header>

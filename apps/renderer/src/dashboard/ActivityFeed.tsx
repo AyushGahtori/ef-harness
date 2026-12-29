@@ -27,14 +27,14 @@ function Line({ item, text, onOpenTask }: { readonly item: ActivityItem; readonl
         {mark}
       </span>
       <span className="ef-feed-text">
-        {text}
+        <span>{text}</span>
         {item.taskId && onOpenTask ? (
-          <button type="button" className="ef-link" onClick={() => onOpenTask(item.taskId!)}>
+          <button type="button" className="ef-inline-pill" onClick={() => onOpenTask(item.taskId!)}>
             Open task
           </button>
         ) : null}
         {detail ? (
-          <button type="button" className="ef-link" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="ef-inline-pill" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? "Hide" : "Details"}
           </button>
         ) : null}
@@ -54,16 +54,18 @@ export function ActivityFeed({ store, onOpenTask, offline, names = NO_NAMES }: {
   const rows = useMemo(() => feedRows(items, filter), [items, filter]);
   return (
     <section className="ef-card ef-feed" aria-label="Activity">
-      <div className="ef-row">
+      <div className="ef-feed-head">
         <h3>Activity</h3>
-        {FEED_FILTERS.map((name) => (
-          <button key={name} type="button" className="ef-chip" aria-pressed={filter === name} onClick={() => setFilter(name)}>
-            {name}
-          </button>
-        ))}
+        <div className="ef-feed-filters" role="group" aria-label="Filter activity">
+          {FEED_FILTERS.map((name) => (
+            <button key={name} type="button" className="ef-chip" aria-pressed={filter === name} onClick={() => setFilter(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
       </div>
       {rows.length === 0 ? (
-        <p className="ef-muted">{offline ? "Activity shows once the EF backend answers." : filter === "All" ? "No activity recorded for this project yet." : `Nothing under ${filter} yet.`}</p>
+        <p className="ef-muted ef-feed-empty">{offline ? "Activity shows once the EF backend answers." : filter === "All" ? "No activity recorded for this project yet." : `Nothing under ${filter} yet.`}</p>
       ) : (
         <ul className="ef-feed-list">
           {rows.slice(0, limit).map((row) => (
@@ -72,7 +74,7 @@ export function ActivityFeed({ store, onOpenTask, offline, names = NO_NAMES }: {
               {row.members.length > 0 ? (
                 <button
                   type="button"
-                  className="ef-link"
+                  className="ef-inline-pill"
                   aria-expanded={openRow === row.members[0]!.id}
                   onClick={() => setOpenRow(openRow === row.members[0]!.id ? null : row.members[0]!.id)}
                 >
@@ -93,7 +95,7 @@ export function ActivityFeed({ store, onOpenTask, offline, names = NO_NAMES }: {
         </ul>
       )}
       {rows.length > limit ? (
-        <button type="button" className="ef-btn" onClick={() => setLimit(limit + 200)}>
+        <button type="button" className="ef-btn" style={{ marginTop: 10 }} onClick={() => setLimit(limit + 200)}>
           Show older
         </button>
       ) : null}

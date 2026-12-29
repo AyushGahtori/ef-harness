@@ -14,6 +14,7 @@ interface OfficePanelProps {
   readonly activity: ActivityStore;
   readonly onOpenTask: (taskId: string) => void;
   readonly onSwitchToBoard: () => void;
+  readonly onSwitchToReef?: () => void;
   readonly onCommand: (command: DashboardCommand) => void;
 }
 
@@ -61,7 +62,7 @@ function OctopusIcon({ color, seed }: { readonly color: string; readonly seed: s
   );
 }
 
-export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchToBoard, onCommand, onOpenTask }: OfficePanelProps) {
+export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchToBoard, onSwitchToReef, onCommand, onOpenTask }: OfficePanelProps) {
   const items = useSyncExternalStore(activity.subscribe, activity.snapshot, activity.snapshot);
   const names = useMemo(() => new Map(boardModel(view).cards.map((card) => [card.id, card.title])), [view]);
   const timeline = useMemo(() => officeSteps(items, names), [items, names]);
@@ -148,22 +149,19 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
       <div className="ef-sub-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div className="ef-seg-group">
+            {onSwitchToReef ? (
+              <button type="button" className="ef-seg-btn" onClick={onSwitchToReef}>Octopus Reef</button>
+            ) : null}
             <button type="button" className="ef-seg-btn active" aria-pressed="true">Office View</button>
             <button type="button" className="ef-seg-btn" onClick={onSwitchToBoard}>Board View</button>
           </div>
 
           <select
             aria-label="Filter office rooms"
+            className="ef-input"
             value={roomFilter}
             onChange={(e) => setRoomFilter(e.target.value)}
-            style={{
-              background: "var(--efd-bg-elevated)",
-              color: "var(--efd-text)",
-              border: "1px solid var(--efd-border-strong)",
-              borderRadius: 8,
-              padding: "5px 10px",
-              fontSize: 12,
-            }}
+            style={{ fontSize: 12, padding: "5px 10px" }}
           >
             <option value="all">All Rooms (9)</option>
             <option value="discovery">Discovery &amp; Research</option>
@@ -284,8 +282,8 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
 
                 <div className="ef-office-room-agents">
                   {roomAgents.length === 0 ? (
-                    <div style={{ fontSize: 12, color: "var(--efd-text-dim)", padding: "14px 4px", textAlign: "center" }}>
-                      {room.subtitle}
+                    <div style={{ fontSize: 12, color: "var(--efd-text-dim)", padding: "14px 4px", textAlign: "center", opacity: 0.72 }}>
+                      No one here yet
                     </div>
                   ) : (
                     roomAgents.map((agent) => {

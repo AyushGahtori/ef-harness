@@ -72,45 +72,70 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
     ? withNames(String(shown.plainEnglish ?? "").replace(/^Undo [^\n]*/, () => `Undo ${names.get(String(shown.featureId)) ?? "this feature"}`), names)
     : "";
 
+  const undoable = features.filter((feature) => feature.undoable);
+  const locked = features.filter((feature) => !feature.undoable);
+
   return (
-    <section className="ef-card">
-      <h3>Undo a feature</h3>
-      <ul className="ef-check-list">
-        {features.map((feature) => (
-          <li key={feature.featureId}>
-            <span style={{ marginRight: 8 }}>{names.get(feature.featureId)}</span>
-            {feature.undoable ? (
-              <ActionButton
-                view={view}
-                command={control("undo.preview", { featureId: feature.featureId })}
-                onCommand={(command) => {
-                  setChosen(feature.featureId);
-                  onCommand(command);
-                }}
-              >
-                See what undo removes
-              </ActionButton>
-            ) : (
-              <span className="ef-muted-line"> · cannot be undone: {withNames(String(feature.reason ?? ""), names)}</span>
-            )}
-            {shown && chosen === feature.featureId ? (
-              <div>
-                <p style={{ whiteSpace: "pre-line" }}>{explanation}</p>
-                <p className="ef-muted-line">{files.length > 0 ? `Files removed: ${files.join(", ")}` : "No file is removed."}</p>
-                <ConfirmButton
+    <section className="ef-card ef-undo-card">
+      <div className="ef-card-head-row">
+        <h3>Undo a feature</h3>
+        <span className="ef-muted-line">
+          {undoable.length > 0 ? `${String(undoable.length)} merged` : `${String(locked.length)} not merged yet`}
+        </span>
+      </div>
+
+      {undoable.length > 0 ? (
+        <ul className="ef-undo-list">
+          {undoable.map((feature) => (
+            <li key={feature.featureId} className="ef-undo-item">
+              <div className="ef-undo-item-row">
+                <span className="ef-undo-name">{names.get(feature.featureId)}</span>
+                <ActionButton
                   view={view}
-                  command={control("undo.execute", { featureId: feature.featureId, confirmed: true, includeDependents: dependents > 0 })}
-                  onCommand={onCommand}
-                  question={`Undo "${names.get(feature.featureId) ?? "this feature"}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
-                  confirmLabel="Undo it"
+                  command={control("undo.preview", { featureId: feature.featureId })}
+                  onCommand={(command) => {
+                    setChosen(feature.featureId);
+                    onCommand(command);
+                  }}
                 >
-                  {dependents > 0 ? "Undo together" : "Undo"}
-                </ConfirmButton>
+                  See what undo removes
+                </ActionButton>
               </div>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+              {shown && chosen === feature.featureId ? (
+                <div className="ef-undo-preview">
+                  <p style={{ whiteSpace: "pre-line", margin: "0 0 6px" }}>{explanation}</p>
+                  <p className="ef-muted-line">{files.length > 0 ? `Files removed: ${files.join(", ")}` : "No file is removed."}</p>
+                  <ConfirmButton
+                    view={view}
+                    command={control("undo.execute", { featureId: feature.featureId, confirmed: true, includeDependents: dependents > 0 })}
+                    onCommand={onCommand}
+                    question={`Undo "${names.get(feature.featureId) ?? "this feature"}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
+                    confirmLabel="Undo it"
+                  >
+                    {dependents > 0 ? "Undo together" : "Undo"}
+                  </ConfirmButton>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {locked.length > 0 ? (
+        <details className="ef-undo-locked">
+          <summary>
+            {locked.length === 1 ? "1 feature cannot be undone yet" : `${String(locked.length)} features cannot be undone yet`}
+          </summary>
+          <ul className="ef-undo-locked-list">
+            {locked.map((feature) => (
+              <li key={feature.featureId}>
+                <span className="ef-undo-name">{names.get(feature.featureId)}</span>
+                <span className="ef-muted-line">{withNames(String(feature.reason ?? "not merged yet"), names)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </section>
   );
 }
