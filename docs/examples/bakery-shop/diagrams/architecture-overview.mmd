@@ -1,0 +1,33 @@
+---
+title: Architecture overview — features, contracts and data stores
+---
+flowchart LR
+  subgraph FEAT["Features"]
+    F_Shop["Shop"]
+    F_Orders["Orders"]
+    F_Owner["Owner"]
+  end
+  subgraph DATA["Data stores"]
+    products[("products")]
+    orders[("orders")]
+  end
+  subgraph CTR["Contracts"]
+    C_list_products{{"/api/products"}}
+    C_create_order{{"/api/orders"}}
+    C_mark_ready{{"/api/orders/:id/ready"}}
+  end
+  F_Shop -->|produces| C_list_products
+  C_list_products -->|consumed by| F_Shop
+  F_Orders -->|produces| C_create_order
+  C_create_order -->|consumed by| F_Orders
+  F_Owner -->|produces| C_mark_ready
+  C_mark_ready -->|consumed by| F_Owner
+  F_Shop -->|owns| products
+  F_Orders -->|owns| orders
+  classDef core fill:#daeae4,stroke:#316d5b,color:#173b30,stroke-width:2px
+  classDef contract fill:#e8eef7,stroke:#3b5f8a,color:#1a2d47
+  classDef store fill:#fff1ce,stroke:#947333,color:#40300b
+  classDef gate fill:#f6e2d3,stroke:#9e5324,color:#47220d,stroke-width:2px
+  class F_Shop,F_Orders,F_Owner core
+  class products,orders store
+  class C_list_products,C_create_order,C_mark_ready contract

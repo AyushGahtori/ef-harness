@@ -1,0 +1,34 @@
+---
+title: Build dependency graph by wave
+---
+flowchart LR
+  subgraph wave1["Wave 1"]
+    Towner_auth["001 owner-auth"]
+    Tproducts_api["002 products-api"]
+    Torders_api["003 orders-api"]
+    Torder_page["004 order-page"]
+    Towner_orders["005 owner-orders"]
+    Tshop_page["006 shop-page"]
+    Torders_integration["007 orders-integration"]
+    Towner_integration["008 owner-integration"]
+    Tshop_integration["009 shop-integration"]
+  end
+  subgraph wave2["Wave 2"]
+    TFI_APP["010 FI-APP"]
+  end
+  Tproducts_api --> Torders_api
+  Torders_api --> Towner_orders
+  Tshop_integration --> TFI_APP
+  Torders_integration --> TFI_APP
+  Towner_integration --> TFI_APP
+  Torders_api --> Torder_page
+  Towner_auth --> Towner_orders
+  Tproducts_api --> Tshop_page
+  Torder_page --> Torders_integration
+  Towner_orders --> Towner_integration
+  Tshop_page --> Tshop_integration
+  classDef core fill:#daeae4,stroke:#316d5b,color:#173b30,stroke-width:2px
+  classDef contract fill:#e8eef7,stroke:#3b5f8a,color:#1a2d47
+  classDef store fill:#fff1ce,stroke:#947333,color:#40300b
+  classDef gate fill:#f6e2d3,stroke:#9e5324,color:#47220d,stroke-width:2px
+  class Torders_integration,Towner_integration,Tshop_integration,TFI_APP gate

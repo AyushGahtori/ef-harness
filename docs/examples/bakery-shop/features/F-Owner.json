@@ -1,0 +1,69 @@
+{
+  "featureId": "F-Owner",
+  "tasks": [
+    {
+      "id": "owner-auth",
+      "goal": "Owner password setup and cookie session for order management.",
+      "level": "Mid",
+      "writeScope": [
+        "src/server/auth.ts",
+        "tests/auth.test.ts"
+      ],
+      "dependsOn": [],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-mark-ready"
+      ]
+    },
+    {
+      "id": "owner-orders",
+      "goal": "Owner order board with Mark Ready and Collected transitions.",
+      "level": "Mid",
+      "writeScope": [
+        "src/pages/OwnerOrdersPage.tsx",
+        "src/server/owner-orders.ts"
+      ],
+      "dependsOn": [
+        "owner-auth",
+        "orders-api"
+      ],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-mark-ready"
+      ]
+    }
+  ],
+  "integration": {
+    "id": "owner-integration",
+    "goal": "Protect /owner routes and link from the header.",
+    "level": "Mid",
+    "writeScope": [
+      "src/App.tsx"
+    ],
+    "dependsOn": [
+      "owner-orders"
+    ],
+    "taskType": "feature_integration",
+    "checks": []
+  },
+  "proves": [
+    "CAP-mark-ready#1",
+    "CAP-mark-ready#2"
+  ],
+  "journey": [
+    {
+      "do": "goto",
+      "path": "/owner"
+    },
+    {
+      "do": "click",
+      "target": "role=button[name='Mark ready']"
+    },
+    {
+      "do": "expectText",
+      "text": "ready"
+    }
+  ]
+}

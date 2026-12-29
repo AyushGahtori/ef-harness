@@ -1,0 +1,11 @@
+---
+title: Data flow — primary user actions to stores
+---
+flowchart LR
+  user(["User"]) -->|request| app["Application"] -->|read/write| store[("Data store")]
+  classDef core fill:#daeae4,stroke:#316d5b,color:#173b30,stroke-width:2px
+  classDef contract fill:#e8eef7,stroke:#3b5f8a,color:#1a2d47
+  classDef store fill:#fff1ce,stroke:#947333,color:#40300b
+  classDef gate fill:#f6e2d3,stroke:#9e5324,color:#47220d,stroke-width:2px
+  class app core
+  class store store

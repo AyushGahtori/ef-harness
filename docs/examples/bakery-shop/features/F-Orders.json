@@ -1,0 +1,69 @@
+{
+  "featureId": "F-Orders",
+  "tasks": [
+    {
+      "id": "orders-api",
+      "goal": "Validate pickup items, compute euro total from current prices, and save order with a unique order number.",
+      "level": "Mid",
+      "writeScope": [
+        "src/server/orders.ts",
+        "tests/orders.test.ts"
+      ],
+      "dependsOn": [
+        "products-api"
+      ],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-place-order"
+      ]
+    },
+    {
+      "id": "order-page",
+      "goal": "Let customers pick items and a pickup time, keep choices on save failure, and display the order number.",
+      "level": "Mid",
+      "writeScope": [
+        "src/pages/OrderPage.tsx"
+      ],
+      "dependsOn": [
+        "orders-api"
+      ],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-place-order"
+      ]
+    }
+  ],
+  "integration": {
+    "id": "orders-integration",
+    "goal": "Connect ShopPage to OrderPage and POST /api/orders.",
+    "level": "Mid",
+    "writeScope": [
+      "src/App.tsx"
+    ],
+    "dependsOn": [
+      "order-page"
+    ],
+    "taskType": "feature_integration",
+    "checks": []
+  },
+  "proves": [
+    "CAP-place-order#1",
+    "CAP-place-order#2"
+  ],
+  "journey": [
+    {
+      "do": "goto",
+      "path": "/order"
+    },
+    {
+      "do": "click",
+      "target": "role=button[name=Order]"
+    },
+    {
+      "do": "expectText",
+      "text": "Order #"
+    }
+  ]
+}

@@ -9,9 +9,14 @@ EF Harness is a Windows desktop app for people who do not write code. The part i
 **This is a developer preview. No release has been published yet.** What has and has not been shown is listed [below](#what-has-been-shown).
 
 <p align="center">
-  <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
-  <img src="docs/brand/screen-new-session-light.png" width="49%" alt="A new session in the light theme">
+  <img src="docs/brand/screen-ef-center.png" width="100%" alt="EF Center showing project progress, quick-jump workspace tiles, and 1-click Octopus Reef navigation">
 </p>
+<p align="center">
+  <img src="docs/brand/screen-plan-ready.png" width="49%" alt="EF Harness presenting a plain-language plan and cost estimate before building">
+  <img src="docs/brand/screen-built-app.png" width="49%" alt="A built to-do app running live inside EF Harness Preview on Windows">
+</p>
+
+**Browse a real output:** [Example Bakery Plan](docs/examples/bakery-shop/README.md) (`PRODUCT.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `IMPLEMENTATION_TASKS.md`, `schema.sql`) · [Engineering Case Study](docs/case-study.md)
 
 ## How it works
 
@@ -40,8 +45,8 @@ flowchart LR
 | --- | --- |
 | A to-do list | Built twice from the first question to a working app. Later changes ("change the button text", "add due dates") worked too. |
 | A small bakery with orders | Built end to end. Every feature was tried in a browser. |
-| The Windows installer | Builds, installs and starts on GitHub's Windows machine. |
-| **Not shown yet** | A whole build with a normal, paid AI account, and a build on a user's own Windows PC. |
+| The Windows installer | Builds, installs silently, connects an AI, interviews, plans, builds a working app, opens it in Preview, and exports it to the user's folder on Windows. |
+| **Not shown yet** | A whole build with a normal, paid AI account from start to finish. |
 
 The builds ran on Linux, with a small AI model answering through a test connection. Numbers, failures and known weak points: [final report](docs/handoff/final-report.md).
 

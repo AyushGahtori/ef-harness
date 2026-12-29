@@ -1,0 +1,62 @@
+{
+  "featureId": "F-Shop",
+  "tasks": [
+    {
+      "id": "products-api",
+      "goal": "List active breads and cakes with euro prices from SQLite.",
+      "level": "Mid",
+      "writeScope": [
+        "src/server/products.ts",
+        "tests/products.test.ts"
+      ],
+      "dependsOn": [],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-see-products"
+      ]
+    },
+    {
+      "id": "shop-page",
+      "goal": "Display breads and cakes with prices and retry state on error.",
+      "level": "Mid",
+      "writeScope": [
+        "src/pages/ShopPage.tsx"
+      ],
+      "dependsOn": [
+        "products-api"
+      ],
+      "taskType": "leaf",
+      "checks": [],
+      "delivers": [
+        "CAP-see-products"
+      ]
+    }
+  ],
+  "integration": {
+    "id": "shop-integration",
+    "goal": "Wire ShopPage to GET /api/products.",
+    "level": "Mid",
+    "writeScope": [
+      "src/App.tsx"
+    ],
+    "dependsOn": [
+      "shop-page"
+    ],
+    "taskType": "feature_integration",
+    "checks": []
+  },
+  "proves": [
+    "CAP-see-products#1"
+  ],
+  "journey": [
+    {
+      "do": "goto",
+      "path": "/"
+    },
+    {
+      "do": "expectText",
+      "text": "Sourdough"
+    }
+  ]
+}
