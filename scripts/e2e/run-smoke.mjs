@@ -596,7 +596,15 @@ async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
     const planRes = await rpc(ctx.client, "plan.get", { noWait: true });
     const plan = planRes?.plan ?? {};
     const tasksCount = Array.isArray(plan.tasks) ? plan.tasks.length : 0;
-    const statusLine = `phase=${phase} card=${String(card?.status ?? "none")} planStatus=${String(plan.status ?? "none")} tasks=${tasksCount}`;
+    const latestAct = Array.isArray(snap?.sections?.activity?.items)
+      ? snap.sections.activity.items[0]
+      : Array.isArray(snap?.sections?.activity)
+        ? snap.sections.activity[0]
+        : null;
+    const actText = latestAct && typeof latestAct === "object"
+      ? String(latestAct.text ?? latestAct.summary ?? latestAct.message ?? latestAct.label ?? "").slice(0, 90)
+      : "";
+    const statusLine = `phase=${phase} card=${String(card?.status ?? "none")} planStatus=${String(plan.status ?? "none")} tasks=${tasksCount}${actText ? ` act="${actText}"` : ""}`;
     if (statusLine !== lastStatus) {
       log(`[${ctx.row.scenario}] planning: ${statusLine}${plan.error ? ` error=${String(plan.error)}` : ""}`);
       lastStatus = statusLine;
@@ -858,8 +866,10 @@ async function saveKeyIfFull(ctx, projectId) {
   }
   if (EFFORT_ARG || MODEL_ARG) {
     const model = MODEL_ARG || "default";
-    const effort = EFFORT_ARG || "high";
-    const stageEffort = effort === "medium" ? "high" : effort;
+    const effort = EFFORT_ARG || "low";
+    // DeepSeek/EF planning stages support off|low|high|max (no native "medium").
+    // For test-only --effort medium, use "low" (thinking still ON, reduced reasoning tokens vs high/max).
+    const stageEffort = effort === "medium" ? "low" : effort;
     await rpc(ctx.client, "connections.setRouting", {
       activeBackend: { kind: "api", id: PROVIDER, model, effort },
       connectionDefaults: { [`api:${PROVIDER}`]: { model, effort } },
