@@ -23,6 +23,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -402,7 +403,34 @@ function writeDiagnostics(ctx, fixtureDir, label) {
   if (Array.isArray(board?.tasks)) {
     sections.push("Tasks:");
     for (const t of board.tasks) {
-      sections.push(`  - ${String(t.id ?? t.taskId ?? "?")} [${String(t.state)}] live=${String(t.live ?? false)} title=${String(t.title ?? "")}`);
+      const tid = String(t.id ?? t.taskId ?? t.task ?? t.key ?? "?");
+      sections.push(`  - ${tid} [${String(t.state)}] live=${String(t.live ?? false)} title=${String(t.title ?? "")}`);
+    }
+  }
+  if (ctx.projectId) {
+    const dbPath = path.join(ctx.profile, "projects", ctx.projectId, "state.db");
+    if (fs.existsSync(dbPath)) {
+      let db = null;
+      try {
+        db = new DatabaseSync(dbPath, { open: true, readOnly: true });
+        const attempts = db
+          .prepare("SELECT task, n, state, model, outcome FROM attempts ORDER BY started_at ASC")
+          .all();
+        if (attempts.length > 0) {
+          sections.push(`Attempts (${attempts.length}):`);
+          for (const a of attempts) {
+            sections.push(`  - ${String(a.task)} #${String(a.n)} [${String(a.state)}] model=${String(a.model)} outcome=${String(a.outcome ?? "").slice(0, 350)}`);
+          }
+        }
+      } catch (err) {
+        sections.push(`Attempts query failed: ${errText(err)}`);
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close error
+        }
+      }
     }
   }
   const acts = Array.isArray(ctx.lastSnap?.sections?.activity?.items) ? ctx.lastSnap.sections.activity.items : [];
@@ -749,8 +777,13 @@ async function scenarioGreenfield(ctx) {
   ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
   await bootDaemon(ctx);
   ctx.row.steps.push("daemon-up");
-  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Simple To-Do List" }, STEP_TIMEOUT_MS);
+  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Simple To-Do List", inPlace: true }, STEP_TIMEOUT_MS);
   const projectId = project?.project?.projectId;
+  ctx.projectId = projectId;
+  const repoDir = project?.project?.workspaceDir ?? fixture;
+  if (repoDir !== fixture && fs.existsSync(repoDir)) {
+    ctx.fixtures.push({ dir: repoDir, worktreesBefore: worktreeCount(repoDir) });
+  }
   assertThat(ctx, "project.create returned a projectId", projectId);
   await saveKeyIfFull(ctx, projectId);
   if (DRY_RUN) {
@@ -774,13 +807,13 @@ async function scenarioGreenfield(ctx) {
   ctx.row.steps.push("plan-approve-start");
   await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
   ctx.row.steps.push("build-start");
-  const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
+  const board = await waitForBuildIdle(ctx, repoDir, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
   const totalTasks = Array.isArray(board?.tasks) ? board.tasks.length : 0;
-  writeDiagnostics(ctx, fixture, `build-end-${String(ctx.lastBuildPhase ?? "unknown")}`);
+  writeDiagnostics(ctx, repoDir, `build-end-${String(ctx.lastBuildPhase ?? "unknown")}`);
   assertThat(ctx, "at least 2 tasks accepted or merged", accepted >= 2, `accepted=${accepted}`);
-  assertThat(ctx, "harness/integration advanced past the fixture", git(fixture, ["rev-parse", "harness/integration"]) !== head);
-  const builtFiles = git(fixture, ["ls-tree", "-r", "--name-only", "harness/integration"]).split(/\r?\n/).filter(Boolean);
+  assertThat(ctx, "harness/integration advanced past the fixture", git(repoDir, ["rev-parse", "harness/integration"]) !== head);
+  const builtFiles = git(repoDir, ["ls-tree", "-r", "--name-only", "harness/integration"]).split(/\r?\n/).filter(Boolean);
   log(`[${ctx.row.scenario}] built files on harness/integration (${builtFiles.length}): ${builtFiles.slice(0, 25).join(", ")}${builtFiles.length > 25 ? " ..." : ""}`);
   assertThat(ctx, "built product contains application source files", builtFiles.some((f) => f !== "README.md" && !f.startsWith(".ef/")), `files=${builtFiles.length}`);
   assertThat(ctx, "build reached complete phase with all tasks finished", ctx.lastBuildPhase === "complete", `phase=${String(ctx.lastBuildPhase)} accepted=${accepted}/${totalTasks}`);
@@ -963,7 +996,7 @@ async function saveKeyIfFull(ctx, projectId) {
         levels: {
           L1: { effort: stageEffort },
           L2: { effort: stageEffort },
-          L3: { effort: stageEffort },
+          L3: { effort: effort === "medium" ? "high" : stageEffort },
         },
       },
     });

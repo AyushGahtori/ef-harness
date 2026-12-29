@@ -238,8 +238,8 @@ export function recordReportedSpend(
 }
 
 /** Per-task wall-clock ceilings so one hung worker/tool cannot stall a build wave indefinitely. */
-export const DEFAULT_TASK_WALL_TIMEOUT_MS = 5 * 60_000;
-export const WIRING_TASK_WALL_TIMEOUT_MS = 7 * 60_000;
+export const DEFAULT_TASK_WALL_TIMEOUT_MS = 8 * 60_000;
+export const WIRING_TASK_WALL_TIMEOUT_MS = 10 * 60_000;
 
 type WorkerInput = Omit<NativeWorkerDriverInput, "stateDb" | "telemetryDb" | "provider" | "model" | "baseUrl" | "apiKey" | "fetchImpl"> & {
   readonly wallTimeoutMs?: number;

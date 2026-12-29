@@ -112,7 +112,10 @@ export async function attemptConnection(
   if (keyInfo && workerModel !== undefined) {
     workerModel = self.modelSubstitutes.get(`${keyInfo.provider}:${workerModel}`) ?? workerModel;
   }
-  const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
+  const baseWorkerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
+  // If a task failed its first attempt at low effort, step up to high on retry so complex tasks don't exhaust prematurely.
+  const workerEffort =
+    attemptNumber >= 2 && baseWorkerEffort === "low" ? "high" : baseWorkerEffort;
   const { baseConnection, connection, driver } = await codingEndpoint(self, runtime, target, {
     token: attemptToken,
     taskId: task.taskId,
