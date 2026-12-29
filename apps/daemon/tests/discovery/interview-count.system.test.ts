@@ -106,8 +106,13 @@ async function interview(name: string, pick = "") {
     end = ((await daemon.call("discovery.answer", { questionId: q.questionId, optionsVersion: q.optionsVersion, selectedOptionIds: [o.id] })) as { discovery: D }).discovery;
   }
   await daemon.close();
-  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
-  fs.rmSync(ws, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  for (const dir of [profile, ws]) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    } catch {
+      // A file Windows still holds is left in the temp folder.
+    }
+  }
   return { asked, cards, ready: end.readiness.canStart.ready, chosen: end.chosenForYou };
 }
 

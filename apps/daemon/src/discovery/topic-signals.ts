@@ -130,7 +130,7 @@ export const NO_AUTH_RE =
   /\b(?:no|without|don['’]?t (?:need|want|use|have)|do(?:es)? not (?:need|want|use|have)|doesn['’]?t (?:need|want|use|have)|not? (?:need|want))\b(?:\s+(?:any|an?|the|separate|user|customer|member)){0,2}\s+(?:log[- ]?ins?|sign[- ]?(?:in|up)s?|auth(?:entication|orization)?|accounts?|passwords?)\b|\b(?:user |customer |member )?(?:accounts?|log[- ]?ins?|sign[- ]?(?:in|up)s?|passwords?|authentication)\s+(?:are |is )?(?:not needed|not required|unnecessary)\b/i;
 
 const AUTH_DENIAL_SUBSET_RE =
-  /\b(?:for (?:customers?|visitors?|guests?|buyers?|clients?|others|browsing|viewing|reading)|(?:customers?|visitors?|guests?|others|people who \w+)\b[^.!?;,\n]{0,30}\b(?:need no|don['’]?t need|do not need|without)\b)/i;
+  /\b(?:for (?:customers?|visitors?|guests?|buyers?|clients?|others|browsing|viewing|reading)|(?:customers?|visitors?|guests?|others|people(?:\s+who\s+\w+|\s+(?:order|book|buy|shop)\w*)?)\b[^.!?;,\n]{0,35}\b(?:need no|don['’]?t need|do not need|without)\b)/i;
 
 /** Sign-in and accounts, read clause by clause: "no user accounts needed" ends the auth pack until the owner says otherwise. */
 export function authStance(text: string): TopicStance {

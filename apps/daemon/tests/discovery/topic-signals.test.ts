@@ -123,6 +123,7 @@ describe("sign-in and accounts", () => {
 
   it("still activates auth when only visitors lack accounts or when the owner later asks for sign-in", () => {
     expect(authStance("Only you sign in; the people who order or book need no account")).toBe("raised");
+    expect(authStance("A shop where people order cakes without an account and the owner has a list of the orders.")).not.toBe("denied");
     expect(authStance("No login for browsing, but admin login is required")).toBe("raised");
     expect(authStance("No user accounts needed. Actually, add email and password sign-in.")).toBe("raised");
     expect(resolveActivatedPackIds("No user accounts needed. Actually, add email and password sign-in.", [], null, [])).toContain("auth");
