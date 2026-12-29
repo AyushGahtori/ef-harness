@@ -301,6 +301,7 @@ async function startDaemon(profile, suffix) {
     EF_HARNESS_PROFILE: profile,
     EF_HARNESS_PIPE: `${BS}${BS}.${BS}pipe${BS}${suffix}`,
     EF_HARNESS_IDLE_MS: "3600000",
+    EF_BUILD_ACTIVITY_FILE: path.join(profile, "build-activity.json"),
   };
   // main() is called explicitly; importing the module does not self-start (argv[1] check).
   const code = `const m = await import(${JSON.stringify(HARNESSD)}); await m.main(process.env);`;
@@ -399,6 +400,15 @@ async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
       lastProgress = summary;
     }
     if (phase === "complete" && live === 0) return board;
+    if (phase === "stopped") {
+      const states = tasks.map((t) => `${String(t.id ?? t.taskId ?? "?")}:${String(t.state)}`).join(", ");
+      const acts = Array.isArray(snap?.sections?.activity?.items)
+        ? snap.sections.activity.items.slice(0, 5).map((a) => String(a?.text ?? a?.message ?? a?.summary ?? "")).filter(Boolean).join(" | ")
+        : "";
+      log(`[${ctx.row.scenario}] build stopped: tasks=[${states}]${acts ? ` recentActivity=[${acts}]` : ""}`);
+      ctx.row.steps.push(`build-stopped(${done}/${tasks.length})`);
+      return board;
+    }
     if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0 && (done + failed >= tasks.length || phase === "complete" || phase === "paused")) {
       return board;
     }
