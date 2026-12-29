@@ -889,4 +889,33 @@ describe("ModelGateway", () => {
     expect(result.prefixHash).toBe(hash);
     expect(logs.find((entry) => entry.msg === "model call usage recorded")?.fields.prefixHash).toBe(hash);
   });
+
+  it("lets per-stage planningEffortSettings override a generic connection effort on DeepSeek", async () => {
+    const telemetry = openTempTelemetry();
+    const bodies: Array<Record<string, unknown>> = [];
+    const gateway = createModelGateway({
+      telemetry,
+      projectId: "proj-stage-effort",
+      providerOverride: { provider: "deepseek", apiKey: testApiKey("effort") },
+      planningEffortSettings: () => ({ planning: "low" }),
+      transport: {
+        async post(request) {
+          bodies.push(JSON.parse(request.body) as Record<string, unknown>);
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+              usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }),
+          };
+        },
+      },
+    });
+    await gateway.completeRoleTurn("featurePlanner", {
+      messages: [{ role: "user", text: "plan tasks" }],
+      expectJson: true,
+      taskProfile: { kind: "planning", criticality: "critical" },
+    });
+    expect(bodies[0]?.reasoning_effort).toBe("low");
+  });
 });
