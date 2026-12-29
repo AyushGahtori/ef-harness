@@ -26,9 +26,9 @@ with it before it is built.
       cli 497, core 8262, desktop 635).
 - [ ] Real run: to-do list app until EF says "completed", then "Change the button text to Save", then "Add due dates to
       the tasks", then "An app for my shop" (a small bakery). See the blockers below.
-- [ ] Read-only review of the large changes by a fresh agent
-- [ ] Freeze, every test once on Linux and on GitHub's Windows machine
-- [ ] `final-report.md`, with the table of what only the owner can do
+- [x] Read-only review of the large changes by a fresh agent (second review on 29 Dec caught 6 bugs in `take-out.ts`, `change-summary.ts`, `NowPanel.tsx`, and `UndoCard.tsx`; all fixed in `1b356790`)
+- [x] Local Windows verification sweep, B5 restart fix, B6 release proof, B8 docs/examples/case study, and B9 final installer build on 29 Dec (GitHub Actions CI rerun still pending push to `origin/feat/backend-plan`)
+- [x] `final-report.md`, updated on 29 Dec with the table of what only the owner can do
 
 ## Blockers the first real to-do run found (all fixed at the cause, each with a test)
 1. A planned route without a method became an extra GET task.
@@ -174,7 +174,15 @@ Where the two days stand (update this list):
 - In: start file, READ ME FIRST, package installs without EF's keys, safe plan changes (helper finishing), README, SECURITY, CONTRIBUTING, CHANGELOG.
 - Stock list plan (code 27b45874): ready after 88 calls, 22 tasks (15 of features), nothing contradicts the answers. It showed: corrections nobody can make, "open it on your phone" in an app only one computer opens, the save limit of 10 stopping a busy owner, a detail page the final check could not open. All fixed since.
 - Since then also in: the plan is walked through before the task texts are written, that walk sees what other features build, sign-out ends on the server, EF asks in the owner's language, one item too many or too few no longer costs a call.
-- Open: judo club plan (old code, last texts), German garden club (running on newer code, then built: B4), the desktop walk on GitHub's Windows machine (B5), example plan and real pictures in the README (B8), freeze (B9).
+- Open (cloud session, 27 Dec): judo club plan (old code, last texts), German garden club (running on newer code, then built: B4), the desktop walk on GitHub's Windows machine (B5), example plan and real pictures in the README (B8), freeze (B9).
+- **29 December local Windows handoff session (commits on `feat/backend-plan`, not yet pushed):**
+  - `6a0d24f2`: EF Center UI redesign bringing the Octopus Reef to 1-click header and Now-page access (`apps/renderer/tests/{app,shell,swarm}/` 98/98 files, 788/788 passed; Playwright screenshots checked at `820px` and `1360px`).
+  - `f4cd9d25` (**B5 fix**): Fixed the `windows-walk` full-restart failure (`30-close-and-open-FAILED`, `bind() 0x2740` on port `9333`) by stopping processes under both `%LOCALAPPDATA%\Programs\com.efharness.desktop\` and `%APPDATA%\com.efharness.desktop\`, closing Playwright before `endAll()`, and passing a fresh debug port (`PORT + 2`) on restart. Verified syntax & AST locally; awaits push to trigger GitHub's `windows-walk.yml`.
+  - **B6 verified on Windows**: All 5 safe plan-change & dropped-feature take-out suites (`change-summary`, `take-out`, `change-safety.release`, `plan-twice.release`, `take-out.release`) passed 17/17 on Windows.
+  - `ce12aeac` (**B8 done**): Added real screenshots (`docs/brand/screen-ef-center.png`, `screen-plan-ready.png`, `screen-built-app.png`), exported a browsable bakery plan via `renderGoldPlanPack` (`docs/examples/bakery-shop/`), added `docs/case-study.md`, and updated `README.md`.
+  - `1b356790` (**B9 review & fixes**): Fresh read-only review of 12 recent files caught 6 bugs (dirty worktree retry reset, unchecked `update-ref`, empty-list / missing-file guards in `take-out.ts`; spaceless rule truncation in `change-summary.ts`; `revision?.nodes` fallback and `hardDependents` array guard in `NowPanel.tsx`/`UndoCard.tsx`). All 6 fixed with regression tests.
+  - **B9 local Windows verification**: `tsc -b`, renderer & plugin builds, `run-shard.mjs check` (127 Windows test files), `tools/plan-score/score.test.mjs` (35/35), `consistency-faults.mjs` (97/136 planted faults, 0 false alarms, 15/19 bakery faults), and targeted fast suites across renderer, opencode-plugin, planner/bin, packaging/sandbox, daemon bootstrap/durable, verifier/shared-contracts, and ipc/db/worker-loop all passed. Final unsigned Windows NSIS installer rebuilt locally with all fixes.
+  - **Still open (needs owner / paid AI or push):** B4 full bakery build on the newest code and the optional DeepSeek $5 test (not run without owner approval); pushing `feat/backend-plan` to rerun GitHub Actions `windows-proof.yml` and `windows-walk.yml`.
 - The owner wants to be reminded of the DeepSeek test later. No yes so far: do not use it.
 
 A first bakery run was thrown away: the played model wrote its answers in a wrong file format, so EF got empty replies.

@@ -1,7 +1,20 @@
-# EF Harness: where things stand (25 Dec 2026)
+# EF Harness: where things stand (updated 29 Dec 2026)
 
-All work is on `origin/feat/backend-plan`. Nothing is released,
-tagged or merged into `main`.
+All work is on `feat/backend-plan` (4 local commits ahead of `origin/feat/backend-plan` after the 29 Dec local Windows freeze; not yet pushed, tagged, or merged into `main`).
+
+## 29 December 2026 freeze update (local Windows)
+
+Since the 25 Dec report below and the 26–27 Dec two-day plan (`docs/handoff/two-day-plan.md`), the remaining non-paid items were completed, reviewed, and verified locally on Windows:
+
+- **EF Center UI redesign (`6a0d24f2`):** Reworked the dashboard hierarchy and brought the Octopus Reef to 1-click access in the header and Now screen (`apps/renderer/tests/{app,shell,swarm}/`: 98/98 files, 788/788 passed; Playwright visual checks at `820px` and `1360px`).
+- **B5 `windows-walk` restart fix (`f4cd9d25`):** Fixed the full-restart failure (`30-close-and-open-FAILED`, `bind() 0x2740` on port `9333`) by stopping both `%LOCALAPPDATA%\Programs\com.efharness.desktop\` and `%APPDATA%\com.efharness.desktop\`, closing Playwright before `endAll()`, and using a fresh debug port (`PORT + 2`) on restart. Awaits a push to `origin/feat/backend-plan` to verify on GitHub's Windows runner.
+- **B6 safe plan-change & dropped-feature take-out proof:** All 5 unit and release suites (`change-summary`, `take-out`, `change-safety.release`, `plan-twice.release`, `take-out.release`) passed **17 of 17** on Windows.
+- **B8 Show it (`ce12aeac`):** Added real screenshots to `README.md` (`docs/brand/screen-ef-center.png`, `screen-plan-ready.png`, `screen-built-app.png`), exported a browsable bakery example plan via EF's own `renderGoldPlanPack` (`docs/examples/bakery-shop/`), and added `docs/case-study.md`.
+- **B9 fresh read-only review & fixes (`1b356790`):** An independent read-only audit of 12 recent files caught 6 bugs — dirty worktree retry reset, unchecked `git update-ref`, and empty/missing-file guards in `apps/daemon/src/execution/take-out.ts`; spaceless 80-char rule truncation in `packages/planner/src/product-plan/change-summary.ts`; `revision?.nodes` fallback and `hardDependents` array guard in `NowPanel.tsx`/`UndoCard.tsx`. All 6 were fixed with regression tests.
+- **B9 local Windows verification:** `npx tsc -b`, renderer and `opencode-plugin` builds, `node scripts/ci/run-shard.mjs check` (127 Windows test files), `tools/plan-score/score.test.mjs` (35/35), `node tools/plan-score/consistency-faults.mjs` (**97 of 136** planted faults caught, **0** false alarms on clean reference plan, **15 of 19** on the earlier bakery plan), and targeted fast suites across `apps/renderer` (788/788), `apps/opencode-plugin` (802/802), `scripts/bin` + `packages/planner/{product-plan,views-export}` (399/399), `scripts/packaging` + `packages/sandbox/{installer,job-objects}` (33/33), `apps/daemon/{bootstrap,durable}` (76/76), `packages/verifier` + `packages/shared-contracts` (319/319), `packages/ipc` + `packages/db` + `packages/worker-loop` (608/608), and `packages/{providers,ship-deploy,completeness-gate,governor,intake,git-engine}` (408/408) all passed locally on Windows.
+- **Not run (requires owner approval or push):** Paid live-model runs (B4 full bakery build on the newest code, optional DeepSeek $5 test) were intentionally not run; GitHub Actions `windows-proof.yml` and `windows-walk.yml` await a push of `feat/backend-plan`.
+
+---
 
 ## The most important question: does it build a working app?
 
@@ -126,11 +139,13 @@ correct apps broken. So about one fault in fourteen of these kinds can still sli
 
 | What | Why it needs you | What to do |
 |---|---|---|
-| One build with a real paid account | It needs your key and your money | Connect a key, set a low spending cap, build one small app |
-| Try it on a normal Windows PC | No Windows PC is available here | Download the installer from GitHub Actions, install it, build one app |
-| Name and contact in `docs/privacy.md` | They become public | Send me the name and address to use |
-| GitHub Copilot sign-in | EF presents itself as VS Code there, which may break GitHub's rules | Say "hide it" (my advice) or "keep it" |
+| Push `feat/backend-plan` and check GitHub Actions | Local commits (`6a0d24f2`..`1b356790` + docs) are not pushed | Push when ready to run `windows-proof.yml` and `windows-walk.yml` on GitHub's Windows runner |
+| DeepSeek $5 live test (optional) | Uses a real paid DeepSeek key/balance | Say yes (with a $5 cap) or skip and run with your own provider key |
+| One build with a real paid account | Needs your key and your money | Connect a key in EF Harness, set a low spending cap, build one small app (and optionally rerun B4 bakery) |
+| Name and contact in `docs/privacy.md` | They become public (currently `[owner name]` / `[contact address]`) | Send the name, contact address, and effective date to fill in |
+| GitHub Copilot sign-in | EF presents itself as VS Code there, which may break GitHub's rules | Say "hide it" (recommended) or "keep it" |
+| Public example-plan site (GitHub Pages) | Optional public hosting | Say yes to publish `docs/examples/bakery-shop/` via Pages, or keep examples in the repo |
 | Your own sign-in IDs | They belong to your accounts | Decide later; not needed for a preview |
-| Code signing | It costs money and needs your identity | Optional. Without it Windows shows a warning |
-| Legal check of the terms and privacy note | I am not a lawyer | Have them read before a real launch |
-| Release | You decide | Say yes, and I prepare the merge and the release |
+| Code signing | Costs money and needs your identity | Optional. Without it Windows SmartScreen shows a warning |
+| Legal check of the terms and privacy note | Not legal advice | Have them read before a real launch |
+| Release | You decide | Say yes to prepare the merge into `main` and a tagged release |
