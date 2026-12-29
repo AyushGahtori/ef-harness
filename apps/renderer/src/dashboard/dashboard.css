@@ -2540,6 +2540,30 @@
 [data-theme="light"] [data-ef-dashboard] .ef-input {
   background: #ffffff;
 }
+[data-theme="light"] [data-ef-dashboard] .ef-btn:not(.primary):not(.primary-emerald):not(.primary-cyan):not(.primary-indigo):not(.amber):not(.ef-btn-reef) {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+[data-theme="light"] [data-ef-dashboard] .ef-btn:not(.primary):not(.primary-emerald):not(.primary-cyan):not(.primary-indigo):not(.amber):not(.ef-btn-reef):hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: rgba(15, 118, 110, 0.42);
+}
+[data-theme="light"] [data-ef-dashboard] .ef-btn.danger {
+  background: rgba(225, 29, 72, 0.08);
+  color: #be123c;
+  border-color: rgba(190, 18, 60, 0.35);
+}
+[data-theme="light"] [data-ef-dashboard] .ef-btn-reef {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.12), rgba(8, 145, 178, 0.09));
+  color: #0f766e;
+  border-color: rgba(15, 118, 110, 0.35);
+}
+[data-theme="light"] [data-ef-dashboard] .ef-btn-reef:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.2), rgba(8, 145, 178, 0.15));
+  border-color: rgba(15, 118, 110, 0.55);
+}
 [data-theme="light"] [data-ef-dashboard] .ef-dash-header [role="tablist"].ef-dash-tabs {
   background: #f1f5f9;
 }

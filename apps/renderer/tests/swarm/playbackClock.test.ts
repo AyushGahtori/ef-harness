@@ -175,4 +175,25 @@ describe("playback clock", () => {
     store.dispatch({ type: "tick", now: NOW + 4_000 });
     expect(store.getState().ui.replay?.clock).toBe(start + 3_000 + 4_000);
   });
+
+  it("wall-clock mood ticks (Date.now) do not jump or stop replay driven by performance.now frames", () => {
+    const store = playableStore(40);
+    store.dispatch({ type: "replaySpeed", speed: 16 });
+    store.dispatch({ type: "replayPlay" });
+    const frames = manualFrames();
+    const stop = startPlaybackClock(store, frames.frames);
+
+    // First rAF frame uses monotonic performance.now() (~1s since page load).
+    frames.step(1_000);
+    // The 1s mood interval fires with Date.now() (decades larger than performance.now()).
+    store.dispatch({ type: "tick", now: Date.now(), source: "mood" });
+    // Next rAF frame 250ms later at 16x should advance 4 seconds (seq ~4), NOT jump to seq 40 and stop.
+    frames.step(1_250);
+
+    const replay = store.getState().ui.replay;
+    expect(replay?.playing).toBe(true);
+    expect(replay?.seq).toBeGreaterThan(0);
+    expect(replay?.seq).toBeLessThan(10);
+    stop();
+  });
 });

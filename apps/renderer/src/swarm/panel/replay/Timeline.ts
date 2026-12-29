@@ -42,6 +42,7 @@ export function Timeline(props: TimelineProps) {
   const playing = ui.replay?.playing === true;
   const position = ui.replay?.seq ?? ui.liveSeq;
   const replaying = ui.replay !== null;
+  const fillPct = ui.liveSeq > 0 ? Math.max(0, Math.min(100, (position / ui.liveSeq) * 100)) : 0;
 
   return h(
     "section",
@@ -75,7 +76,7 @@ export function Timeline(props: TimelineProps) {
         disabled: !enabled,
         "aria-label": "Replay position",
         "aria-valuetext": `Event ${String(position)} of ${String(ui.liveSeq)}`,
-        style: { flex: "1 1 120px", minWidth: "80px" },
+        style: { flex: "1 1 120px", minWidth: "80px", ["--range-pct" as string]: `${fillPct.toFixed(2)}%` } as CSSProperties,
         onChange: (event: { readonly currentTarget: { readonly value: string } }) => {
           replay?.seek(Number(event.currentTarget.value));
         },

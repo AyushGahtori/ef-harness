@@ -130,7 +130,7 @@ export function createSwarmRuntime(options: SwarmRuntimeOptions): SwarmRuntime {
       const observer = new MutationObserver(adopt);
       observer.observe(doc.body, { childList: true, subtree: true });
       const ticker = setInterval(() => {
-        store.dispatch({ type: "tick", now: clock() });
+        store.dispatch({ type: "tick", now: clock(), source: "mood" });
       }, SWARM_TICK_MS);
 
       const release = (): void => {

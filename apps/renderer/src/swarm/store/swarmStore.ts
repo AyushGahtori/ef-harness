@@ -109,7 +109,7 @@ export type SwarmAction =
   | { readonly type: "replaySpeed"; readonly speed: ReplaySpeed; readonly now?: number }
   | { readonly type: "goLive" }
   | { readonly type: "historyLoaded"; readonly projectId: string; readonly seq: number; readonly window: LoadedWindow }
-  | { readonly type: "tick"; readonly now: number };
+  | { readonly type: "tick"; readonly now: number; readonly source?: "mood" | "playback" };
 
 export function initialSwarmState(now: number): SwarmState {
   const model = createSwarmModel(null);
@@ -295,17 +295,21 @@ export function reduceSwarmState(state: SwarmState, action: SwarmAction): SwarmS
     }
 
     case "tick": {
-      const replay = replayAfterTick(state, action.now);
+      // Mood ticks come from the 1s Date.now() timer; playback ticks come from requestAnimationFrame (performance.now()).
+      // Mixing the two clock domains would jump replay.clock by decades and end playback on the next mood tick.
+      const isMoodOnly = action.source === "mood";
+      const replay = isMoodOnly ? state.ui.replay : replayAfterTick(state, action.now);
       // The displayed model is rebuilt only when the position moves to another seq.
       const displayed =
-        replay !== null && state.ui.replay !== null && replay.seq !== state.ui.replay.seq && replay.loadSeq === null
+        !isMoodOnly && replay !== null && state.ui.replay !== null && replay.seq !== state.ui.replay.seq && replay.loadSeq === null
           ? modelFor(state, replay)
           : state.model;
-      const mood = computeMood(displayed, moodNowFor(replay, action.now), state.ui.mood);
-      const minuteChanged = Math.floor(action.now / 60_000) !== Math.floor(state.ui.now / 60_000);
+      const nextNow = isMoodOnly || replay === null ? action.now : state.ui.now;
+      const mood = computeMood(displayed, moodNowFor(replay, nextNow), state.ui.mood);
+      const minuteChanged = Math.floor(nextNow / 60_000) !== Math.floor(state.ui.now / 60_000);
       const moodChanged = mood.mood !== state.ui.mood.mood || mood.since !== state.ui.mood.since;
       if (!moodChanged && !minuteChanged && replay === state.ui.replay) return state;
-      return { ...state, model: displayed, ui: { ...state.ui, mood, now: action.now, replay } };
+      return { ...state, model: displayed, ui: { ...state.ui, mood, now: nextNow, replay } };
     }
   }
 }
@@ -327,7 +331,8 @@ export function replayAfterTick(state: SwarmState, now: number): ReplayState | n
   const window = windowFor(state.history, replay.older, replay.seq);
   // Playback is at a seq no loaded window holds: stop, and ask for the window that continues from here.
   if (window === null) return { ...replay, playing: false, lastTick: null, loadSeq: replay.seq, resumePlay: true };
-  const clock = replay.clock + (now - replay.lastTick) * state.ui.replaySpeed;
+  const deltaMs = Math.max(0, now - replay.lastTick);
+  const clock = replay.clock + deltaMs * state.ui.replaySpeed;
   const seq = Math.min(state.ui.liveSeq, seqAtClock(window, clock, replay.seq));
   const older = replay.older;
   // The older window ran out with events still to play, and the live window does not hold the next one: load on.
