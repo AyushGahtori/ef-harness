@@ -213,6 +213,7 @@ export async function runSingleTask(
   /** The worker said it cannot do this task. Its half-done work is not judged as if it were finished. */
   let blockedBecause: string | null = null;
   let modelStop: CodingStop | null = null;
+  let workerTimedOut = false;
   self.upstreamFailure = null;
 
   try {
@@ -590,6 +591,7 @@ export async function runSingleTask(
           ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
         });
         modelStop = run.stop;
+        workerTimedOut = Boolean(run.timedOut);
         spendStopped = run.result?.outcome === "budget_exhausted";
         if (run.result?.outcome === "blocked") blockedBecause = run.result.reason.trim() || "it gave no reason";
       }
@@ -657,15 +659,32 @@ export async function runSingleTask(
         return { taskId: task.taskId, outcome: "accepted" };
       }
       // An empty candidate diff must never reach the static audit as a pass.
-      if (fit.kind === "no") self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", fit.why);
+      const emptyReason = workerTimedOut ? "task_wall_timeout" : "empty_candidate_diff";
+      const emptyDetail = workerTimedOut
+        ? "The previous attempt timed out before saving file changes. Implement the task directly with concise tool edits within your write scope."
+        : fit.kind === "no"
+          ? fit.why
+          : "Your previous attempt produced no file changes. Use write_new_file or edit tools directly within your write scope to implement the task.";
+      const canRetryEmpty = tried <= 1;
+      self.markAttemptOutcome(
+        runtime.stateDb,
+        task.taskId,
+        attemptId,
+        canRetryEmpty ? "READY" : "EXHAUSTED",
+        "rejected",
+        emptyDetail,
+      );
+      if (canRetryEmpty) {
+        self.retryFeedback.set(task.taskId, emptyDetail);
+      }
       self.emit([
         {
           type: "build.task_failed",
-          payload: { taskId: task.taskId, attemptId, reason: "empty_candidate_diff", ...(fit.kind === "no" ? { detail: fit.why } : {}) },
+          payload: { taskId: task.taskId, attemptId, reason: emptyReason, ...(fit.kind === "no" || workerTimedOut ? { detail: emptyDetail } : {}) },
         },
       ]);
       self.activeSessions.delete(attemptId);
-      return { taskId: task.taskId, outcome: "failed" };
+      return { taskId: task.taskId, outcome: canRetryEmpty ? "retry" : "failed" };
     }
 
     let { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(

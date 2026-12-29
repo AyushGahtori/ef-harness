@@ -43,12 +43,14 @@ export function mergeRefusedMessage(refused: Readonly<Record<string, string>>): 
 /** Called when the run returns a result. */
 export function settleBuild(self: BuildCoordinator, runtime: ActiveProjectRuntime, result: BuildRunResult): BuildRunResult {
   if (result.status === "failed") {
+    releaseRemainingInFlightTasks(runtime.stateDb, result.failedTaskIds);
     setPhaseSafely(self, "stopped");
     // The normal path ends with `build.completed`. A first setup that did not pass returns before it.
     if (result.gate0Result && result.gate0Result.status !== "gate0_pass") {
       emitFailed(self, runtime, "first_setup", "The first setup of the project did not pass its checks.", true);
     }
   } else if (result.status === "stopped") {
+    freeOrphanedTasks(runtime.stateDb);
     // Closing EF is not the owner stopping the work: it comes back as paused, with Resume.
     setPhaseSafely(self, self.stopReason === "daemon_shutdown" ? "paused" : "stopped");
   }
@@ -57,6 +59,7 @@ export function settleBuild(self: BuildCoordinator, runtime: ActiveProjectRuntim
 
 /** Called when the run threw. */
 export function settleBuildFailure(self: BuildCoordinator, runtime: ActiveProjectRuntime, error: unknown): void {
+  freeOrphanedTasks(runtime.stateDb);
   setPhaseSafely(self, "stopped");
   const blocked = error instanceof BuildBlockedError ? error : null;
   const reason = blocked ? blocked.message : plainReason(error);
@@ -130,10 +133,30 @@ export function releasePauseHolds(db: ProjectStateDb): void {
  */
 export function freeOrphanedTasks(db: ProjectStateDb): void {
   try {
-    db.writer.prepare("UPDATE task_runtime SET state = 'READY', holder_attempt = NULL WHERE state IN ('LEASED', 'CODING', 'STATIC_AUDIT', 'CLEAN_VERIFY') AND feature <> 'quick'").run();
+    db.writer.prepare("UPDATE task_runtime SET state = 'READY', holder_attempt = NULL, submission_pending = 0 WHERE state IN ('LEASED', 'CODING', 'STATIC_AUDIT', 'CLEAN_VERIFY') AND feature <> 'quick'").run();
   } catch {
     // A database without the table has no tasks.
   }
+}
+
+/**
+ * Ensures a failed build never leaves tasks stranded in active worker states (`live=1, failed=0`):
+ * failed task IDs are transitioned to `EXHAUSTED` and any remaining in-flight rows return to `READY`.
+ */
+export function releaseRemainingInFlightTasks(db: ProjectStateDb, failedTaskIds: readonly string[]): void {
+  try {
+    if (failedTaskIds.length > 0) {
+      const markExhausted = db.writer.prepare(
+        "UPDATE task_runtime SET state = 'EXHAUSTED', holder_attempt = NULL, submission_pending = 0, updated_rev = updated_rev + 1 WHERE task = ? AND state IN ('LEASED', 'CODING', 'STATIC_AUDIT', 'CLEAN_VERIFY')",
+      );
+      for (const taskId of failedTaskIds) {
+        markExhausted.run([taskId]);
+      }
+    }
+  } catch {
+    // A database without the table has no tasks.
+  }
+  freeOrphanedTasks(db);
 }
 
 /** The words name what is on the screen: EF Center, its System group, the Models & Budget page, the Project limit box and its Save. */

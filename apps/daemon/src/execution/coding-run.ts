@@ -237,7 +237,13 @@ export function recordReportedSpend(
   }
 }
 
-type WorkerInput = Omit<NativeWorkerDriverInput, "stateDb" | "telemetryDb" | "provider" | "model" | "baseUrl" | "apiKey" | "fetchImpl">;
+/** Per-task wall-clock ceilings so one hung worker/tool cannot stall a build wave indefinitely. */
+export const DEFAULT_TASK_WALL_TIMEOUT_MS = 5 * 60_000;
+export const WIRING_TASK_WALL_TIMEOUT_MS = 7 * 60_000;
+
+type WorkerInput = Omit<NativeWorkerDriverInput, "stateDb" | "telemetryDb" | "provider" | "model" | "baseUrl" | "apiKey" | "fetchImpl"> & {
+  readonly wallTimeoutMs?: number;
+};
 
 export async function runCodingWorker(
   self: BuildCoordinator,
@@ -245,12 +251,24 @@ export async function runCodingWorker(
   driver: CodingDriver,
   taskTitle: string,
   input: WorkerInput,
-): Promise<{ readonly result: Awaited<ReturnType<typeof runNativeWorkerLoopAttempt>> | null; readonly stop: CodingStop | null }> {
+): Promise<{ readonly result: Awaited<ReturnType<typeof runNativeWorkerLoopAttempt>> | null; readonly stop: CodingStop | null; readonly timedOut?: boolean }> {
   let failed: unknown = null;
   let result: Awaited<ReturnType<typeof runNativeWorkerLoopAttempt>> | null = null;
+  const { wallTimeoutMs: explicitTimeoutMs, ...workerInput } = input;
+  const wallTimeoutMs =
+    explicitTimeoutMs ??
+    (input.taskId === "FI-APP" ? WIRING_TASK_WALL_TIMEOUT_MS : DEFAULT_TASK_WALL_TIMEOUT_MS);
+  const taskAbort = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    taskAbort.abort(new Error(`Task ${input.taskId} exceeded ${String(Math.round(wallTimeoutMs / 1000))}s wall-clock limit`));
+  }, wallTimeoutMs);
+  timer.unref?.();
+  const combinedSignal = AbortSignal.any([self.stopSignal(), taskAbort.signal]);
   try {
     result = await runNativeWorkerLoopAttempt({
-      ...input,
+      ...workerInput,
       stateDb: runtime.stateDb,
       ...(driver.recordSpend ? { telemetryDb: runtime.telemetryDb } : {}),
       provider: driver.provider,
@@ -273,16 +291,36 @@ export async function runCodingWorker(
           { type: "build.rate_limit_wait", payload: { taskId: input.taskId, waitMs, retryAt } },
         ]);
       },
-      shouldStop: () => self.paused || self.stopped,
-      abortSignal: self.stopSignal(),
+      shouldStop: () => self.paused || self.stopped || taskAbort.signal.aborted,
+      abortSignal: combinedSignal,
       ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
       ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
     });
   } catch (error) {
+    if (timedOut && !self.stopped && !self.paused) {
+      self.emit([
+        {
+          type: "build.task_debug",
+          payload: { taskId: input.taskId, reason: "task_wall_timeout", wallTimeoutMs },
+        },
+      ]);
+      return { result: null, stop: null, timedOut: true };
+    }
     // Only a model call's own failure is a reason to wait; anything else stays a crash.
     const fromModel = error instanceof Error && ("kind" in error || error.name === "UnknownOutcomeReconciliationError");
     if (!fromModel) throw error;
     failed = error;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (timedOut && !self.stopped && !self.paused) {
+    self.emit([
+      {
+        type: "build.task_debug",
+        payload: { taskId: input.taskId, reason: "task_wall_timeout", wallTimeoutMs },
+      },
+    ]);
+    return { result: null, stop: null, timedOut: true };
   }
   // A call the person cut off by stopping is not a fault of the connection.
   const stop = self.stopped ? null : codingStop(result, driver.failure.error ?? failed, { connection: driver.name, model: driver.model, taskTitle });

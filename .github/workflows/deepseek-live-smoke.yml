@@ -108,6 +108,7 @@ jobs:
           EF_E2E_BUDGET_USD: ${{ steps.cfg.outputs.budget }}
           EF_E2E_STEP_TIMEOUT_MIN: "30"
           EF_E2E_BUILD_TIMEOUT_MIN: "45"
+          EF_E2E_DIAGNOSTICS_FILE: deepseek-live-smoke-diagnostics.txt
         run: |
           $ErrorActionPreference = 'Continue'
           & node scripts/e2e/run-smoke.mjs --scenario "${{ steps.cfg.outputs.scenario }}" --effort "${{ steps.cfg.outputs.effort }}" --cap "${{ steps.cfg.outputs.budget }}" 2>&1 | Tee-Object -FilePath deepseek-live-smoke.log
@@ -119,5 +120,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: deepseek-live-smoke-log
-          path: deepseek-live-smoke.log
+          path: |
+            deepseek-live-smoke.log
+            deepseek-live-smoke-diagnostics.txt
           if-no-files-found: ignore

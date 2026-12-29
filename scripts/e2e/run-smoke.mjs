@@ -317,7 +317,9 @@ async function startDaemon(profile, suffix) {
   let stderr = "";
   child.stderr.on("data", (c) => {
     stderr += String(c);
+    if (stderr.length > 64_000) stderr = stderr.slice(-64_000);
   });
+  child.getStderrTail = (chars = 8_000) => stderr.slice(-chars);
   child.exitInfo = null;
   child.once("exit", (code2) => {
     child.exitInfo = { code: code2, stderr: stderr.slice(-2000) };
@@ -362,19 +364,79 @@ function rpc(client, method, params = {}, timeoutMs) {
   return client.request(method, sent, undefined, timeoutMs);
 }
 
-/** Sums numeric token and cost fields from usage summary rows (field names are read from the rows). */
+/** Summarizes token and cost totals from usage rows without double-counting cached or reasoning sub-totals. */
 function summarizeUsage(summary) {
-  const totals = { tokens: 0, costMicroUsd: 0, rows: 0 };
+  const totals = {
+    tokens: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    costMicroUsd: 0,
+    rows: 0,
+  };
   const rows = Array.isArray(summary?.rows) ? summary.rows : [];
   totals.rows = rows.length;
   for (const row of rows) {
-    for (const [key, value] of Object.entries(row)) {
-      if (typeof value !== "number") continue;
-      if (/token/i.test(key)) totals.tokens += value;
-      if (/cost|usd|price/i.test(key)) totals.costMicroUsd += value;
+    const inp = typeof row.inputTokens === "number" ? row.inputTokens : typeof row.input_tokens === "number" ? row.input_tokens : 0;
+    const out = typeof row.outputTokens === "number" ? row.outputTokens : typeof row.output_tokens === "number" ? row.output_tokens : 0;
+    const cached = typeof row.cachedTokens === "number" ? row.cachedTokens : typeof row.cached_tokens === "number" ? row.cached_tokens : 0;
+    const reasoning = typeof row.reasoningTokens === "number" ? row.reasoningTokens : typeof row.reasoning_tokens === "number" ? row.reasoning_tokens : 0;
+    const cost = typeof row.costMicroUsd === "number" ? row.costMicroUsd : typeof row.cost_micro_usd === "number" ? row.cost_micro_usd : 0;
+    totals.inputTokens += inp;
+    totals.outputTokens += out;
+    totals.cachedTokens += cached;
+    totals.reasoningTokens += reasoning;
+    totals.costMicroUsd += cost;
+  }
+  totals.tokens = totals.inputTokens + totals.outputTokens;
+  return totals;
+}
+
+function writeDiagnostics(ctx, fixtureDir, label) {
+  const diagPath = (process.env.EF_E2E_DIAGNOSTICS_FILE ?? "").trim();
+  const sections = [];
+  sections.push(`=== EF Smoke Diagnostics (${ctx.row.scenario} / ${label}) ===`);
+  sections.push(`phase=${String(ctx.lastBuildPhase ?? "?")}`);
+  const board = ctx.lastSnap?.sections?.board;
+  if (Array.isArray(board?.tasks)) {
+    sections.push("Tasks:");
+    for (const t of board.tasks) {
+      sections.push(`  - ${String(t.id ?? t.taskId ?? "?")} [${String(t.state)}] live=${String(t.live ?? false)} title=${String(t.title ?? "")}`);
     }
   }
-  return totals;
+  const acts = Array.isArray(ctx.lastSnap?.sections?.activity?.items) ? ctx.lastSnap.sections.activity.items : [];
+  if (acts.length > 0) {
+    sections.push("Recent Activity (latest 20):");
+    for (const a of acts.slice(0, 20)) {
+      sections.push(`  - ${String(a?.text ?? a?.message ?? a?.summary ?? JSON.stringify(a)).slice(0, 300)}`);
+    }
+  }
+  if (fixtureDir && fs.existsSync(fixtureDir)) {
+    try {
+      const files = git(fixtureDir, ["ls-tree", "-r", "--name-only", "harness/integration"])
+        .split(/\r?\n/)
+        .filter(Boolean);
+      sections.push(`harness/integration files (${files.length}):`);
+      for (const f of files.slice(0, 80)) sections.push(`  - ${f}`);
+    } catch {
+      sections.push("harness/integration: not created or unreadable");
+    }
+  }
+  const tail = typeof ctx.daemon?.getStderrTail === "function" ? ctx.daemon.getStderrTail(8_000) : "";
+  if (tail.trim().length > 0) {
+    sections.push("Daemon stderr tail:");
+    sections.push(tail.trim());
+  }
+  const report = redact(sections.join("\n")) + "\n";
+  if (diagPath) {
+    try {
+      fs.appendFileSync(diagPath, report, "utf8");
+    } catch {
+      // Best-effort diagnostics write.
+    }
+  }
+  return report;
 }
 
 // ---------- build observation (shared by greenfield, brownfield and resume) ----------
@@ -386,12 +448,14 @@ async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
   let lastProgress = "";
   while (Date.now() < deadline) {
     const snap = await rpc(ctx.client, "snapshot.get", {});
+    ctx.lastSnap = snap;
     board = snap?.sections?.board ?? board;
     const phase = String(snap?.sections?.project?.phase ?? "?");
+    ctx.lastBuildPhase = phase;
     const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
     const live = tasks.filter((t) => t.live === true || ACTIVE_STATES.has(String(t.state))).length;
     const done = acceptedCount(board);
-    const failed = tasks.filter((t) => /FAILED|BLOCKED|PARKED/.test(String(t.state))).length;
+    const failed = tasks.filter((t) => /FAILED|BLOCKED|PARKED|EXHAUSTED/.test(String(t.state))).length;
     ctx.row.maxParallelAgents = Math.max(ctx.row.maxParallelAgents, live);
     ctx.row.worktreesCreated = Math.max(ctx.row.worktreesCreated, worktreeCount(fixtureDir) - 1);
     const summary = `phase=${phase} tasks=${done}/${tasks.length} live=${live} failed=${failed} mergeIdle=${String(board?.capacity?.mergeQueueIdle)}`;
@@ -407,6 +471,7 @@ async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
         : "";
       log(`[${ctx.row.scenario}] build stopped: tasks=[${states}]${acts ? ` recentActivity=[${acts}]` : ""}`);
       ctx.row.steps.push(`build-stopped(${done}/${tasks.length})`);
+      writeDiagnostics(ctx, fixtureDir, "build-stopped");
       return board;
     }
     if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0 && (done + failed >= tasks.length || phase === "complete" || phase === "paused")) {
@@ -711,8 +776,14 @@ async function scenarioGreenfield(ctx) {
   ctx.row.steps.push("build-start");
   const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
+  const totalTasks = Array.isArray(board?.tasks) ? board.tasks.length : 0;
+  writeDiagnostics(ctx, fixture, `build-end-${String(ctx.lastBuildPhase ?? "unknown")}`);
   assertThat(ctx, "at least 2 tasks accepted or merged", accepted >= 2, `accepted=${accepted}`);
   assertThat(ctx, "harness/integration advanced past the fixture", git(fixture, ["rev-parse", "harness/integration"]) !== head);
+  const builtFiles = git(fixture, ["ls-tree", "-r", "--name-only", "harness/integration"]).split(/\r?\n/).filter(Boolean);
+  log(`[${ctx.row.scenario}] built files on harness/integration (${builtFiles.length}): ${builtFiles.slice(0, 25).join(", ")}${builtFiles.length > 25 ? " ..." : ""}`);
+  assertThat(ctx, "built product contains application source files", builtFiles.some((f) => f !== "README.md" && !f.startsWith(".ef/")), `files=${builtFiles.length}`);
+  assertThat(ctx, "build reached complete phase with all tasks finished", ctx.lastBuildPhase === "complete", `phase=${String(ctx.lastBuildPhase)} accepted=${accepted}/${totalTasks}`);
   await captureUsage(ctx);
 }
 
@@ -906,7 +977,9 @@ async function captureUsage(ctx) {
     const totals = summarizeUsage(raw);
     ctx.row.tokens = totals.tokens;
     ctx.row.costMicroUsd = totals.costMicroUsd;
-    log(`[${ctx.row.scenario}] usage summary: tokens=${totals.tokens} cost=$${(totals.costMicroUsd / 1_000_000).toFixed(4)} rows=${totals.rows} cache=${JSON.stringify(raw?.cache ?? null)}`);
+    log(
+      `[${ctx.row.scenario}] usage summary: totalTokens=${totals.tokens} (in=${totals.inputTokens} out=${totals.outputTokens} cached=${totals.cachedTokens} reasoning=${totals.reasoningTokens}) cost=$${(totals.costMicroUsd / 1_000_000).toFixed(4)} rows=${totals.rows} cache=${JSON.stringify(raw?.cache ?? null)}`,
+    );
   } catch (error) {
     ctx.row.steps.push(`usage-unavailable: ${errText(error)}`);
   }
