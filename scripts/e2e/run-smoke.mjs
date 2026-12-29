@@ -586,6 +586,8 @@ async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
   ctx.row.steps.push("chat-send-idea");
 
   let autopilotTriggered = false;
+  let acceptedBatches = 0;
+  let staleReopenPolls = 0;
   let lastStatus = "";
   while (Date.now() < deadline) {
     const snap = await rpc(ctx.client, "snapshot.get", {});
@@ -600,8 +602,8 @@ async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
       lastStatus = statusLine;
     }
 
-    if (plan.status === "failed" || (typeof plan.error === "string" && plan.error.length > 0 && tasksCount === 0)) {
-      throw new Error(`planning failed: ${String(plan.error ?? "unknown error")}`);
+    if (plan.status === "failed" || plan.status === "rejected") {
+      throw new Error(`planning failed (${plan.status}): ${String(plan.error ?? "unknown error")}`);
     }
     if (tasksCount > 0 && (plan.status === "ready" || planRes?.planPreview?.available === true || phase === "plan")) {
       ctx.row.steps.push(`plan-ready(${tasksCount})`);
@@ -609,15 +611,37 @@ async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
     }
 
     if (card && card.status === "open" && typeof card.batchId === "string" && card.batchId.length > 0) {
-      log(`[${ctx.row.scenario}] accepting recommended answers for batch ${card.batchId}`);
+      staleReopenPolls = 0;
+      acceptedBatches += 1;
+      if (acceptedBatches > 6) {
+        throw new Error(`discovery exceeded 6 question batches (last batch=${card.batchId})`);
+      }
+      const qSummary = Array.isArray(card.questions)
+        ? card.questions
+            .map((q) => {
+              const rec = Array.isArray(q.options) ? q.options.find((o) => o.recommended) ?? q.options[0] : null;
+              return `${String(q.criterionId ?? q.questionId)} -> ${String(rec?.id ?? rec?.label ?? "?")}`;
+            })
+            .join("; ")
+        : "";
+      log(`[${ctx.row.scenario}] accepting recommended answers for batch ${card.batchId}${qSummary ? ` [${qSummary}]` : ""}`);
       await rpc(ctx.client, "discovery.acceptRecommended", {
         batchId: card.batchId,
         scope: "batch",
         includeMustAsk: true,
       }, timeoutMs);
-      ctx.row.steps.push("accept-recommended");
+      ctx.row.steps.push(`accept-recommended(${acceptedBatches})`);
       await sleep(2000);
       continue;
+    }
+
+    if (plan.status === "reopen_discovery" && (!card || card.status !== "open")) {
+      staleReopenPolls += 1;
+      if (staleReopenPolls >= 5) {
+        throw new Error(`planning reopened discovery without an open card: ${String(plan.error ?? "unknown error")}`);
+      }
+    } else {
+      staleReopenPolls = 0;
     }
 
     if (!autopilotTriggered && phase === "discovery" && (!card || card.status !== "open")) {
@@ -879,6 +903,9 @@ async function runScenario(scenario, index) {
     ctx.row.result = "PASS";
   } catch (error) {
     ctx.row.failure = errText(error);
+    if (ctx.client && !DRY_RUN && ctx.row.tokens === "n/a") {
+      await captureUsage(ctx);
+    }
   }
   return finishRun(ctx, startedAt);
 }

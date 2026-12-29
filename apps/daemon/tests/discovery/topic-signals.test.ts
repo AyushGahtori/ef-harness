@@ -2,7 +2,7 @@
 import type { DecisionRecord } from "@ef-harness/discovery";
 import { describe, expect, it } from "vitest";
 import { buildCatalogPack, extractNegativeConstraints, raisedGate, resolveActivatedPackIds } from "../../src/discovery/discovery-catalog.js";
-import { delegatesTheRest, isUpkeepPointNotRaised, messagingStance } from "../../src/discovery/topic-signals.js";
+import { authStance, delegatesTheRest, isUpkeepPointNotRaised, messagingStance } from "../../src/discovery/topic-signals.js";
 
 const BAKERY =
   "I run a small bakery and I want customers to order custom cakes - size, flavour, message on top, pickup date - and a list where I can see and mark orders ready.";
@@ -102,5 +102,29 @@ describe("paying", () => {
     for (const yes of ["Customers book and pay online", "They pay in the shop. But later I want online payments with Stripe", "customers order and pay"]) {
       expect(extractNegativeConstraints(yes), yes).not.toContain("no_payments");
     }
+  });
+});
+
+describe("sign-in and accounts", () => {
+  it("does not activate the auth pack when the owner says no user accounts or no login", () => {
+    for (const no of [
+      "Build a simple personal to-do list web app where I can add, complete, and delete tasks. No user accounts needed; store tasks locally.",
+      "A local recipe notebook without login or user accounts.",
+      "Just for me — no sign-in required.",
+      "Accounts are not needed for this tool.",
+    ]) {
+      expect(authStance(no), no).toBe("denied");
+      const neg = extractNegativeConstraints(no);
+      expect(neg, no).toContain("no_auth");
+      expect(resolveActivatedPackIds(no, [], null, neg), no).not.toContain("auth");
+      expect(raisedGate("auth.needed", no), no).toEqual({ raised: false, plain: "public_anonymous" });
+    }
+  });
+
+  it("still activates auth when only visitors lack accounts or when the owner later asks for sign-in", () => {
+    expect(authStance("Only you sign in; the people who order or book need no account")).toBe("raised");
+    expect(authStance("No login for browsing, but admin login is required")).toBe("raised");
+    expect(authStance("No user accounts needed. Actually, add email and password sign-in.")).toBe("raised");
+    expect(resolveActivatedPackIds("No user accounts needed. Actually, add email and password sign-in.", [], null, [])).toContain("auth");
   });
 });

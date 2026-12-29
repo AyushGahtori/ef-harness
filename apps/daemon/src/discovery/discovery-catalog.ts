@@ -24,10 +24,12 @@ import {
   BOOK_VERB,
   withoutShoppingAndSorting,
   AUTH_RE,
+  NO_AUTH_RE,
   PERSONAL_DETAILS_RE,
   PRIVACY_RE,
   PROGRAMMER_POINTS,
   REGULATED_DATA_RE,
+  authStance,
   isSmallLocalApp,
   isUpkeepPointNotRaised,
   messagingStance,
@@ -323,6 +325,9 @@ export function extractNegativeConstraints(transcript: string): string[] {
   if (messagingStance(transcript) === "denied") {
     out.push("no_messaging");
   }
+  if (authStance(transcript) === "denied") {
+    out.push("no_auth");
+  }
   return out;
 }
 
@@ -340,6 +345,7 @@ export function resolveActivatedPackIds(
   // options it chose itself are not something the owner raised.
   const combined = ownerText(transcript, decisions);
   const messaging = messagingStance(combined);
+  const auth = authStance(combined);
 
   const addDomain = (pack: string): void => {
     const p = pack.trim().toLowerCase();
@@ -347,6 +353,7 @@ export function resolveActivatedPackIds(
     // A model's guess never opens the points about paying: only the person's own words do (below).
     if (p === "payments") return;
     if (p === "notifications" && (messaging === "denied" || negativeConstraints.includes("no_messaging"))) return;
+    if (p === "auth" && (auth === "denied" || negativeConstraints.includes("no_auth"))) return;
     const name = p === "privacy" ? "privacy-scale-obs" : p;
     if (readable && GUESS_NEEDS_WORDS[name]?.(combined) === false) return;
     packs.add(name);
@@ -360,7 +367,7 @@ export function resolveActivatedPackIds(
   if (/\b(?:web|browser|react|screen|page)\b/i.test(combined)) {
     packs.add("web");
   }
-  if (AUTH_RE.test(combined)) {
+  if (auth === "raised" && !negativeConstraints.includes("no_auth")) {
     packs.add("auth");
   }
   if (
@@ -484,7 +491,14 @@ export function raisedGate(
   if (criterionId === "time.jobs_and_zones" && runsOnOneClock(said)) {
     return { raised: false, plain: gate.words.test(said) ? "one_zone_cutoffs" : "no_clock_rules" };
   }
-  const raised = gate.words.test(said) || (gate.alsoWhenMessaging === true && messagingStance(said) === "raised");
+  if (criterionId === "auth.needed" && authStance(said) === "denied") {
+    return { raised: false, plain: gate.plain };
+  }
+  const probe =
+    criterionId === "actors.roles"
+      ? said.replace(new RegExp(NO_AUTH_RE.source, "gi"), " ")
+      : said;
+  const raised = gate.words.test(probe) || (gate.alsoWhenMessaging === true && messagingStance(said) === "raised");
   return { raised, plain: gate.plain };
 }
 

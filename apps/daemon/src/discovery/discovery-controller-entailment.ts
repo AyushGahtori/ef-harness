@@ -30,7 +30,7 @@ import {
 } from "./discovery-depth-store.js";
 import { discoverySignals } from "./owner-language.js";
 import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, paysInApp, raisedGate, writtenInAnotherLanguage } from "./discovery-catalog.js";
-import { HOW_PAID, NAMES_TECHNOLOGY_RE, NEVER_DEFAULTED, OPENING_HOURS, PROGRAMMER_POINTS, onlinePaymentStance, ordersWithoutAccount, ownWords, whoSees, withoutShoppingAndSorting } from "./topic-signals.js";
+import { HOW_PAID, NAMES_TECHNOLOGY_RE, NEVER_DEFAULTED, OPENING_HOURS, PROGRAMMER_POINTS, authStance, onlinePaymentStance, ordersWithoutAccount, ownWords, whoSees, withoutShoppingAndSorting } from "./topic-signals.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -344,10 +344,7 @@ export function applyAskValueDelegation(
   const heard = signals.text || userTranscript;
   const requiresFullStack = FULL_STACK_SIGNAL_RE.test(heard);
   const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(heard);
-  const mentionsAuth =
-    /\b(?:auth(?:entication|orization)?|sign[- ]?up|sign[- ]?in|log[- ]?in|user account|oauth|sso|otp|password)\b/i.test(
-      heard,
-    ) && !/\b(?:no login|no auth|without login)\b/i.test(heard);
+  const mentionsAuth = authStance(heard) === "raised";
   const mentionsPayments =
     /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(
       heard,

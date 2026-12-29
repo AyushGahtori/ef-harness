@@ -126,6 +126,25 @@ export function runsOnOneClock(said: string): boolean {
 export const AUTH_RE =
   /\b(?:sign[- ]?(?:up|in)|signup|signin|log[- ]?(?:in|on)|(?:signs|logs|signing|logging|signed|logged) in(?! (?:a|an|the|my|our|one)\b)|login|authenticat\w*|authoriz\w*|authn|authz|oauth|sso|otp|passwords?|magic links?|(?:user|customer|member|staff|admin|their own) accounts?|accounts? (?:for|with)|create (?:an )?accounts?|(?:user|admin|owner|staff) roles?|roles and permissions|permissions?)\b/i;
 
+export const NO_AUTH_RE =
+  /\b(?:no|without|don['’]?t (?:need|want|use|have)|do(?:es)? not (?:need|want|use|have)|doesn['’]?t (?:need|want|use|have)|not? (?:need|want))\b(?:\s+(?:any|an?|the|separate|user|customer|member)){0,2}\s+(?:log[- ]?ins?|sign[- ]?(?:in|up)s?|auth(?:entication|orization)?|accounts?|passwords?)\b|\b(?:user |customer |member )?(?:accounts?|log[- ]?ins?|sign[- ]?(?:in|up)s?|passwords?|authentication)\s+(?:are |is )?(?:not needed|not required|unnecessary)\b/i;
+
+const AUTH_DENIAL_SUBSET_RE =
+  /\b(?:for (?:customers?|visitors?|guests?|buyers?|clients?|others|browsing|viewing|reading)|(?:customers?|visitors?|guests?|others|people who \w+)\b[^.!?;,\n]{0,30}\b(?:need no|don['’]?t need|do not need|without)\b)/i;
+
+/** Sign-in and accounts, read clause by clause: "no user accounts needed" ends the auth pack until the owner says otherwise. */
+export function authStance(text: string): TopicStance {
+  let stance: TopicStance = "none";
+  for (const clause of ownWords(text).split(/[.!?;\n]+|\bbut\b/i)) {
+    if (NO_AUTH_RE.test(clause)) {
+      if (!AUTH_DENIAL_SUBSET_RE.test(clause)) stance = "denied";
+    } else if (AUTH_RE.test(clause)) {
+      stance = "raised";
+    }
+  }
+  return stance;
+}
+
 export const PRIVACY_RE =
   /\b(?:privacy(?! (?:hedge|screen|fence|film|glass))|personal (?:data|information|details)|data protection|gdpr|ccpa|hipaa|erasure|consent|delete (?:my|their) (?:data|account|details)|moderat\w*|report (?:abuse|users?|posts?|a (?:user|post))|block (?:users?|people)|abuse|rate[- ]?limit\w*|medical|patients?|health (?:data|records?|information))\b/i;
 
