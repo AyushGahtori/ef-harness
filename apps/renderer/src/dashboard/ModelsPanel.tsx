@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -142,20 +143,19 @@ export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: Models
           <div className="ef-setting" key={entry.stage}>
             <label>
               <span>{entry.stage.replace(/_/g, " ")}</span>
-              <select
-                className="ef-input"
+              <ThemeSelect
                 value={entry.effort}
                 disabled={offline}
-                onChange={(event) => {
-                  const command = control("planning.effort.set", { stage: entry.stage, effort: event.target.value });
+                options={levels.map((level) => ({
+                  value: level,
+                  label: `${level}${level === entry.default ? " (default)" : ""}`,
+                }))}
+                onChange={(val) => {
+                  const command = control("planning.effort.set", { stage: entry.stage, effort: val });
                   setLastEffort(command);
                   onCommand(command);
                 }}
-              >
-                {levels.map((level) => (
-                  <option key={level} value={level}>{level}{level === entry.default ? " (default)" : ""}</option>
-                ))}
-              </select>
+              />
             </label>
           </div>
         ))}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -85,17 +86,17 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
             <div className="ef-setting">
               <label>
                 <span>Workers at once</span>
-                <select
-                  className="ef-input"
-                  value={crew.maxAgents ?? ""}
-                  onChange={(event) => {
+                <ThemeSelect
+                  value={crew.maxAgents === undefined ? "" : String(crew.maxAgents)}
+                  options={[
+                    { value: "", label: "EF chooses" },
+                    ...[1, 2, 3, 4, 5, 6, 7, 8].map((count) => ({ value: String(count), label: String(count) })),
+                  ]}
+                  onChange={(val) => {
                     const { maxAgents: _dropped, ...rest } = crew;
-                    setDraft(event.target.value === "" ? rest : { ...rest, maxAgents: Number(event.target.value) });
+                    setDraft(val === "" ? rest : { ...rest, maxAgents: Number(val) });
                   }}
-                >
-                  <option value="">EF chooses</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => <option key={count} value={count}>{count}</option>)}
-                </select>
+                />
               </label>
             </div>
             {LEVELS.map((level) => (
@@ -106,10 +107,14 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
                 </label>
                 <label>
                   <span>{LEVEL_LABELS[level]}: thinking</span>
-                  <select className="ef-input" value={crew.levels?.[level]?.effort ?? ""} onChange={(event) => choose(level, "effort", event.target.value)}>
-                    <option value="">EF chooses</option>
-                    {EFFORTS.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-                  </select>
+                  <ThemeSelect
+                    value={crew.levels?.[level]?.effort ?? ""}
+                    options={[
+                      { value: "", label: "EF chooses" },
+                      ...EFFORTS.map((effort) => ({ value: effort, label: effort })),
+                    ]}
+                    onChange={(val) => choose(level, "effort", val)}
+                  />
                 </label>
               </div>
             ))}
@@ -138,10 +143,14 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
               {done.length > 0 ? (
                 <label>
                   <span>Or redo from</span>
-                  <select className="ef-input" value={from} onChange={(event) => setFrom(event.target.value)}>
-                    <option value="">Choose a stage</option>
-                    {done.map((stage) => <option key={stage} value={stage}>{stageName(stage)}</option>)}
-                  </select>
+                  <ThemeSelect
+                    value={from}
+                    options={[
+                      { value: "", label: "Choose a stage" },
+                      ...done.map((stage) => ({ value: stage, label: stageName(stage) })),
+                    ]}
+                    onChange={(val) => setFrom(val)}
+                  />
                 </label>
               ) : null}
               {from !== "" && done.includes(from) ? (

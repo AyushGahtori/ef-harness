@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { formatElapsed } from "@ef-harness/shared-contracts/activity-text.js";
 import { ActionButton } from "./ActionButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { OCTOPUS_CROWN, OCTOPUS_EYE, octopusSprite } from "../swarm/panel/common/pixelOctopus.js";
@@ -156,19 +157,19 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
             <button type="button" className="ef-seg-btn" onClick={onSwitchToBoard}>Board View</button>
           </div>
 
-          <select
+          <ThemeSelect
             aria-label="Filter office rooms"
-            className="ef-input"
+            size="sm"
             value={roomFilter}
-            onChange={(e) => setRoomFilter(e.target.value)}
-            style={{ fontSize: 12, padding: "5px 10px" }}
-          >
-            <option value="all">All Rooms (9)</option>
-            <option value="discovery">Discovery &amp; Research</option>
-            <option value="planning">Architecture &amp; Planning</option>
-            <option value="engineering">Engineering, QA &amp; Merge</option>
-            <option value="ops">Waiting &amp; Break Room</option>
-          </select>
+            options={[
+              { value: "all", label: "All Rooms (9)" },
+              { value: "discovery", label: "Discovery & Research" },
+              { value: "planning", label: "Architecture & Planning" },
+              { value: "engineering", label: "Engineering, QA & Merge" },
+              { value: "ops", label: "Waiting & Break Room" },
+            ]}
+            onChange={(val) => setRoomFilter(val)}
+          />
         </div>
 
       </div>
@@ -224,6 +225,9 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
           min={0}
           max={Math.max(0, timeline.length - 1)}
           value={cursor}
+          style={{
+            "--range-pct": `${timeline.length > 1 ? Math.round((cursor / (timeline.length - 1)) * 100) : 100}%`,
+          } as CSSProperties}
           onChange={(e) => {
             setPlaying(false);
             const next = Number(e.target.value);

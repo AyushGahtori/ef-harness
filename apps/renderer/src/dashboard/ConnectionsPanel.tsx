@@ -1,5 +1,6 @@
 import { HEARTBEAT_KEYS, sameViewExcept } from "../shell/view-state.js";
 import { confirmedChange } from "./confirmed-change.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonView } from "../shell/types.js";
 
@@ -682,11 +683,13 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
         <div className="ef-conn-controls-grid">
           <label className="ef-conn-field">
             <span>AI company</span>
-            <select className="ef-conn-input" value={keyProvider} onChange={(e) => setKeyProvider(e.target.value)}>
-              {(catalog?.apiProviders ?? []).map((p) => (
-                <option key={p.id} value={p.id}>{p.displayName}</option>
-              ))}
-            </select>
+            <ThemeSelect
+              aria-label="AI company"
+              data-field="key-provider"
+              value={keyProvider}
+              options={(catalog?.apiProviders ?? []).map((p) => ({ value: p.id, label: p.displayName }))}
+              onChange={(val) => setKeyProvider(val)}
+            />
           </label>
           <label className="ef-conn-field">
             <span>Name for this key (you may leave it empty)</span>
@@ -925,11 +928,15 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                           <label className="ef-conn-field">
                             <span>Model</span>
-                            <select
-                              className="ef-select"
+                            <ThemeSelect
+                              aria-label={`${card.title} model`}
+                              size="sm"
                               value={models.includes(chosenModel) ? chosenModel : "__custom__"}
-                              onChange={(e) => {
-                                const val = e.target.value;
+                              options={[
+                                ...models.map((m) => ({ value: m, label: m })),
+                                ...(!models.includes(chosenModel) ? [{ value: "__custom__", label: chosenModel }] : []),
+                              ]}
+                              onChange={(val) => {
                                 if (val === "__custom__") return;
                                 setCustomModels((prev) => ({ ...prev, [targetKey]: val }));
                                 void handleUpdateConnectionDefaults(
@@ -940,20 +947,17 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                   card.targetId,
                                 );
                               }}
-                            >
-                              {models.map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                              {!models.includes(chosenModel) ? <option value="__custom__">{chosenModel}</option> : null}
-                            </select>
+                            />
                           </label>
                           <label className="ef-conn-field">
                             <span>Thinking Effort</span>
-                            <select
-                              className="ef-select"
+                            <ThemeSelect
+                              aria-label={`${card.title} thinking effort`}
+                              size="sm"
                               value={chosenEffort}
-                              onChange={(e) => {
-                                const nextEff = e.target.value as ReasoningEffortLevel;
+                              options={efforts.map((eff) => ({ value: eff, label: eff.toUpperCase() }))}
+                              onChange={(val) => {
+                                const nextEff = val as ReasoningEffortLevel;
                                 void handleUpdateConnectionDefaults(
                                   targetKey,
                                   { model: chosenModel, effort: nextEff },
@@ -962,11 +966,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                   card.targetId,
                                 );
                               }}
-                            >
-                              {efforts.map((eff) => (
-                                <option key={eff} value={eff}>{eff.toUpperCase()}</option>
-                              ))}
-                            </select>
+                            />
                           </label>
                         </div>
 
@@ -1177,11 +1177,15 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         <div className="ef-conn-controls-grid">
                           <label className="ef-conn-field">
                             <span>Model</span>
-                            <select
-                              className="ef-conn-input"
+                            <ThemeSelect
+                              aria-label={`${cli.displayName} model`}
+                              size="sm"
                               value={cli.models.includes(chosenModel) ? chosenModel : "__custom__"}
-                              onChange={(e) => {
-                                const val = e.target.value;
+                              options={[
+                                ...cli.models.map((m) => ({ value: m, label: m })),
+                                { value: "__custom__", label: "Custom model ID…" },
+                              ]}
+                              onChange={(val) => {
                                 if (val === "__custom__") return;
                                 setCustomModels((prev) => ({ ...prev, [key]: val }));
                                 void handleUpdateConnectionDefaults(
@@ -1192,12 +1196,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                   cli.id,
                                 );
                               }}
-                            >
-                              {cli.models.map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                              <option value="__custom__">Custom model ID…</option>
-                            </select>
+                            />
                           </label>
 
                           <label className="ef-conn-field">
@@ -1222,11 +1221,13 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
 
                           <label className="ef-conn-field">
                             <span>Thinking / Reasoning Effort</span>
-                            <select
-                              className="ef-conn-input"
+                            <ThemeSelect
+                              aria-label={`${cli.displayName} thinking effort`}
+                              size="sm"
                               value={chosenEffort}
-                              onChange={(e) => {
-                                const eff = e.target.value as ReasoningEffortLevel;
+                              options={cli.supportedEfforts.map((eff) => ({ value: eff, label: eff.toUpperCase() }))}
+                              onChange={(val) => {
+                                const eff = val as ReasoningEffortLevel;
                                 void handleUpdateConnectionDefaults(
                                   key,
                                   { model: chosenModel, effort: eff, maxConcurrency: chosenConcurrency },
@@ -1235,20 +1236,18 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                   cli.id,
                                 );
                               }}
-                            >
-                              {cli.supportedEfforts.map((eff) => (
-                                <option key={eff} value={eff}>{eff.toUpperCase()}</option>
-                              ))}
-                            </select>
+                            />
                           </label>
 
                           <label className="ef-conn-field">
                             <span>Max Parallel Agents</span>
-                            <select
-                              className="ef-conn-input"
+                            <ThemeSelect
+                              aria-label={`${cli.displayName} max parallel agents`}
+                              size="sm"
                               value={String(chosenConcurrency)}
-                              onChange={(e) => {
-                                const cap = Number(e.target.value);
+                              options={[1, 2, 3, 4, 6, 8].map((n) => ({ value: String(n), label: `${n} agent${n > 1 ? "s" : ""}` }))}
+                              onChange={(val) => {
+                                const cap = Number(val);
                                 void handleUpdateConnectionDefaults(
                                   key,
                                   { model: chosenModel, effort: chosenEffort, maxConcurrency: cap },
@@ -1257,11 +1256,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                   cli.id,
                                 );
                               }}
-                            >
-                              {[1, 2, 3, 4, 6, 8].map((n) => (
-                                <option key={n} value={String(n)}>{n} agent{n > 1 ? "s" : ""}</option>
-                              ))}
-                            </select>
+                            />
                           </label>
                         </div>
 
@@ -1408,42 +1403,38 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                       <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
                         {spec ? (
                           <>
-                            <select
-                              className="ef-conn-input"
+                            <ThemeSelect
+                              aria-label={`${conn.provider} model`}
+                              size="sm"
                               style={{ width: 170 }}
                               value={chosenModel}
-                              onChange={(e) =>
+                              options={spec.models.map((m) => ({ value: m, label: m }))}
+                              onChange={(val) =>
                                 void handleUpdateConnectionDefaults(
                                   key,
-                                  { model: e.target.value, effort: chosenEffort },
+                                  { model: val, effort: chosenEffort },
                                   isActive,
                                   kind,
                                   conn.provider,
                                 )
                               }
-                            >
-                              {spec.models.map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                            </select>
-                            <select
-                              className="ef-conn-input"
-                              style={{ width: 92 }}
+                            />
+                            <ThemeSelect
+                              aria-label={`${conn.provider} thinking effort`}
+                              size="sm"
+                              style={{ width: 96 }}
                               value={chosenEffort}
-                              onChange={(e) =>
+                              options={spec.supportedEfforts.map((eff) => ({ value: eff, label: eff.toUpperCase() }))}
+                              onChange={(val) =>
                                 void handleUpdateConnectionDefaults(
                                   key,
-                                  { model: chosenModel, effort: e.target.value as ReasoningEffortLevel },
+                                  { model: chosenModel, effort: val as ReasoningEffortLevel },
                                   isActive,
                                   kind,
                                   conn.provider,
                                 )
                               }
-                            >
-                              {spec.supportedEfforts.map((eff) => (
-                                <option key={eff} value={eff}>{eff.toUpperCase()}</option>
-                              ))}
-                            </select>
+                            />
                           </>
                         ) : null}
                         {conn.enabled ? (
@@ -1570,11 +1561,19 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     <div style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>{role.hint}</div>
                   </div>
 
-                  <select
-                    className="ef-conn-input"
+                  <ThemeSelect
+                    aria-label={`${role.label} backend`}
+                    size="sm"
                     value={selectedKey}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    options={[
+                      { value: "__global__", label: "Use Active Global Backend" },
+                      ...allTargets.map((t) => ({
+                        value: t.key,
+                        disabled: !t.ready,
+                        label: `${t.label} (${t.billingLabel})${!t.ready ? " — setup needed" : ""}`,
+                      })),
+                    ]}
+                    onChange={(val) => {
                       if (val === "__global__") {
                         void handleUpdateRoleRoute(role.id, null);
                         return;
@@ -1588,49 +1587,38 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         effort: chosenEffort,
                       });
                     }}
-                  >
-                    <option value="__global__">Use Active Global Backend</option>
-                    {allTargets.map((t) => (
-                      <option key={t.key} value={t.key} disabled={!t.ready}>
-                        {t.label} ({t.billingLabel}){!t.ready ? " — setup needed" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  />
 
-                  <select
-                    className="ef-conn-input"
+                  <ThemeSelect
+                    aria-label={`${role.label} model`}
+                    size="sm"
                     disabled={!override}
                     value={override ? (models.includes(chosenModel) ? chosenModel : models[0] ?? "") : ""}
-                    onChange={(e) => {
+                    options={
+                      override
+                        ? models.map((m) => ({ value: m, label: m }))
+                        : [{ value: "", label: "Inherits Global Model" }]
+                    }
+                    onChange={(val) => {
                       if (!override) return;
-                      void handleUpdateRoleRoute(role.id, { ...override, model: e.target.value });
+                      void handleUpdateRoleRoute(role.id, { ...override, model: val });
                     }}
-                  >
-                    {override ? (
-                      models.map((m) => (
-                        <option key={m} value={m}>{m}</option>
-                      ))
-                    ) : (
-                      <option value="">Inherits Global Model</option>
-                    )}
-                  </select>
+                  />
 
-                  <select
-                    className="ef-conn-input"
+                  <ThemeSelect
+                    aria-label={`${role.label} thinking effort`}
+                    size="sm"
                     disabled={!override}
                     value={override ? chosenEffort : "high"}
-                    onChange={(e) => {
+                    options={efforts.map((eff) => ({ value: eff, label: eff.toUpperCase() }))}
+                    onChange={(val) => {
                       if (!override) return;
                       void handleUpdateRoleRoute(role.id, {
                         ...override,
-                        effort: e.target.value as ReasoningEffortLevel,
+                        effort: val as ReasoningEffortLevel,
                       });
                     }}
-                  >
-                    {efforts.map((eff) => (
-                      <option key={eff} value={eff}>{eff.toUpperCase()}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
               );
             })}

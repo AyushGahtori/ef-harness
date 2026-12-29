@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { StatusPill } from "./StatusPill.js";
+import { ThemeSelect, type ThemeSelectOption } from "./ThemeSelect.js";
 import { DASHBOARD_GROUPS, groupOf, pageTitle, type DashboardGroup } from "./groups.js";
 import {
   BoardIcon,
@@ -104,12 +105,17 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
           <OctopusBadge size={17} variant="head" color="#2bb3a3" seed="ef-brand" />
         </button>
         {open.length > 0 ? (
-          <select className="ef-input ef-dash-project" aria-label="Project" value={projectId} onChange={(event) => onOpenProject(event.target.value)}>
-            {open.some((row) => row.projectId === projectId) ? null : <option value={projectId}>{projectName}</option>}
-            {open.map((row) => (
-              <option key={row.projectId} value={row.projectId}>{row.title}</option>
-            ))}
-          </select>
+          <ThemeSelect
+            className="ef-dash-project"
+            size="sm"
+            aria-label="Project"
+            value={projectId}
+            options={[
+              ...(open.some((row) => row.projectId === projectId) ? [] : [{ value: projectId, label: projectName }]),
+              ...open.map((row) => ({ value: row.projectId, label: row.title })),
+            ]}
+            onChange={(val) => onOpenProject(val)}
+          />
         ) : (
           <span className="ef-dash-project" title={projectName}>{projectName}</span>
         )}
@@ -149,18 +155,23 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
         })}
       </div>
 
-      <select className="ef-input ef-dash-menu" aria-label="Page" value={activeTab} onChange={(event) => onSelectTab(event.target.value as CenterTabId)}>
-        {DASHBOARD_GROUPS.map((entry) => (
-          <optgroup key={entry.id} label={entry.label}>
-            {entry.pages.flatMap((page) => [page.id, ...(page.also ?? [])]).map((id) => (
-              <option key={id} value={id}>
-                {pageTitle(id)}{(badges[entry.id] ?? 0) > 0 && id === entry.pages[0]!.id ? ` (${String(badges[entry.id])})` : ""}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-        <option value="projects">All projects</option>
-      </select>
+      <ThemeSelect
+        className="ef-dash-menu"
+        size="sm"
+        aria-label="Page"
+        value={activeTab}
+        options={[
+          ...DASHBOARD_GROUPS.flatMap<ThemeSelectOption>((entry) =>
+            entry.pages.flatMap((page) => [page.id, ...(page.also ?? [])]).map((id) => ({
+              value: id,
+              group: entry.label,
+              label: `${pageTitle(id)}${(badges[entry.id] ?? 0) > 0 && id === entry.pages[0]!.id ? ` (${String(badges[entry.id])})` : ""}`,
+            })),
+          ),
+          { value: "projects", label: "All projects" },
+        ]}
+        onChange={(val) => onSelectTab(val as CenterTabId)}
+      />
 
       <div className="ef-dash-header-right">
         <button

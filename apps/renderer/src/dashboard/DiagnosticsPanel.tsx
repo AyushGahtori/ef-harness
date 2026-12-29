@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { CodingToolCard } from "./CodingToolCard.js";
 import { ActionButton } from "./ActionButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { codingToolStatus } from "./runtime-status.js";
 import { modelCallStats } from "./diagnostics-stats.js";
 import type { DashboardCommand } from "../shell/commands.js";
@@ -111,11 +112,16 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
                 loadLog();
               }}
             >
-              <select className="ef-input" aria-label="Lowest level to show" value={level} onChange={(event) => setLevel(event.target.value as typeof level)}>
-                <option value="info">All lines</option>
-                <option value="warn">Warnings and errors</option>
-                <option value="error">Errors only</option>
-              </select>
+              <ThemeSelect
+                aria-label="Lowest level to show"
+                value={level}
+                options={[
+                  { value: "info", label: "All lines" },
+                  { value: "warn", label: "Warnings and errors" },
+                  { value: "error", label: "Errors only" },
+                ]}
+                onChange={(val) => setLevel(val as typeof level)}
+              />
               <input className="ef-input" aria-label="Search the log" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} />
               <button type="submit" className="ef-btn" disabled={offline || logAction?.status === "working"}>Show</button>
             </form>

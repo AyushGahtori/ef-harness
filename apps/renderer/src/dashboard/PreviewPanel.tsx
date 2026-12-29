@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { StartBuildButtons } from "./RecoveryControls.js";
 import { control, replyOf } from "../shell/controls.js";
 import { PLAN_ONLY_TEXT } from "../shell/run-status.js";
@@ -95,23 +96,17 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
           <button type="button" className="ef-btn" onClick={() => setReloadKey((k) => k + 1)}>
             ↻ Reload
           </button>
-          <select
+          <ThemeSelect
             aria-label="Preview viewport size"
+            size="sm"
             value={viewport}
-            onChange={(e) => setViewport(e.target.value as "desktop" | "tablet" | "mobile")}
-            style={{
-              background: "var(--efd-bg-elevated)",
-              color: "var(--efd-text)",
-              border: "1px solid var(--efd-border-strong)",
-              borderRadius: 8,
-              padding: "5px 10px",
-              fontSize: 12,
-            }}
-          >
-            <option value="desktop">Desktop (1280×800)</option>
-            <option value="tablet">Tablet (768×1024)</option>
-            <option value="mobile">Mobile (390×844)</option>
-          </select>
+            options={[
+              { value: "desktop", label: "Desktop (1280×800)" },
+              { value: "tablet", label: "Tablet (768×1024)" },
+              { value: "mobile", label: "Mobile (390×844)" },
+            ]}
+            onChange={(val) => setViewport(val as "desktop" | "tablet" | "mobile")}
+          />
         </div>
       </div>
 

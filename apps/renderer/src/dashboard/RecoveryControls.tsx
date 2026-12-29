@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
+import { ThemeSelect } from "./ThemeSelect.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -36,10 +37,14 @@ export function PlanningChoices({ view, onCommand }: Props) {
       {features.length > 1 ? (
         <label>
           <span>Or plan without one feature</span>
-          <select className="ef-input" value={chosen} onChange={(event) => setChosen(event.target.value)}>
-            <option value="">Choose a feature</option>
-            {features.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-          </select>
+          <ThemeSelect
+            value={chosen}
+            options={[
+              { value: "", label: "Choose a feature" },
+              ...features.map((entry) => ({ value: entry.id, label: entry.title })),
+            ]}
+            onChange={(val) => setChosen(val)}
+          />
         </label>
       ) : null}
       {feature ? (

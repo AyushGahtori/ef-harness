@@ -212,7 +212,13 @@ const STEPS = [
         const found = await center();
         return found && /Connect your AI/.test(await bodyOf(found)) ? found : undefined;
       });
-      await page.locator("select").filter({ hasText: "Another service" }).selectOption("custom");
+      const customSelect = page.locator('[data-field="key-provider"]');
+      if (await customSelect.count()) {
+        await customSelect.first().click();
+        await page.locator('[data-ef-select-menu="true"] [data-option-value="custom"]').first().click();
+      } else {
+        await page.locator("select").filter({ hasText: "Another service" }).selectOption("custom");
+      }
       await page.locator('[data-field="key-address"]').fill(ai);
       await page.locator('input[type="password"]').first().fill(KEY);
       await shot("connect-ai-filled");
