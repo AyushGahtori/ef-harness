@@ -952,8 +952,8 @@ async function saveKeyIfFull(ctx, projectId) {
     // For test-only --effort medium, use "low" (thinking still ON, reduced reasoning tokens vs high/max).
     const stageEffort = effort === "medium" ? "low" : effort;
     await rpc(ctx.client, "connections.setRouting", {
-      activeBackend: { kind: "api", id: PROVIDER, model, effort },
-      connectionDefaults: { [`api:${PROVIDER}`]: { model, effort } },
+      activeBackend: { kind: "api", id: PROVIDER, model, effort: stageEffort },
+      connectionDefaults: { [`api:${PROVIDER}`]: { model, effort: stageEffort } },
     });
     for (const stage of ["architecture", "planning", "task"]) {
       await rpc(ctx.client, "planning.effort.set", { stage, effort: stageEffort });
@@ -996,6 +996,15 @@ async function runScenario(scenario, index) {
     ctx.row.result = "PASS";
   } catch (error) {
     ctx.row.failure = errText(error);
+    if (ctx.client) {
+      try {
+        ctx.lastSnap = await rpc(ctx.client, "snapshot.get", {}, 15_000);
+        ctx.lastBuildPhase = String(ctx.lastSnap?.sections?.project?.phase ?? ctx.lastBuildPhase ?? "?");
+      } catch {
+        // Best-effort snapshot capture on failure.
+      }
+    }
+    writeDiagnostics(ctx, ctx.fixtures[0]?.dir, "scenario-error");
     if (ctx.client && !DRY_RUN && ctx.row.tokens === "n/a") {
       await captureUsage(ctx);
     }

@@ -1420,8 +1420,8 @@ export class ModelGateway {
           : undefined;
       const baseEffort =
         input.reasoningEffort ??
-        configuredApiEffort ??
         (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : undefined) ??
+        configuredApiEffort ??
         policyEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : undefined);
       const outputCeiling = modelOutputLimit(creds.provider, model, outputCeilingForProvider(creds.provider));
