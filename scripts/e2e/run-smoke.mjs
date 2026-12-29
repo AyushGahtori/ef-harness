@@ -78,6 +78,12 @@ const RUNS = (() => {
 })();
 const PROVIDER_KEY = process.env.EF_E2E_PROVIDER_KEY ?? "";
 const PROVIDER = process.env.EF_E2E_PROVIDER ?? "deepseek";
+const EFFORT_ARG = (argValue("--effort", process.env.EF_E2E_EFFORT ?? "") || "").trim().toLowerCase();
+const VALID_EFFORTS = new Set(["off", "low", "medium", "high", "max"]);
+if (EFFORT_ARG && !VALID_EFFORTS.has(EFFORT_ARG)) {
+  throw new Error(`--effort must be off, low, medium, high, or max (got ${EFFORT_ARG})`);
+}
+const MODEL_ARG = (argValue("--model", process.env.EF_E2E_MODEL ?? "") || "").trim();
 const STEP_TIMEOUT_MS = Number(process.env.EF_E2E_STEP_TIMEOUT_MIN ?? 30) * 60_000;
 const BUILD_TIMEOUT_MS = Number(process.env.EF_E2E_BUILD_TIMEOUT_MIN ?? 60) * 60_000;
 const XRAY_TIMEOUT_MS = 10 * 60_000;
@@ -733,6 +739,28 @@ async function saveKeyIfFull(ctx, projectId) {
     provider: PROVIDER,
   });
   assertThat(ctx, "vault accepted the provider key", saved?.outcome === "saved", `outcome=${String(saved?.outcome)}`);
+  if (EFFORT_ARG || MODEL_ARG) {
+    const model = MODEL_ARG || "default";
+    const effort = EFFORT_ARG || "high";
+    const stageEffort = effort === "medium" ? "high" : effort;
+    await rpc(ctx.client, "connections.setRouting", {
+      activeBackend: { kind: "api", id: PROVIDER, model, effort },
+      connectionDefaults: { [`api:${PROVIDER}`]: { model, effort } },
+    });
+    for (const stage of ["architecture", "planning", "task"]) {
+      await rpc(ctx.client, "planning.effort.set", { stage, effort: stageEffort });
+    }
+    await rpc(ctx.client, "crew.set", {
+      crew: {
+        levels: {
+          L1: { effort: stageEffort },
+          L2: { effort: stageEffort },
+          L3: { effort: stageEffort },
+        },
+      },
+    });
+    log(`[${ctx.row.scenario}] test effort override applied: provider=${PROVIDER} model=${model} effort=${effort} (stage/crew=${stageEffort})`);
+  }
 }
 
 async function captureUsage(ctx) {

@@ -49,9 +49,9 @@ describe("Q10 role routing", () => {
     expect([...PLANNING_GATEWAY_ROLES].sort()).toEqual([...NEW_ROLES].sort());
   });
 
-  it("DeepSeek: planning roles use v4-pro; worker, discovery and research roles stay on flash", () => {
+  it("DeepSeek: all roles default to deepseek-flash (DeepSeek-V4.1-Flash-1214)", () => {
     const roles = defaultRoleModelsForProvider("deepseek");
-    for (const role of NEW_ROLES) expect(roles[role]).toBe("deepseek-v4-pro");
+    for (const role of NEW_ROLES) expect(roles[role]).toBe("deepseek-flash");
     expect(roles.worker).toBe("deepseek-flash");
     expect(roles.discoveryPrimary).toBe("deepseek-flash");
     expect(roles.planner).toBe("deepseek-flash");
@@ -64,7 +64,7 @@ describe("Q10 role routing", () => {
     }
   });
 
-  it("sends deepseek-v4-pro with the role's effort, and a patch repair at low effort", async () => {
+  it("sends deepseek-flash with the role's effort, and a patch repair at low effort", async () => {
     const { gateway, bodies } = capture();
     const ask = (role: GatewayRole, kind: "architecture" | "planning" | "patch_repair") =>
       gateway.completeRoleTurn(role, {
@@ -79,11 +79,11 @@ describe("Q10 role routing", () => {
     await ask("architect", "patch_repair");
     await ask("worker", "planning");
     expect(bodies.map((body) => body.model)).toEqual([
-      "deepseek-v4-pro",
-      "deepseek-v4-pro",
-      "deepseek-v4-pro",
-      "deepseek-v4-pro",
-      "deepseek-v4-pro",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
       "deepseek-flash",
     ]);
     expect(bodies.slice(0, 5).map((body) => body.reasoning_effort)).toEqual(["max", "max", "high", "high", "low"]);
@@ -104,8 +104,8 @@ describe("Q10 role routing", () => {
       },
     });
     await broken.gateway.completeRoleTurn("taskAuthor", { messages: [{ role: "user", text: "go" }], expectJson: true });
-    expect(broken.bodies[0]?.model).toBe("deepseek-v4-pro");
-    expect(broken.gateway.routingSummary().roles.taskAuthor).toBe("deepseek-v4-pro");
+    expect(broken.bodies[0]?.model).toBe("deepseek-flash");
+    expect(broken.gateway.routingSummary().roles.taskAuthor).toBe("deepseek-flash");
   });
 
   it("the architecture stage asks for the architect role", () => {

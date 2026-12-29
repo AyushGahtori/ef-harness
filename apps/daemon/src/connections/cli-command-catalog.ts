@@ -60,7 +60,7 @@ export const SUBSCRIPTION_DEFAULT_MODELS: Readonly<Record<string, string>> = {
   copilot: "claude-sonnet-5.6",
   gemini: "gemini-3.8-flash",
   "claude-code": "claude-sonnet-5-6",
-  opencode: "deepseek/deepseek-v4-pro",
+  opencode: "deepseek/deepseek-flash",
   openai: "gpt-6.2-sol",
 };
 
@@ -456,8 +456,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: ["auth", "login"],
       note: "Uses your connected EF Harness API keys automatically.",
     },
-    defaultModel: "deepseek/deepseek-v4-pro",
-    models: ["deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"],
+    defaultModel: "deepseek/deepseek-flash",
+    models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"],
     supportedEfforts: ["off", "low", "high", "max"],
     defaultMaxConcurrency: 4,
     install: {

@@ -54,6 +54,8 @@ describe("model catalog", () => {
     expect(currentModel("anthropic", "claude-3-5-haiku-latest")).toBe("claude-haiku-5-5");
     expect(currentModel("openai", "gpt-5")).toBe("gpt-6-sol");
     expect(currentModel("gemini", "gemini-2.0-flash")).toBe("gemini-3.5-flash-lite");
+    expect(currentModel("deepseek", "deepseek-v4.1-flash-1214")).toBe("deepseek-flash");
+    expect(currentModel("openrouter", "deepseek/deepseek-v4.1-flash")).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(currentModel("custom", "gpt-5")).toBe("gpt-5");
     const gateway = createModelGateway({ projectId: "p", roleModels: { worker: "claude-3-5-sonnet-latest" }, providerOverride: { provider: "anthropic", apiKey: "k" } });
     expect(gateway.routingSummary().roles.worker).toBe("claude-sonnet-5-6");

@@ -109,32 +109,38 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
   entry("gemini", "gemini-2.0-flash", rates(0.1, 0.4, 0.025), { ...gemini, replacement: "gemini-3.5-flash-lite" }),
 
   // DeepSeek rates are the peak ones; off-peak is half (the gateway applies it).
-  entry("deepseek", "deepseek-v4-pro", rates(1.32, 3.96, 0.044), { ...deepseek, offered: true }),
+  // `deepseek-flash` serves DeepSeek-V4.1-Flash-1214 (Dec 14, 2026); legacy/explicit aliases normalize to it.
   entry("deepseek", "deepseek-flash", rates(0.3, 1.2, 0.006), { ...deepseek, offered: true }),
+  entry("deepseek", "deepseek-v4-pro", rates(1.32, 3.96, 0.044), { ...deepseek, offered: true }),
+  entry("deepseek", "deepseek-v4.1-flash-1214", rates(0.3, 1.2, 0.006), { ...deepseek, replacement: "deepseek-flash" }),
+  entry("deepseek", "deepseek-v4.1-flash", rates(0.3, 1.2, 0.006), { ...deepseek, replacement: "deepseek-flash" }),
+  entry("deepseek", "deepseek-v4-flash", rates(0.3, 1.2, 0.006), { ...deepseek, replacement: "deepseek-flash" }),
   entry("deepseek", "deepseek-chat", rates(0.27, 1.1, 0.07), { ...deepseek, replacement: "deepseek-flash" }),
-  entry("deepseek", "deepseek-reasoner", rates(0.55, 2.19, 0.14), { ...deepseek, replacement: "deepseek-v4-pro" }),
+  entry("deepseek", "deepseek-reasoner", rates(0.55, 2.19, 0.14), { ...deepseek, replacement: "deepseek-flash" }),
 
   entry("openrouter", "anthropic/claude-sonnet-5.6", rates(2, 10, 0.1, 2.5), offered),
   entry("openrouter", "anthropic/claude-opus-5.6", rates(4, 20, 0.2, 5), offered),
   entry("openrouter", "anthropic/claude-haiku-5.5", rates(0.1, 0.5, 0.01, 0.125), offered),
   entry("openrouter", "openai/gpt-6-sol", rates(2, 10, 0.2, 2.5), offered),
   entry("openrouter", "google/gemini-3.8-flash", rates(0.825, 4.125, 0.0825), { ...gemini, offered: true }),
+  entry("openrouter", "deepseek/deepseek-v4.1-flash-1214", rates(0.015, 0.06, 0.0003), { ...deepseek, offered: true }),
   entry("openrouter", "deepseek/deepseek-v4-pro", rates(0.77416, 1.5734, 0.2), { ...deepseek, offered: true }),
-  entry("openrouter", "deepseek/deepseek-v4.1-flash", rates(0.15, 0.6, 0.003), { ...deepseek, offered: true }),
+  entry("openrouter", "deepseek/deepseek-v4.1-flash-1017", rates(0.04, 0.3, 0.0111), { ...deepseek, replacement: "deepseek/deepseek-v4.1-flash-1214" }),
+  entry("openrouter", "deepseek/deepseek-v4.1-flash", rates(0.05, 0.24, 0.018), { ...deepseek, replacement: "deepseek/deepseek-v4.1-flash-1214" }),
   entry("openrouter", "deepseek/deepseek-chat", rates(0.27, 1.1, 0.07), { maxOutput: 16_000, contextWindow: 163_840 }),
   entry("openrouter", "openai/gpt-4o-mini", rates(0.15, 0.6, 0.075), gpt4),
   entry("openrouter", "anthropic/claude-3.5-sonnet", rates(3, 15, 0.3, 3.75), { replacement: "anthropic/claude-sonnet-5.6" }),
   entry("openrouter", "anthropic/claude-sonnet-4", rates(3, 15, 0.3, 3.75), { replacement: "anthropic/claude-sonnet-5.6" }),
   entry("openrouter", "openai/gpt-5", rates(1.25, 10, 0.125), { replacement: "openai/gpt-6-sol" }),
   entry("openrouter", "google/gemini-2.5-pro", rates(1.25, 10, 0.3125), { replacement: "google/gemini-3.8-flash" }),
-  entry("openrouter", "deepseek/deepseek-r1", rates(0.55, 2.19, 0.14), { replacement: "deepseek/deepseek-v4-pro" }),
+  entry("openrouter", "deepseek/deepseek-r1", rates(0.55, 2.19, 0.14), { replacement: "deepseek/deepseek-v4.1-flash-1214" }),
 ];
 
 /** Default ids per API provider: `strong` plans and reviews, `cheap` does the light calls. */
 export const PROVIDER_DEFAULTS = {
-  deepseek: { strong: "deepseek-v4-pro", cheap: "deepseek-flash" },
+  deepseek: { strong: "deepseek-flash", cheap: "deepseek-flash" },
   openai: { strong: "gpt-6-sol", cheap: "gpt-6-luna" },
-  openrouter: { strong: "anthropic/claude-sonnet-5.6", cheap: "deepseek/deepseek-v4.1-flash" },
+  openrouter: { strong: "anthropic/claude-sonnet-5.6", cheap: "deepseek/deepseek-v4.1-flash-1214" },
   anthropic: { strong: "claude-sonnet-5-6", cheap: "claude-haiku-5-5" },
   gemini: { strong: "gemini-3.8-flash", cheap: "gemini-3.5-flash-lite" },
 } as const;
