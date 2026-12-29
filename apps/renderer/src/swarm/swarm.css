@@ -2,17 +2,17 @@
    the surface, below WCAG AA for information, so it is kept for decoration and never carries meaning. */
 
 .swarm-root {
-  --bg: #0b0b0c;
-  --surface: #141416;
-  --surface-hover: #1b1b1e;
-  --border: #26262a;
-  --text-1: #ececef;
-  --text-2: #9a9aa2;
-  --text-3: #6b6b73;
-  --blue: #3b82f6;
-  --green: #7cc36b;
-  --amber: #e0b44c;
-  --red: #ef5b5b;
+  --bg: #08121a;
+  --surface: #0f1d28;
+  --surface-hover: #152736;
+  --border: rgba(43, 179, 163, 0.18);
+  --text-1: #edf5f7;
+  --text-2: #98b1be;
+  --text-3: #6c8694;
+  --blue: #2dd4bf;
+  --green: #34d399;
+  --amber: #fbbf24;
+  --red: #fb7185;
   --radius-card: 12px;
   --radius-chip: 999px;
   --pad-card: 16px;

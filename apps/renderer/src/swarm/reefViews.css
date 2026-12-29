@@ -7,12 +7,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  padding: 6px 8px;
-  border-bottom: 1px solid #26262a;
-  background: #0b0b0c;
-  color: #ececef;
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(43, 179, 163, 0.16);
+  background: linear-gradient(180deg, #0b1721, #08121a);
+  color: #e6f2f4;
   font-family: Inter, system-ui, sans-serif;
 }
 
@@ -21,31 +21,32 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  padding: 4px 12px;
+  padding: 5px 13px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: #9a9aa2;
+  color: #8fa9b7;
   font: 600 12px/1.2 Inter, system-ui, sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
 
 .reef-switcher-tab:hover {
-  background: #1b1b1e;
-  color: #ececef;
+  background: rgba(43, 179, 163, 0.1);
+  color: #edf6f8;
 }
 
 .reef-switcher-tab[aria-selected="true"] {
-  border-color: #3b82f6;
-  background: #1b1b1e;
-  color: #ececef;
+  border-color: rgba(45, 212, 191, 0.52);
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.24), rgba(8, 145, 178, 0.18));
+  color: #5eead4;
+  box-shadow: 0 0 12px rgba(43, 179, 163, 0.16);
 }
 
 .reef-switcher-tab:focus-visible {
-  outline: 2px solid #3b82f6;
+  outline: 2px solid #2dd4bf;
   outline-offset: 2px;
 }
 
