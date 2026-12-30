@@ -21,7 +21,16 @@ export class ContributorDocIngestion {
   ingest(options: ContributorDocIngestionOptions = {}): readonly ContributorDocHint[] {
     const paths =
       options.paths ??
-      ["AGENTS.md", "CONTRIBUTING.md", "docs/AGENTS.md", "docs/CONTRIBUTING.md"];
+      [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTRIBUTING.md",
+        ".cursorrules",
+        ".github/copilot-instructions.md",
+        "docs/AGENTS.md",
+        "docs/CLAUDE.md",
+        "docs/CONTRIBUTING.md",
+      ];
     const maxBytes = options.maxBytesPerDoc ?? 8_000;
     const hints: ContributorDocHint[] = [];
 
