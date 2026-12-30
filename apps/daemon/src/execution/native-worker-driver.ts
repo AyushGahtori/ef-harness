@@ -748,6 +748,12 @@ export async function runNativeWorkerLoopAttempt(
   }
   const coordinator = new StateDbAttemptCoordinator(input.stateDb);
   const writeScope = [...input.writeScope];
+  const normalizedLevel = (input.level ?? "").trim().toLowerCase();
+  const isSeniorLevel =
+    input.taskId === "FI-APP" ||
+    normalizedLevel === "l3" ||
+    normalizedLevel === "senior" ||
+    normalizedLevel === "principal";
   const attemptRecord: AttemptRecord = {
     id: input.attemptId,
     task: input.taskId,
@@ -767,7 +773,7 @@ export async function runNativeWorkerLoopAttempt(
     startedAt: now(),
     endedAt: null,
     outcome: null,
-    level: input.level === "L3" || input.level === "senior" ? "senior" : "junior",
+    level: isSeniorLevel ? "senior" : "junior",
     maxSteps: input.maxSteps ?? null,
     packet: {
       taskId: input.taskId,

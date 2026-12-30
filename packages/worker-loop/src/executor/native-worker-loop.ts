@@ -664,10 +664,17 @@ export class NativeWorkerLoop {
     );
     const fresh = current.contradictionApplied && history.length === 0;
     const wipRef = this.wip(current.id);
+    const maxSteps = maxStepsFor(current.level, current.maxSteps);
+    const writeNudge =
+      maxSteps >= 20 &&
+      current.changedFiles.length === 0 &&
+      step >= Math.floor(maxSteps * 0.5)
+        ? `Budget check: step ${String(step)}/${String(maxSteps)} with 0 files written yet. Stop exploring and immediately write the required files in writeScope (${current.packet.writeScope.join(", ")}) now, then verify and submit.`
+        : null;
     const steer =
       current.additiveSteer && !current.additiveSteer.acknowledged
         ? `Steer ${current.additiveSteer.id}: ${current.additiveSteer.text}. Acknowledge this steer before the next edit.`
-        : null;
+        : writeNudge;
     return this.deps.context.buildRequest({
       packet: current.packet,
       profile: current.profile,

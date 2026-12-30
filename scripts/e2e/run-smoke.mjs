@@ -501,17 +501,18 @@ async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
       lastProgress = summary;
     }
     if (phase === "complete" && live === 0) return board;
-    if (phase === "stopped") {
+    if (phase === "stopped" || phase === "paused") {
       const states = tasks.map((t) => `${String(t.id ?? t.taskId ?? "?")}:${String(t.state)}`).join(", ");
       const acts = Array.isArray(snap?.sections?.activity?.items)
         ? snap.sections.activity.items.slice(0, 5).map((a) => String(a?.text ?? a?.message ?? a?.summary ?? "")).filter(Boolean).join(" | ")
         : "";
-      log(`[${ctx.row.scenario}] build stopped: tasks=[${states}]${acts ? ` recentActivity=[${acts}]` : ""}`);
-      ctx.row.steps.push(`build-stopped(${done}/${tasks.length})`);
-      writeDiagnostics(ctx, fixtureDir, "build-stopped");
+      log(`[${ctx.row.scenario}] build ${phase}: tasks=[${states}]${acts ? ` recentActivity=[${acts}]` : ""}`);
+      ctx.row.steps.push(`build-${phase}(${done}/${tasks.length})`);
+      writeDiagnostics(ctx, fixtureDir, `build-${phase}`);
       return board;
     }
-    if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0 && (done + failed >= tasks.length || phase === "complete" || phase === "paused")) {
+    // Never exit while phase === "building" with failed === 0: all tasks done means final_check (boot + Playwright + audit) is running!
+    if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0 && failed > 0 && done + failed >= tasks.length) {
       return board;
     }
     await sleep(5000);
@@ -674,7 +675,21 @@ async function finishRun(ctx, startedAt) {
   const keep = process.env.EF_E2E_KEEP_PROFILE === "1" && DRY_RUN;
   if (keep) log(`kept scratch profile for diagnosis: ${ctx.base}`);
   try {
-    if (!keep) fs.rmSync(ctx.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!keep && fs.existsSync(ctx.base)) {
+      if (process.platform === "win32") {
+        // Clear read-only attributes set by node_modules/pnpm/sealed worktree hardening before removing scratch dir.
+        spawnSync("attrib", ["-R", "/S", "/D", path.join(ctx.base, "*")], { windowsHide: true });
+      }
+      try {
+        fs.rmSync(ctx.base, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
+      } catch {
+        if (process.platform === "win32") {
+          const user = process.env.USERNAME || "Users";
+          spawnSync("icacls", [ctx.base, "/grant", `${user}:(OI)(CI)F`, "/T", "/Q"], { windowsHide: true });
+        }
+        fs.rmSync(ctx.base, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
+      }
+    }
   } catch (error) {
     row.failure = `${row.failure ?? ""} cleanup: ${errText(error)}`.trim();
   }
