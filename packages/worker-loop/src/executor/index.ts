@@ -1,4 +1,10 @@
-export { LocalSixZoneContextBuilder } from "./context-builder.js";
+export {
+  DEFAULT_HYBRID_MASKING_POLICY,
+  LocalSixZoneContextBuilder,
+  cacheSegments,
+  maskCutoffStep,
+} from "./context-builder.js";
+export type { HybridMaskingPolicy } from "./context-builder.js";
 export { collectModelTurn } from "./collect-turn.js";
 export { generateHandoffNote } from "./handoff-note.js";
 export {
