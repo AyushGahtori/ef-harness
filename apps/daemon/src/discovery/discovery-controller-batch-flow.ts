@@ -36,6 +36,7 @@ import {
   shouldInvokeClarify,
 } from "./discovery-controller-support.js";
 import { inOwnerLanguage } from "./owner-language.js";
+import { reconcileRecommendedOptions } from "./recommended-default-guard.js";
 import { onceClarified } from "./clarify-cache.js";
 import type { DepthRuntime } from "./discovery-depth-store.js";
 import { buildCriterionStates, findCatalogQuestion } from "./discovery-readiness.js";
@@ -651,6 +652,34 @@ export async function refreshVisibleQuestionCard(
       offerDefaultOrDefer = adjusted.offerDefaultOrDefer;
     }
 
+    const settledBriefs = decisions
+      .filter((d) => d.fields.status === "settled")
+      .map((d) => ({
+        id: d.id,
+        criterionId: d.fields.criterion,
+        title: d.title,
+        text: d.text,
+        value: typeof d.fields.value === "string" ? d.fields.value : null,
+        status: d.fields.status,
+      }));
+    const guardedOptions = reconcileRecommendedOptions(
+      options.map((opt) => ({
+        id: opt.id,
+        label: opt.label,
+        recommended: opt.recommended,
+      })),
+      settledBriefs,
+      snap.primaryCriterionId,
+    );
+    if (guardedOptions.reassigned) {
+      self.onLog?.("info", "discovery.recommended_default.reassigned", {
+        criterionId: snap.primaryCriterionId,
+        from: guardedOptions.reassignedFrom,
+        to: guardedOptions.reassignedTo,
+        reason: guardedOptions.reason,
+      });
+    }
+
     currentOptionsVersion = Math.max(
       currentOptionsVersion + 1,
       snap.optionsVersion ?? currentOptionsVersion + 1,
@@ -662,11 +691,7 @@ export async function refreshVisibleQuestionCard(
       text: questionText,
       whyAsking: snap.whyAsking,
       status: decision?.fields.status ?? "open",
-      options: options.map((opt) => ({
-        id: opt.id,
-        label: opt.label,
-        recommended: opt.recommended,
-      })),
+      options: guardedOptions.options,
       optionsVersion: currentOptionsVersion,
       rephrased,
       offerDefaultOrDefer,
