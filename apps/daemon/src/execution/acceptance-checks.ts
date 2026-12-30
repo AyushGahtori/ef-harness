@@ -144,6 +144,28 @@ export function coerceExpected(raw: string): unknown {
 }
 
 const PSEUDOCODE_CALL_RE = /^(?:[A-Za-z_$][\w$]*\s*\()|(?:[),]\s*[A-Za-z_$][\w$]*\s*\()|(?:\bthen\s+[A-Za-z_$][\w$]*\s*\()/;
+const CALLED_WITH_RE =
+  /^[A-Za-z_$][\w$.]*\s+(?:is\s+)?(?:called\s+)?with(?:\s+args?)?\s*[:=]?\s*(\[[\s\S]*\]|\{[\s\S]*\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/i;
+const PROSE_INPUT_START_RE =
+  /^(?:given|when|after|before|insert|create|update|delete|seed|invoke|pass(?:ing)?|call(?:ing)?)\b/i;
+const PROSE_INPUT_WORDS_RE =
+  /\b(?:with|from|into|then|where|when|after|status|row|table|database|task|returns?|keeps?|carries)\b/i;
+const PROSE_EXPECTED_WORDS_RE =
+  /\b(?:returns?|keeps?|carries|contains?|has|have|includes?|matches?|remains?|stays?|sets?|updates?|deletes?|restores?|rejects?|allows?|refuses?|ignores?|throws?|order(?:ed)?|sorted|status|field|property|error|code|row|view|list|array|object|table|record)\b/i;
+
+function isProseInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  if (/^\s*[{[]/.test(trimmed) || PSEUDOCODE_CALL_RE.test(trimmed)) return true;
+  if (/\bcalled\s+with\b/i.test(trimmed) || PROSE_INPUT_START_RE.test(trimmed)) return true;
+  return trimmed.split(/\s+/).length >= 4 && PROSE_INPUT_WORDS_RE.test(trimmed);
+}
+
+function isProseExpected(expected: string): boolean {
+  const trimmed = expected.trim();
+  if (trimmed.split(/\s+/).length < 4) return false;
+  return PROSE_EXPECTED_WORDS_RE.test(trimmed) || /['"][^'"]+['"]/.test(trimmed);
+}
 
 const LITERAL_TOKEN = /\s+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_$][\w$]*|[{}[\]:,]/y;
 
@@ -213,7 +235,7 @@ function jsonInput(input: string): string | null {
     JSON.parse(text);
     return text;
   } catch {
-    const value = /^[{[]/.test(text) ? literalValue(text) : undefined;
+    const value = /^[{[']/.test(text) ? literalValue(text) : undefined;
     return value === undefined || JSON.stringify(value).includes('"$type"') ? null : JSON.stringify(value);
   }
 }
@@ -225,8 +247,11 @@ function jsonInput(input: string): string | null {
 export function runnableExample(spec: AcceptanceCheckSpec): AcceptanceCheckSpec | null {
   if (spec.command !== undefined || spec.assertion === "module_contract" || spec.surface !== "unit") return spec;
   const raw = typeof spec.input === "string" ? spec.input : "";
-  const input = jsonInput(raw);
-  if (input === null && (/^\s*[{[]/.test(raw) || PSEUDOCODE_CALL_RE.test(raw.trim()))) return null;
+  const calledWith = CALLED_WITH_RE.exec(raw.trim());
+  const extractedRaw = calledWith ? calledWith[1]! : raw;
+  const input = jsonInput(extractedRaw);
+  if (calledWith && input === null) return null;
+  if (input === null && isProseInput(raw)) return null;
   const expected = typeof spec.expected === "string" ? spec.expected.trim() : null;
   const written = input === null || input === raw.trim() ? spec : { ...spec, input };
   if (expected === null) return written;
@@ -236,6 +261,7 @@ export function runnableExample(spec: AcceptanceCheckSpec): AcceptanceCheckSpec 
     const value = input === null ? undefined : literalValue(expected);
     return value === undefined ? null : { ...written, expected: value };
   }
+  if (isProseExpected(expected)) return null;
   return written;
 }
 

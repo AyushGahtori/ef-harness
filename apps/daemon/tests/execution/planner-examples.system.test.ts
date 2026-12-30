@@ -38,11 +38,20 @@ describe("planner examples", () => {
 
   it("runs a literal shape and a refusal, and fails what does not hold", () => {
     expect(run(spec('["milk"]', "{ ok: true, id: string, title: 'milk' }"))).toBe("pass");
+    expect(run(spec('add called with ["milk"]', "{ ok: true, id: string, title: 'milk' }"))).toBe("pass");
     expect(run(spec('["milk"]', "{ ok: true, id: number }"))).toBe("fail");
     expect(run(spec('[""]', "throws INVALID_INPUT"))).toBe("pass");
     expect(run(spec('[""]', "throws NOT_FOUND"))).toBe("fail");
     expect(run(spec('["milk"]', "throws INVALID_INPUT"))).toBe("fail");
     expect(run(spec("[]", "throws an error", "crash"))).toBe("fail");
+  });
+
+  it("extracts JSON arguments from 'fn called with [...]' wrappers and rejects prose descriptions", () => {
+    const extracted = runnableExample(spec('add called with ["milk"]', '{"ok":true,"id":"a1","title":"milk"}'));
+    expect(extracted?.input).toBe('["milk"]');
+    expect(runnableExample(spec("add called with an empty string", '{"ok":false}'))).toBeNull();
+    expect(runnableExample(spec('["x"]', "view keeps status 'completed' and carries priorStatus 'active'"))).toBeNull();
+    expect(runnableExample(spec("row with status 'completed' and prior_status 'active'", '{"status":"completed"}'))).toBeNull();
   });
 
   it("does not run prose or pseudocode, and says which checks those are", () => {
