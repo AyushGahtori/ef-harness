@@ -18,7 +18,9 @@ import { TEST_RUNNER_SOURCE } from "./test-reminder.js";
 import { appFiles, DATABASE_MODULE, dependencyStoreRootOf, featureJourneyTestPath, isCanonicalLockfile, isUntouchedAppFile, plannedDatabaseFiles, renewedStarterFiles, TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
+import type { ProjectStateDb } from "@ef-harness/db";
 import { projectDataDirOf, sqlRun } from "./build-coordinator-support.js";
+import { readVerificationCache, writeVerificationCache } from "./verification-cache.js";
 
 export const META_PACKAGE_INSTALL = "package_install";
 const META_LOCK_INPUTS = "lockfile_inputs";
@@ -555,15 +557,26 @@ export async function typeErrors(
   tree: string,
   files: readonly string[] | null,
   run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
+  stateDb?: ProjectStateDb | null,
 ): Promise<string> {
   if (files !== null && !files.some((file) => COMPILED.test(file))) return "";
   const compiler = path.join(tree, "node_modules", "typescript", "bin", "tsc");
   if (!fs.existsSync(compiler) || !fs.existsSync(path.join(tree, "tsconfig.json"))) return "";
   const id = await committedTree(tree);
-  if (id !== null && cleanTrees.has(id)) return "";
+  if (id !== null) {
+    if (cleanTrees.has(id)) return "";
+    const cached = readVerificationCache(stateDb, id, "tsc");
+    if (cached?.passed === true) {
+      cleanTrees.add(id);
+      return "";
+    }
+  }
   const result = await run([process.execPath, compiler, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"]);
   if (result.exitCode === 0) {
-    if (id !== null) cleanTrees.add(id);
+    if (id !== null) {
+      cleanTrees.add(id);
+      writeVerificationCache(stateDb, { treeSha: id, checkKind: "tsc", passed: true, summary: "tsc clean" });
+    }
     return "";
   }
   const wanted = files === null ? null : new Set(files.map((file) => file.replaceAll("\\", "/")));

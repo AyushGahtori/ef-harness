@@ -98,6 +98,16 @@ const PAGE_FACTS = `(() => {
   };
 })()`;
 
+/**
+ * W2.1 Hydration Gate: React 18/19 and Next.js report SSR/CSR hydration mismatches via
+ * `console.error` or `Warning: Text content did not match...`. Never ignore these as benign dev warnings.
+ */
+export function isHydrationConsoleError(text: string): boolean {
+  return /hydration\s+failed|text\s+content\s+did\s+not\s+match|text\s+content\s+does\s+not\s+match|there\s+was\s+an\s+error\s+while\s+hydrating|expected\s+server\s+html\s+to\s+contain|did\s+not\s+match\.\s+server:|hydrat(?:ion|ing)\s+mismatch/i.test(
+    text,
+  );
+}
+
 /** The crash and the app's own file it happened in, when the browser says so: without it a repair has to guess. */
 export function crashText(error: Error): string {
   const file = /https?:\/\/[^/\s]+\/(src\/[^\s?:)]+)/.exec(error.stack ?? "")?.[1];
@@ -129,7 +139,12 @@ export function createPlaywrightBrowserPort(input: {
         page.on("pageerror", (error) => consoleErrors.push(crashText(error)));
         page.on("console", (message) => {
           const text = message.text();
-          // A failed request is reported by its address below; React's development warnings are not failures.
+          // W2.1: React/Next.js hydration mismatches are always hard failures, even when prefixed with "Warning:".
+          if ((message.type() === "error" || message.type() === "warning") && isHydrationConsoleError(text)) {
+            consoleErrors.push(`React hydration mismatch: ${text}`);
+            return;
+          }
+          // A failed request is reported by its address below; benign React dev warnings are not failures.
           if (message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) consoleErrors.push(text);
         });
         page.on("response", (response) => {

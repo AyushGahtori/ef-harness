@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
-import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
+import { isHydrationConsoleError, launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
 import { removeSync } from "@ef-harness/db";
 
 export interface UiLocator {
@@ -230,6 +230,10 @@ export async function problemsOnPage(
     page.on("pageerror", (error) => problems.push(`Uncaught ${error.name}: ${error.message}`));
     page.on("console", (message) => {
       const text = message.text();
+      if ((message.type() === "error" || message.type() === "warning") && isHydrationConsoleError(text)) {
+        problems.push(`React hydration mismatch: ${text}`);
+        return;
+      }
       if (requests && message.type() === "error" && !text.startsWith("Failed to load resource") && !text.startsWith("Warning:")) {
         problems.push(`Console error: ${text}`);
       }
