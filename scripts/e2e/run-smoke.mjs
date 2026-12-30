@@ -1029,7 +1029,12 @@ async function scenarioBigNextjs(ctx) {
   if (repoDir !== fixture && fs.existsSync(repoDir)) {
     ctx.fixtures.push({ dir: repoDir, worktreesBefore: worktreeCount(repoDir) });
   }
-  const head = git(repoDir, ["rev-parse", "HEAD"]);
+  let head = "";
+  try {
+    head = git(repoDir, ["rev-parse", "HEAD"]);
+  } catch {
+    head = "";
+  }
   assertThat(ctx, "project.create returned a projectId", projectId);
   await saveKeyIfFull(ctx, projectId);
   if (DRY_RUN) {

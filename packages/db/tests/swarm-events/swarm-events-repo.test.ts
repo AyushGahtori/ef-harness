@@ -34,12 +34,12 @@ function draft(projectId: string, n: number, extra: Partial<{ t: string; at: num
 describe("swarm_events migration (state v8)", () => {
   it("is registered after the last state migration and creates the append-only table", () => {
     const stateVersions = productionMigrations.filter((m) => m.targetDb === "state").map((m) => m.version);
-    expect(Math.max(...stateVersions)).toBe(9);
+    expect(Math.max(...stateVersions)).toBe(10);
 
     const rootDir = tempRoot();
     const stateDb = openProjectStateDb({ projectId: "SwarmMigration", rootDir });
     try {
-      expect(stateDb.getUserVersion()).toBe(9);
+      expect(stateDb.getUserVersion()).toBe(10);
       const table = stateDb.writer.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'swarm_events'");
       expect(table).toBeDefined();
       const triggers = stateDb.writer.all(
