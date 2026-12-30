@@ -5,7 +5,14 @@ import path from "node:path";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import { TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import { observeKnowledgePort, type KnowledgeCallObserver } from "./knowledge-call-observer.js";
-import { createWorkerKnowledge, fileWorkerNote, harnessToolSpec } from "./worker-tools.js";
+import {
+  createWorkerKnowledge,
+  fileWorkerNote,
+  harnessToolSpec,
+  recordDependencyRequest,
+  recordWorkerAssumption,
+  type RecordAssumptionResult,
+} from "./worker-tools.js";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
@@ -111,6 +118,15 @@ export interface NativeWorkerDriverInput {
   readonly sleep?: (ms: number) => Promise<void>;
   /** Observes each knowledge-base call (kb.*) the builder makes, with its request and delivery. Must not throw. */
   readonly onKnowledgeCall?: KnowledgeCallObserver;
+  /** Observes each recorded or escalated worker assumption for live UI telemetry. Must not throw. */
+  readonly onAssumptionRecorded?: (event: {
+    readonly taskId: string;
+    readonly featureId: string;
+    readonly topic: string;
+    readonly assumption: string;
+    readonly impact: string;
+    readonly result: RecordAssumptionResult;
+  }) => void;
   /** Observes every tool call the builder makes, for the Reef swarm log. Must not throw. */
   readonly onToolCall?: (call: {
     readonly taskId: string;
@@ -1063,16 +1079,32 @@ export async function runNativeWorkerLoopAttempt(
     kb: observeKnowledgePort(input.onKnowledgeCall, { taskId: input.taskId }, {
       async call(name, args) {
         const arg = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+        const numArg = (key: string) => (typeof args[key] === "number" && Number.isFinite(args[key]) ? (args[key] as number) : undefined);
+        const kindsArg = Array.isArray(args.kinds)
+          ? args.kinds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          : undefined;
         const id = arg("id");
         const query = arg("query") || arg("name") || arg("topic");
-        const rows = createWorkerKnowledge(input.stateDb).lookup({ id, query });
+        const feature = arg("feature") || undefined;
+        const rows = createWorkerKnowledge(input.stateDb, {
+          attemptId: input.attemptId,
+          defaultFeature: input.featureId,
+        }).lookup({
+          id,
+          query,
+          kinds: kindsArg,
+          feature,
+          offset: numArg("offset"),
+          maxChars: numArg("maxChars"),
+          toolName: name,
+        });
         return makeToolBody({
           ok: true,
           summary: `${name} (${String(rows.length)} records)`,
           output:
             rows.length > 0
-              ? JSON.stringify({ query: query || id, rows })
-              : "Nothing matches. Try fewer or different words, or state an assumption and continue.",
+              ? JSON.stringify({ tool: name, query: query || id, rows })
+              : "No exact match in the knowledge base. Retry kb.search with broader keywords, single terms, or call kb.get_decisions / kb.get_contract / kb.get_schema. Only if no project decision covers a low/medium detail may you call harness.record_assumption.",
         });
       },
     }),
@@ -1095,14 +1127,67 @@ export async function runNativeWorkerLoopAttempt(
     askOwner: {
       async ask(question) {
         fileWorkerNote(input.stateDb, { taskId: input.taskId, subject: question, detail: question, now: Date.now() });
-        const related = createWorkerKnowledge(input.stateDb).lookup({ query: question }).slice(0, 3);
+        const related = createWorkerKnowledge(input.stateDb, {
+          attemptId: input.attemptId,
+          defaultFeature: input.featureId,
+        })
+          .lookup({ query: question })
+          .slice(0, 3);
         return makeToolBody({
           ok: true,
           summary: "question saved for the owner",
           output: [
-            "The owner will not answer during this attempt. Make the safest assumption, note it with notes.update and continue.",
-            ...related.map((record) => `Related record ${record.id}: ${record.title}. ${record.text}`),
+            "Question saved for the owner (they do not answer mid-attempt). Review any related authoritative records below first. For an unstated low/medium detail, call harness.record_assumption. For a high-impact unknown (auth, billing, security, data deletion), call harness.flag_blocked instead of guessing.",
+            ...related.map((record) => `Related record ${record.id} (${record.kind}): ${record.title}. ${record.text}`),
           ].join("\n"),
+        });
+      },
+    },
+    recordAssumption: {
+      async record(req) {
+        const result = recordWorkerAssumption(input.stateDb, {
+          taskId: input.taskId,
+          attemptId: input.attemptId,
+          feature: input.featureId,
+          topic: req.topic,
+          assumption: req.assumption,
+          impact: req.impact,
+          kbQuery: req.kbQuery,
+          now: Date.now(),
+        });
+        try {
+          input.onAssumptionRecorded?.({
+            taskId: input.taskId,
+            featureId: input.featureId,
+            topic: req.topic,
+            assumption: req.assumption,
+            impact: req.impact,
+            result,
+          });
+        } catch {
+          // Observer must not break worker execution.
+        }
+        return makeToolBody({
+          ok: result.ok,
+          summary: result.code,
+          output: JSON.stringify(result),
+        });
+      },
+    },
+    requestDependency: {
+      async request(req) {
+        const res = recordDependencyRequest(input.stateDb, {
+          taskId: input.taskId,
+          packageName: req.packageName,
+          version: req.version,
+          reason: req.reason,
+          dev: req.dev,
+          now: Date.now(),
+        });
+        return makeToolBody({
+          ok: res.ok,
+          summary: res.ok ? `dependency_requested:${req.packageName}` : "invalid_dependency_request",
+          output: res.message,
         });
       },
     },

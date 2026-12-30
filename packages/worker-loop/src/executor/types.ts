@@ -57,6 +57,8 @@ export const KERNEL_TOOL_NAMES = [
   "harness.read_log",
   "notes.update",
   "harness.ask_owner",
+  "harness.record_assumption",
+  "harness.request_dependency",
   "harness.flag_blocked",
   "harness.dispute_test",
   "harness.submit_candidate",
@@ -68,6 +70,9 @@ export const KB_TOOL_NAMES = [
   "kb.contract",
   "kb.why",
   "kb.code",
+  "kb.get_decisions",
+  "kb.get_contract",
+  "kb.get_schema",
 ] as const;
 
 export const NATIVE_TOOL_CATALOG = [

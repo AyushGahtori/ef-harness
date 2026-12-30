@@ -195,6 +195,24 @@ export interface AskOwnerPort {
   ask(question: string, criterionId: string | null): Promise<ToolBody>;
 }
 
+export interface RecordAssumptionPort {
+  record(input: {
+    topic: string;
+    assumption: string;
+    impact: string;
+    kbQuery: string | null;
+  }): Promise<ToolBody>;
+}
+
+export interface RequestDependencyPort {
+  request(input: {
+    packageName: string;
+    version: string | null;
+    reason: string;
+    dev: boolean;
+  }): Promise<ToolBody>;
+}
+
 export interface FlagBlockedPort {
   flag(reason: string): Promise<ToolBody>;
 }
@@ -238,6 +256,8 @@ export interface NativeWorkerLoopDependencies {
   kb: KnowledgeToolPort;
   notes: NotesUpdatePort;
   askOwner: AskOwnerPort;
+  recordAssumption?: RecordAssumptionPort;
+  requestDependency?: RequestDependencyPort;
   flagBlocked: FlagBlockedPort;
   disputeTest: DisputeTestPort;
   submit: SubmitCandidatePort;

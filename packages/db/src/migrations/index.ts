@@ -41,6 +41,11 @@ export {
 } from "./needs-repair.js";
 export { PRODUCTION_SCHEMA_VERSION, productionMigrations } from "./production.js";
 export { STATE_V8_SWARM_EVENTS_MIGRATION_NAME, stateV8SwarmEventsMigration } from "./swarm-events.js";
+export {
+  STATE_V10_CODING_ENGINE_MIGRATION_NAME,
+  STATE_V10_SQL,
+  stateV10CodingEngineMigration,
+} from "./coding-engine-v10.js";
 export { GITHUB_RATE_STATE_SQL, stateV2Sql } from "./v2.js";
 export {
   GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,

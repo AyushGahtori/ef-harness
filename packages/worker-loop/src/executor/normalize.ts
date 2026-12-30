@@ -35,6 +35,10 @@ const TOOL_ALIASES: Record<string, string> = {
   "notes.update": "notes.update",
   ask_owner: "harness.ask_owner",
   "harness.ask_owner": "harness.ask_owner",
+  record_assumption: "harness.record_assumption",
+  "harness.record_assumption": "harness.record_assumption",
+  request_dependency: "harness.request_dependency",
+  "harness.request_dependency": "harness.request_dependency",
   flag_blocked: "harness.flag_blocked",
   "harness.flag_blocked": "harness.flag_blocked",
   dispute_test: "harness.dispute_test",
@@ -54,6 +58,9 @@ const TOOL_ALIASES: Record<string, string> = {
   "kb.contract": "kb.contract",
   "kb.why": "kb.why",
   "kb.code": "kb.code",
+  "kb.get_decisions": "kb.get_decisions",
+  "kb.get_contract": "kb.get_contract",
+  "kb.get_schema": "kb.get_schema",
 };
 
 const EDIT_TOOL_SET = new Set<string>(EDIT_TOOL_NAMES);

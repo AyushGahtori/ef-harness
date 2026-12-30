@@ -382,6 +382,36 @@ export class NativeWorkerLoop {
             stringField(call.arguments, "question") ?? "",
             stringField(call.arguments, "criterionId"),
           );
+        } else if (name === "harness.record_assumption") {
+          if (this.deps.recordAssumption) {
+            body = await this.deps.recordAssumption.record({
+              topic: stringField(call.arguments, "topic") ?? "",
+              assumption: stringField(call.arguments, "assumption") ?? "",
+              impact: stringField(call.arguments, "impact") ?? "medium",
+              kbQuery: stringField(call.arguments, "kbQuery") ?? stringField(call.arguments, "kb_query"),
+            });
+          } else {
+            body = toolBody({
+              ok: false,
+              summary: "assumption_ledger_unavailable",
+              output: "Assumption ledger is not enabled in this runtime; use harness.ask_owner or kb.search instead.",
+            });
+          }
+        } else if (name === "harness.request_dependency") {
+          if (this.deps.requestDependency) {
+            body = await this.deps.requestDependency.request({
+              packageName: stringField(call.arguments, "packageName") ?? stringField(call.arguments, "package") ?? "",
+              version: stringField(call.arguments, "version"),
+              reason: stringField(call.arguments, "reason") ?? "",
+              dev: call.arguments.dev === true,
+            });
+          } else {
+            body = toolBody({
+              ok: false,
+              summary: "dependency_request_unavailable",
+              output: "Dependency requests are not enabled in this runtime; use already-installed packages or Node built-ins.",
+            });
+          }
         } else if (name === "harness.dispute_test") {
           body = await this.deps.disputeTest.dispute(
             stringField(call.arguments, "checkId") ?? "",

@@ -7,6 +7,7 @@ import { stateV5Migration } from "./v5.js";
 import { globalCombinationHandoffsMigration, stateV6Migration } from "./v6.js";
 import { stateV8SwarmEventsMigration } from "./swarm-events.js";
 import { stateV9DiscoveryTurnThreadMigration } from "./discovery-turn-thread.js";
+import { stateV10CodingEngineMigration } from "./coding-engine-v10.js";
 
 /**
  * Frozen `schema/*.sql` files are version 1.
@@ -27,4 +28,5 @@ export const productionMigrations: readonly MigrationDefinition[] = Object.freez
   stateV8SwarmEventsMigration,
   globalCombinationHandoffsMigration,
   stateV9DiscoveryTurnThreadMigration,
+  stateV10CodingEngineMigration,
 ]);
