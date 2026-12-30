@@ -115,7 +115,7 @@ function inspectOpening(
       ),
     );
   }
-  if (name === "button" && !hasSpreadAttribute(element)) {
+  if (name === "button" && !hasSpreadAttribute(element) && !isIntentionallyDelegatedButton(element)) {
     const inForm = insideForm(element);
     if (inForm && !buttonIsLive(element)) {
       findings.push(
@@ -168,6 +168,36 @@ function standaloneButtonIsLive(element: ts.JsxOpeningLikeElement): boolean {
   const typeValue = type ? jsxAttributeString(type)?.toLowerCase() : undefined;
   const formAttr = attributeByName(element, "form");
   return typeValue === "submit" && formAttr !== undefined;
+}
+
+/**
+ * Exempts buttons that are intentionally disabled (`disabled` / `aria-disabled`) or delegated to a
+ * Radix/shadcn wrapper (`*Trigger`, `*Close`, `AlertDialogCancel`, `AlertDialogAction`) with `asChild`.
+ */
+function isIntentionallyDelegatedButton(element: ts.JsxOpeningLikeElement): boolean {
+  if (attributeByName(element, "disabled") !== undefined) return true;
+  const ariaDisabled = attributeByName(element, "aria-disabled");
+  if (ariaDisabled !== undefined) {
+    const val = jsxAttributeString(ariaDisabled)?.toLowerCase();
+    if (val === undefined || val === "true") return true;
+  }
+  let current: ts.Node | undefined = element.parent;
+  let depth = 0;
+  while (current && depth < 4) {
+    if (ts.isJsxElement(current)) {
+      const parentTag = elementName(current.openingElement.tagName);
+      if (
+        parentTag !== undefined &&
+        /(?:trigger|close|cancel|action)$/i.test(parentTag) &&
+        (attributeByName(current.openingElement, "asChild") !== undefined || /(?:dialog|popover|sheet|drawer)/i.test(parentTag))
+      ) {
+        return true;
+      }
+      depth += 1;
+    }
+    current = current.parent;
+  }
+  return false;
 }
 
 function insideForm(node: ts.Node): boolean {

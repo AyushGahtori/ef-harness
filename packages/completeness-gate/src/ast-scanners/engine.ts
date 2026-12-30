@@ -19,6 +19,7 @@ import { dedupeFindings, makeFinding, sortFindings } from "./locate.js";
 import { scanTypeScriptMarkers } from "./markers.js";
 import { astGrepLanguageOf, isPlanExcluded, isTestPath, isTypeScriptFamily, languageOf } from "./paths.js";
 import { maxCyclomatic, scanVisibleExampleBranches, softSummaryFindings } from "./soft-signals.js";
+import { scanSecurityOmissions } from "./security-omission.js";
 import { scanStubBodies } from "./stubs.js";
 import { scanSwallowedErrors } from "./swallowed.js";
 import { scanReducedFile } from "./text-scan.js";
@@ -101,6 +102,7 @@ export class StaticAuditAstEngine {
           findings.push(
             ...scanSwallowedErrors(file.path, sourceFile, auditContext.conventions, auditContext.brief.produces),
           );
+          findings.push(...scanSecurityOmissions(file.path, sourceFile));
         }
         findings.push(...scanStubBodies(file.path, sourceFile, auditContext.brief.produces));
         findings.push(...scanJsxDeadControls(file.path, sourceFile));

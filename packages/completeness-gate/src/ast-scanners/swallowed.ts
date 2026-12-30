@@ -23,7 +23,9 @@ export function scanSwallowedErrors(
       const outcome = blockOutcome(node.block);
       const allowed =
         swallowAllowed(node, conventions, produces) ||
-        (outcome === "empty" && (isSafeRollbackCatch(node) || isUnreadableJsonTryCatch(node)));
+        hasExplicitSwallowAllow(sourceFile, node) ||
+        (outcome === "empty" && (isSafeCleanupCatch(node) || isUnreadableParseTryCatch(node))) ||
+        (outcome === "log-only" && isFireAndForgetCleanup(node));
       if (!allowed && outcome === "empty") {
         findings.push(swallowedFinding(file, sourceFile, node, "Empty catch swallows an error."));
       } else if (!allowed && outcome === "log-only" && structured) {
@@ -81,17 +83,56 @@ function swallowAllowed(node: ts.Node, conventions: StaticAuditConventions, prod
 }
 
 /**
- * `try { db.exec("ROLLBACK"); } catch {}` inside an enclosing catch/finally block is a standard cleanup idiom
- * where the outer error is about to be rethrown or returned as a structured error.
+ * Explicit policy comment `// ef-allow:swallow(<non-empty reason>)` on or inside the catch block.
  */
-function isSafeRollbackCatch(node: ts.CatchClause): boolean {
+function hasExplicitSwallowAllow(sourceFile: ts.SourceFile, node: ts.CatchClause): boolean {
+  const full = sourceFile.getFullText();
+  const blockStart = node.getFullStart();
+  const blockEnd = node.getEnd();
+  const slice = full.slice(blockStart, blockEnd);
+  return /\/\/\s*ef-allow:swallow\s*\(\s*[^)\s][^)]*\)/i.test(slice);
+}
+
+/**
+ * `try { db.exec("ROLLBACK"); } catch {}` or `try { stream.close(); } catch {}` inside an enclosing
+ * `catch` or `finally` block is a standard cleanup idiom where the outer error is handled or rethrown.
+ */
+function isSafeCleanupCatch(node: ts.CatchClause): boolean {
   const tryStmt = node.parent;
   if (!ts.isTryStatement(tryStmt)) return false;
   const tryText = tryStmt.tryBlock.getText();
-  if (!/\bROLLBACK\b/i.test(tryText) && !/\.rollback\s*\(/i.test(tryText)) return false;
+  const isCleanupOp =
+    /\bROLLBACK\b/i.test(tryText) ||
+    /\.(?:rollback|abort|close|dispose|destroy|end|release|unlock|rmSync|unlinkSync|kill)\s*\(/i.test(tryText);
+  if (!isCleanupOp) return false;
   let current: ts.Node | undefined = tryStmt.parent;
   while (current) {
     if (ts.isCatchClause(current)) return true;
+    if (ts.isTryStatement(current) && current.finallyBlock && isDescendant(tryStmt, current.finallyBlock)) return true;
+    if (ts.isFunctionLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+function isDescendant(node: ts.Node, ancestor: ts.Node): boolean {
+  let current: ts.Node | undefined = node;
+  while (current) {
+    if (current === ancestor) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+/** Log-only catch inside a `finally` block or fire-and-forget cleanup/telemetry helper. */
+function isFireAndForgetCleanup(node: ts.CatchClause): boolean {
+  const name = enclosingFunctionName(node);
+  if (name && /^(?:cleanup|dispose|close|teardown|flush|report|track|recordTelemetry|logMetric)/i.test(name)) {
+    return true;
+  }
+  let current: ts.Node | undefined = node.parent;
+  while (current) {
+    if (ts.isTryStatement(current) && current.finallyBlock && isDescendant(node, current.finallyBlock)) return true;
     if (ts.isFunctionLike(current)) return false;
     current = current.parent;
   }
@@ -99,16 +140,16 @@ function isSafeRollbackCatch(node: ts.CatchClause): boolean {
 }
 
 /**
- * `let body: unknown = null; try { body = await req.json(); } catch {}` (or `JSON.parse(...)`)
+ * `let body: unknown = null; try { body = await req.json(); } catch {}` (or `JSON.parse(...)` / `new URL(...)`)
  * followed by a null/falsy check on `body` — the `try/catch` equivalent of `await req.json().catch(() => null)`.
  */
-function isUnreadableJsonTryCatch(node: ts.CatchClause): boolean {
+function isUnreadableParseTryCatch(node: ts.CatchClause): boolean {
   const tryStmt = node.parent;
   if (!ts.isTryStatement(tryStmt)) return false;
   const stmts = tryStmt.tryBlock.statements.filter((s) => !ts.isEmptyStatement(s));
   if (stmts.length === 0 || stmts.length > 2) return false;
   const tryText = tryStmt.tryBlock.getText();
-  if (!/(?:\.json\s*\(\s*\)|JSON\.parse\s*\()/.test(tryText)) return false;
+  if (!/(?:\.json\s*\(\s*\)|JSON\.parse\s*\(|new\s+URL\s*\()/.test(tryText)) return false;
   // Find an assigned identifier in the try block (e.g. `body = await req.json()` or `parsed = JSON.parse(raw)`).
   let assignedName: string | null = null;
   for (const stmt of stmts) {
