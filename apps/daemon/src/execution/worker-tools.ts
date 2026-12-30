@@ -43,10 +43,31 @@ export interface KnowledgeRecord {
   readonly kind: string;
   readonly title: string;
   readonly text: string;
+  readonly fields?: Record<string, unknown>;
 }
 
 const MAX_RECORDS = 8;
-const MAX_TEXT = 1200;
+const MAX_TEXT = 4_000;
+const MAX_FIELDS_CHARS = 2_400;
+
+function safePublicFields(raw: string | null): Record<string, unknown> | undefined {
+  if (!raw || raw.trim().length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/sealed|held_back|hidden|secret|password/i.test(key)) continue;
+      out[key] = value;
+    }
+    if (Object.keys(out).length === 0) return undefined;
+    const serialized = JSON.stringify(out);
+    if (serialized.length <= MAX_FIELDS_CHARS) return out;
+    return { _truncated: true, preview: serialized.slice(0, MAX_FIELDS_CHARS) };
+  } catch {
+    return undefined;
+  }
+}
 
 /** What a coding agent may read. Every row passes the search filter that hides sealed checks. */
 export function createWorkerKnowledge(stateDb: ProjectStateDb) {
@@ -55,11 +76,23 @@ export function createWorkerKnowledge(stateDb: ProjectStateDb) {
   const read = (id: string): KnowledgeRecord | null => {
     const visible = search.searchByIdSubstring(id, { limit: 50 }).items.some((hit) => hit.id === id);
     if (!visible) return null;
-    const row = stateDb.writer.all("SELECT id, kind, title, text FROM nodes WHERE id = ?", [id])[0] as
-      | { id: string; kind: string; title: string | null; text: string | null }
+    const row = stateDb.writer.all("SELECT id, kind, title, text, fields FROM nodes WHERE id = ?", [id])[0] as
+      | { id: string; kind: string; title: string | null; text: string | null; fields: string | null }
       | undefined;
     if (!row) return null;
-    return { id: row.id, kind: row.kind, title: row.title ?? "", text: (row.text ?? "").slice(0, MAX_TEXT) };
+    const fullText = row.text ?? "";
+    const text =
+      fullText.length > MAX_TEXT
+        ? `${fullText.slice(0, MAX_TEXT)}... [truncated, total ${String(fullText.length)} chars]`
+        : fullText;
+    const fields = safePublicFields(row.fields);
+    return {
+      id: row.id,
+      kind: row.kind,
+      title: row.title ?? "",
+      text,
+      ...(fields !== undefined ? { fields } : {}),
+    };
   };
 
   const find = (query: string): string[] => {
