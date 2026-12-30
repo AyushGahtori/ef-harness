@@ -152,12 +152,18 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   if (stale && runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {
     askToInstall(self, runtime);
   } else if (stale) {
+    const installStartedAt = Date.now();
+    self.emit([{ type: "build.install_started", payload: { manager, manifests: manifests.length, phase: "prepare" } }]);
     try {
       changes.set(lockName, await lockfileAt(self, runtime, repo, BRANCH, manager, manifests));
       runtime.stateDb.setMeta(META_LOCK_INPUTS, inputs);
+      self.emit([{ type: "build.install_completed", payload: { manager, ok: true, durationMs: Date.now() - installStartedAt, phase: "prepare" } }]);
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
-      self.emit([{ type: "build.install_failed", payload: { detail: failure } }]);
+      self.emit([
+        { type: "build.install_completed", payload: { manager, ok: false, durationMs: Date.now() - installStartedAt, phase: "prepare", detail: failure } },
+        { type: "build.install_failed", payload: { detail: failure } },
+      ]);
     }
   }
   if (changes.size > 0) {
@@ -257,12 +263,19 @@ export async function withTaskPackages(
   if ((await show("yarn.lock")) !== null) return sha;
   const manager = (await show("package-lock.json")) !== null ? "npm" : "pnpm";
   const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
+  const installStartedAt = Date.now();
+  self.emit([{ type: "build.install_started", payload: { manager, manifests: manifests.length, phase: "task_check" } }]);
   try {
     const lock = await lockfileAt(self, runtime, repo, sha, manager, manifests);
+    self.emit([{ type: "build.install_completed", payload: { manager, ok: true, durationMs: Date.now() - installStartedAt, phase: "task_check" } }]);
     return lock === (await show(lockName)) ? sha : await commitFiles(repo, sha, new Map([[lockName, lock]]), "chore: lockfile for this check");
   } catch (error) {
     // The check still runs: the type error it then reports names the package that is missing.
-    self.emit([{ type: "build.install_failed", payload: { detail: error instanceof Error ? error.message : String(error) } }]);
+    const detail = error instanceof Error ? error.message : String(error);
+    self.emit([
+      { type: "build.install_completed", payload: { manager, ok: false, durationMs: Date.now() - installStartedAt, phase: "task_check", detail } },
+      { type: "build.install_failed", payload: { detail } },
+    ]);
     return sha;
   }
 }

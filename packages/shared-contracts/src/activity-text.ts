@@ -304,8 +304,16 @@ function sentence(type: string, p: Payload, names: ActivityNames): Line | null {
       return line("setup", "step", "info", str(p.message));
     case "build.install_needs_permission":
       return line("setup", "permission", "waiting", "Installing packages needs your permission.", str(p.detail) || undefined);
+    case "build.install_started":
+      return line("setup", "step", "started", `Installing packages (${str(p.manager) || "pnpm"})...`);
+    case "build.install_completed":
+      return p.ok === false
+        ? line("setup", "problem", "failed", "Package install finished with errors.", undefined, str(p.detail) || undefined)
+        : line("setup", "step", "done", `Packages installed (${str(p.manager) || "pnpm"}${typeof p.durationMs === "number" ? `, ${String(Math.max(1, Math.round(p.durationMs / 1000)))}s` : ""}).`);
     case "build.install_failed":
       return line("setup", "problem", "failed", "Installing packages failed.", undefined, str(p.detail) || undefined);
+    case "assumption.recorded":
+      return line("coding", "step", "info", `${task} recorded a ${str(p.impact) || "low"}-impact assumption: ${str(p.topic) || "detail"}.`, str(p.assumption) || undefined);
     case "build.task_test_dropped":
       return line("coding", "problem", "done", `Removed a test that still failed: ${str(p.file)}.`, "The plan's own checks judge this task.", str(p.detail) || undefined);
     case "build.wiring_started":

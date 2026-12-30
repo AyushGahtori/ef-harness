@@ -193,10 +193,24 @@ function tokensJson(): string {
   return `${JSON.stringify({ color, space: { "4": { $type: "dimension", $value: "4px" } } }, null, 2)}\n`;
 }
 
+export function isNextJsStack(stackOverview?: string): boolean {
+  const stack = (stackOverview ?? "").toLowerCase();
+  return /\bnext(?:\.js|js| \d+)\b/.test(stack);
+}
+
 export function isViteReactStack(stackOverview?: string): boolean {
   const stack = (stackOverview ?? "").toLowerCase();
-  return /\bvite\b/.test(stack) || (/\breact\b/.test(stack) && !/\bnext(?:\.js|js| \d+)\b/.test(stack));
+  return /\bvite\b/.test(stack) || (/\breact\b/.test(stack) && !isNextJsStack(stackOverview));
 }
+
+const NEXT_CONFIG_MJS = `/** @type {import("next").NextConfig} */
+const nextConfig = {
+  serverExternalPackages: ["node:sqlite"],
+  distDir: process.env.EF_NEXT_DIST_DIR || ".next",
+};
+
+export default nextConfig;
+`;
 
 /** A page of plain HTML and JavaScript: EF serves the folder as it is, so there is nothing to build or start. */
 function isPlainPageStack(stackOverview?: string): boolean {
@@ -222,9 +236,10 @@ ${others ? "Anyone on the same Wi-Fi as this computer can open the address print
 
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
+  const nextJs = isNextJsStack(stackOverview);
   const viteReact = isViteReactStack(stackOverview);
   const dependencies: Record<string, string> = {};
-  if (/\bnext(?:\.js|js| \d+)\b/.test(stack)) {
+  if (nextJs) {
     dependencies.next = "^15.0.0";
     dependencies.react = "^19.0.0";
     dependencies["react-dom"] = "^19.0.0";
@@ -234,21 +249,28 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
   }
   if (/\bdate-fns\b/.test(stack)) dependencies["date-fns"] = "^3.6.0";
   if (/\btailwind\b/.test(stack)) dependencies.tailwindcss = "^4.0.0";
+  if (/\bradix\b/.test(stack)) dependencies["@radix-ui/react-dialog"] = "^1.1.4";
+  if (/\brecharts\b/.test(stack)) dependencies.recharts = "^2.15.0";
+  if (/\blucide\b/.test(stack)) dependencies["lucide-react"] = "^0.468.0";
+  if (/\bzod\b/.test(stack)) dependencies.zod = "^3.24.0";
   if (/\bfirebase|firestore\b/.test(stack)) dependencies.firebase = "^11.0.0";
   if (/\bstripe\b/.test(stack)) dependencies.stripe = "^17.0.0";
+  const host = stack.includes(USED_BY_OTHERS.toLowerCase()) ? "0.0.0.0" : "127.0.0.1";
   const scripts: Record<string, string> = {
     typecheck: "node scripts/phase0/typecheck.mjs",
     lint: "node scripts/phase0/lint.mjs",
-    build: viteReact ? "vite build" : "node scripts/phase0/build.mjs",
+    build: viteReact ? "vite build" : nextJs ? "next build" : "node scripts/phase0/build.mjs",
     test: "node tests/phase0/scaffold-smoke.mjs",
   };
   if (viteReact) {
     // The dev server sends source files, so only this computer ever reaches it. `start` is how a person uses the
     // app: the built files and /api, on the network where others use it (Vite prints the address then).
-    const host = stack.includes(USED_BY_OTHERS.toLowerCase()) ? "0.0.0.0" : "127.0.0.1";
     scripts.dev = "vite --host 127.0.0.1 --port 3000";
     scripts.preview = "vite preview --host 127.0.0.1 --port 3000";
     scripts.start = `vite build && vite preview --host ${host} --port 3000`;
+  } else if (nextJs) {
+    scripts.dev = "next dev -H 127.0.0.1 -p 3000";
+    scripts.start = `next start -H ${host} -p 3000`;
   }
   return `${JSON.stringify(
     {
@@ -260,6 +282,12 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
       devDependencies: {
         typescript: "^5.7.0",
         "@types/node": "^22.0.0",
+        ...(nextJs
+          ? {
+              "@types/react": "^19.0.0",
+              "@types/react-dom": "^19.0.0",
+            }
+          : {}),
         ...(viteReact
           ? {
               vite: "^5.4.0",
@@ -296,8 +324,14 @@ export function filesForTask(
   const entry = entrySource(projectKind, stackOverview);
   switch (taskId) {
     case "P0.1": {
+      const nextJs = isNextJsStack(stackOverview);
       const viteReact = isViteReactStack(stackOverview);
-      const reactOrNext = viteReact || /\b(?:next\.?js|next|react)\b/i.test(stackOverview ?? "");
+      const reactOrNext = viteReact || nextJs || /\breact\b/i.test(stackOverview ?? "");
+      const nextFiles: Record<string, string> = nextJs
+        ? {
+            "next.config.mjs": NEXT_CONFIG_MJS,
+          }
+        : {};
       const viteFiles: Record<string, string> = viteReact
         ? {
             "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
@@ -395,6 +429,7 @@ export function filesForTask(
         `),
         [entry.path]: entry.source,
         ...(usesStarterRoutes(projectKind, stackOverview ?? "") ? { [ROUTER_MODULE]: ROUTER_SOURCE, [ENVELOPE_MODULE]: ENVELOPE_SOURCE } : {}),
+        ...nextFiles,
         ...viteFiles,
       };
     }

@@ -318,6 +318,70 @@ function installArgs(manager: "pnpm" | "npm", storeRoot: string, offline: boolea
   return ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel", "error", "--cache", path.join(storeRoot, "npm-cache"), mode];
 }
 
+/**
+ * Verifies that every symlink/junction inside `worktree/node_modules` resolves strictly within `worktree`.
+ * Next.js 16 Turbopack panics (`vercel/next.js#98111`) if any `node_modules` entry symlinks outside the worktree root.
+ */
+export function verifyWorktreeModulesBoundary(worktree: string): {
+  readonly ok: boolean;
+  readonly escapedLinks: readonly string[];
+} {
+  const root = path.resolve(worktree);
+  const realRoot = realPathOrNull(root) ?? root;
+  const dirs = moduleDirsIn(root);
+  const escapedLinks: string[] = [];
+  for (const rel of dirs) {
+    const stack = [path.join(root, rel)];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        if (entry.isFile()) continue;
+        const full = path.join(current, entry.name);
+        const stat = fs.lstatSync(full);
+        if (stat.isDirectory()) {
+          stack.push(full);
+          continue;
+        }
+        if (!stat.isSymbolicLink()) continue;
+        const target = realPathOrNull(full);
+        if (target === null || below(realRoot, target) === null) {
+          escapedLinks.push(path.relative(root, full));
+        }
+      }
+    }
+  }
+  return { ok: escapedLinks.length === 0, escapedLinks };
+}
+
+/**
+ * Resolves `pnpm.cjs` directly so Windows installs can invoke `node.exe <pnpm.cjs>` with `shell: false`,
+ * avoiding `.cmd` argument-quoting bugs while falling back safely to `pnpm.cmd` when unavailable.
+ */
+export function resolveDirectPnpmScript(): string | null {
+  const candidates: string[] = [];
+  const envExec = process.env.npm_execpath;
+  if (envExec && /pnpm(?:\.cjs|\.mjs|\.js)$/i.test(envExec) && fs.existsSync(envExec)) {
+    candidates.push(envExec);
+  }
+  if (process.platform === "win32") {
+    const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+    for (const dir of pathDirs) {
+      candidates.push(
+        path.join(dir, "node_modules", "pnpm", "bin", "pnpm.cjs"),
+        path.join(dir, "..", "node_modules", "pnpm", "bin", "pnpm.cjs"),
+      );
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return path.resolve(candidate);
+    } catch {
+      // ignore inaccessible candidate
+    }
+  }
+  return null;
+}
+
 function runInstall(
   manager: "pnpm" | "npm",
   cwd: string,
@@ -329,15 +393,24 @@ function runInstall(
   return new Promise((resolve) => {
     const windows = process.platform === "win32";
     const args = installArgs(manager, storeRoot, offline);
-    // pnpm and npm are .cmd shims on Windows, and only a shell can start those. Arguments with spaces are quoted for it.
-    const argv = windows ? args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)) : args;
-    const child = spawn(windows ? `${manager}.cmd` : manager, argv, {
-      cwd,
-      shell: windows,
-      windowsHide: true,
-      env: packageManagerEnv({ CI: "1" }),
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    const directPnpm = manager === "pnpm" ? resolveDirectPnpmScript() : null;
+    // Prefer direct `node.exe <pnpm.cjs>` (no shell, no .cmd quoting bugs); fall back to `.cmd` shim on Windows.
+    const child =
+      directPnpm !== null
+        ? spawn(process.execPath, [directPnpm, ...args], {
+            cwd,
+            shell: false,
+            windowsHide: true,
+            env: packageManagerEnv({ CI: "1" }),
+            stdio: ["ignore", "ignore", "pipe"],
+          })
+        : spawn(windows ? `${manager}.cmd` : manager, windows ? args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)) : args, {
+            cwd,
+            shell: windows,
+            windowsHide: true,
+            env: packageManagerEnv({ CI: "1" }),
+            stdio: ["ignore", "ignore", "pipe"],
+          });
     if (lowPriority && child.pid !== undefined) {
       try {
         os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
