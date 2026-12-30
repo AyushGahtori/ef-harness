@@ -27,6 +27,7 @@ import {
   type UniqueMatch,
 } from "./four-tier-matcher.js";
 import { findClosestRegion } from "./fuzzy.js";
+import { resolveHashRange } from "./hashline.js";
 import { hashFileContent } from "./hash.js";
 import { parseOpenAiApplyPatch, type ParsedPatchOperation, type ParsedUpdateHunk } from "./parse-apply-patch.js";
 import { parseSearchReplaceBlocks, type SearchReplaceBlock } from "./parse-search-replace.js";
@@ -212,6 +213,39 @@ export class EditToolDispatcher {
       endLine: end,
       fileBaseIndent: "",
       matchedText: content.slice(bounds.start, bounds.end),
+    };
+    const planned = new Map<string, PlannedFile>();
+    this.remember(planned, resolved, applyMatchedReplacement(content, match, text));
+    return this.commit(planned);
+  }
+
+  /**
+   * V2 P1.4 hash-anchored range replacement (`startRef` / `endRef` like `"12:a3f8"` to `"18:0c2d"`).
+   * Eliminates silent off-by-one line drift by verifying exact line content hashes before splicing.
+   */
+  replaceHashRange(
+    filePath: string,
+    startRef: string,
+    endRef: string,
+    text: string,
+  ): EditApplySuccess {
+    const resolved = this.resolveInScope(filePath);
+    if (!this.recovery.isReplaceLinesEnabled(this.attemptId, resolved.relativePath)) {
+      throw new ReplaceLinesNotEnabledError(resolved.relativePath);
+    }
+    const placeholder = detectElision(text);
+    if (placeholder) throw new ElisionPlaceholderError(placeholder);
+    const content = this.readDisk(resolved);
+    if (content === null) throw new FileNotFoundForEditError(resolved.relativePath);
+    const bounds = resolveHashRange(content, startRef, endRef, resolved.relativePath);
+    const match: UniqueMatch = {
+      tier: 1,
+      startOffset: bounds.startOffset,
+      endOffset: bounds.endOffset,
+      startLine: bounds.startLine,
+      endLine: bounds.endLine,
+      fileBaseIndent: "",
+      matchedText: content.slice(bounds.startOffset, bounds.endOffset),
     };
     const planned = new Map<string, PlannedFile>();
     this.remember(planned, resolved, applyMatchedReplacement(content, match, text));

@@ -28,6 +28,15 @@ export type { EditFormat, EditToolName } from "./errors.js";
 
 export { hashFileContent } from "./hash.js";
 export {
+  hashAnchorOf,
+  hashAnnotatedView,
+  lineContentHash,
+  parseHashAnchor,
+  recommendedEditFormatForModel,
+  resolveHashRange,
+} from "./hashline.js";
+export type { ModelEditRouting, ParsedHashAnchor, ResolvedHashRange } from "./hashline.js";
+export {
   changedLineRegion,
   convertEndOfLine,
   detectElision,
