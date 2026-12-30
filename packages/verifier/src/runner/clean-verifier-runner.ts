@@ -479,7 +479,21 @@ export class CleanVerifierRunner {
         observed: draft.observed,
       });
     }
-    const rawMessages = drafts.flatMap((draft) => (draft.decision ? [draft.decision.workerMessage] : []));
+    const rawMessages = drafts.flatMap((draft) => {
+      if (!draft.decision) return [];
+      const base = draft.decision.workerMessage;
+      // P0.1: Visible checks are already visible to the worker — show the concrete expected vs observed diff on Attempt #1
+      // so the worker never wastes a blind retry just to learn what value failed. Held-back checks stay sealed.
+      if (
+        draft.materialized.ref.visibility === "visible" &&
+        draft.status !== "pass" &&
+        draft.decision.attribution === "implementation" &&
+        draft.hasObserved
+      ) {
+        return [`${base} expected=${boundedSnippet(draft.materialized.expected)} observed=${boundedSnippet(draft.observed)}`];
+      }
+      return [base];
+    });
     const attribution = headlineAttribution(drafts);
     const summary = summaryFor(accepted, attribution, rawMessages);
     const workerFacing: WorkerFacingReport = {
@@ -819,4 +833,14 @@ function readCandidateTestScript(worktreePath: string): string | null {
 
 function samePath(left: string, right: string): boolean {
   return resolve(left).toLocaleLowerCase() === resolve(right).toLocaleLowerCase();
+}
+
+function boundedSnippet(value: unknown, limit = 320): string {
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? String(value);
+  } catch {
+    text = String(value);
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit - 3)}...`;
 }

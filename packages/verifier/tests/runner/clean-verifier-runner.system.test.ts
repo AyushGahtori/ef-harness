@@ -542,6 +542,8 @@ describe("CleanVerifierRunner", () => {
     expect(outcome.attribution).toBe("implementation");
     expect(outcome.checks[0]?.status).toBe("fail");
     expect(outcome.candidateExitCode).toBe(0);
+    // P0.1: Visible checks report expected vs observed directly on Attempt #1 so workers never burn a blind retry.
+    expect(outcome.workerFacing.messages.some((m) => m.includes("expected=") && m.includes("observed="))).toBe(true);
   });
 
   it("keeps held-back expectations out of the worktree, sandbox, receipts, and worker messages", async () => {
