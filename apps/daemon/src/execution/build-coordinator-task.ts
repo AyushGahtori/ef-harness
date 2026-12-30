@@ -902,6 +902,8 @@ export async function runSingleTask(
       const said = `Your test file ${dropped.file} fails. Fix the test or the code.\n${dropped.output}`;
       self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
       self.retryFeedback.set(task.taskId, said);
+      // The code already passed static audit and Clean Verifier; keep its files so the retry only fixes the failing test.
+      self.carriedFiles.delete(task.taskId);
       self.retryCandidates.set(task.taskId, candidateSha);
       self.emit([{ type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "own_test_fails", detail: dropped.output } }]);
       return { taskId: task.taskId, outcome: "retry" };

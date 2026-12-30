@@ -790,6 +790,7 @@ async function scenarioGreenfield(ctx) {
   const projectId = project?.project?.projectId;
   ctx.projectId = projectId;
   const repoDir = project?.project?.workspaceDir ?? fixture;
+  ctx.repoDir = repoDir;
   if (repoDir !== fixture && fs.existsSync(repoDir)) {
     ctx.fixtures.push({ dir: repoDir, worktreesBefore: worktreeCount(repoDir) });
   }
@@ -821,7 +822,7 @@ async function scenarioGreenfield(ctx) {
   await rpc(ctx.client, "project.setSandboxOptIn", { allowNetwork: true }, BUILD_TIMEOUT_MS);
   await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true }, BUILD_TIMEOUT_MS);
   ctx.row.steps.push("plan-approve-start");
-  await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+  await rpc(ctx.client, "build.start", { crew: "install" }, BUILD_TIMEOUT_MS);
   ctx.row.steps.push("build-start");
   const board = await waitForBuildIdle(ctx, repoDir, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
@@ -872,7 +873,7 @@ async function scenarioBrownfield(ctx) {
   ctx.row.steps.push("change-requested");
   await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
   await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
-  await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+  await rpc(ctx.client, "build.start", { crew: "install" }, BUILD_TIMEOUT_MS);
   const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
   assertThat(ctx, "the change was accepted and merged (verified merge)", accepted >= 1, `accepted=${accepted}`);
@@ -920,7 +921,7 @@ async function scenarioResume(ctx) {
   ctx.row.steps.push("planned-and-approved");
 
   if (!DRY_RUN) {
-    await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+    await rpc(ctx.client, "build.start", { crew: "install" }, BUILD_TIMEOUT_MS);
     // Kill only once a task is actually live, so the kill lands mid-build.
     const liveDeadline = Date.now() + STEP_TIMEOUT_MS;
     let live = 0;
@@ -1053,7 +1054,7 @@ async function runScenario(scenario, index) {
         // Best-effort snapshot capture on failure.
       }
     }
-    writeDiagnostics(ctx, ctx.fixtures[0]?.dir, "scenario-error");
+    writeDiagnostics(ctx, ctx.repoDir ?? ctx.fixtures[0]?.dir, "scenario-error");
     if (ctx.client && !DRY_RUN && ctx.row.tokens === "n/a") {
       await captureUsage(ctx);
     }
