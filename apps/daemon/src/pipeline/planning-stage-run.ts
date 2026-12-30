@@ -79,6 +79,7 @@ import { exportThroughIndex } from "./feature-exports.js";
 import { addRouteDependencies } from "./route-dependencies.js";
 import {
   addRealDependencies,
+  isolateSharedLeafScopes,
   reviewPromptFor,
   reviewRepairsOf,
   softRepairsOf,
@@ -794,8 +795,23 @@ export async function run(
     const exported = exportThroughIndex(featurePlans);
     featurePlans.splice(0, featurePlans.length, ...exported.plans);
     if (exported.findings.length > 0) self.onLog?.("warn", "planning.index_exports.added", { items: exported.findings.slice(0, 50) });
-    const onRoutes = addRouteDependencies(featurePlans, input.contracts ?? [], [...screensByFeature.values()].flat());
+    const frozenContractIds =
+      featurePlans.length >= 2 ? new Set((input.contracts ?? []).map((c) => c.id)) : undefined;
+    const onRoutes = addRouteDependencies(
+      featurePlans,
+      input.contracts ?? [],
+      [...screensByFeature.values()].flat(),
+      frozenContractIds ? { frozenContractIds } : undefined,
+    );
     featurePlans.splice(0, featurePlans.length, ...onRoutes.plans);
+    const isolated = isolateSharedLeafScopes(featurePlans);
+    featurePlans.splice(0, featurePlans.length, ...isolated.plans);
+    if (isolated.stripped.length > 0) {
+      self.onLog?.("info", "planning.shared_leaf_scopes.isolated", {
+        count: isolated.stripped.length,
+        items: isolated.stripped.slice(0, 20),
+      });
+    }
     // Where a page is reached by a link, a journey uses the link instead of typing the address.
     if (pageNav !== null) {
       const journeys = linkedJourneys(featurePlans.map((plan) => plan.journey), pageNav);

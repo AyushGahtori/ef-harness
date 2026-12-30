@@ -475,6 +475,84 @@ export function addRealDependencies(plans: readonly FeaturePlanDocument[]): Real
   return { plans: next, added, cycles, unowned };
 }
 
+/**
+ * Reserved Phase-0 / FI-APP root paths that parallel leaf tasks must never claim in their writeScope.
+ * Claiming them in sibling leaf tasks causes `scopesOverlap` to serialize the entire build wave.
+ */
+export const RESERVED_PHASE0_OR_FIAPP_PATHS: ReadonlySet<string> = new Set([
+  "package.json",
+  "pnpm-lock.yaml",
+  "package-lock.json",
+  "tsconfig.json",
+  "next.config.mjs",
+  "next.config.ts",
+  "next.config.js",
+  "vite.config.ts",
+  "db/schema.sql",
+  "src/app/layout.tsx",
+  "src/app/globals.css",
+  "app/layout.tsx",
+  "app/globals.css",
+  "src/features/registry.ts",
+  "src/server.ts",
+  "src/App.tsx",
+  "src/main.tsx",
+  "index.html",
+]);
+
+const OVERBROAD_LEAF_SCOPES: ReadonlySet<string> = new Set([
+  "*",
+  "**",
+  "**/*",
+  "src/**",
+  "src/*",
+  "src/app/**",
+  "src/app/*",
+  "app/**",
+  "app/*",
+]);
+
+function normalizeScopePath(raw: string): string {
+  return raw.replaceAll("\\", "/").replace(/^\.\//, "").trim();
+}
+
+export interface SharedLeafIsolationResult {
+  readonly plans: FeaturePlanDocument[];
+  readonly stripped: readonly { readonly taskId: string; readonly featureId: string; readonly removed: readonly string[] }[];
+}
+
+/**
+ * W1.2 Shared-File Isolation: strips reserved Phase-0 / FI-APP root files and overly broad root globs
+ * from parallel leaf tasks whenever the task still retains at least one feature-specific writeScope entry.
+ * Integration tasks keep their scopes untouched so they can wire root entry points safely.
+ */
+export function isolateSharedLeafScopes(plans: readonly FeaturePlanDocument[]): SharedLeafIsolationResult {
+  const stripped: { taskId: string; featureId: string; removed: string[] }[] = [];
+  const next = plans.map((plan) => ({
+    ...plan,
+    tasks: plan.tasks.map((task) => {
+      if (task.id === "FI-APP" || task.id === plan.integration.id || String(task.taskType ?? "") === "integration") {
+        return task;
+      }
+      const kept: string[] = [];
+      const removed: string[] = [];
+      for (const scope of task.writeScope) {
+        const norm = normalizeScopePath(scope);
+        if (RESERVED_PHASE0_OR_FIAPP_PATHS.has(norm) || OVERBROAD_LEAF_SCOPES.has(norm)) {
+          removed.push(scope);
+        } else {
+          kept.push(scope);
+        }
+      }
+      // Never strip a task down to an empty writeScope.
+      if (removed.length === 0 || kept.length === 0) return task;
+      stripped.push({ taskId: task.id, featureId: plan.featureId, removed });
+      return { ...task, writeScope: kept };
+    }),
+  })) as FeaturePlanDocument[];
+  return { plans: next, stripped };
+}
+
 /** The ten plan checks the second-model review reads the plan against (the scorecard's checks 1 to 10). */
 export const REVIEW_CHECKS: readonly string[] = [
   "Clear idea",

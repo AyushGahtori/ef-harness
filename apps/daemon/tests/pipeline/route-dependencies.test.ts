@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FeaturePlanDocument } from "@ef-harness/planner";
+import { scopesOverlap } from "../../src/execution/build-coordinator-loop.js";
+import { isolateSharedLeafScopes } from "../../src/pipeline/planning-plan-gate.js";
 import { addRouteDependencies } from "../../src/pipeline/route-dependencies.js";
 
 const task = (id: string, extra: object = {}) => ({ id, goal: "", behaviors: [], contractIds: [], dependsOn: [], ...extra });
@@ -34,5 +36,46 @@ describe("a page that calls what its screen names", () => {
     const page = result.plans[1]!.tasks[1]!;
     expect(page.dependsOn).toEqual(["list-route", "order-route"]);
     expect(page.contractIds).toEqual(["contract:order", "contract:list"]);
+  });
+
+  it("W1.2: admits >= 4 parallel tasks across a 4-feature Next.js plan using frozen contracts and shared-file isolation", () => {
+    const contracts = [
+      { id: "contract:auth", featureId: "F-Auth", route: "/api/auth" },
+      { id: "contract:catalog", featureId: "F-Catalog", route: "/api/products" },
+      { id: "contract:orders", featureId: "F-Orders", route: "/api/orders" },
+      { id: "contract:reports", featureId: "F-Reports", route: "/api/reports" },
+    ];
+    const plans = [
+      plan("F-Auth", [
+        task("auth-route", { contractIds: ["contract:auth"], writeScope: ["src/app/api/auth/route.ts", "package.json"] }),
+        task("auth-page", { contractIds: ["contract:auth"], writeScope: ["src/app/login/page.tsx", "src/app/layout.tsx"], wiringNeeds: [{ kind: "route", path: "/login", symbol: "LoginPage" }] }),
+      ]),
+      plan("F-Catalog", [
+        task("catalog-route", { contractIds: ["contract:catalog"], writeScope: ["src/app/api/products/route.ts", "db/schema.sql"] }),
+        task("catalog-page", { contractIds: ["contract:catalog"], writeScope: ["src/app/catalog/page.tsx", "src/app/globals.css"], wiringNeeds: [{ kind: "route", path: "/catalog", symbol: "CatalogPage" }] }),
+      ]),
+      plan("F-Orders", [
+        task("orders-route", { contractIds: ["contract:orders"], writeScope: ["src/app/api/orders/route.ts", "package.json"] }),
+        task("orders-page", { contractIds: ["contract:orders"], writeScope: ["src/app/orders/page.tsx", "src/app/**"], wiringNeeds: [{ kind: "route", path: "/orders", symbol: "OrdersPage" }] }),
+      ]),
+      plan("F-Reports", [
+        task("reports-route", { contractIds: ["contract:reports"], writeScope: ["src/app/api/reports/route.ts"] }),
+        task("reports-page", { contractIds: ["contract:reports"], writeScope: ["src/app/reports/page.tsx"], wiringNeeds: [{ kind: "route", path: "/reports", symbol: "ReportsPage" }] }),
+      ]),
+    ];
+
+    const frozen = new Set(contracts.map((c) => c.id));
+    const routed = addRouteDependencies(plans, contracts, [], { frozenContractIds: frozen });
+    const isolated = isolateSharedLeafScopes(routed.plans);
+
+    expect(isolated.stripped.length).toBeGreaterThanOrEqual(5);
+    const wave0 = isolated.plans.flatMap((p) => p.tasks).filter((t) => t.dependsOn.length === 0);
+    // All 8 leaf tasks (4 backend routes + 4 frontend pages) are unblocked in Wave 0 with zero scope overlaps!
+    expect(wave0.length).toBe(8);
+    for (let i = 0; i < wave0.length; i += 1) {
+      for (let j = i + 1; j < wave0.length; j += 1) {
+        expect(scopesOverlap(wave0[i]!.writeScope, wave0[j]!.writeScope)).toBe(false);
+      }
+    }
   });
 });
