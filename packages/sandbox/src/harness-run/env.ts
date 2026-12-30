@@ -18,10 +18,13 @@ export function buildScrubbedEnv(
 ): Record<string, string> {
   const tempDir = path.join(attemptTemp, "tmp");
   const cacheDir = path.join(attemptTemp, "cache");
+  const npmCacheDir = path.join(cacheDir, "npm");
+  const corepackDir = path.join(cacheDir, "corepack");
+  const pnpmHomeDir = path.join(cacheDir, "pnpm");
   const configDir = path.join(attemptTemp, "config");
   const appData = path.join(attemptTemp, "appdata");
   const localAppData = path.join(attemptTemp, "localappdata");
-  for (const dir of [attemptTemp, tempDir, cacheDir, configDir, appData, localAppData]) {
+  for (const dir of [attemptTemp, tempDir, cacheDir, npmCacheDir, corepackDir, pnpmHomeDir, configDir, appData, localAppData]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   const env: Record<string, string> = {};
@@ -47,6 +50,10 @@ export function buildScrubbedEnv(
   env.XDG_CONFIG_HOME = configDir;
   env.APPDATA = appData;
   env.LOCALAPPDATA = localAppData;
+  env.npm_config_cache = npmCacheDir;
+  env.COREPACK_HOME = corepackDir;
+  env.PNPM_HOME = pnpmHomeDir;
+  env.NPM_CONFIG_UPDATE_NOTIFIER = "false";
   return env;
 }
 

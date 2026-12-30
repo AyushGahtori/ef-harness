@@ -7,8 +7,8 @@ const ENTRIES = {
   pnpm: ["node_modules/pnpm/bin/pnpm.cjs", "node_modules/pnpm/bin/pnpm.mjs", "bin/pnpm.cjs", "bin/pnpm.mjs"],
 } as const;
 
-/** The subcommands that only run a script of the project's package.json. */
-const SCRIPT_RUNS = new Set(["run", "run-script", "test"]);
+/** The subcommands that run a script or installed project tool without fetching packages. */
+const SCRIPT_RUNS = new Set(["run", "run-script", "test", "exec", "x"]);
 
 /** Nothing is fetched to run a script: no update notice, no other pnpm version, no install first. */
 const FLAGS = {
@@ -47,7 +47,16 @@ export function packageScriptLaunch(
   env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] | null {
   const named = /^(npm|pnpm)(\.cmd)?$/i.exec(argv[0] ?? "")?.[1]?.toLowerCase() as keyof typeof ENTRIES | undefined;
-  if (named === undefined || !SCRIPT_RUNS.has(argv[1] ?? "")) return null;
+  const sub = argv[1] ?? "";
+  if (named === undefined || !SCRIPT_RUNS.has(sub)) return null;
+  // P0.3: For `pnpm exec <tool> ...` / `pnpm x <tool> ...` / `npm exec <tool> ...`, resolve the project-local
+  // tool binary directly via `node.exe <worktree/node_modules/<tool>/bin/...>` first so scrubbed Windows PATH
+  // never fails with `'pnpm' is not recognized`.
+  if (sub === "exec" || sub === "x") {
+    const rest = argv[2] === "--" ? argv.slice(3) : argv.slice(2);
+    const directTool = projectToolLaunch(rest, worktreePath);
+    if (directTool !== null) return directTool;
+  }
   let manager = named;
   let entry = entryOf(manager, worktreePath, env);
   // With no pnpm script to start (a shim only), npm runs the same package.json script the same way.
@@ -55,7 +64,10 @@ export function packageScriptLaunch(
     manager = "npm";
     entry = entryOf(manager, worktreePath, env);
   }
-  return entry === null ? null : [process.execPath, entry, ...FLAGS[manager], ...argv.slice(1)];
+  if (entry === null) return null;
+  // `npm` uses `exec` rather than `x` if pnpm fell back to npm.
+  const forwarded = manager === "npm" && sub === "x" ? ["exec", ...argv.slice(2)] : argv.slice(1);
+  return [process.execPath, entry, ...FLAGS[manager], ...forwarded];
 }
 
 /**

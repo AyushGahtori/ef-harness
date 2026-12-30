@@ -12,6 +12,7 @@ import { CommandPolicyEvaluator } from "../../src/harness-run/command-policy.js"
 import { DEFAULT_MAX_ARTIFACT_BYTES } from "../../src/harness-run/constants.js";
 import { resolveContainedCwd } from "../../src/harness-run/cwd.js";
 import { buildScrubbedEnv } from "../../src/harness-run/env.js";
+import { packageScriptLaunch } from "../../src/harness-run/package-manager.js";
 import { CwdEscapeDeniedError, InvalidLineRangeError } from "../../src/harness-run/errors.js";
 import { computeFailureFingerprint } from "../../src/harness-run/fingerprint.js";
 import { WarmExecutionPool } from "../../src/harness-run/pool.js";
@@ -237,11 +238,29 @@ describe("cwd containment and scrubbed env", () => {
     expect(env.HOME).toBe(attempt);
     expect(env.TEMP.startsWith(attempt)).toBe(true);
     expect(env.TMP.startsWith(attempt)).toBe(true);
+    expect(env.npm_config_cache?.startsWith(attempt)).toBe(true);
+    expect(env.COREPACK_HOME?.startsWith(attempt)).toBe(true);
+    expect(env.PNPM_HOME?.startsWith(attempt)).toBe(true);
     expect(env.GH_TOKEN).toBeUndefined();
     expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.PATH).toBe("C:\\Windows");
     fs.rmSync(attempt, { recursive: true, force: true });
+  });
+
+  it("resolves pnpm exec <tool> directly to node + local bin without requiring pnpm on PATH (V2 P0.3)", () => {
+    const wt = tempDir("efh-pnpm-exec");
+    const tsDir = path.join(wt, "node_modules", "typescript", "bin");
+    fs.mkdirSync(tsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(wt, "node_modules", "typescript", "package.json"),
+      JSON.stringify({ name: "typescript", bin: { tsc: "bin/tsc" } }),
+    );
+    const tscBin = path.join(tsDir, "tsc");
+    fs.writeFileSync(tscBin, "#!/usr/bin/env node\nconsole.log('ok');\n");
+    const launch = packageScriptLaunch(["pnpm", "exec", "tsc", "--noEmit"], wt, { PATH: "C:\\Windows" });
+    expect(launch).toEqual([process.execPath, path.resolve(tscBin), "--noEmit"]);
+    fs.rmSync(wt, { recursive: true, force: true });
   });
 });
 
