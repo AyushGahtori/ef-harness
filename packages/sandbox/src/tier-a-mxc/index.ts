@@ -39,6 +39,8 @@ export { createTierAMxcProvider, TierAMxcProvider, WarmMxcInstance } from "./pro
 export type { TierAMxcProviderOptions } from "./provider.js";
 export { runTierALiveRedTeam } from "./redteam.js";
 export type { LiveProbeId, LiveProbeRow, LiveRedTeamReport } from "./redteam.js";
+export { hasUnsafeWindowsPathSyntax, scanWorktreeLinkSafety } from "./reparse-guard.js";
+export type { LinkSafetyFinding, LinkSafetyScanOptions, LinkSafetyScanResult } from "./reparse-guard.js";
 export { TIER_A_CAPABILITIES } from "./types.js";
 export type {
   AccessDecision,
