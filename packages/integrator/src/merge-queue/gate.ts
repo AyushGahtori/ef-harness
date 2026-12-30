@@ -22,7 +22,7 @@ import {
 } from "@ef-harness/verifier";
 import { CHECK_IMPORT_HOOKS } from "../check-import-hooks.js";
 import { REGRESSION_BUDGET_MS } from "./constants.js";
-import { auditDiff, auditText, gitleaksOnRange, mergeDiff, scanSecrets } from "./audit.js";
+import { auditDiff, auditText, gitleaksOnRange, mergeDiff, scanDuplicateExportsInRange, scanSecrets } from "./audit.js";
 import { runGit } from "./git.js";
 import { applyMigrationsFromScratch, lintMigrations, readMigrationFiles } from "./migrations.js";
 import type { FailingCheck, GateResult, GateStepResult } from "./types.js";
@@ -383,6 +383,7 @@ export class CombinedRegressionGate {
   }): Promise<StepOutcome> {
     const diff = mergeDiff(input.worktree, input.baseSha, input.headSha);
     const audited = auditDiff(diff);
+    const dupExports = scanDuplicateExportsInRange(input.worktree, input.baseSha, input.headSha);
     const secrets = scanSecrets(diff);
     const leaked = gitleaksOnRange(input.worktree, input.baseSha, input.headSha);
     const safety = await this.safety(input.worktree);
@@ -392,8 +393,8 @@ export class CombinedRegressionGate {
     } catch {
       // The runner is constructed around HarnessRunEngine. Reporter text is optional.
     }
-    const auditOk = audited.ok && secrets.ok && leaked.ok && safety.ok;
-    const auditTrace = [audited.trace, secrets.trace, leaked.trace, safety.trace]
+    const auditOk = audited.ok && dupExports.ok && secrets.ok && leaked.ok && safety.ok;
+    const auditTrace = [audited.trace, dupExports.trace, secrets.trace, leaked.trace, safety.trace]
       .filter((line) => line.length > 0)
       .join("\n");
     return {
