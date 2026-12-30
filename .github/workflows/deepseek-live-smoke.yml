@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Scenario to run (greenfield, brownfield, resume, all)
+        description: Scenario to run (greenfield, brownfield, resume, big-nextjs, all)
         required: false
         default: greenfield
       effort:
@@ -33,7 +33,7 @@ concurrency:
 jobs:
   live-smoke:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 95
     steps:
       - name: Prepare Windows TEMP and VaultSvc for DPAPI
         shell: pwsh
@@ -107,7 +107,7 @@ jobs:
           EF_E2E_EFFORT: ${{ steps.cfg.outputs.effort }}
           EF_E2E_BUDGET_USD: ${{ steps.cfg.outputs.budget }}
           EF_E2E_STEP_TIMEOUT_MIN: "30"
-          EF_E2E_BUILD_TIMEOUT_MIN: "45"
+          EF_E2E_BUILD_TIMEOUT_MIN: "70"
           EF_E2E_DIAGNOSTICS_FILE: deepseek-live-smoke-diagnostics.txt
         run: |
           $ErrorActionPreference = 'Continue'

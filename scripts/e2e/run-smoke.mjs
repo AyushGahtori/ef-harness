@@ -25,13 +25,19 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  LOCALCRAFT_IDEA_PROMPT,
+  LOCALCRAFT_OWNER_SPEC,
+  answerDiscoveryQuestion,
+  scoreOwnerAnswerFidelity,
+} from "./owner-simulator.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const HARNESSD = pathToFileURL(path.join(REPO, "apps/daemon/dist/bootstrap/harnessd-main.js")).href;
 const IPC = pathToFileURL(path.join(REPO, "packages/ipc/dist/index.js")).href;
 const BS = String.fromCharCode(92);
 
-const SCENARIOS = ["greenfield", "brownfield", "resume"];
+const SCENARIOS = ["greenfield", "brownfield", "resume", "big-nextjs"];
 const HELP = `run-smoke.mjs: Wave 5 live smoke (P3.3). Usage:
 
   node scripts/e2e/run-smoke.mjs [--scenario greenfield|brownfield|resume|all] [--runs N] [--dry-run]
@@ -69,9 +75,9 @@ function argValue(name, fallback) {
 }
 const SCENARIO_ARG = argValue("--scenario", "all");
 if (SCENARIO_ARG !== "all" && !SCENARIOS.includes(SCENARIO_ARG)) {
-  throw new Error(`--scenario must be greenfield, brownfield, resume or all (got ${SCENARIO_ARG})`);
+  throw new Error(`--scenario must be greenfield, brownfield, resume, big-nextjs or all (got ${SCENARIO_ARG})`);
 }
-const CHOSEN = SCENARIO_ARG === "all" ? SCENARIOS : [SCENARIO_ARG];
+const CHOSEN = SCENARIO_ARG === "all" ? ["greenfield", "brownfield", "resume"] : [SCENARIO_ARG];
 const RUNS = (() => {
   const n = Number(argValue("--runs", "1"));
   if (!Number.isInteger(n) || n < 1 || n > 20) throw new Error("--runs takes an integer 1..20");
@@ -852,6 +858,208 @@ async function scenarioGreenfield(ctx) {
   await captureUsage(ctx);
 }
 
+/**
+ * W3.1: Drives discovery with the realistic Owner Simulator (answering each question individually
+ * from LOCALCRAFT_OWNER_SPEC instead of rubber-stamping acceptRecommended).
+ */
+async function driveDiscoveryWithOwnerSimulator(ctx, ideaText, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  log(`[${ctx.row.scenario}] sending LocalCraft Studio idea via chat.send`);
+  await rpc(ctx.client, "chat.send", { target: null, text: ideaText, clauses: [] }, timeoutMs);
+  ctx.row.steps.push("chat-send-idea");
+
+  let autopilotTriggered = false;
+  let answeredBatches = 0;
+  let staleReopenPolls = 0;
+  let lastStatus = "";
+  const answeredQuestionIds = new Set();
+
+  while (Date.now() < deadline) {
+    const snap = await rpc(ctx.client, "snapshot.get", {});
+    const phase = String(snap?.sections?.project?.phase ?? "?");
+    const card = snap?.sections?.discovery?.currentCard;
+    const planRes = await rpc(ctx.client, "plan.get", { noWait: true });
+    const plan = planRes?.plan ?? {};
+    const tasksCount = Array.isArray(plan.tasks) ? plan.tasks.length : 0;
+    const statusLine = `phase=${phase} card=${String(card?.status ?? "none")} planStatus=${String(plan.status ?? "none")} tasks=${tasksCount}`;
+    if (statusLine !== lastStatus) {
+      log(`[${ctx.row.scenario}] planning: ${statusLine}${plan.error ? ` error=${String(plan.error)}` : ""}`);
+      lastStatus = statusLine;
+    }
+
+    if (plan.status === "failed" || plan.status === "rejected") {
+      throw new Error(`planning failed (${plan.status}): ${String(plan.error ?? "unknown error")}`);
+    }
+    if (tasksCount > 0 && (plan.status === "ready" || planRes?.planPreview?.available === true || phase === "plan")) {
+      ctx.row.steps.push(`plan-ready(${tasksCount})`);
+      return planRes;
+    }
+
+    if (card && card.status === "open" && Array.isArray(card.questions) && card.questions.length > 0) {
+      staleReopenPolls = 0;
+      answeredBatches += 1;
+      if (answeredBatches > 10) {
+        throw new Error(`discovery exceeded 10 batches (last batch=${String(card.batchId)})`);
+      }
+      const openQuestions = card.questions.filter((q) => q.status !== "settled" && !answeredQuestionIds.has(`${card.batchId}:${q.questionId}`));
+      if (openQuestions.length > 0) {
+        for (const q of openQuestions) {
+          const ans = answerDiscoveryQuestion(q, LOCALCRAFT_OWNER_SPEC);
+          answeredQuestionIds.add(`${card.batchId}:${q.questionId}`);
+          log(`[${ctx.row.scenario}] owner-sim answering ${String(q.criterionId ?? q.questionId)} (rule=${ans.ruleKey}, option=${String(ans.optionId ?? "freeText")})`);
+          await rpc(
+            ctx.client,
+            "discovery.answer",
+            {
+              questionId: String(q.questionId),
+              ...(typeof q.optionsVersion === "number" ? { optionsVersion: q.optionsVersion } : {}),
+              ...(ans.optionId ? { selectedOptionIds: [ans.optionId] } : {}),
+              ...(ans.text ? { freeText: ans.text } : {}),
+            },
+            timeoutMs,
+          );
+          ctx.row.steps.push(`owner-answer(${ans.ruleKey})`);
+        }
+        await sleep(2000);
+        continue;
+      }
+    }
+
+    if (plan.status === "reopen_discovery" && (!card || card.status !== "open")) {
+      staleReopenPolls += 1;
+      if (staleReopenPolls >= 5) {
+        throw new Error(`planning reopened discovery without an open card: ${String(plan.error ?? "unknown error")}`);
+      }
+    } else {
+      staleReopenPolls = 0;
+    }
+
+    if (!autopilotTriggered && phase === "discovery" && (!card || card.status !== "open")) {
+      autopilotTriggered = true;
+      log(`[${ctx.row.scenario}] running discovery.autopilot to finalize settled scope`);
+      try {
+        await rpc(ctx.client, "discovery.autopilot", {}, timeoutMs);
+        ctx.row.steps.push("discovery-autopilot");
+      } catch (err) {
+        log(`[${ctx.row.scenario}] discovery.autopilot note: ${errText(err)}`);
+      }
+    }
+    await sleep(4000);
+  }
+  throw new Error("timed out waiting for LocalCraft Studio planning to reach ready state");
+}
+
+function collectTrack8Metrics(ctx, repoDir) {
+  const metrics = {
+    maxParallelAgents: ctx.row.maxParallelAgents,
+    kbCallsTotal: 0,
+    kbSearchesRecorded: 0,
+    assumptionsOpen: 0,
+    assumptionsEscalated: 0,
+    cachedChecksPassed: 0,
+    hydrationErrorCount: 0,
+    ownerAnswerFidelity: null,
+  };
+  if (ctx.projectId) {
+    const dbPath = path.join(ctx.profile, "projects", ctx.projectId, "state.db");
+    if (fs.existsSync(dbPath)) {
+      let db = null;
+      try {
+        db = new DatabaseSync(dbPath, { open: true, readOnly: true });
+        const count = (sql) => Number(db.prepare(sql).get()?.c ?? 0);
+        metrics.kbCallsTotal = count("SELECT COUNT(*) AS c FROM turn_log WHERE tool_call LIKE 'kb.%'");
+        metrics.kbSearchesRecorded = count("SELECT COUNT(*) AS c FROM search_reads");
+        try {
+          metrics.assumptionsOpen = count("SELECT COUNT(*) AS c FROM assumptions WHERE status = 'open'");
+          metrics.assumptionsEscalated = count("SELECT COUNT(*) AS c FROM assumptions WHERE status = 'escalated'");
+          metrics.cachedChecksPassed = count("SELECT COUNT(*) AS c FROM verification_cache WHERE passed = 1");
+        } catch {
+          // Older DB schema without v10 tables
+        }
+        metrics.hydrationErrorCount = count(
+          "SELECT COUNT(*) AS c FROM turn_log WHERE result_summary LIKE '%hydration%' OR result_summary LIKE '%Hydration%'",
+        );
+      } catch {
+        // best-effort telemetry
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  // Extract harness/integration to a disposable temp folder to score owner-answer fidelity on the built product.
+  const inspectDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-fidelity-"));
+  try {
+    const files = git(repoDir, ["ls-tree", "-r", "--name-only", "harness/integration"]).split(/\r?\n/).filter(Boolean);
+    for (const rel of files) {
+      if (rel.startsWith("node_modules/") || rel.startsWith(".next/")) continue;
+      if (!/\.(?:ts|tsx|js|jsx|mjs|cjs|sql|json)$/.test(rel)) continue;
+      const content = git(repoDir, ["show", `harness/integration:${rel}`]);
+      const dest = path.join(inspectDir, ...rel.split("/"));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, content, "utf8");
+    }
+    metrics.ownerAnswerFidelity = scoreOwnerAnswerFidelity(inspectDir, LOCALCRAFT_OWNER_SPEC);
+  } catch {
+    // best-effort fidelity scoring
+  } finally {
+    fs.rmSync(inspectDir, { recursive: true, force: true });
+  }
+  return metrics;
+}
+
+/**
+ * W3.1: ~$3 Multi-Feature Next.js Live Benchmark (LocalCraft Studio — 5 features,
+ * realistic Owner Simulator with 8 non-recommended rules, strict USD budget cap).
+ */
+async function scenarioBigNextjs(ctx) {
+  const fixture = path.join(ctx.base, "fixture");
+  makeGreenfieldFixture(fixture);
+  ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
+  await bootDaemon(ctx);
+  ctx.row.steps.push("daemon-up");
+  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: LOCALCRAFT_OWNER_SPEC.projectName }, STEP_TIMEOUT_MS);
+  const projectId = project?.project?.projectId;
+  ctx.projectId = projectId;
+  const repoDir = project?.project?.workspaceDir ?? fixture;
+  ctx.repoDir = repoDir;
+  if (repoDir !== fixture && fs.existsSync(repoDir)) {
+    ctx.fixtures.push({ dir: repoDir, worktreesBefore: worktreeCount(repoDir) });
+  }
+  const head = git(repoDir, ["rev-parse", "HEAD"]);
+  assertThat(ctx, "project.create returned a projectId", projectId);
+  await saveKeyIfFull(ctx, projectId);
+  if (DRY_RUN) {
+    ctx.row.steps.push("big-nextjs-dry-run-ok");
+    return;
+  }
+
+  const plan = await driveDiscoveryWithOwnerSimulator(ctx, LOCALCRAFT_IDEA_PROMPT, STEP_TIMEOUT_MS);
+  assertThat(ctx, "plan.get returned multi-feature tasks", Array.isArray(plan?.plan?.tasks) && plan.plan.tasks.length >= 6, `tasks=${String(plan?.plan?.tasks?.length ?? 0)}`);
+  await rpc(ctx.client, "project.setSandboxOptIn", { allowNetwork: true }, BUILD_TIMEOUT_MS);
+  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true }, BUILD_TIMEOUT_MS);
+  ctx.row.steps.push("plan-approve-start");
+  await rpc(ctx.client, "build.start", { crew: "install" }, BUILD_TIMEOUT_MS);
+  ctx.row.steps.push("build-start");
+
+  const board = await waitForBuildIdle(ctx, repoDir, BUILD_TIMEOUT_MS);
+  const accepted = acceptedCount(board);
+  const totalTasks = Array.isArray(board?.tasks) ? board.tasks.length : 0;
+  writeDiagnostics(ctx, repoDir, `build-end-${String(ctx.lastBuildPhase ?? "unknown")}`);
+  const track8 = collectTrack8Metrics(ctx, repoDir);
+  log(`[${ctx.row.scenario}] Track 8 Benchmark Metrics: ${JSON.stringify(track8)}`);
+  observe(ctx, "track8-metrics", track8);
+
+  assertThat(ctx, "harness/integration advanced past fixture", git(repoDir, ["rev-parse", "harness/integration"]) !== head);
+  assertThat(ctx, "at least 6 tasks accepted or merged", accepted >= 6, `accepted=${accepted}/${totalTasks}`);
+  assertThat(ctx, "zero React hydration errors", track8.hydrationErrorCount === 0, `hydrationErrors=${track8.hydrationErrorCount}`);
+  assertThat(ctx, "build reached complete phase", ctx.lastBuildPhase === "complete", `phase=${String(ctx.lastBuildPhase)} accepted=${accepted}/${totalTasks}`);
+  await captureUsage(ctx);
+}
+
 async function scenarioBrownfield(ctx) {
   const fixture = path.join(ctx.base, "fixture");
   makeBrownfieldFixture(fixture);
@@ -1050,7 +1258,12 @@ async function captureUsage(ctx) {
   }
 }
 
-const SCENARIO_FN = { greenfield: scenarioGreenfield, brownfield: scenarioBrownfield, resume: scenarioResume };
+const SCENARIO_FN = {
+  greenfield: scenarioGreenfield,
+  brownfield: scenarioBrownfield,
+  resume: scenarioResume,
+  "big-nextjs": scenarioBigNextjs,
+};
 
 async function runScenario(scenario, index) {
   const startedAt = Date.now();
