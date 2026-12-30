@@ -111,6 +111,7 @@ async function runClaimedBuild(
   self.requeued.clear();
   self.modelSubstitutes.clear();
   self.retryCandidates.clear();
+  self.failureMemory.clear();
   self.journeyResults.clear();
   self.auditAnswers.clear();
   self.redProofs.clear();
@@ -220,6 +221,7 @@ async function runClaimedBuild(
         inFlightFailures.delete(id);
         heldTaskIds.delete(id);
         retryCounts.delete(id);
+        self.failureMemory.delete(id);
         const failed = failedTaskIds.indexOf(id);
         if (failed >= 0) failedTaskIds.splice(failed, 1);
       }

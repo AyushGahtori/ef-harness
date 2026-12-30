@@ -1,5 +1,6 @@
 import type { proveRedBeforeGreen } from "./acceptance-checks.js";
 import type { BuildCrew } from "./build-crew.js";
+import { type FailureMemoryEntry } from "./retry-recovery.js";
 import { prepareProject } from "./project-setup.js";
 import { credentialProblem, nodeProblem } from "./required-tools.js";
 import os from "node:os";
@@ -396,6 +397,8 @@ export class BuildCoordinator {
   /** What a worker named when it was blocked and then got more files: later tries must not have to find it again. */
   readonly foundWhenBlocked = new Map<string, string>();
   readonly carriedFiles = new Map<string, readonly string[]>();
+  /** V2 P0.4: per-task failure fingerprint memory for failure-classified recovery & post-mortem resets. */
+  readonly failureMemory = new Map<string, FailureMemoryEntry>();
   /** A retired or unlisted model id to the one used instead, for the rest of this run. */
   readonly modelSubstitutes = new Map<string, string>();
   /** What a model did that paused the build or set a task aside; quoted in the build's last message. */

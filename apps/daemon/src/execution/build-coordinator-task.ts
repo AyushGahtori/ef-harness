@@ -2,6 +2,7 @@
 
 import { testFileOf } from "@ef-harness/planner";
 import { repoProfile } from "@ef-harness/brownfield";
+import { decideRetryRecovery } from "./retry-recovery.js";
 import { dropFailingOwnTest, mayDropOwnTest, takeOutOfCommit } from "./test-reminder.js";
 import { crashOf } from "./build-coordinator-verify.js";
 import { checkoutForChecks, META_PACKAGE_INSTALL } from "./project-setup.js";
@@ -760,10 +761,21 @@ export async function runSingleTask(
         findingSummary,
       );
       retryCounts.set(`${task.taskId}:hint`, 1);
-      self.retryFeedback.set(task.taskId, findingSummary);
-      // Keep the files for a targeted static-audit fix even if a prior attempt already carried files.
+      const recovery = decideRetryRecovery({
+        previous: self.failureMemory.get(task.taskId),
+        stage: "completeness_gate",
+        fingerprintKey: staticAuditReport.fingerprint || findingSummary,
+        summary: findingSummary,
+        changedFiles: changedFiles.map((f) => f.path),
+      });
+      self.failureMemory.set(task.taskId, recovery.memory);
+      self.retryFeedback.set(task.taskId, recovery.feedback);
       self.carriedFiles.delete(task.taskId);
-      self.retryCandidates.set(task.taskId, candidateSha);
+      if (recovery.action === "carry") {
+        self.retryCandidates.set(task.taskId, candidateSha);
+      } else {
+        self.retryCandidates.delete(task.taskId);
+      }
       self.emit([
         {
           type: "build.task_failed",
@@ -879,20 +891,35 @@ export async function runSingleTask(
         ladderSummary || verification.workerFacing.summary,
       );
       retryCounts.set(`${task.taskId}:hint`, attemptNumber);
-      self.retryCandidates.set(task.taskId, candidateSha);
       // Only what the worker is allowed to see: the hint ladder or the worker-facing summary, never a sealed case.
-      self.retryFeedback.set(
-        task.taskId,
-        [
-          ladderSummary,
-          verification.workerFacing.summary,
-          ...verification.workerFacing.checks.filter((c) => c.status !== "pass").map((c) => `${c.checkId}: ${c.message}`),
-          ...verification.workerFacing.messages,
-          ...(self.typeErrors.has(attemptId) ? [`Errors in the code:\n${self.typeErrors.get(attemptId)}`] : []),
-        ]
-          .filter(Boolean)
-          .join("\n"),
-      );
+      const verifyFeedback = [
+        ladderSummary,
+        verification.workerFacing.summary,
+        ...verification.workerFacing.checks.filter((c) => c.status !== "pass").map((c) => `${c.checkId}: ${c.message}`),
+        ...verification.workerFacing.messages,
+        ...(self.typeErrors.has(attemptId) ? [`Errors in the code:\n${self.typeErrors.get(attemptId)}`] : []),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const verifyKey = verification.workerFacing.checks
+        .filter((c) => c.status !== "pass")
+        .map((c) => `${c.checkId}:${c.status}:${c.message.slice(0, 80)}`)
+        .join("|") || verifyFeedback;
+      const recovery = decideRetryRecovery({
+        previous: self.failureMemory.get(task.taskId),
+        stage: "clean_verify",
+        fingerprintKey: verifyKey,
+        summary: verifyFeedback,
+        changedFiles: changedFiles.map((f) => f.path),
+      });
+      self.failureMemory.set(task.taskId, recovery.memory);
+      self.retryFeedback.set(task.taskId, recovery.feedback);
+      self.carriedFiles.delete(task.taskId);
+      if (recovery.action === "carry") {
+        self.retryCandidates.set(task.taskId, candidateSha);
+      } else {
+        self.retryCandidates.delete(task.taskId);
+      }
       return { taskId: task.taskId, outcome: "retry" };
     }
 
@@ -901,10 +928,21 @@ export async function runSingleTask(
       // Not the last try, or nothing but the file's presence was checked: the test still counts.
       const said = `Your test file ${dropped.file} fails. Fix the test or the code.\n${dropped.output}`;
       self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
-      self.retryFeedback.set(task.taskId, said);
-      // The code already passed static audit and Clean Verifier; keep its files so the retry only fixes the failing test.
+      const recovery = decideRetryRecovery({
+        previous: self.failureMemory.get(task.taskId),
+        stage: "own_test_fails",
+        fingerprintKey: `${dropped.file}:${dropped.output.split(/\r?\n/).find((l) => /error|fail|assert/i.test(l)) ?? dropped.output.slice(0, 120)}`,
+        summary: said,
+        changedFiles: changedFiles.map((f) => f.path),
+      });
+      self.failureMemory.set(task.taskId, recovery.memory);
+      self.retryFeedback.set(task.taskId, recovery.feedback);
       self.carriedFiles.delete(task.taskId);
-      self.retryCandidates.set(task.taskId, candidateSha);
+      if (recovery.action === "carry") {
+        self.retryCandidates.set(task.taskId, candidateSha);
+      } else {
+        self.retryCandidates.delete(task.taskId);
+      }
       self.emit([{ type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "own_test_fails", detail: dropped.output } }]);
       return { taskId: task.taskId, outcome: "retry" };
     }
@@ -960,6 +998,7 @@ export async function runSingleTask(
     ]);
     keepBranch = true;
     self.retryFeedback.delete(task.taskId);
+    self.failureMemory.delete(task.taskId);
     self.attemptBranches.retain(task.featureId, branchName);
     return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
   } finally {
