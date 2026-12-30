@@ -28,7 +28,7 @@ with it before it is built.
       the tasks", then "An app for my shop" (a small bakery). See the blockers below.
 - [x] Read-only review of the large changes by a fresh agent (second review on 29 Dec caught 6 bugs in `take-out.ts`, `change-summary.ts`, `NowPanel.tsx`, and `UndoCard.tsx`; all fixed in `1b356790`)
 - [x] Local Windows verification sweep, B5 `windows-walk` verified 13/13 green on GitHub's Windows runner (`52607383254`), B6 release proof, B8 docs/examples/case study, B9 installer build (`EF-Harness-Setup.exe`), Reef Replay `Play` fix (`d5edb4ef`), and live paid DeepSeek `V4.1-Flash-1214` end-to-end smoke (`52611455282`: 93 calls, 3.94M tokens, 78.1% cache hit, `$0.3334`, 12 planned / 8 of 13 tasks built & merged before stopping)
-- [x] `final-report.md`, updated on 29 Dec with live DeepSeek `V4.1-Flash-1214` + `windows-walk` 13/13 results
+- [x] `final-report.md`, updated on 30 Dec with V2 Blueprint (15 commits), Coding-Engine Master Upgrade (W1–W3), Live DeepSeek `V4.1-Flash-1214` Run 15 (`52745074584`: **13/13 tasks merged including `FI-APP`**, `$0.0698`, `87.6%` worker cache hit, `103` built files, `0` leftover processes, `stateDelta={0,0,0}`), and W3.1 `big-nextjs` LocalCraft Studio benchmark (`52750837694`)
 
 ## Blockers the first real to-do run found (all fixed at the cause, each with a test)
 1. A planned route without a method became an extra GET task.

@@ -437,6 +437,28 @@ function writeDiagnostics(ctx, fixtureDir, label) {
             }
           }
         }
+        try {
+          const auditRuns = db
+            .prepare("SELECT id, status, reason, created_at FROM audit_runs ORDER BY created_at DESC LIMIT 4")
+            .all();
+          if (auditRuns.length > 0) {
+            sections.push(`Audit Runs (${auditRuns.length}):`);
+            for (const ar of auditRuns) {
+              sections.push(`  - ${String(ar.id)} [${String(ar.status)}] reason=${String(ar.reason ?? "").slice(0, 300)}`);
+            }
+          }
+          const findings = db
+            .prepare("SELECT severity, check_id, file_path, detail FROM audit_findings ORDER BY rowid DESC LIMIT 12")
+            .all();
+          if (findings.length > 0) {
+            sections.push(`Audit Findings (${findings.length}):`);
+            for (const f of findings) {
+              sections.push(`  - [${String(f.severity)}] ${String(f.check_id ?? "")} ${String(f.file_path ?? "")}: ${String(f.detail ?? "").slice(0, 300)}`);
+            }
+          }
+        } catch {
+          // audit tables may not exist in older DBs
+        }
       } catch (err) {
         sections.push(`Attempts query failed: ${errText(err)}`);
       } finally {
