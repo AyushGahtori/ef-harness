@@ -75,6 +75,60 @@ describe("ast-scanners", () => {
     }
   });
 
+  it("allows safe rollback empty catch inside an outer catch and handled try/catch JSON body parsing", async () => {
+    const rollbackRes = await audit([
+      {
+        path: "src/tasks/store.ts",
+        status: "A",
+        content: `export function insertTask(db: { exec(sql: string): void }): void {
+  db.exec("BEGIN");
+  try {
+    db.exec("INSERT INTO tasks VALUES (1)");
+    db.exec("COMMIT");
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw err;
+  }
+}
+`,
+      },
+    ]);
+    expect(ruleIds(rollbackRes)).not.toContain("swallowed-error");
+
+    const jsonTryRes = await audit([
+      {
+        path: "src/tasks/handlers.ts",
+        status: "A",
+        content: `export async function handlePost(req: Request): Promise<number> {
+  let body: unknown = null;
+  try {
+    body = await req.json();
+  } catch {}
+  if (!body || typeof body !== "object") return 400;
+  return 200;
+}
+`,
+      },
+    ]);
+    expect(ruleIds(jsonTryRes)).not.toContain("swallowed-error");
+
+    const unhandledJsonTry = await audit([
+      {
+        path: "src/tasks/bad-handlers.ts",
+        status: "A",
+        content: `export async function handlePost(req: Request): Promise<number> {
+  let body: unknown = null;
+  try {
+    body = await req.json();
+  } catch {}
+  return 200;
+}
+`,
+      },
+    ]);
+    expect(ruleIds(unhandledJsonTry)).toContain("swallowed-error");
+  });
+
   it("hard-fails an unapproved deferral id and records an approved one", async () => {
     const rejected = await audit([
       {

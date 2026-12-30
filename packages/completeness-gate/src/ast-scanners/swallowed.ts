@@ -21,7 +21,9 @@ export function scanSwallowedErrors(
   const visit = (node: ts.Node): void => {
     if (ts.isCatchClause(node)) {
       const outcome = blockOutcome(node.block);
-      const allowed = swallowAllowed(node, conventions, produces);
+      const allowed =
+        swallowAllowed(node, conventions, produces) ||
+        (outcome === "empty" && (isSafeRollbackCatch(node) || isUnreadableJsonTryCatch(node)));
       if (!allowed && outcome === "empty") {
         findings.push(swallowedFinding(file, sourceFile, node, "Empty catch swallows an error."));
       } else if (!allowed && outcome === "log-only" && structured) {
@@ -76,6 +78,67 @@ function swallowAllowed(node: ts.Node, conventions: StaticAuditConventions, prod
   if ((conventions.cleanupHelperNames ?? []).includes(name)) return true;
   const symbol = produces.find((item) => item.name === name);
   return symbol?.allowsSwallowedErrors === true;
+}
+
+/**
+ * `try { db.exec("ROLLBACK"); } catch {}` inside an enclosing catch/finally block is a standard cleanup idiom
+ * where the outer error is about to be rethrown or returned as a structured error.
+ */
+function isSafeRollbackCatch(node: ts.CatchClause): boolean {
+  const tryStmt = node.parent;
+  if (!ts.isTryStatement(tryStmt)) return false;
+  const tryText = tryStmt.tryBlock.getText();
+  if (!/\bROLLBACK\b/i.test(tryText) && !/\.rollback\s*\(/i.test(tryText)) return false;
+  let current: ts.Node | undefined = tryStmt.parent;
+  while (current) {
+    if (ts.isCatchClause(current)) return true;
+    if (ts.isFunctionLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+/**
+ * `let body: unknown = null; try { body = await req.json(); } catch {}` (or `JSON.parse(...)`)
+ * followed by a null/falsy check on `body` — the `try/catch` equivalent of `await req.json().catch(() => null)`.
+ */
+function isUnreadableJsonTryCatch(node: ts.CatchClause): boolean {
+  const tryStmt = node.parent;
+  if (!ts.isTryStatement(tryStmt)) return false;
+  const stmts = tryStmt.tryBlock.statements.filter((s) => !ts.isEmptyStatement(s));
+  if (stmts.length === 0 || stmts.length > 2) return false;
+  const tryText = tryStmt.tryBlock.getText();
+  if (!/(?:\.json\s*\(\s*\)|JSON\.parse\s*\()/.test(tryText)) return false;
+  // Find an assigned identifier in the try block (e.g. `body = await req.json()` or `parsed = JSON.parse(raw)`).
+  let assignedName: string | null = null;
+  for (const stmt of stmts) {
+    if (
+      ts.isExpressionStatement(stmt) &&
+      ts.isBinaryExpression(stmt.expression) &&
+      stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(stmt.expression.left)
+    ) {
+      assignedName = stmt.expression.left.text;
+    }
+  }
+  if (!assignedName) return false;
+  let scope: ts.Node = tryStmt.parent;
+  while (!ts.isBlock(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
+  const afterPos = tryStmt.getEnd();
+  const uses: ts.Identifier[] = [];
+  const look = (child: ts.Node): void => {
+    if (
+      ts.isIdentifier(child) &&
+      child.getStart() >= afterPos &&
+      child.text === assignedName &&
+      !isMemberName(child)
+    ) {
+      uses.push(child);
+    }
+    ts.forEachChild(child, look);
+  };
+  look(scope);
+  return uses.length > 0 && (uses.some(meetsNull) || !uses.some(readsInto));
 }
 
 function enclosingFunctionName(node: ts.Node): string | undefined {

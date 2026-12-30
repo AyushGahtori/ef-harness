@@ -414,12 +414,21 @@ function writeDiagnostics(ctx, fixtureDir, label) {
       try {
         db = new DatabaseSync(dbPath, { open: true, readOnly: true });
         const attempts = db
-          .prepare("SELECT task, n, state, model, outcome FROM attempts ORDER BY started_at ASC")
+          .prepare("SELECT id, task, n, state, model, outcome FROM attempts ORDER BY started_at ASC")
           .all();
         if (attempts.length > 0) {
           sections.push(`Attempts (${attempts.length}):`);
           for (const a of attempts) {
             sections.push(`  - ${String(a.task)} #${String(a.n)} [${String(a.state)}] model=${String(a.model)} outcome=${String(a.outcome ?? "").slice(0, 350)}`);
+            if (String(a.state) !== "accepted") {
+              const turns = db
+                .prepare("SELECT step, tool_call, result_summary FROM turn_log WHERE attempt = ? ORDER BY step DESC LIMIT 8")
+                .all(String(a.id))
+                .reverse();
+              for (const tr of turns) {
+                sections.push(`      step ${String(tr.step)} tool=${String(tr.tool_call ?? "(none)")} -> ${String(tr.result_summary ?? "").slice(0, 220)}`);
+              }
+            }
           }
         }
       } catch (err) {

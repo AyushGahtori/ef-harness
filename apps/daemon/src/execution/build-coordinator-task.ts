@@ -217,6 +217,7 @@ export async function runSingleTask(
   let blockedBecause: string | null = null;
   let modelStop: CodingStop | null = null;
   let workerTimedOut = false;
+  let workerOutcomeNote = "";
   self.upstreamFailure = null;
 
   try {
@@ -595,6 +596,7 @@ export async function runSingleTask(
         });
         modelStop = run.stop;
         workerTimedOut = Boolean(run.timedOut);
+        if (run.result) workerOutcomeNote = `${run.result.outcome}:${run.result.reason}`;
         spendStopped = run.result?.outcome === "budget_exhausted";
         if (run.result?.outcome === "blocked") blockedBecause = run.result.reason.trim() || "it gave no reason";
       }
@@ -663,11 +665,12 @@ export async function runSingleTask(
       }
       // An empty candidate diff must never reach the static audit as a pass.
       const emptyReason = workerTimedOut ? "task_wall_timeout" : "empty_candidate_diff";
+      const outcomeSuffix = workerOutcomeNote ? ` (worker=${workerOutcomeNote})` : "";
       const emptyDetail = workerTimedOut
-        ? "The previous attempt timed out before saving file changes. Implement the task directly with concise tool edits within your write scope."
+        ? `The previous attempt timed out before saving file changes${outcomeSuffix}. Implement the task directly with concise tool edits within your write scope.`
         : fit.kind === "no"
-          ? fit.why
-          : "Your previous attempt produced no file changes. Use write_new_file or edit tools directly within your write scope to implement the task.";
+          ? `${fit.why}${outcomeSuffix}`
+          : `Your previous attempt produced no file changes${outcomeSuffix}. Use write_new_file or edit tools directly within your write scope to implement the task.`;
       const canRetryEmpty = tried <= 1;
       self.markAttemptOutcome(
         runtime.stateDb,
@@ -740,7 +743,7 @@ export async function runSingleTask(
       noteDroppedTest(self, runtime, task, attemptId, ownTest, staticAuditReport.findings.map((finding) => finding.message).join(" "));
     } else if (!staticAuditReport.passed) {
       const findingSummary = staticAuditReport.findings
-        .map((f) => `${f.ruleId} ${f.file}:${String(f.line)} ${f.message}`)
+        .map((f) => `${f.ruleId} ${f.file}:${String(f.line)} ${f.message}${f.remediation ? ` Fix: ${f.remediation}` : ""}`)
         .join("; ");
       self.recordInboxFinding(
         runtime.stateDb,
@@ -758,6 +761,8 @@ export async function runSingleTask(
       );
       retryCounts.set(`${task.taskId}:hint`, 1);
       self.retryFeedback.set(task.taskId, findingSummary);
+      // Keep the files for a targeted static-audit fix even if a prior attempt already carried files.
+      self.carriedFiles.delete(task.taskId);
       self.retryCandidates.set(task.taskId, candidateSha);
       self.emit([
         {
