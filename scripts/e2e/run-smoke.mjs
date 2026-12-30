@@ -773,17 +773,24 @@ async function driveDiscoveryAndPlan(ctx, ideaText, timeoutMs) {
 
 async function scenarioGreenfield(ctx) {
   const fixture = path.join(ctx.base, "fixture");
-  const head = makeGreenfieldFixture(fixture);
+  makeGreenfieldFixture(fixture);
   ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
   await bootDaemon(ctx);
   ctx.row.steps.push("daemon-up");
-  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Simple To-Do List", inPlace: true }, STEP_TIMEOUT_MS);
+  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Simple To-Do List" }, STEP_TIMEOUT_MS);
   const projectId = project?.project?.projectId;
   ctx.projectId = projectId;
   const repoDir = project?.project?.workspaceDir ?? fixture;
   if (repoDir !== fixture && fs.existsSync(repoDir)) {
     ctx.fixtures.push({ dir: repoDir, worktreesBefore: worktreeCount(repoDir) });
   }
+  let head = "";
+  try {
+    head = git(repoDir, ["rev-parse", "HEAD"]);
+  } catch {
+    head = "";
+  }
+  log(`[${ctx.row.scenario}] project created: id=${String(projectId)} repoDir=${repoDir}`);
   assertThat(ctx, "project.create returned a projectId", projectId);
   await saveKeyIfFull(ctx, projectId);
   if (DRY_RUN) {
