@@ -459,6 +459,67 @@ describe("OpenAICompatibleChatAdapter", () => {
     expect(assistantMsg?.reasoning_content).toBe("I should read a.ts first.");
   });
 
+  it("emits empty string reasoning_content (never undefined/null) on DeepSeek V4 assistant tool-call turns without reasoningText (V2 P2.1)", async () => {
+    let capturedBody: Record<string, unknown> = {};
+    await withMock(
+      (res, captured) => {
+        capturedBody = JSON.parse(captured.body) as Record<string, unknown>;
+        writeSse(
+          res,
+          sseData({
+            choices: [{ index: 0, delta: { content: "done" }, finish_reason: "stop" }],
+          }) + "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const deepseekProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "deepseek-flash",
+          provider: "deepseek" as const,
+          supportsParallelToolCalls: true,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "deepseek-flash",
+                profile: deepseekProfile,
+                route: "api_key",
+                tools: [
+                  {
+                    name: "read_file",
+                    description: "Read",
+                    kind: "function",
+                    parameters: { type: "object", properties: { path: { type: "string" } } },
+                  },
+                ],
+                messages: [
+                  { role: "user", text: "Check a.ts" },
+                  {
+                    role: "assistant",
+                    text: "",
+                    toolCalls: [{ callId: "call_2", name: "read_file", rawArguments: '{"path":"a.ts"}' }],
+                  },
+                  { role: "tool", toolCallId: "call_2", text: "export const a = 1;" },
+                ],
+              }),
+              reasoningEffort: "low",
+            },
+            callOptions(origin),
+          ),
+        );
+      },
+    );
+
+    const messages = capturedBody.messages as Array<Record<string, unknown>>;
+    const assistantMsg = messages.find((m) => m.role === "assistant");
+    expect(assistantMsg?.reasoning_content).toBe("");
+  });
+
   it("uses provider-specific reasoning dialects for OpenRouter, Gemini OpenAI-compat, xAI, and OpenAI GPT-6", async () => {
     const capturedCalls: Array<{ headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
     await withMock(

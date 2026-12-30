@@ -287,9 +287,12 @@ function toChatMessage(
       role: "assistant",
       content: message.text.length > 0 ? message.text : (hasToolCalls ? null : ""),
     };
-    if (
+    if (dialect === "deepseek" && hasTools) {
+      // V2 P2.1: DeepSeek V4 thinking+tools returns HTTP 400 if reasoning_content is omitted or null on any prior assistant turn.
+      out.reasoning_content = message.reasoningText ?? "";
+    } else if (
       message.reasoningText !== undefined &&
-      (dialect === "deepseek" || dialect === "kimi" || dialect === "minimax" || dialect === "glm" || dialect === "local") &&
+      (dialect === "kimi" || dialect === "minimax" || dialect === "glm" || dialect === "local") &&
       (hasTools || dialect === "kimi")
     ) {
       out.reasoning_content = message.reasoningText;
