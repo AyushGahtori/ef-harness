@@ -62,6 +62,27 @@ describe("effects ledger on ProjectStateDb", () => {
       expect(sent.receipt).toBe("ok");
       const stored = stateDb.writer.get("SELECT payload_hash, state FROM effects WHERE id = ?", ["E1"]);
       expect(stored).toMatchObject({ payload_hash: digest, state: "sent" });
+
+      // V2 P2.4: startup crash reconciliation moves in-flight `sent` effects to `unknown` and resolves known ones
+      const digest2 = createHash("sha256").update("pkg-install").digest("hex");
+      repo.record({
+        id: "E-pkg",
+        kind: "pkg_install",
+        target: "pnpm",
+        payloadHash: digest2,
+        idempotencyKey: "install-1",
+        now: 14,
+      });
+      repo.transition("E-pkg", "sent", 15);
+      expect(repo.listUnfinished().map((r) => r.id)).toEqual(["E1", "E-pkg"]);
+
+      const reconciled = repo.reconcileOnRestart(20, (rec) =>
+        rec.id === "E-pkg" ? { state: "confirmed", receipt: "lockfile-present" } : null,
+      );
+      expect(reconciled.find((r) => r.id === "E1")?.state).toBe("unknown");
+      expect(reconciled.find((r) => r.id === "E1")?.receipt).toBe("reconcile:in_flight_at_crash");
+      expect(reconciled.find((r) => r.id === "E-pkg")?.state).toBe("confirmed");
+      expect(repo.listUnfinished().map((r) => r.id)).toEqual(["E1"]);
     } finally {
       if (!stateDb.isClosed()) stateDb.close();
     }

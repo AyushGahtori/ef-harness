@@ -131,6 +131,44 @@ export class EffectsRepo {
     return this.require(id);
   }
 
+  /** Lists all unfinished side-effects (`intended`, `approved`, `sent`, `unknown`) in creation order for crash reconciliation. */
+  listUnfinished(): readonly EffectRecord[] {
+    const rows = this.db.all(
+      `SELECT id, kind, target, payload_hash, idempotency_key, approval, lease_epoch, state, receipt, created_at, updated_at
+         FROM effects
+        WHERE state IN ('intended', 'approved', 'sent', 'unknown')
+        ORDER BY created_at ASC`,
+    );
+    return rows.map((row) => readEffect(row));
+  }
+
+  /**
+   * V2 P2.4 startup reconciliation: runs before resuming checkpointed worktrees after a crash.
+   * Calls `resolve` for each unfinished effect; any unresolved `sent` effect transitions to `unknown`
+   * so callers reconcile external state rather than duplicating a side effect.
+   */
+  reconcileOnRestart(
+    now: number,
+    resolve?: (record: EffectRecord) => { readonly state: EffectState; readonly receipt?: string } | null,
+  ): readonly EffectRecord[] {
+    const updated: EffectRecord[] = [];
+    for (const record of this.listUnfinished()) {
+      const verdict = resolve?.(record) ?? null;
+      if (verdict !== null) {
+        updated.push(
+          this.transition(record.id, verdict.state, now, {
+            ...(verdict.receipt !== undefined ? { receipt: verdict.receipt } : {}),
+          }),
+        );
+      } else if (record.state === "sent") {
+        updated.push(this.transition(record.id, "unknown", now, { receipt: "reconcile:in_flight_at_crash" }));
+      } else {
+        updated.push(record);
+      }
+    }
+    return updated;
+  }
+
   private require(id: string): EffectRecord {
     const row = this.get(id);
     if (!row) throw new Error(`effect ${id} is missing`);
