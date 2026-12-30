@@ -73,6 +73,24 @@ const PAGE_FACTS = `(() => {
     if (!named(field) && !(field.labels && field.labels.length) && !field.getAttribute("placeholder")) violations.push({ id: "label", impact: "serious" });
   }
   for (const img of document.images) if (img.getAttribute("alt") === null) violations.push({ id: "image-alt", impact: "serious" });
+  const interactive = [...document.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea")]
+    .slice(0, 60)
+    .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+    .filter(({ el, rect }) => rect.width >= 4 && rect.height >= 4 && getComputedStyle(el).visibility !== "hidden");
+  for (let i = 0; i < interactive.length; i += 1) {
+    for (let j = i + 1; j < interactive.length; j += 1) {
+      const a = interactive[i], b = interactive[j];
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const ix = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left));
+      const iy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top));
+      const area = ix * iy;
+      const minArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
+      if (minArea > 0 && area / minArea >= 0.6) {
+        violations.push({ id: "interactive-overlap", impact: "serious" });
+        break;
+      }
+    }
+  }
   return {
     brokenImages: broken,
     horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
