@@ -93,8 +93,19 @@ export function answerDiscoveryQuestion(question, spec = LOCALCRAFT_OWNER_SPEC) 
     };
   }
 
-  // 3. Currency / pricing format (EUR cents + €14,90 comma decimal)
-  if (/currenc|price|money|euro|eur\b|format|decimal|cents/.test(promptText)) {
+  // 3. Stack / database / storage / backup / concurrency / deployment / platform
+  if (/stack|framework|database|storage|sqlite|backup|concurren|deploy|host|platform|delivery/.test(promptText)) {
+    const match = pickOption([/next|sqlite|local|web/], [/postgres|mysql|supabase|firebase|mobile.?app/]);
+    return {
+      kind: match ? "option_and_text" : "text",
+      ...(match ? { optionId: match.optionId } : {}),
+      text: `${spec.stack} Single local studio SQLite database with WAL mode and daily local file backups for 5-15 workshop staff.`,
+      ruleKey: "stack",
+    };
+  }
+
+  // 4. Currency / pricing format (EUR cents + €14,90 comma decimal)
+  if (/currenc|price|money|euro|eur\b|decimal|cents/.test(promptText)) {
     const match = pickOption([/eur|euro|cent/], [/usd|dollar|\$/]);
     return {
       kind: match ? "option_and_text" : "text",
@@ -104,7 +115,7 @@ export function answerDiscoveryQuestion(question, spec = LOCALCRAFT_OWNER_SPEC) 
     };
   }
 
-  // 4. CSV / export format (semicolon `;`)
+  // 5. CSV / export format (semicolon `;`)
   if (/csv|export|delimiter|semicolon|download|report/.test(promptText)) {
     const match = pickOption([/semicolon|;|european/], [/comma.?only/]);
     return {
@@ -115,7 +126,7 @@ export function answerDiscoveryQuestion(question, spec = LOCALCRAFT_OWNER_SPEC) 
     };
   }
 
-  // 5. Authentication / roles / signup
+  // 6. Authentication / roles / signup
   if (/auth|login|sign.?up|role|account|user|access|permission|actor/.test(promptText)) {
     const match = pickOption([/password|role|manager|staff|local|invite/], [/public.?signup|open.?registration|oauth.?only|magic.?link.?only/]);
     return {
@@ -126,7 +137,7 @@ export function answerDiscoveryQuestion(question, spec = LOCALCRAFT_OWNER_SPEC) 
     };
   }
 
-  // 6. Pagination / list size
+  // 7. Pagination / list size
   if (/paginat|page.?size|per.?page|infinite.?scroll|list.?limit/.test(promptText)) {
     const match = pickOption([/\b15\b|paginat|page/], [/infinite/]);
     return {
@@ -134,17 +145,6 @@ export function answerDiscoveryQuestion(question, spec = LOCALCRAFT_OWNER_SPEC) 
       ...(match ? { optionId: match.optionId } : {}),
       text: `Use classic numbered pagination with exactly ${String(spec.paginationSize)} items per page (no infinite scroll).`,
       ruleKey: "paginationSize",
-    };
-  }
-
-  // 7. Stack / database / deployment / platform
-  if (/stack|framework|database|storage|sqlite|deploy|host|platform|delivery/.test(promptText)) {
-    const match = pickOption([/next|sqlite|local|web/], [/postgres|mysql|supabase|firebase|mobile.?app/]);
-    return {
-      kind: match ? "option_and_text" : "text",
-      ...(match ? { optionId: match.optionId } : {}),
-      text: spec.stack,
-      ruleKey: "stack",
     };
   }
 
