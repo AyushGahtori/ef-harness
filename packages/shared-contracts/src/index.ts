@@ -852,3 +852,18 @@ export {
 } from "./opencode-versions.js";
 export { SHOP_WORDING, type ShopWording } from "./vocabularies/shop-wording.js";
 export { NODE_NEEDED } from "./vocabularies/node-version.js";
+export {
+  ComplexityTierSchema,
+  PlanBundleV2Schema,
+  PlanSliceV2Schema,
+  SliceKindSchema,
+  validatePlanBundleV2,
+} from "./v2-plan-bundle.js";
+export type {
+  ComplexityTierV2,
+  PlanBundleV2,
+  PlanBundleValidationIssue,
+  PlanBundleValidationResult,
+  PlanSliceV2,
+  SliceKindV2,
+} from "./v2-plan-bundle.js";
