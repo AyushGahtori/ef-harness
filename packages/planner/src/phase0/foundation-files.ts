@@ -297,6 +297,7 @@ export function filesForTask(
   switch (taskId) {
     case "P0.1": {
       const viteReact = isViteReactStack(stackOverview);
+      const reactOrNext = viteReact || /\b(?:next\.?js|next|react)\b/i.test(stackOverview ?? "");
       const viteFiles: Record<string, string> = viteReact
         ? {
             "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n    <link rel="stylesheet" href="/src/styles/base.css" />\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
@@ -320,8 +321,16 @@ export function filesForTask(
             compilerOptions: {
               strict: true,
               target: "ES2023",
-              module: viteReact ? "ESNext" : "NodeNext",
-              ...(viteReact ? { moduleResolution: "bundler", jsx: "react-jsx", lib: ["ES2023", "DOM", "DOM.Iterable"] } : {}),
+              module: reactOrNext ? "ESNext" : "NodeNext",
+              ...(reactOrNext
+                ? {
+                    moduleResolution: "bundler",
+                    jsx: "react-jsx",
+                    lib: ["ES2023", "DOM", "DOM.Iterable"],
+                    noEmit: true,
+                    skipLibCheck: true,
+                  }
+                : {}),
               // Node runs these files as they are, so they name each other with ".ts".
               ...(usesStarterRoutes(projectKind, stackOverview ?? "") ? { allowImportingTsExtensions: true, noEmit: true } : {}),
             },
