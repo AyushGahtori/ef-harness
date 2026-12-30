@@ -891,7 +891,7 @@ async function driveDiscoveryWithOwnerSimulator(ctx, ideaText, timeoutMs) {
   ctx.row.steps.push("chat-send-idea");
 
   let autopilotTriggered = false;
-  let answeredBatches = 0;
+  let answeredCount = 0;
   let staleReopenPolls = 0;
   let lastStatus = "";
   const answeredQuestionIds = new Set();
@@ -919,30 +919,32 @@ async function driveDiscoveryWithOwnerSimulator(ctx, ideaText, timeoutMs) {
 
     if (card && card.status === "open" && Array.isArray(card.questions) && card.questions.length > 0) {
       staleReopenPolls = 0;
-      answeredBatches += 1;
-      if (answeredBatches > 10) {
-        throw new Error(`discovery exceeded 10 batches (last batch=${String(card.batchId)})`);
-      }
-      const openQuestions = card.questions.filter((q) => q.status !== "settled" && !answeredQuestionIds.has(`${card.batchId}:${q.questionId}`));
+      const openQuestions = card.questions.filter(
+        (q) => q.status !== "settled" && !answeredQuestionIds.has(`${card.batchId}:${q.questionId}:${String(q.optionsVersion ?? 0)}`),
+      );
       if (openQuestions.length > 0) {
-        for (const q of openQuestions) {
-          const ans = answerDiscoveryQuestion(q, LOCALCRAFT_OWNER_SPEC);
-          answeredQuestionIds.add(`${card.batchId}:${q.questionId}`);
-          log(`[${ctx.row.scenario}] owner-sim answering ${String(q.criterionId ?? q.questionId)} (rule=${ans.ruleKey}, option=${String(ans.optionId ?? "freeText")})`);
-          await rpc(
-            ctx.client,
-            "discovery.answer",
-            {
-              questionId: String(q.questionId),
-              ...(typeof q.optionsVersion === "number" ? { optionsVersion: q.optionsVersion } : {}),
-              ...(ans.optionId ? { selectedOptionIds: [ans.optionId] } : {}),
-              ...(ans.text ? { freeText: ans.text } : {}),
-            },
-            timeoutMs,
-          );
-          ctx.row.steps.push(`owner-answer(${ans.ruleKey})`);
+        answeredCount += 1;
+        if (answeredCount > 30) {
+          throw new Error(`discovery exceeded 30 individual owner answers (last batch=${String(card.batchId)})`);
         }
-        await sleep(2000);
+        // Answer ONE question per tick and re-fetch snapshot.get so refreshed optionsVersion is always current.
+        const q = openQuestions[0];
+        const ans = answerDiscoveryQuestion(q, LOCALCRAFT_OWNER_SPEC);
+        answeredQuestionIds.add(`${card.batchId}:${q.questionId}:${String(q.optionsVersion ?? 0)}`);
+        log(`[${ctx.row.scenario}] owner-sim answering ${String(q.criterionId ?? q.questionId)} (rule=${ans.ruleKey}, option=${String(ans.optionId ?? "freeText")})`);
+        await rpc(
+          ctx.client,
+          "discovery.answer",
+          {
+            questionId: String(q.questionId),
+            ...(typeof q.optionsVersion === "number" ? { optionsVersion: q.optionsVersion } : {}),
+            ...(ans.optionId ? { selectedOptionIds: [ans.optionId] } : {}),
+            ...(ans.text ? { freeText: ans.text } : {}),
+          },
+          timeoutMs,
+        );
+        ctx.row.steps.push(`owner-answer(${ans.ruleKey})`);
+        await sleep(1500);
         continue;
       }
     }
