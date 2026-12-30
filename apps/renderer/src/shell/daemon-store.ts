@@ -36,6 +36,8 @@ import { governorView, NO_LOAD_READING, needsItems, parseNeeds, parseRevisions, 
 import { cloneLiveActivity, emptyLiveActivity, parseLiveActivity, reduceLiveActivity, THINKING_TEXT_CAP } from "./live-activity-state.js";
 import type {
   ApiSpend,
+  AssumptionView,
+  AuditProofView,
   BudgetReading,
   DiagnosticsReading,
   TaskDetailReading,
@@ -781,6 +783,37 @@ export class DaemonStore {
         changed = true;
       }
     }
+    if ("assumptions" in sections && Array.isArray(sections.assumptions)) {
+      const parsed: AssumptionView[] = sections.assumptions
+        .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.id === "string" && typeof item.topic === "string")
+        .map((item) => ({
+          id: String(item.id),
+          taskId: String(item.taskId ?? ""),
+          feature: typeof item.feature === "string" ? item.feature : null,
+          topic: String(item.topic),
+          assumption: String(item.assumption ?? ""),
+          impact: item.impact === "high" || item.impact === "low" ? item.impact : "medium",
+          status:
+            item.status === "accepted" || item.status === "overridden" || item.status === "escalated"
+              ? item.status
+              : "open",
+          createdAt: typeof item.createdAt === "number" ? item.createdAt : 0,
+        }));
+      next = { ...next, assumptions: parsed };
+      changed = true;
+    }
+    if ("auditProof" in sections && isRecord(sections.auditProof)) {
+      const ap = sections.auditProof;
+      const proof: AuditProofView = {
+        appState: typeof ap.appState === "string" ? ap.appState : null,
+        kbSearchesRecorded: typeof ap.kbSearchesRecorded === "number" ? ap.kbSearchesRecorded : 0,
+        cachedChecksPassed: typeof ap.cachedChecksPassed === "number" ? ap.cachedChecksPassed : 0,
+        assumptionsOpen: typeof ap.assumptionsOpen === "number" ? ap.assumptionsOpen : 0,
+        assumptionsEscalated: typeof ap.assumptionsEscalated === "number" ? ap.assumptionsEscalated : 0,
+      };
+      next = { ...next, auditProof: proof };
+      changed = true;
+    }
     if (changed) this.viewState = next;
     return changed;
   }
@@ -926,6 +959,31 @@ export class DaemonStore {
               },
             }
           : {}),
+      };
+      return;
+    }
+    if (event.type === "build.install_started") {
+      const rec = isRecord(payload) ? payload : {};
+      this.viewState = {
+        ...this.viewState,
+        installProgress: {
+          active: true,
+          manager: typeof rec.manager === "string" ? rec.manager : "pnpm",
+        },
+      };
+      return;
+    }
+    if (event.type === "build.install_completed") {
+      const rec = isRecord(payload) ? payload : {};
+      this.viewState = {
+        ...this.viewState,
+        installProgress: {
+          active: false,
+          manager: typeof rec.manager === "string" ? rec.manager : "pnpm",
+          ok: rec.ok !== false,
+          ...(typeof rec.durationMs === "number" ? { durationMs: rec.durationMs } : {}),
+          ...(typeof rec.detail === "string" ? { detail: rec.detail } : {}),
+        },
       };
       return;
     }

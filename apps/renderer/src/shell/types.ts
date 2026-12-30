@@ -400,7 +400,37 @@ export interface BudgetReading {
   dailyCapMicroUsd: number | null;
 }
 
+export interface AssumptionView {
+  readonly id: string;
+  readonly taskId: string;
+  readonly feature: string | null;
+  readonly topic: string;
+  readonly assumption: string;
+  readonly impact: "low" | "medium" | "high";
+  readonly status: "open" | "accepted" | "overridden" | "escalated";
+  readonly createdAt: number;
+}
+
+export interface InstallProgressView {
+  readonly active: boolean;
+  readonly manager: string;
+  readonly ok?: boolean;
+  readonly durationMs?: number;
+  readonly detail?: string;
+}
+
+export interface AuditProofView {
+  readonly appState: string | null;
+  readonly kbSearchesRecorded: number;
+  readonly cachedChecksPassed: number;
+  readonly assumptionsOpen: number;
+  readonly assumptionsEscalated: number;
+}
+
 export interface DaemonView {
+  assumptions?: readonly AssumptionView[];
+  installProgress?: InstallProgressView | null;
+  auditProof?: AuditProofView | null;
   currentStep?: CurrentStep | null;
   budget?: BudgetReading | null;
   diagnostics?: DiagnosticsReading | null;

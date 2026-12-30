@@ -316,6 +316,41 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
 
       <BuildWaitingCard view={view} onCommand={onCommand} now={now} />
 
+      {view.installProgress?.active ? (
+        <section className="ef-card" data-install-progress="active" role="status">
+          <div className="ef-card-head-row">
+            <h3>Installing dependencies</h3>
+            <span className="ef-pill-badge indigo">{view.installProgress.manager}</span>
+          </div>
+          <p className="ef-muted-line" style={{ marginTop: 6 }}>
+            Resolving and linking packages safely into the project store (install scripts disabled).
+          </p>
+        </section>
+      ) : null}
+
+      {(view.assumptions?.length ?? 0) > 0 ? (
+        <section className="ef-card" data-assumptions-card="true">
+          <details>
+            <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
+              Worker assumptions ({view.assumptions?.length ?? 0})
+            </summary>
+            <ul style={{ listStyle: "none", padding: 0, margin: "10px 0 0", display: "grid", gap: 8 }}>
+              {(view.assumptions ?? []).slice(0, 12).map((item) => (
+                <li key={item.id} className="ef-kpi-card" style={{ padding: "8px 10px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                    <strong style={{ fontSize: 12.5 }}>{item.topic}</strong>
+                    <span className={`ef-pill-badge ${item.impact === "high" ? "amber" : item.impact === "medium" ? "indigo" : "emerald"}`}>
+                      {item.impact} · {item.status}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 4 }}>{item.assumption}</div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+      ) : null}
+
       <QuickFixCard view={view} onCommand={onCommand} />
 
       {model.permissions.length + model.questions.length > 0 ? (

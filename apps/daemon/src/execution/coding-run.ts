@@ -295,6 +295,21 @@ export async function runCodingWorker(
       abortSignal: combinedSignal,
       ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
       ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
+      onAssumptionRecorded: (evt) => {
+        self.emit([
+          {
+            type: "assumption.recorded",
+            payload: {
+              taskId: evt.taskId,
+              featureId: evt.featureId,
+              topic: evt.topic,
+              assumption: evt.assumption,
+              impact: evt.impact,
+              code: evt.result.code,
+            },
+          },
+        ]);
+      },
     });
   } catch (error) {
     if (timedOut && !self.stopped && !self.paused) {

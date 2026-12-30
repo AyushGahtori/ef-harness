@@ -15,6 +15,8 @@ export const PATCH_SECTIONS = [
   "combination",
   "git",
   "xray",
+  "assumptions",
+  "auditProof",
 ] as const;
 export type PatchSection = (typeof PATCH_SECTIONS)[number];
 

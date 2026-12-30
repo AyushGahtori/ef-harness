@@ -2,9 +2,11 @@ import type { PatchSection, StatePatch } from "@ef-harness/shared-contracts";
 
 /** Which parts of the screen an event can change. An event matching nothing here changes no section. */
 export function sectionsForEvent(type: string): readonly PatchSection[] {
-  if (type === "build.landed" || type === "sweep.landed") return ["git", "board", "work"];
+  if (type === "assumption.recorded") return ["assumptions", "inbox", "auditProof"];
+  if (type === "build.install_started" || type === "build.install_completed") return ["work", "auditProof", "board"];
+  if (type === "build.landed" || type === "sweep.landed") return ["git", "board", "work", "auditProof"];
   if (type.startsWith("build.") || type === "task.state") {
-    return ["board", "work", "runtime", "governor", "inbox", "project", "git"];
+    return ["board", "work", "runtime", "governor", "inbox", "project", "git", "auditProof"];
   }
   if (type.startsWith("pipeline.") || type.startsWith("planning.")) return ["project", "work", "plan", "planPreview", "inbox"];
   if (type.startsWith("spend.") || type.startsWith("budget.")) return ["models"];

@@ -94,6 +94,7 @@ const SHARDS = {
     "packages/integrator/tests/coexistence-watcher/coexistence-watcher.system.test.ts",
     "packages/planner/tests/sequential-runner/dependency-population.test.ts",
     "packages/planner/tests/sequential-runner/dependency-pool.system.test.ts",
+    "packages/planner/tests/phase0/nextjs-foundation.test.ts",
     "packages/governor/tests/telemetry/telemetry.test.ts",
     "packages/governor/tests/telemetry/live-win32.system.test.ts",
     "apps/daemon/tests/project/workspace-choice.system.test.ts",

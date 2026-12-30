@@ -6,6 +6,7 @@ import type { SqlDb } from "./databases.js";
 import { readBrownfieldXray } from "../brownfield/xray-service.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
+import { listProjectAssumptions } from "../execution/worker-tools.js";
 import { ownerQuestions } from "../pipeline/owner-answers.js";
 import type { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ActiveProjectSummary } from "../project/project-runtime.js";
@@ -84,6 +85,28 @@ export function needsSection(runtime: ActiveProjectRuntime, coordinator: BuildCo
   };
 }
 
+export function assumptionsSection(stateDb: ProjectStateDb): unknown {
+  return listProjectAssumptions(stateDb, 50);
+}
+
+export function auditProofSection(stateDb: ProjectStateDb): unknown {
+  const safeCount = (sql: string): number => {
+    try {
+      const row = stateDb.writer.all(sql, [])[0] as { c?: number } | undefined;
+      return Number(row?.c ?? 0);
+    } catch {
+      return 0;
+    }
+  };
+  return {
+    appState: stateDb.getMeta(META_APP_STATE) ?? null,
+    kbSearchesRecorded: safeCount("SELECT COUNT(*) AS c FROM search_reads"),
+    cachedChecksPassed: safeCount("SELECT COUNT(*) AS c FROM verification_cache WHERE passed = 1"),
+    assumptionsOpen: safeCount("SELECT COUNT(*) AS c FROM assumptions WHERE status = 'open'"),
+    assumptionsEscalated: safeCount("SELECT COUNT(*) AS c FROM assumptions WHERE status = 'escalated'"),
+  };
+}
+
 export async function buildPatchSection(sources: SectionSources, section: PatchSection): Promise<unknown> {
   const { runtime, coordinator, orchestrator } = sources;
   switch (section) {
@@ -113,5 +136,9 @@ export async function buildPatchSection(sources: SectionSources, section: PatchS
       return runtime.workspaceDir ? await sources.git(runtime.workspaceDir) : null;
     case "xray":
       return readBrownfieldXray(runtime.stateDb);
+    case "assumptions":
+      return assumptionsSection(runtime.stateDb);
+    case "auditProof":
+      return auditProofSection(runtime.stateDb);
   }
 }

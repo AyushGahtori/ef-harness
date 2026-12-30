@@ -37,6 +37,19 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
   return (
     <div className="ef-dash-panel" data-panel="ship">
       <ReadyCard view={view} onCommand={onCommand} onOpenApp={onOpenApp} />
+      {view.auditProof ? (
+        <section className="ef-card" data-audit-proof="true" style={{ marginBottom: 14 }}>
+          <div className="ef-section-kicker">VERIFICATION &amp; KNOWLEDGE PROOF</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            <span className="ef-pill-badge indigo">KB lookups: {String(view.auditProof.kbSearchesRecorded)}</span>
+            <span className="ef-pill-badge emerald">Cached checks passed: {String(view.auditProof.cachedChecksPassed)}</span>
+            <span className={`ef-pill-badge ${view.auditProof.assumptionsEscalated > 0 ? "amber" : ""}`}>
+              Assumptions: {String(view.auditProof.assumptionsOpen)} open
+              {view.auditProof.assumptionsEscalated > 0 ? ` · ${String(view.auditProof.assumptionsEscalated)} escalated` : ""}
+            </span>
+          </div>
+        </section>
+      ) : null}
       <details className="ef-plan-details" data-advanced="true">
         <summary>Advanced: publishing with Git, connections and models</summary>
           <LandingCard view={view} onCommand={onCommand} />

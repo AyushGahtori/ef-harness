@@ -101,7 +101,7 @@ import { explainCockpit } from "../cockpit/explain.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
 import { ACTIVITY_ITEM_EVENT, PATCH_SECTIONS, STATE_PATCH_EVENT, type PatchSection } from "@ef-harness/shared-contracts";
 import { SectionPublisher, sectionsForEvent } from "./section-publisher.js";
-import { buildPatchSection, governorSection, META_LAST_CHANGE_FAILED, needsSection, projectSection, workSection, type SectionSources } from "./snapshot-sections.js";
+import { assumptionsSection, auditProofSection, buildPatchSection, governorSection, META_LAST_CHANGE_FAILED, needsSection, projectSection, workSection, type SectionSources } from "./snapshot-sections.js";
 import { readCombinationSnapshot } from "../rpc/combination-snapshot.js";
 import { ActivityFeed } from "../diagnostics/activity-feed.js";
 import {
@@ -2472,6 +2472,8 @@ export class HarnessDaemon {
           return this.liveActivity.snapshot(pid);
         })(),
         xray: readBrownfieldXray(runtime.stateDb),
+        assumptions: assumptionsSection(runtime.stateDb),
+        auditProof: auditProofSection(runtime.stateDb),
         devResume: new ResumeController(projectRuntime, orchestrator, coordinator).summary(
           orchestrator.isRunning() || coordinator.isRunning,
         ),
