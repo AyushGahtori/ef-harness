@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
-import { agentSlotsFor } from "@ef-harness/sandbox";
+import { agentSlotsFor, warmTierCBroker } from "@ef-harness/sandbox";
 import {
   GitWorkspace,
   NodeCommandRunner,
@@ -95,6 +95,7 @@ async function runClaimedBuild(
   resetAntigravityBuild(self);
   // Asked beside the next steps. A failure is reported by the first command that needs the answer.
   void sandboxOf(self).catch(() => undefined);
+  warmTierCBroker();
   const probe = await self.probeRuntime(options.binaryPath, runtime, {
     ...(options.preferredRuntime !== undefined
       ? { preferredRuntime: options.preferredRuntime }

@@ -271,6 +271,7 @@ export {
   TIER_PREFERENCE,
   TaskHeldError,
   TierCBroker,
+  warmTierCBroker,
   TierCHonestyError,
   TierCLaunchError,
   TierCRestrictedTokenProvider,

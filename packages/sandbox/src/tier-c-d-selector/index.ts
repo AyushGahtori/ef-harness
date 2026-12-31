@@ -40,7 +40,7 @@ export { createHostSandboxSelector } from "./host-selector.js";
 export type { HostSandboxSelectorOptions } from "./host-selector.js";
 export { SandboxTierSelector, TIER_INSUFFICIENT_OFFERS } from "./selector.js";
 export type { ExecutionOutcome, ResolveDecision, SelectorDependencies } from "./selector.js";
-export { TierCBroker } from "./tier-c-broker.js";
+export { TierCBroker, warmTierCBroker } from "./tier-c-broker.js";
 export type { BrokerResult, TierCBrokerApi } from "./tier-c-broker.js";
 export {
   TIER_C_CAPABILITIES,

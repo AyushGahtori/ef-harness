@@ -586,3 +586,12 @@ export function sharedTierCBroker(): TierCBroker {
   if (sharedBroker === undefined) sharedBroker = new TierCBroker();
   return sharedBroker;
 }
+
+/**
+ * Starts the helper that prepares task folders, so the first task does not wait the four seconds that takes. It only
+ * asks what kind of folder the temp folder is. A helper that cannot start is reported by the first task that needs it.
+ */
+export function warmTierCBroker(): void {
+  if (process.platform !== "win32") return;
+  sharedTierCBroker().classify(os.tmpdir()).catch(() => undefined);
+}
