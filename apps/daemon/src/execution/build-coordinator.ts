@@ -40,7 +40,7 @@ import { type HintLadderPayload, type VerificationOutcome } from "@ef-harness/ve
 import { type ModelGateway } from "../models/model-gateway.js";
 import { type ProviderRelay, type RelayAttemptPolicy } from "../models/provider-relay.js";
 import { DaemonAllowancePacingBridge } from "./allowance-pacing-bridge.js";
-import { openEnforcingSelector, type EnforcingSandbox } from "./host-sandbox.js";
+import { sandboxOf, type EnforcingSandbox } from "./host-sandbox.js";
 import { runInvestigationSweep, type InvestigationSweepRequest } from "./sweep-runner.js";
 import {
   type ForeignRuntimeKey,
@@ -462,6 +462,7 @@ export class BuildCoordinator {
   /** Spend per UTC day, built from receipts once and topped up with new rows only. */
   private dailySpend: { readonly tail: UsageReceiptTail; readonly byDay: Map<number, number> } | null = null;
   sandboxChoice: EnforcingSandbox | null = null;
+  sandboxOpening: Promise<EnforcingSandbox> | undefined;
   paused = false;
   stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
@@ -610,9 +611,7 @@ export class BuildCoordinator {
     runtime: ActiveProjectRuntime,
     request: InvestigationSweepRequest,
   ): ReturnType<typeof runInvestigationSweep> {
-    const choiceReady = this.sandboxChoice !== null ? Promise.resolve(this.sandboxChoice) : openEnforcingSelector();
-    return choiceReady.then((choice) => {
-      this.sandboxChoice = choice;
+    return sandboxOf(this).then((choice) => {
       return runInvestigationSweep({
         stateDb: runtime.stateDb,
         stateDbPath: runtime.stateDbPath,

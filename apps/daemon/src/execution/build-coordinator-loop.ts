@@ -21,7 +21,7 @@ import {
 } from "@ef-harness/planner";
 import { RepoBaselineRunner } from "../brownfield/repo-baseline-runner.js";
 import { providerRoute } from "../models/provider-relay.js";
-import { META_NETWORK_ALLOWED, openEnforcingSelector, setupIsolation } from "./host-sandbox.js";
+import { META_NETWORK_ALLOWED, sandboxOf, setupIsolation } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -93,6 +93,8 @@ async function runClaimedBuild(
   options: BuildRunOptions,
 ): Promise<BuildRunResult> {
   resetAntigravityBuild(self);
+  // Asked beside the next steps. A failure is reported by the first command that needs the answer.
+  void sandboxOf(self).catch(() => undefined);
   const probe = await self.probeRuntime(options.binaryPath, runtime, {
     ...(options.preferredRuntime !== undefined
       ? { preferredRuntime: options.preferredRuntime }
@@ -781,8 +783,7 @@ export async function runPhase0IfNeeded(
   const phase0Root = integrationWorktree;
   const attached = (await execGit(["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
   self.emit([{ type: "build.task_debug", payload: { phase0Worktree: { path: phase0Root, attached } } }]);
-  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
-  self.sandboxChoice = choice;
+  const choice = await sandboxOf(self);
   // An existing repo runs the additive brownfield Phase 0 and its own scripts, never the scaffold.
   const profile = repoProfile.readRepoProfile(runtime.stateDb);
   const existingRepo = repoProfile.isExistingRepo(profile) ? profile : null;

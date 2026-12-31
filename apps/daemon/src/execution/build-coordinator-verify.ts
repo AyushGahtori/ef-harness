@@ -33,7 +33,7 @@ import {
   type VerificationOutcome,
   type WorktreeSlotManagerPort,
 } from "@ef-harness/verifier";
-import { openEnforcingSelector } from "./host-sandbox.js";
+import { sandboxOf } from "./host-sandbox.js";
 import {
   createCheckSandbox,
   type AcceptanceCheckSpec,
@@ -63,8 +63,7 @@ export async function createCheckSandboxImpl(
   /** A build the person started: that is their yes to running the project's code with their rights. */
   unguardedFallback = true,
 ): Promise<CheckSandbox> {
-  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
-  self.sandboxChoice = choice;
+  const choice = await sandboxOf(self);
   const open = (dataDir: string): CheckSandbox =>
     createCheckSandbox({
       dataDir,

@@ -40,6 +40,28 @@ export async function openEnforcingSelector(): Promise<EnforcingSandbox> {
   return { selector, tier: verdict.tier, provider: hardeningRow?.title ?? null, verdict };
 }
 
+/** Who runs a build: it asks the computer once and keeps the answer. */
+export interface SandboxHolder {
+  sandboxChoice: EnforcingSandbox | null;
+  sandboxOpening?: Promise<EnforcingSandbox> | undefined;
+}
+
+/**
+ * The isolation this build uses. Finding it out can take three seconds (a Docker that does not answer), so a build asks
+ * when it starts and goes on with other work; the first command waits only for what is left.
+ */
+export function sandboxOf(self: SandboxHolder): Promise<EnforcingSandbox> {
+  if (self.sandboxChoice !== null) return Promise.resolve(self.sandboxChoice);
+  self.sandboxOpening ??= openEnforcingSelector().then(
+    (choice) => (self.sandboxChoice ??= choice),
+    (error: unknown) => {
+      self.sandboxOpening = undefined;
+      throw error;
+    },
+  );
+  return self.sandboxOpening;
+}
+
 /** The developer has said build commands may use the internet, for this project. */
 export const META_NETWORK_ALLOWED = "sandbox_network_allowed";
 

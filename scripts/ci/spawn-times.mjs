@@ -21,7 +21,15 @@ function record() {
   session.post("Profiler.enable");
   session.post("Profiler.start");
   const began = Date.now();
-  process.once("exit", () => session.post("Profiler.stop", (_error, result) => result && fs.writeFileSync(`${log}.${process.pid}.json`, JSON.stringify({ began, ...result.profile }))));
+  let kept = false;
+  const keep = () => {
+    if (kept) return;
+    kept = true;
+    session.post("Profiler.stop", (_error, result) => result && fs.writeFileSync(`${log}.${process.pid}.json`, JSON.stringify({ began, ...result.profile })));
+  };
+  // Vitest stops its workers hard on Windows, so the end is too late: the first 20 seconds are kept.
+  setTimeout(keep, 20_000).unref();
+  process.once("exit", keep);
   const name = (file, args) => {
     const words = Array.isArray(args) ? args.map(String) : [];
     const base = path.basename(String(file)).replace(/\.(exe|cmd)$/i, "");
@@ -90,7 +98,7 @@ function report(files) {
     console.log("the longest stretches with no program running, and what came next:");
     for (const gap of gaps.sort((a, b) => b.ms - a.ms).slice(0, 12)) {
       console.log(`  ${String(gap.ms).padStart(6)} ms at ${String(gap.at).padStart(6)}  then ${gap.before}`);
-      if (gap.ms >= 400) for (const line of ranBetween(`${out}.${pid}.json`, rows[0].from + gap.at, rows[0].from + gap.at + gap.ms)) console.log(`            ${line}`);
+      if (gap.ms >= (process.env.EF_GAP_MS ?? 400)) for (const line of ranBetween(`${out}.${pid}.json`, rows[0].from + gap.at, rows[0].from + gap.at + gap.ms)) console.log(`            ${line}`);
     }
   }
 }

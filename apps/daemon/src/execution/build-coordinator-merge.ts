@@ -30,7 +30,7 @@ import { setUpGit } from "../project/workspace-inspect.js";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
-import { openEnforcingSelector } from "./host-sandbox.js";
+import { sandboxOf } from "./host-sandbox.js";
 import { collectAcceptancePlan, type AcceptanceCheckSpec } from "./acceptance-checks.js";
 import { readFeatureJourneys, runJourneys, usesPages } from "./journey-check.js";
 import { adviseCrossCuttingRules } from "./rule-advisory.js";
@@ -221,8 +221,7 @@ export async function landAcceptedFeatures(
   const landed: Record<string, string> = {};
   const refused: Record<string, string> = {};
   const dataDir = projectDataDirOf(runtime);
-  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
-  self.sandboxChoice = choice;
+  const choice = await sandboxOf(self);
   const baselineFingerprints = new Set(
     readBaselineDebt(runtime.stateDb).map((row) => row.fingerprint),
   );
