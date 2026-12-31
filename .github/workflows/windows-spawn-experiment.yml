@@ -1,0 +1,56 @@
+# An experiment, not a gate: what Node tools can do inside each Windows sandbox variant (spikes/windows-sandbox/spawn-eperm).
+# Green means the measurement ran; the results are in the job summary and the artifact. No secrets.
+name: windows-spawn-experiment
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/vigilant-faraday-n1es51]
+    paths:
+      - .github/workflows/windows-spawn-experiment.yml
+      - spikes/windows-sandbox/spawn-eperm/**
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+      - name: Make the tiny project and pnpm, outside the sandbox
+        shell: powershell
+        run: |
+          Copy-Item -Recurse spikes\windows-sandbox\spawn-eperm\project "$env:RUNNER_TEMP\efp"
+          npm install --prefix "$env:RUNNER_TEMP\efp" --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm install --prefix "$env:RUNNER_TEMP\efpnpm" --no-audit --no-fund pnpm@10.34.9
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Make the Next project (optional)
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          Copy-Item -Recurse spikes\windows-sandbox\spawn-eperm\next "$env:RUNNER_TEMP\efn"
+          npm install --prefix "$env:RUNNER_TEMP\efn" --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run the probes
+        timeout-minutes: 14
+        shell: powershell
+        run: |
+          .\spikes\windows-sandbox\spawn-eperm\run.ps1 -Project "$env:RUNNER_TEMP\efp" -NextProject "$env:RUNNER_TEMP\efn" -PnpmCjs "$env:RUNNER_TEMP\efpnpm\node_modules\pnpm\bin\pnpm.cjs" -RepoRoot "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\spawn-results"
+      - name: Summary
+        if: always()
+        shell: powershell
+        run: |
+          $table = "$env:RUNNER_TEMP\spawn-results\results.md"
+          if (Test-Path $table) { Get-Content -Raw -Encoding UTF8 $table | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spawn-results
+          path: ${{ runner.temp }}/spawn-results

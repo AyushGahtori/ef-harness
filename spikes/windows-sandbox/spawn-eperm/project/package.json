@@ -1,0 +1,7 @@
+{
+  "name": "spawn-eperm-project",
+  "private": true,
+  "type": "module",
+  "scripts": { "hello": "node hello.js" },
+  "devDependencies": { "typescript": "5.9.3", "esbuild": "0.28.2", "vite": "8.3.8", "vitest": "5.1.1" }
+}
