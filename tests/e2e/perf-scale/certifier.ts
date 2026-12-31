@@ -6,17 +6,21 @@ import { certifySlo1WorkersDb } from "./ports/db-board.js";
 import type { CertificationResult, SloMetric } from "./types.js";
 
 export interface PerformanceAndScaleCertifierOptions {
+  /** The start of the shipped backend in ms (measureShippedStart of the test kit). */
+  readonly measureBoot: () => Promise<number>;
   readonly branch?: string;
   readonly tempRoot?: string;
   readonly skipHeavyMigration?: boolean;
 }
 
 export class PerformanceAndScaleCertifier {
+  private readonly measureBoot: () => Promise<number>;
   private readonly branch: string;
   private readonly tempRoot: string;
   private readonly skipHeavyMigration: boolean;
 
-  constructor(options: PerformanceAndScaleCertifierOptions = {}) {
+  constructor(options: PerformanceAndScaleCertifierOptions) {
+    this.measureBoot = options.measureBoot;
     this.branch = options.branch ?? process.env.EF_TASK_BRANCH ?? "task/198-performance-scale-cert";
     this.tempRoot = options.tempRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef-perf-scale-cert-"));
     this.skipHeavyMigration = options.skipHeavyMigration === true;
@@ -109,7 +113,7 @@ export class PerformanceAndScaleCertifier {
         },
       });
       const { certifySlo6StartupIpc } = await import("./ports/startup-ipc.js");
-      const slo6 = await certifySlo6StartupIpc();
+      const slo6 = await certifySlo6StartupIpc(this.measureBoot);
       metrics.push({
         sloId: "slo-6-startup-ipc",
         label: "SLO 6 — cold start & IPC",

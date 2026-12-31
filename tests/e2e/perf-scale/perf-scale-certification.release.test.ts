@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { measureShippedStart } from "@ef-harness/test-kit";
 import { PerformanceAndScaleCertifier } from "./certifier.js";
 import { SCALE_BENCHMARK_SCORECARD_SCHEMA } from "./types.js";
 import { certifyInjectedBoard, certifyInjectedDb } from "./ports/db-board.js";
 
 describe("PerformanceAndScaleCertifier", () => {
   it("emits ScaleBenchmarkScorecard JSON with every SLO", async () => {
-    const certifier = new PerformanceAndScaleCertifier();
+    const certifier = new PerformanceAndScaleCertifier({ measureBoot: async () => (await measureShippedStart()).medianMs });
     const result = await certifier.runAll();
     expect(result.scorecard.schema).toBe(SCALE_BENCHMARK_SCORECARD_SCHEMA);
     expect(result.scorecard.metrics.length).toBe(6);

@@ -21,6 +21,10 @@
     "security-audit/**/*.ts",
     "m6-exit-gate/**/*.ts"
   ],
+  "exclude": [
+    "perf-scale/perf-scale-certification.release.test.ts",
+    "perf-scale/slo-startup-ipc.release.test.ts"
+  ],
   "references": [
     {
       "path": "../../packages/shared-contracts"

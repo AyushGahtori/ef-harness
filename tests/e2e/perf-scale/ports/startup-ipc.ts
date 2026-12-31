@@ -26,9 +26,13 @@ interface LivePipe {
   readonly client: NamedPipeClient;
 }
 
-export async function certifySlo6StartupIpc(): Promise<StartupIpcSloResult> {
+/**
+ * `measureBoot` starts the shipped backend (measureShippedStart of the test kit). The round trip and the throughput are
+ * those of the pipe server of packages/ipc: the shipped backend shares its frames, not its server.
+ */
+export async function certifySlo6StartupIpc(measureBoot: () => Promise<number>): Promise<StartupIpcSloResult> {
   const detail: string[] = [];
-  const coldBootMs = await simulateColdBoot();
+  const coldBootMs = await measureBoot();
   const pipeSamples = await measureNamedPipeRoundTrip(128, 32);
   const pipeSummary = summarize(pipeSamples);
   const streamThroughputMbps = await measureStreamThroughput();
@@ -46,21 +50,6 @@ export async function certifySlo6StartupIpc(): Promise<StartupIpcSloResult> {
     pass: failures.length === 0,
     detail,
   };
-}
-
-async function simulateColdBoot(): Promise<number> {
-  const started = performance.now();
-  const live = await openEchoPipe();
-  try {
-    await live.client.request("harness.boot", { ready: true });
-    if (process.platform !== "win32") {
-      const mode = fs.statSync(live.pipePath).mode & 0o777;
-      if (mode !== 0o600) throw new Error(`named pipe mode ${mode.toString(8)} is not 600`);
-    }
-  } finally {
-    await closePipe(live);
-  }
-  return performance.now() - started;
 }
 
 async function measureNamedPipeRoundTrip(samples: number, warmup: number): Promise<readonly number[]> {

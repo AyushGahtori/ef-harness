@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import * as ts from "typescript";
+import ts from "typescript";
 import { majorMinor } from "./domain.js";
 
 export const INSTALLED_TYPES_COMPILER = "ts.createProgram" as const;
 
-const READ_ONLY_COMPILER_OPTIONS: ts.CompilerOptions = {
+// A function: read as the module loads, it would load the compiler at every start of the backend.
+const readOnlyCompilerOptions = (): ts.CompilerOptions => ({
   noEmit: true,
   noLib: true,
   strict: false,
@@ -14,7 +15,7 @@ const READ_ONLY_COMPILER_OPTIONS: ts.CompilerOptions = {
   module: ts.ModuleKind.NodeNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   types: [],
-};
+});
 
 export interface ApiClaim {
   readonly functionName: string;
@@ -108,7 +109,7 @@ export class InstalledTypeApiVerifier {
     }
     const program = ts.createProgram({
       rootNames: [entry],
-      options: READ_ONLY_COMPILER_OPTIONS,
+      options: readOnlyCompilerOptions(),
     });
     const source = program.getSourceFile(entry);
     if (!source) throw new Error(`TypeScript did not load ${entry}`);

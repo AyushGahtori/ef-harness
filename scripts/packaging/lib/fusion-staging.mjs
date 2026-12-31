@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { REQUIRE_SHIM_BANNER } from "../../../apps/daemon/scripts/bundle-daemon.mjs";
+import { lazyPackagesPlugin } from "../../../apps/daemon/scripts/lazy-packages.mjs";
 import { writeIntegrityManifest } from "./integrity-manifest.mjs";
 import { buildFusionNsisInclude, writeFusionNsisInclude } from "./nsis-fusion.mjs";
 import { ensureDir, repoRoot, walkFiles } from "./paths.mjs";
@@ -353,7 +354,7 @@ export async function bundleHarnessDaemon(harnessdRoot) {
       banner: {
         js: `${REQUIRE_SHIM_BANNER}\nconst __efRoot = new URL(${JSON.stringify(up)}, import.meta.url); const __efAt = (file) => new URL(file, __efRoot).href;`,
       },
-      plugins: [keepModuleAddresses(root)],
+      plugins: [lazyPackagesPlugin(), keepModuleAddresses(root)],
       sourcemap: false,
       logLevel: "warning",
     });
