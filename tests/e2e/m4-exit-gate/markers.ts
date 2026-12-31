@@ -20,10 +20,6 @@ export function personalGeminiPathMarker(): string {
   return ["~/", personalGeminiDirName()].join("");
 }
 
-export function withdrawnVendorName(): string {
-  return ["anti", "gravity"].join("");
-}
-
 export function claudeHomeDirName(): string {
   return ".claude";
 }

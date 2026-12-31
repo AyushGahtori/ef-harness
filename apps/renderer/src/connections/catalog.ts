@@ -31,11 +31,3 @@ export const ROLES = [
 ] as const;
 
 export type RoleId = (typeof ROLES)[number]["id"];
-
-export function forbiddenProviderNeedle(): string {
-  return ["anti", "gravity"].join("");
-}
-
-export function containsForbiddenProvider(text: string): boolean {
-  return text.toLowerCase().includes(forbiddenProviderNeedle());
-}

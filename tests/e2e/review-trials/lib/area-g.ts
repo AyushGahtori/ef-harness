@@ -5,6 +5,7 @@ import path from "node:path";
 import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
 import { WindowsDpapiSecretsVault } from "@ef-harness/governor";
 import { readRepo, repoRoot, type TrialContext } from "./runtime.js";
+import { antigravityRuleBreaks } from "../../security-audit/ports/antigravity-rules.js";
 
 export const AREA_G_EVIDENCE = [
   "tiers-a-b-c-d",
@@ -104,7 +105,7 @@ export function purgeSecret(input: { texts: readonly string[]; blobs: readonly B
 }
 
 export function forbiddenNeedles(): readonly string[] {
-  return [["anti", "gravity"].join(""), ["setup-", "token"].join(""), ["~/", ".gemini"].join("")];
+  return [["setup-", "token"].join(""), ["~/", ".gemini"].join("")];
 }
 
 export function scanEnabledSurfaces(): string[] {
@@ -132,6 +133,7 @@ export function scanEnabledSurfaces(): string[] {
   };
   visit(path.join(repoRoot(), "packages"));
   visit(path.join(repoRoot(), "apps"));
+  hits.push(...antigravityRuleBreaks());
   return hits;
 }
 

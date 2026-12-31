@@ -13,14 +13,13 @@ import { conformance } from "@ef-harness/runtime-adapters";
 import {
   GEMINI_POLICY_NOTICE,
   anthropicPasteRejection,
-  containsForbiddenProvider,
 } from "@ef-harness/renderer";
-import { forbiddenNeedles } from "./area-g.js";
+import { antigravityRuleBreaks } from "../../security-audit/ports/antigravity-rules.js";
 
 export const AREA_H_EVIDENCE = [
   "anthropic-console-only",
   "gemini-off-no-profile",
-  "no-forbidden-registry",
+  "antigravity-rules-kept",
   "chatgpt-wire",
   "aimd-2-plus1-half",
   "personal-reserve",
@@ -45,12 +44,8 @@ export async function runAreaH(): Promise<string[]> {
   evidence.push("anthropic-console-only");
   if (!GEMINI_POLICY_NOTICE.includes("stays off")) throw new Error("Gemini is not off by default");
   evidence.push("gemini-off-no-profile");
-  const banned = forbiddenNeedles();
-  const forbidden = banned[0] ?? "";
-  if (!containsForbiddenProvider(forbidden) || containsForbiddenProvider("Anthropic Console")) {
-    throw new Error("forbidden product entered the connection registry");
-  }
-  evidence.push("no-forbidden-registry");
+  if (antigravityRuleBreaks().length > 0) throw new Error("the source breaks an Antigravity rule");
+  evidence.push("antigravity-rules-kept");
   const wire = siwc.buildSiwcWireBody({
     scope: siwc.SIWC_DIRECT_SCOPE,
     max_output_tokens: 100,

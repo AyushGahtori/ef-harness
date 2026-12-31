@@ -175,7 +175,6 @@ export function secretNeedles() {
 
 export function forbiddenSnippets() {
   return [
-    ["anti", "gravity"].join(""),
     ["setup-", "token"].join(""),
     ["~/", ".gemini"].join(""),
   ];

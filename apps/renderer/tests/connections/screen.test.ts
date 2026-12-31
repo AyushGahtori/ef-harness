@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { NoSilentPaidFallbackGuard } from "@ef-harness/providers/fallback-guard/guard.js";
 import { evaluateScreenFallback } from "@ef-harness/providers/fallback-guard/screen-port.js";
@@ -9,7 +6,6 @@ import {
   NO_CONNECTIONS_BANNER,
   ORACLE_FAMILY_NOTE,
   PRIMARY_CARDS,
-  containsForbiddenProvider,
 } from "../../src/connections/catalog.js";
 import { ConnectionsManagementScreen, type ScreenConnection } from "../../src/connections/screen.js";
 import {
@@ -21,8 +17,6 @@ import {
 import { ANTHROPIC_COMPLIANCE_MESSAGE, detectPastedKeyProvider } from "../../src/connections/key-detect.js";
 import { auditConnectionsHtml } from "../../src/connections/a11y.js";
 import { renderConnectionsHtml } from "../../src/connections/screen-view.js";
-
-const sourceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/connections");
 
 function dayMs(days: number): number {
   return days * 86_400_000;
@@ -60,7 +54,6 @@ describe("ConnectionsManagementScreen", () => {
     expect(html).toContain(CLAUDE_CODE_NOTICE);
     expect(html).toContain('data-auth="console_api_key"');
     expect(html).not.toContain("plan login");
-    expect(containsForbiddenProvider(html)).toBe(false);
     expect(screen.setGeminiEnabled(true)).toEqual({
       ok: false,
       reason: "Gemini CLI stays off until the policy notice is accepted.",
@@ -69,12 +62,6 @@ describe("ConnectionsManagementScreen", () => {
     screen.setGeminiNoticeAccepted(true);
     expect(screen.setGeminiEnabled(true).ok).toBe(true);
     expect(renderConnectionsHtml(screen.snapshot())).toContain('data-enabled="true"');
-    const sources = fs.readdirSync(sourceDir).filter((name) => name.endsWith(".ts"));
-    expect(sources.length).toBeGreaterThan(10);
-    for (const name of sources) {
-      const text = fs.readFileSync(path.join(sourceDir, name), "utf8");
-      expect(containsForbiddenProvider(text)).toBe(false);
-    }
   });
 
   it("detects pasted keys, masks the field, and drops the raw value on save", () => {

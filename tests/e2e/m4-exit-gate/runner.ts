@@ -71,7 +71,7 @@ export async function runM4Certification(options: RunOptions = {}): Promise<M4Ex
       claudeOk: terms.claudeOk && terms.setupCommandHits === 0 && terms.claudeHomeReads === 0,
       geminiOk: terms.geminiOk && terms.geminiPersonalTouches === 0,
       geminiDefaultOff: terms.geminiDefaultOff,
-      withdrawnHits: terms.withdrawnHits,
+      antigravityRuleBreaks: terms.antigravityRuleBreaks,
       setupCommandHits: terms.setupCommandHits,
       personalGeminiPathHits: terms.personalGeminiPathHits,
       wireOk: paced.wireOk,

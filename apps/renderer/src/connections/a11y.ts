@@ -1,5 +1,4 @@
 import { meetsContrast } from "./contrast.js";
-import { containsForbiddenProvider } from "./catalog.js";
 import { themeContrastFailures, themeFor, type ThemeTokens } from "./theme.js";
 
 export function auditConnectionsHtml(html: string, themeName: "light" | "dark"): readonly string[] {
@@ -10,7 +9,6 @@ export function auditConnectionsHtml(html: string, themeName: "light" | "dark"):
   if (!html.includes('type="password"')) findings.push("missing masked key field");
   if (!html.includes('autocomplete="off"')) findings.push("key field keeps autocomplete");
   if (!html.includes("tabular-nums")) findings.push("numeric columns are not tabular");
-  if (containsForbiddenProvider(html)) findings.push("forbidden provider is visible");
   if (/<button\b[^>]*>\s*<\/button>/.test(html)) findings.push("empty button");
   const tags = html.split("<");
   let pairs = 0;

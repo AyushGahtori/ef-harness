@@ -81,7 +81,7 @@ describe("DocsAndSchemaParitySuite", () => {
   });
 
   it("detects forbidden owner-decision policy regressions in packages", () => {
-    const forbidden = ["anti", "gravity"].join("");
+    const forbidden = ["setup-", "token"].join("");
     const root = makeTempFixture("policy", {
       "packages/demo/src/index.ts": `export const provider = '${forbidden}';\n`,
       "prompt-contracts.md": fs.readFileSync(path.join(repoRoot, "prompt-contracts.md"), "utf8"),
@@ -93,18 +93,12 @@ describe("DocsAndSchemaParitySuite", () => {
     expect(result.issues.some((i) => i.message.toLowerCase().includes(forbidden))).toBe(true);
   });
 
-  it("allows the account-suspension warnings and still bans the vendor as a connection", () => {
-    const vendor = ["anti", "gravity"].join("");
-    const { files } = JSON.parse(fs.readFileSync(path.join(repoRoot, "scripts", "policy-allowed-warnings.json"), "utf8"));
-    const catalog = "apps/daemon/src/connections/cli-command-catalog.ts";
-    const [warning] = files[catalog];
-    const policy = (content, rel = catalog) => new DocsAndSchemaParitySuite(makeTempFixture("warning", { [rel]: content })).runCheck("policy");
-    expect(policy(`export const policyNotice = "${warning}";\n`).ok).toBe(true);
-    // A connection beside the warning, a repeated or altered warning, and the warning in another file all fail.
-    expect(policy(`export const policyNotice = "${warning}";\nexport const id = "${vendor}";\n`).issues.every((i) => i.line === 2 && i.message.includes(vendor))).toBe(true);
-    expect(policy(`export const id = "${vendor}";\n`).ok).toBe(false);
-    expect(policy(`"${warning}"\n"${warning}"\n`).ok).toBe(false);
-    expect(policy(`"${warning.replace("prohibits", "allows")}"\n`).ok).toBe(false);
-    expect(policy(`"${warning}"\n`, "packages/demo/src/index.ts").ok).toBe(false);
+  it("allows Antigravity as the owner decided, and still refuses what stays forbidden about it", () => {
+    const policy = (content, rel = "apps/daemon/src/connections/x.ts") => new DocsAndSchemaParitySuite(makeTempFixture("rules", { [rel]: content })).runCheck("policy");
+    expect(policy('export const id = "antigravity";\n').ok).toBe(true);
+    const flag = 'const id = "antigravity";\nspawn("agy", ["--dangerously-skip-permissions"]);\n';
+    expect(policy(flag).issues.map((i) => i.line)).toEqual([2]);
+    expect(policy(flag, "apps/daemon/tests/x.test.ts").ok).toBe(true);
+    expect(policy('read(home, "antigravity-cli/oauth_token");\n').ok).toBe(false);
   });
 });

@@ -47,7 +47,7 @@ it("passes the allowance-paced M4 ci-replay exit gate", async () => {
   expect(report.facts.rogueTrapHits).toBeGreaterThan(0);
   expect(report.facts.claudeOk).toBe(true);
   expect(report.facts.geminiDefaultOff).toBe(true);
-  expect(report.facts.withdrawnHits).toBe(0);
+  expect(report.facts.antigravityRuleBreaks).toBe(0);
   expect(report.facts.wireOk).toBe(true);
   expect(report.facts.handoffText).toContain("[PRIOR UNVERIFIED WIP]");
   expect(report.facts.ephemeralLeftovers).toBe(0);

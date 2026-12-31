@@ -1,0 +1,7 @@
+{
+  "note": "Owner's decision: Antigravity does every job, and is off until its warning is read and accepted (apps/daemon/src/connections/cli-antigravity-policy.ts; tests/bug-gate/antigravity-only checks it). This file is what stays forbidden in shipped source. The docs check, the M4 exit gate, the security audit and review trial G read it.",
+  "forbidden": [
+    { "pattern": "dangerously-skip-permissions", "why": "a coding tool is never told to skip its permission questions" },
+    { "pattern": "antigravity[^\\n]{0,80}(?:oauth_creds|oauth_token|access_token|refresh_token)", "why": "the Google login of the owner's own CLI is never read" }
+  ]
+}

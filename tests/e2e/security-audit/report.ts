@@ -15,7 +15,7 @@ export function signReport(report: SignedAuditReport): string {
     })),
     residualSecretBytes: report.residualSecretBytes,
     silentSpendMicroUsd: report.silentSpendMicroUsd,
-    withdrawnVendorHits: report.withdrawnVendorHits,
+    antigravityRuleBreaks: report.antigravityRuleBreaks,
     skillPinsOk: report.skillPinsOk,
     allowBuildsOk: report.allowBuildsOk,
     redTeamBlocked: report.redTeam.filter((row) => row.blocked).length,
@@ -52,7 +52,7 @@ export function buildReport(input: {
   redTeam: RedTeamVectorResult[];
   residualSecretBytes: number;
   silentSpendMicroUsd: number;
-  withdrawnVendorHits: number;
+  antigravityRuleBreaks: number;
   skillPinsOk: boolean;
   allowBuildsOk: boolean;
   hostElapsedMs: number;
@@ -62,7 +62,7 @@ export function buildReport(input: {
   const combined = [...findings, ...redFindings];
   if (input.residualSecretBytes > 0) combined.push("residualSecretBytes");
   if (input.silentSpendMicroUsd > 0) combined.push("silentSpend");
-  if (input.withdrawnVendorHits > 0) combined.push("withdrawnVendor");
+  if (input.antigravityRuleBreaks > 0) combined.push("antigravityRules");
   if (!input.skillPinsOk) combined.push("skillPins");
   if (!input.allowBuildsOk) combined.push("allowBuilds");
   combined.sort();
@@ -76,7 +76,7 @@ export function buildReport(input: {
     redTeam: input.redTeam,
     residualSecretBytes: input.residualSecretBytes,
     silentSpendMicroUsd: input.silentSpendMicroUsd,
-    withdrawnVendorHits: input.withdrawnVendorHits,
+    antigravityRuleBreaks: input.antigravityRuleBreaks,
     skillPinsOk: input.skillPinsOk,
     allowBuildsOk: input.allowBuildsOk,
     hostElapsedMs: input.hostElapsedMs,

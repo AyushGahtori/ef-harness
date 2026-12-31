@@ -120,7 +120,7 @@ export function collectReasons(facts: GateFacts): string[] {
   if (!facts.processCleanupOk) reasons.push("processCleanup");
   if (!facts.claudeOk || facts.setupCommandHits !== 0) reasons.push("termsClaude");
   if (!facts.geminiOk || !facts.geminiDefaultOff || facts.personalGeminiPathHits !== 0) reasons.push("termsGemini");
-  if (facts.withdrawnHits !== 0) reasons.push("termsWithdrawn");
+  if (facts.antigravityRuleBreaks !== 0) reasons.push("termsAntigravity");
   if (!facts.wireOk || facts.wireProblems.length > 0) reasons.push("wire");
   if (!facts.handoffOk || !facts.userApprovedSwitch || facts.wipTreeSha !== facts.restoredTreeSha) reasons.push("handoffWip");
   if (facts.ephemeralLeftovers !== 0) reasons.push("handoffClean");

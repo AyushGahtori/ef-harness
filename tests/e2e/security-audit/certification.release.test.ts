@@ -15,7 +15,7 @@ it("passes the offline five-pillar security certification audit", async () => {
   expect(report.redTeam.every((row) => row.blocked)).toBe(true);
   expect(report.residualSecretBytes).toBe(0);
   expect(report.silentSpendMicroUsd).toBe(0);
-  expect(report.withdrawnVendorHits).toBe(0);
+  expect(report.antigravityRuleBreaks).toBe(0);
   expect(report.skillPinsOk).toBe(true);
   expect(report.allowBuildsOk).toBe(true);
   expect(report.signature.startsWith("sha256:")).toBe(true);

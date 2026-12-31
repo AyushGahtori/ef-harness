@@ -29,7 +29,7 @@ export interface SignedAuditReport {
   readonly redTeam: readonly RedTeamVectorResult[];
   readonly residualSecretBytes: number;
   readonly silentSpendMicroUsd: number;
-  readonly withdrawnVendorHits: number;
+  readonly antigravityRuleBreaks: number;
   readonly skillPinsOk: boolean;
   readonly allowBuildsOk: boolean;
   readonly hostElapsedMs: number;

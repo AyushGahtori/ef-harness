@@ -586,10 +586,12 @@ function secretMatcher(needle) {
  */
 export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
   const issues = /** @type {ParityIssue[]} */ ([]);
-  const bannedProvider = ["anti", "gravity"].join("");
-  const needles = [...forbiddenSnippets(), ...secretNeedles(), bannedProvider];
-  // Read from this checkout, not from `root`: a scanned tree must not be able to widen its own allowance.
-  const allowed = JSON.parse(fs.readFileSync(new URL("./policy-allowed-warnings.json", import.meta.url), "utf8")).files;
+  const needles = [...forbiddenSnippets(), ...secretNeedles()].map((needle) => ({ found: secretMatcher(needle), said: needle, shippedOnly: false }));
+  // Read from this checkout, not from `root`: a scanned tree must not be able to loosen its own rules.
+  const rules = JSON.parse(fs.readFileSync(new URL("./antigravity-rules.json", import.meta.url), "utf8")).forbidden.map((rule) => {
+    const pattern = new RegExp(rule.pattern, "i");
+    return { found: (text) => pattern.test(text), said: `${rule.pattern}: ${rule.why}`, shippedOnly: true };
+  });
 
   /**
    * @param {string} dir
@@ -604,21 +606,12 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
       } else if (entry.isFile() && /\.(ts|tsx|js|mjs|cjs|json|md)$/.test(entry.name)) {
         const rel = path.relative(root, full).replaceAll("\\", "/");
         const text = fs.readFileSync(full, "utf8");
-        for (const needle of needles) {
-          const providerBan = needle === bannedProvider;
-          if (providerBan && !/packages|apps/.test(rel)) continue;
-          const found = providerBan ? (entry) => entry.toLowerCase().includes(needle) : secretMatcher(needle);
-          // Blank each allowed warning once, keeping line numbers. Secrets are matched on the file as it is.
-          const scanned = providerBan ? (allowed[rel] ?? []).reduce((rest, warning) => rest.replace(warning, ""), text) : text;
-          if (found(scanned)) {
-            const lines = scanned.split(/\r?\n/);
-            const line = lines.findIndex((entry) => found(entry)) + 1;
-            issues.push({
-              file: rel,
-              line: Math.max(line, 1),
-              message: `forbidden policy pattern "${needle}"`,
-            });
-          }
+        // Tests name what is forbidden to check that it does not happen; docs explain it.
+        const shipped = !/(^|\/)(tests?|__tests__)\/|\.(md|json)$/.test(rel);
+        for (const { found, said, shippedOnly } of [...needles, ...rules]) {
+          if ((shippedOnly && !shipped) || !found(text)) continue;
+          const line = text.split(/\r?\n/).findIndex((entry) => found(entry)) + 1;
+          issues.push({ file: rel, line: Math.max(line, 1), message: `forbidden policy pattern "${said}"` });
         }
       }
     }

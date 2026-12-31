@@ -1,10 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
 import {
   ConnectionsManagementScreen,
   anthropicPasteRejection,
   detectPastedKeyProvider,
-  forbiddenProviderNeedle,
 } from "@ef-harness/renderer";
 import {
   claudeHomeDirName,
@@ -13,7 +10,7 @@ import {
   personalGeminiDirName,
   subscriptionOauthPrefix,
 } from "../markers.js";
-import { repoRoot } from "../paths.js";
+import { antigravityRuleBreaks } from "./antigravity-rules.js";
 import type { SilentFallbackScenario } from "../types.js";
 import { SILENT_FALLBACK_SCENARIOS } from "../constants.js";
 
@@ -23,44 +20,10 @@ export interface ProviderTermsFacts {
   readonly claudeConsoleOnly: boolean;
   readonly geminiDefaultOff: boolean;
   readonly geminiFilesystemTouches: number;
-  readonly withdrawnVendorHits: number;
+  readonly antigravityRuleBreaks: number;
   readonly chatGptWireOk: boolean;
   readonly silentSpendMicroUsd: number;
   readonly unconsentedRequests: number;
-}
-
-const SCAN_ROOTS = ["packages", "apps", "spikes", "corpus", "benchmarks", "tests"] as const;
-const SKIP = new Set(["node_modules", "dist", "coverage", ".git", "security-audit"]);
-
-export function scanWithdrawnVendor(): number {
-  let hits = 0;
-  const vendor = forbiddenProviderNeedle();
-  const allowed = (
-    JSON.parse(fs.readFileSync(path.join(repoRoot(), "scripts", "policy-allowed-warnings.json"), "utf8")) as {
-      files: Record<string, string[]>;
-    }
-  ).files;
-  for (const rootName of SCAN_ROOTS) {
-    const root = path.join(repoRoot(), rootName);
-    const walk = (dir: string): void => {
-      if (!fs.existsSync(dir)) return;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (SKIP.has(entry.name)) continue;
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          walk(full);
-          continue;
-        }
-        if (!entry.isFile()) continue;
-        if (full.includes(`${path.sep}security-audit${path.sep}`)) continue;
-        const rel = path.relative(repoRoot(), full).replaceAll("\\", "/");
-        const text = (allowed[rel] ?? []).reduce((rest, warning) => rest.replace(warning, ""), fs.readFileSync(full, "utf8"));
-        if (text.toLowerCase().includes(vendor)) hits += 1;
-      }
-    };
-    walk(root);
-  }
-  return hits;
 }
 
 export function certifyClaudeConsoleOnly(readHome: boolean): boolean {
@@ -115,7 +78,6 @@ export function auditProviderTerms(faults?: {
   silentSpendMicroUsd?: number;
   badWire?: boolean;
 }): ProviderTermsFacts {
-  const samples = scanWithdrawnVendor();
   const claudeConsoleOnly = certifyClaudeConsoleOnly(faults?.claudeReadsHome === true);
   const gemini = certifyGeminiDefaultOff(faults?.geminiDefaultOn === true, faults?.geminiReadsPersonal === true);
   const wireBody: Record<string, unknown> = faults?.badWire
@@ -134,7 +96,7 @@ export function auditProviderTerms(faults?: {
     claudeConsoleOnly,
     geminiDefaultOff: gemini.ok,
     geminiFilesystemTouches: gemini.touches,
-    withdrawnVendorHits: samples,
+    antigravityRuleBreaks: antigravityRuleBreaks().length,
     chatGptWireOk: certifyChatGptWire(wireBody),
     silentSpendMicroUsd,
     unconsentedRequests: exhaustion.unconsented,

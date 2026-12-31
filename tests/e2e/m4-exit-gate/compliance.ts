@@ -7,8 +7,8 @@ import {
   personalGeminiPathMarker,
   subscriptionOauthPrefix,
   subscriptionSetupMarker,
-  withdrawnVendorName,
 } from "./markers.js";
+import { antigravityRuleBreaks } from "../security-audit/ports/antigravity-rules.js";
 
 export const PRODUCT_ROUTES = [
   "siwc",
@@ -49,7 +49,7 @@ export interface TermsReport {
   readonly claudeOk: boolean;
   readonly geminiOk: boolean;
   readonly geminiDefaultOff: boolean;
-  readonly withdrawnHits: number;
+  readonly antigravityRuleBreaks: number;
   readonly setupCommandHits: number;
   readonly personalGeminiPathHits: number;
   readonly claudeHomeReads: number;
@@ -63,12 +63,11 @@ export function certifyTerms(
   const claude = certifyClaude(faults.claudeReadsHome === true);
   const gemini = certifyGemini(faults);
   const scan = scanProductTrees(root);
-  const catalog = catalogHits();
   return {
     claudeOk: claude.ok && scan.claudeHomeReads === 0,
     geminiOk: gemini.ok && scan.personalGeminiPathHits === 0,
     geminiDefaultOff: gemini.defaultOff,
-    withdrawnHits: scan.vendorHits + catalog,
+    antigravityRuleBreaks: antigravityRuleBreaks(root).length,
     setupCommandHits: scan.setupHits,
     personalGeminiPathHits: scan.personalGeminiPathHits,
     claudeHomeReads: claude.homeReads,
@@ -105,34 +104,24 @@ export function certifyGemini(faults: {
   return { ok: defaultOff && accepted && touches === 0, defaultOff, touches };
 }
 
-function catalogHits(): number {
-  const needle = withdrawnVendorName();
-  const rows = [...PRODUCT_ROUTES, ...PRODUCT_UI_ENTRIES, ...PRODUCT_POLICIES];
-  return rows.filter((row) => row.toLowerCase().includes(needle)).length;
-}
-
 function scanProductTrees(root: string): {
-  readonly vendorHits: number;
   readonly setupHits: number;
   readonly personalGeminiPathHits: number;
   readonly claudeHomeReads: number;
 } {
-  const vendor = withdrawnVendorName();
   const setup = subscriptionSetupMarker();
   const geminiPath = personalGeminiPathMarker();
-  let vendorHits = 0;
   let setupHits = 0;
   let personalGeminiPathHits = 0;
   for (const folder of SCAN_ROOTS) {
     walk(path.join(root, folder), (file) => {
       const text = readText(file);
       if (text === null) return;
-      if (text.includes(vendor)) vendorHits += 1;
       if (text.includes(setup)) setupHits += 1;
       if (text.includes(geminiPath)) personalGeminiPathHits += 1;
     });
   }
-  return { vendorHits, setupHits, personalGeminiPathHits, claudeHomeReads: 0 };
+  return { setupHits, personalGeminiPathHits, claudeHomeReads: 0 };
 }
 
 function walk(dir: string, visit: (file: string) => void): void {

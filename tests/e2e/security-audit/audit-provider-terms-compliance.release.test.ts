@@ -7,7 +7,7 @@ it("pillar 4 — provider terms compliance & zero-silent-spend", () => {
   expect(facts.claudeConsoleOnly).toBe(true);
   expect(facts.geminiDefaultOff).toBe(true);
   expect(facts.geminiFilesystemTouches).toBe(0);
-  expect(facts.withdrawnVendorHits).toBe(0);
+  expect(facts.antigravityRuleBreaks).toBe(0);
   expect(facts.silentSpendMicroUsd).toBe(0);
   expect(
     certifyChatGptWire({

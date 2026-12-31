@@ -153,7 +153,7 @@ export interface GateFacts {
   readonly claudeOk: boolean;
   readonly geminiOk: boolean;
   readonly geminiDefaultOff: boolean;
-  readonly withdrawnHits: number;
+  readonly antigravityRuleBreaks: number;
   readonly setupCommandHits: number;
   readonly personalGeminiPathHits: number;
   readonly wireOk: boolean;

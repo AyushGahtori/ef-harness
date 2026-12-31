@@ -96,7 +96,5 @@ export {
   GEMINI_POLICY_NOTICE,
   anthropicPasteRejection,
   ConnectionsManagementScreen,
-  containsForbiddenProvider,
   detectPastedKeyProvider,
-  forbiddenProviderNeedle,
 } from "./connections/index.js";

@@ -20,8 +20,6 @@ export {
   ORACLE_FAMILY_NOTE,
   PRIMARY_CARDS,
   ROLES,
-  containsForbiddenProvider,
-  forbiddenProviderNeedle,
   type RoleId,
 } from "./catalog.js";
 export { contrastRatio, meetsContrast, parseHex, relativeLuminance } from "./contrast.js";

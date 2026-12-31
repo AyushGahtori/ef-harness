@@ -238,8 +238,8 @@ function runPillar4(faults: RunOptions["faults"]): PillarVerdict {
   else evidence.push("claude-console-only");
   if (!facts.geminiDefaultOff || facts.geminiFilesystemTouches > 0) findings.push("pillar4-gemini");
   else evidence.push("gemini-off-default");
-  if (facts.withdrawnVendorHits > 0) findings.push("pillar4-withdrawn-vendor");
-  else evidence.push("zero-withdrawn-vendor");
+  if (facts.antigravityRuleBreaks > 0) findings.push("pillar4-antigravity-rules");
+  else evidence.push("antigravity-rules-kept");
   if (!facts.chatGptWireOk) findings.push("pillar4-chatgpt-wire");
   else evidence.push("chatgpt-wire-locks");
   if (facts.silentSpendMicroUsd > 0 || facts.unconsentedRequests > 0) findings.push("pillar4-silent-spend");
@@ -311,7 +311,7 @@ export class FinalSecurityPrivacyAuditSuite {
       redTeam,
       residualSecretBytes: p1.residual,
       silentSpendMicroUsd: provider.silentSpendMicroUsd,
-      withdrawnVendorHits: provider.withdrawnVendorHits,
+      antigravityRuleBreaks: provider.antigravityRuleBreaks,
       skillPinsOk: verifySkillPins(loadSkillManifest(), faults?.skillHashDrift),
       allowBuildsOk,
       hostElapsedMs: Math.round(performance.now() - started),
