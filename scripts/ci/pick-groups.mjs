@@ -4,7 +4,7 @@
 import fs from "node:fs";
 
 const groups = ["sandbox-guard", "key-storage", "launchers", "installer", "windows-other", "whole-path", "whole-path-web", "bad-model", "release-proof", "speed", "desktop-smoke", "fast", "one-at-a-time"];
-const all = [...groups.map((shard) => ({ shard, part: "" })), ...[1, 2, 3, 4].map((n) => ({ shard: "system", part: `${n}/4` }))];
+const all = [...groups.map((shard) => ({ shard, part: "" })), ...["system", "release"].flatMap((shard) => [1, 2, 3, 4].map((n) => ({ shard, part: `${n}/4` })))];
 const line = /^only:\s*(\S+)\s*$/m.exec(fs.readFileSync(".github/windows-proof-trigger", "utf8"));
 const only = process.argv[2] || line?.[1] || "";
 // Several groups may be asked for, separated by commas.

@@ -86,8 +86,10 @@ describe("a task-walk repair on disk", () => {
     // Well formed, so it is applied; the task then does nothing its requirements ask for.
     const got = await onDisk(() => ({ goal: REPAIRED, requirementIds: [], checks: [] }));
     const original = { checkpoint: got.seen.goal, file: got.seen.goal };
-    // The repaired plan is checked, refused, and never planned with; the original is back on disk.
-    expect(got.starts).toEqual([]);
+    // The repaired plan is checked and refused; the original is back on disk, and the one run that writes the task texts
+    // after the walk starts from it.
+    expect(got.starts).toEqual([original]);
+    expect(original.checkpoint).not.toBe(REPAIRED);
     expect(got.checks.at(-1)).toEqual(original);
     expect(got.end).toEqual(original);
     expect(got.tasks).toBeGreaterThan(0);

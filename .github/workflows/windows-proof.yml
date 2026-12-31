@@ -86,12 +86,24 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       # Some installer tests patch the real upstream files: the commit scripts/opencode-fork/patches.mjs names.
       - name: Fetch upstream OpenCode beside the checkout
-        if: matrix.shard == 'installer'
+        if: matrix.shard == 'installer' || matrix.shard == 'release'
         shell: bash
         run: |
           git init -q ../ef-harness-app
           git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
           git -C ../ef-harness-app checkout -q FETCH_HEAD
+      # The plugin's release tests run in the stock OpenCode. The hash is the one spikes/opencode-fusion/REPORT.md records.
+      - name: Fetch the stock OpenCode v2.4.5
+        if: matrix.shard == 'release'
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'stock-opencode'
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          curl.exe -fsSL --retry 3 -o "$folder.zip" https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-windows-x64.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash "$folder.zip" -Algorithm SHA256).Hash -ne '81c16317fe4edc8cdc550219b059cf57baa585bbf63c0233700add9eefe04c20') { throw 'the stock OpenCode has another hash than the recorded one' }
+          Expand-Archive "$folder.zip" $folder
+          "OPENCODE_V245_EXE=$folder\opencode.exe" >> $env:GITHUB_ENV
       # The packaging release test stages gitleaks from PATH, as a release machine has it.
       - name: gitleaks, for the packaging release test
         if: matrix.shard == 'release-proof'

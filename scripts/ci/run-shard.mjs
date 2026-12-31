@@ -167,15 +167,17 @@ const SHARDS = {
     "packages/ship-deploy/tests/wire/c71-wire.test.ts",
     "packages/spec-expansion/tests/contradictions/catalog-layer.test.ts",
     "packages/steering/tests/m3/durable-chain.test.ts",
+    "packages/steering/tests/router/message-router.test.ts",
     "packages/test-env/tests/orchestrator/lifecycle.system.test.ts",
     "packages/test-kit/tests/daemon-boot.test.ts",
     "packages/planner/tests/system-arch/mermaid-quoting.test.ts",
     "apps/daemon/tests/execution/install-after-build.system.test.ts",
     "apps/renderer/tests/cockpit-board/grouping-and-filters.test.ts",
   ],
-  // The two whole tiers, not file lists.
+  // The whole tiers, not file lists.
   fast: null,
   system: null,
+  release: null,
 };
 
 const TEST_NAME = /\.test\.(ts|tsx|mjs)$/;
@@ -228,8 +230,9 @@ function main([name, part]) {
   const args = [vitest, "run", "--reporter=default", "--reporter=json", "--reporter=junit", `--outputFile.json=${json}`, `--outputFile.junit=${path.join(out, `${label}.junit.xml`)}`];
   if (SHARDS[name] === null) args.push("--project", name);
   if (part) args.push(`--shard=${part}`);
-  // The whole tiers leave out what has its own job: the desktop smoke test and the one-at-a-time files.
-  const leftOut = [...SHARDS["desktop-smoke"], ...SHARDS["one-at-a-time"]].join(",");
+  // The whole tiers leave out what has its own job: the desktop smoke test, the one-at-a-time files, and every release
+  // test another group has (they are long).
+  const leftOut = [...new Set([...SHARDS["desktop-smoke"], ...SHARDS["one-at-a-time"], ...[...listed].filter((file) => file.includes(".release.test."))])].join(",");
   const env = SHARDS[name] === null ? { ...process.env, EF_LEFT_OUT: leftOut } : name === "one-at-a-time" ? { ...process.env, EF_ONE_AT_A_TIME: "1" } : process.env;
   const run = spawnSync(process.execPath, [...args, ...files], { cwd: ROOT, env, stdio: "inherit" });
   if (!fs.existsSync(json)) fail(`vitest wrote no result (exit ${run.status ?? run.signal})`);
