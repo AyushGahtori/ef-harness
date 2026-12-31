@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ProjectStateDb } from "@ef-harness/db";
+import { deleteOwnedFolder, type ProjectStateDb } from "@ef-harness/db";
 import { formatLike } from "@ef-harness/integrator";
 import { dependencyStoreRootOf, isCanonicalLockfile, type GitWorkspace } from "@ef-harness/planner";
 import { checkTyposquat, keptOutTokenNotice } from "@ef-harness/sandbox";
@@ -256,7 +256,7 @@ async function resolveLock(host: DependencyHost, manager: "pnpm" | "npm", lockNa
     });
     return fs.readFileSync(path.join(stage, lockName), "utf8");
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    deleteOwnedFolder(stage, os.tmpdir());
   }
 }
 

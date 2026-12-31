@@ -52,7 +52,7 @@ import { staticRuleViolations } from "./rule-static-checks.js";
 import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
-import { classifyEntryPoint } from "./acceptance-checks.js";
+import { classifyEntryPoint, type CheckSandbox } from "./acceptance-checks.js";
 import { pagesNobodyFinds } from "./page-links.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { exposureProblems, plannedExposure, type Exposure } from "./exposure-check.js";
@@ -528,6 +528,27 @@ export async function runLayerAAudit(
   slotPath: string,
   snapshot: RepoSnapshot,
 ): Promise<LayerAReport> {
+  const sandbox = await self.createCheckSandbox(runtime);
+  try {
+    return await layerAChecks(self, runtime, sandbox, store, runId, slotPath, snapshot);
+  } finally {
+    // The sandbox keeps a telemetry database open inside the project folder. Close it here, as the build ends the audit,
+    // so a Windows profile folder can be removed afterwards.
+    const index = self.checkSandboxes.indexOf(sandbox.engine);
+    if (index >= 0) self.checkSandboxes.splice(index, 1);
+    sandbox.engine.close();
+  }
+}
+
+async function layerAChecks(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  sandbox: CheckSandbox,
+  store: FinalAuditStore,
+  runId: string,
+  slotPath: string,
+  snapshot: RepoSnapshot,
+): Promise<LayerAReport> {
   const brownfield = brownfieldGateInput(runtime);
   const auditor = new DeterministicRepoAuditor({
     fixCostUnits: 1n,
@@ -547,7 +568,6 @@ export async function runLayerAAudit(
         : {}),
     }),
   });
-  const sandbox = await self.createCheckSandbox(runtime);
   const pkgJsonPath = path.join(slotPath, "package.json");
   const pkgScripts: Record<string, string> = fs.existsSync(pkgJsonPath)
     ? (self.parseJsonValue<{ scripts?: Record<string, string> }>(

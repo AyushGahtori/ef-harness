@@ -387,7 +387,10 @@ describe("M4: NativeWorkerLoop, foreign runtime registry, and AllowancePacingCon
       // The search result itself is in the next request, not just "3 records".
       expect(llmServer.requests[1]).toContain('\\"id\\":\\"');
       expect(llmServer.requests[1]).toContain("<data>");
-      expect(llmServer.requests[2]).toContain("The owner will not answer during this attempt");
+      // The owner does not answer mid-attempt; the worker is told where to put an unanswered question (commit e2cecb17).
+      expect(llmServer.requests[2]).toContain(
+        "Question saved for the owner (they do not answer mid-attempt). Review any related authoritative records below first. For an unstated low/medium detail, call harness.record_assumption. For a high-impact unknown (auth, billing, security, data deletion), call harness.flag_blocked instead of guessing.",
+      );
       const questions = created.stateDb.writer.all("SELECT subject FROM inbox_items WHERE kind = 'question'", []);
       expect(questions).toEqual([{ subject: "Should add accept strings?" }]);
 

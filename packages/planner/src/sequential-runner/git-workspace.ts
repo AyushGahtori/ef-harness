@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { deleteOwnedFolder, deleteOwnedFolderAsync } from "@ef-harness/db";
 import { type DependencyOptions, DependencyPool, populateWorktree } from "./dependency-pool.js";
 import { attachStage, detectPackageManager, moduleDirsIn, type PopulationResult } from "./dependency-population.js";
 import type { WorkspacePort } from "./workspace-port.js";
@@ -265,8 +266,8 @@ export class GitWorkspace implements WorkspacePort {
         throw error;
       }
     } finally {
-      fs.rmSync(stage, { recursive: true, force: true });
-      fs.promises.rm(aside, { recursive: true, force: true }).catch(() => undefined);
+      deleteOwnedFolder(stage, path.dirname(stage));
+      deleteOwnedFolderAsync(aside, path.dirname(aside)).catch(() => undefined);
       pool.release();
     }
   }
