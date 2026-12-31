@@ -1,5 +1,5 @@
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
-import { ANTIGRAVITY_NEEDS_PLANNER, ANTIGRAVITY_PLANNING_REFUSAL } from "../connections/cli-antigravity-policy.js";
+import { ANTIGRAVITY_OFF, isAntigravityAccepted } from "../connections/cli-antigravity-policy.js";
 import { runStopSignal } from "../pipeline/run-stop.js";
 import crypto from "node:crypto";
 import type { TelemetryDb } from "@ef-harness/db";
@@ -102,7 +102,7 @@ import {
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
 } from "../connections/usage-and-keys.js";
-import { CLI_COMMAND_CATALOG, RETIRED_CHATGPT_MODELS, RETIRED_SUBSCRIPTION_MODELS, SUBSCRIPTION_DEFAULT_MODELS, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
+import { antigravityModelForEffort, CLI_COMMAND_CATALOG, RETIRED_CHATGPT_MODELS, RETIRED_SUBSCRIPTION_MODELS, SUBSCRIPTION_DEFAULT_MODELS, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
 import { runCliTurn, CliTurnError } from "../connections/cli-structured-turn.js";
 import {
   NativeOAuthTurnError,
@@ -1363,9 +1363,9 @@ export class ModelGateway {
       const configuredRoute = this.resolveConfiguredRouteForRole(role);
       const allowPaidFallback = readConnectionRouting(this.connectionsCtx?.broker).allowPaidFallback === true;
 
-      // Antigravity takes whole coding tasks only (never a single step), so no role is answered by it, and no paid key stands in.
-      if (configuredRoute?.kind === "cli" && configuredRoute.id === "antigravity") {
-        throw new ModelGatewayError(role === "worker" ? ANTIGRAVITY_PLANNING_REFUSAL : ANTIGRAVITY_NEEDS_PLANNER, "unsupported_provider");
+      // Antigravity answers only once its warning was accepted, and no paid key stands in for that.
+      if (configuredRoute?.kind === "cli" && configuredRoute.id === "antigravity" && !isAntigravityAccepted(this.connectionsCtx?.broker)) {
+        throw new ModelGatewayError(ANTIGRAVITY_OFF, "unsupported_provider");
       }
       if (configuredRoute && configuredRoute.kind === "cli" && isSubscriptionCliId(configuredRoute.id)) {
         try {
@@ -2416,13 +2416,14 @@ export class ModelGateway {
     const broker = this.connectionsCtx?.broker;
     const routing = readConnectionRouting(broker);
     const connDef = routing.connectionDefaults[`cli:${cliId}`];
-    const model = subscriptionModel(cliId, route.model && route.model !== "default" ? route.model : connDef?.model);
-    const effort: ReasoningEffortLevel =
+    const saved = subscriptionModel(cliId, route.model && route.model !== "default" ? route.model : connDef?.model);
+    const chosen: ReasoningEffortLevel | undefined =
       (input.reasoningEffort as ReasoningEffortLevel | undefined) ??
       (this.chosenEffort(role, input.taskProfile?.kind) as ReasoningEffortLevel | undefined) ??
       route.effort ??
-      connDef?.effort ??
-      "high";
+      connDef?.effort;
+    const effort: ReasoningEffortLevel = chosen ?? "high";
+    const model = cliId === "antigravity" && chosen ? antigravityModelForEffort(saved, chosen) : saved;
 
     const layout = this.layoutForCall(role, rawInput, 60_000);
     const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });

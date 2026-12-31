@@ -294,7 +294,19 @@ export interface AskOwner {
     taskId: string;
     attemptId: string;
     epoch: number;
-  }): Promise<{ mailboxId: string }>;
+  }): Promise<{ mailboxId: string; message?: string }>;
+}
+
+export interface AssumptionRecorder {
+  record(input: {
+    topic: string;
+    assumption: string;
+    impact: string;
+    kbQuery?: string;
+    projectId: string;
+    taskId: string;
+    attemptId: string;
+  }): Promise<{ ok: boolean; message: string }>;
 }
 
 export interface DisputeTest {
@@ -343,7 +355,8 @@ export interface DependencyIntent {
 }
 
 export interface DependencyIntentAppender {
-  append(intent: DependencyIntent): Promise<{ intentId: string }>;
+  /** `message` is set when the request was answered at once: whether the package is now installed, and what to do. */
+  append(intent: DependencyIntent): Promise<{ intentId: string; ok?: boolean; message?: string }>;
 }
 
 export interface BlockedReporter {
@@ -471,6 +484,7 @@ export interface AttemptMcpDependencies {
   codeLookup: CodeLookup;
   telemetry: ProgressTelemetry;
   dependencyIntents: DependencyIntentAppender;
+  assumptions?: AssumptionRecorder;
   blocked: BlockedReporter;
   snapshot: WorktreeSnapshotter;
   readSets: ReadSetStore;

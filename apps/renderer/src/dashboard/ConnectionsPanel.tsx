@@ -835,7 +835,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
         {/* Instant 1-Click Seamless Toggle Bar between Subscriptions, CLIs, APIs & Local */}
         {allTargets.length > 0 ? (
           <div className="ef-conn-switcher-row">
-            {allTargets.filter((item) => item.key !== "cli:antigravity").map((item) => {
+            {allTargets.map((item) => {
               const isSelected = activeKey === item.key;
               const def = routing.connectionDefaults[item.key];
               const model = def?.model || item.defaultModel;
@@ -1161,16 +1161,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                        {cli.status === "ready" && cli.id === "antigravity" ? (
-                          // Antigravity codes whole tasks only, so it can be chosen for Workers and nothing else.
-                          <button
-                            type="button"
-                            className={`ef-btn ${routing.roleRoutes.worker?.id === "antigravity" ? "primary-cyan" : ""}`}
-                            onClick={() => void handleUpdateRoleRoute("worker", { kind: "cli", id: cli.id, model: chosenModel, effort: chosenEffort })}
-                          >
-                            {routing.roleRoutes.worker?.id === "antigravity" ? "✓ Coding Workers use it" : "Use for Coding Workers"}
-                          </button>
-                        ) : cli.status === "ready" ? (
+                        {cli.status === "ready" ? (
                           <button
                             type="button"
                             className={`ef-btn ${isActive ? "primary-cyan" : ""}`}
@@ -1209,7 +1200,10 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                     checked={optedIn}
                                     onChange={(e) => void handleCliOptIn(cli, e.target.checked)}
                                   />
-                                  <span>I understand and opt in to driving my own unmodified {cli.displayName}</span>
+                                  <span>
+                                    {cli.id === "antigravity" ? "I have read this, I accept the risk: use my own unmodified " : "I understand and opt in to driving my own unmodified "}
+                                    {cli.displayName}
+                                  </span>
                                 </label>
                               </div>
                             ) : null}
@@ -1374,22 +1368,6 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                 );
               })}
 
-              {/* Honest Policy Info Card for Google Antigravity */}
-              {catalog.clis.some((cli) => cli.id === "antigravity") ? null : (
-              <div className="ef-card" style={{ borderColor: "var(--efd-border-strong)", opacity: 0.92 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <div>
-                    <strong style={{ fontSize: 14, color: "var(--efd-text)" }}>Google Antigravity (Consumer Subscription)</strong>
-                    <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 3 }}>
-                      Google prohibits third-party tools from proxying Antigravity consumer OAuth quotas and suspends accounts that do. To keep your Google account safe, use a <strong>Google Gemini API Key</strong> (AI Studio / Vertex) or your own opt-in unmodified <strong>Gemini CLI</strong> above.
-                    </div>
-                  </div>
-                  <button type="button" className="ef-btn" onClick={() => setSubTab("keys")}>
-                    Use Gemini API Key →
-                  </button>
-                </div>
-              </div>
-              )}
             </div>
           </div>
         </div>
@@ -1612,7 +1590,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     value={selectedKey}
                     options={[
                       { value: "__global__", label: "Use Active Global Backend" },
-                      ...allTargets.filter((t) => role.id === "worker" || t.key !== "cli:antigravity").map((t) => ({
+                      ...allTargets.map((t) => ({
                         value: t.key,
                         disabled: !t.ready,
                         label: `${t.label} (${t.billingLabel})${!t.ready ? " — setup needed" : ""}`,

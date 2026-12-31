@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { ANTIGRAVITY_NEEDS_PLANNER } from "./cli-antigravity-policy.js";
+import { ANTIGRAVITY_NOTICE_VERSION, ANTIGRAVITY_SETTINGS_KEY, clearAntigravityRefusal, isAntigravityAccepted } from "./cli-antigravity-policy.js";
 import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -202,16 +202,12 @@ function createPkcePair(): { readonly verifier: string; readonly challenge: stri
   return { verifier, challenge };
 }
 
-/** Where the owner's "yes, use it" for Antigravity CLI is stored, in the shape the Gemini one has. */
-export const ANTIGRAVITY_SETTINGS_KEY = "ef_antigravity_cli_opt_in";
-const ANTIGRAVITY_NOTICE_VERSION = 1;
-
 /** True when the owner turned this CLI on, or it needs no turning on. */
 export function isCliOptedIn(ctx: Pick<ConnectionKeyContext, "broker">, id: SubscriptionCliId): boolean {
   if (!CLI_COMMAND_CATALOG[id].requiresOptIn) return true;
-  const key = id === "gemini" ? geminiCli.SETTINGS_KEY : ANTIGRAVITY_SETTINGS_KEY;
+  if (id === "antigravity") return isAntigravityAccepted(ctx.broker);
   try {
-    const row = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", [key]) as
+    const row = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", [geminiCli.SETTINGS_KEY]) as
       | { value?: unknown }
       | undefined;
     if (typeof row?.value !== "string") return false;
@@ -473,6 +469,7 @@ export function setGeminiOptInRpc(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     [antigravity ? ANTIGRAVITY_SETTINGS_KEY : geminiCli.SETTINGS_KEY, payload],
   );
+  if (antigravity) clearAntigravityRefusal();
   return { ok: true, optedIn };
 }
 
@@ -480,14 +477,6 @@ export function setConnectionRoutingRpc(
   ctx: ConnectionKeyContext,
   params: Record<string, unknown>,
 ): ReturnType<typeof writeConnectionRouting> {
-  const isAntigravity = (route: RouteTarget | null | undefined): boolean => route?.kind === "cli" && route.id === "antigravity";
-  const roles = (params.roleRoutes && typeof params.roleRoutes === "object" ? params.roleRoutes : {}) as Record<string, RouteTarget | null>;
-  if (
-    isAntigravity(params.activeBackend as RouteTarget | null | undefined) ||
-    Object.entries(roles).some(([role, route]) => role !== "worker" && isAntigravity(route))
-  ) {
-    throw new Error(ANTIGRAVITY_NEEDS_PLANNER);
-  }
   const next = writeConnectionRouting(ctx.broker, {
     ...(params.activeBackend !== undefined
       ? { activeBackend: params.activeBackend as RouteTarget | null }
@@ -553,13 +542,8 @@ export async function runCliSmokeTestRpc(
   const model = typeof params.model === "string" && params.model.trim().length > 0 ? params.model.trim() : spec.defaultModel;
   const effort = (typeof params.effort === "string" ? params.effort : "low") as ReasoningEffortLevel;
 
-  if (cliId === "antigravity") {
-    // No test message: it would be a model turn that is not a coding task.
-    const probe = await probeSubscriptionCli(cliId, { optedIn: true });
-    return probe.signedIn
-      ? { ok: true, cliId, model, effort, elapsedMs: 0, text: "Installed and signed in. No test message is sent: Antigravity only takes whole coding tasks." }
-      : { ok: false, cliId, failureClass: "auth_required", message: probe.authDetail, hint: probe.authDetail };
-  }
+  // The owner asked for this test: an earlier quota or refusal is tried again, once.
+  if (cliId === "antigravity") clearAntigravityRefusal();
 
   try {
     const res = await runCliTurn({

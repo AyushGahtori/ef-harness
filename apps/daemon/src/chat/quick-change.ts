@@ -16,6 +16,8 @@ import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/build-coordinator-support.js";
 import { attemptConnection } from "../execution/build-coordinator-task.js";
 import { commandIn } from "../execution/build-coordinator-verify.js";
+import { resetAntigravityBuild } from "../execution/antigravity-build.js";
+import { runAntigravityJob } from "../execution/antigravity-job.js";
 import { runCodingWorker } from "../execution/coding-run.js";
 import { META_PACKAGE_INSTALL, typeErrors } from "../execution/project-setup.js";
 import { rankFiles, codeFiles } from "../lanes/look.js";
@@ -584,7 +586,7 @@ async function change(input: QuickChangeInput): Promise<string> {
   build.stopped = false;
   build.paused = false;
   try {
-    const { target, driver, workerModel, workerEffort } = await attemptConnection(build, runtime, attemptId, task, 1);
+    const { target, connection, driver, workerModel, workerEffort } = await attemptConnection(build, runtime, attemptId, task, 1);
     if (target.kind === "none") return `${target.reason} Nothing was changed.`;
     slots.branch(branch, base);
     slot = await slots.checkout(branch, `quick-${id}`);
@@ -595,30 +597,51 @@ async function change(input: QuickChangeInput): Promise<string> {
     seedAttempt(scratch, { taskId, attemptId, title, model: workerModel ?? driver.model, slot, base, now: build.now() });
     const unguarded = await noRunReason(build, runtime, slot);
     say(`Changing ${files.join(", ")}`);
-    const run = await runCodingWorker(build, { ...runtime, stateDb: scratch }, driver, title, {
-      git: slots,
-      projectId: runtime.projectId,
-      sandboxEngine: sandbox.engine,
-      sandboxArtifacts: sandbox.artifacts,
-      worktreePath: slot,
-      taskId,
-      featureId: task.featureId,
-      attemptId,
-      attemptNumber: 1,
-      epoch: 1,
-      baseCommitSha: base,
-      title,
-      brief,
-      writeScope: files,
-      requirements: [],
-      level: task.level,
-      ...(unguarded === null
-        ? {}
-        : { runRefused: `Not run: ${unguarded}. Do not try to run anything; make the change by editing the files.` }),
-      ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
-    });
+    const own = { ...runtime, stateDb: scratch };
+    const runRefused = unguarded === null ? undefined : `Not run: ${unguarded}. Do not try to run anything; make the change by editing the files.`;
+    let stop: string | null;
+    if (target.kind === "subscription" && target.id === "antigravity") {
+      resetAntigravityBuild(build);
+      stop = (
+        await runAntigravityJob(build, own, {
+          git: slots,
+          taskId,
+          featureId: task.featureId,
+          attemptId,
+          worktreePath: slot,
+          writeScope: files,
+          baseCommit: base,
+          title,
+          brief,
+          connection,
+          ...(runRefused === undefined ? {} : { runRefused }),
+        })
+      ).stop;
+    } else {
+      const run = await runCodingWorker(build, own, driver, title, {
+        git: slots,
+        projectId: runtime.projectId,
+        sandboxEngine: sandbox.engine,
+        sandboxArtifacts: sandbox.artifacts,
+        worktreePath: slot,
+        taskId,
+        featureId: task.featureId,
+        attemptId,
+        attemptNumber: 1,
+        epoch: 1,
+        baseCommitSha: base,
+        title,
+        brief,
+        writeScope: files,
+        requirements: [],
+        level: task.level,
+        ...(runRefused === undefined ? {} : { runRefused }),
+        ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
+      });
+      stop = run.stop?.message ?? null;
+    }
     if (build.stopped || build.paused) return "Stopped. Nothing was changed.";
-    if (run.stop) return `${run.stop.message} Nothing was changed.`;
+    if (stop !== null) return `${stop} Nothing was changed.`;
     const sha = slots.commitAll(slot, `${plan ? "feat" : "fix"}: ${title}`);
     if (sha === null) return `I looked at ${files.join(", ")} and made no change. Say more about what is wrong or where you see it.`;
 

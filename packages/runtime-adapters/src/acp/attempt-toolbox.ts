@@ -12,10 +12,9 @@ import { attemptSiblingPaths, type HarnessRunEngine, type LocalArtifactManager }
 /**
  * The toolbox a worker gets through its per-attempt MCP lease.
  *
- * Only four tools are leased (`kb.get`, `kb.search`, `harness.run`, `harness.read_result`) and all
- * four answer from the kernel: knowledge reads the project `state.db`, `harness.run` executes in the
- * sandboxed worktree, and `harness.read_result` reads the artifact the command produced. Every other
- * port keeps the callable-idle shape so an unleased tool is rejected by the server's lease check
+ * `kb.get`, `kb.search`, `harness.run` and `harness.read_result` answer from the kernel: knowledge reads the project `state.db`, `harness.run` executes in the
+ * sandboxed worktree, and `harness.read_result` reads the artifact the command produced. A caller may
+ * pass `ports` for more tools. Every other port keeps the callable-idle shape so an unleased tool is rejected by the server's lease check
  * instead of blowing up with a `TypeError` deep inside a dependency.
  */
 
@@ -28,7 +27,7 @@ function sqlAll(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = [
 function epochAuthority(db: ProjectStateDb, expectedEpoch: number, attemptId: string): EpochAuthority {
   return {
     async assertCurrentEpoch(input): Promise<void> {
-      const row = sqlAll(db, "SELECT epoch, state, task FROM attempts WHERE id = ?", [input.attemptId])[0];
+      const row = sqlAll(db, "SELECT epoch, state, task, runtime FROM attempts WHERE id = ?", [input.attemptId])[0];
       if (row === undefined) throw new LeaseFencedError();
       // The caller's epoch must match both the lease this toolbox was built for and the attempt row.
       if (input.epoch !== expectedEpoch) throw new LeaseFencedError();
@@ -36,7 +35,8 @@ function epochAuthority(db: ProjectStateDb, expectedEpoch: number, attemptId: st
       if (String(row.state ?? "") !== "running") throw new LeaseFencedError();
       if (input.attemptId !== attemptId) throw new LeaseFencedError();
       // `task_runtime.epoch` is the canonical task-level fence; when the row exists it must agree.
-      const task = typeof row.task === "string" ? row.task : null;
+      // A merge or repair attempt is not an attempt of its task: the task's own counter does not fence it.
+      const task = typeof row.task === "string" && row.runtime !== "merge" ? row.task : null;
       if (task !== null) {
         const runtime = sqlAll(db, "SELECT epoch, holder_attempt FROM task_runtime WHERE task = ?", [task])[0];
         if (runtime !== undefined) {
@@ -88,6 +88,14 @@ function commandRunner(
         unsandboxedOptIn: false,
         ...(result.artifactId.length > 0 ? { artifactId: result.artifactId } : {}),
       };
+    },
+  };
+}
+
+function refusedRunner(worktreePath: string, reason: string): AttemptCommandRunner {
+  return {
+    async run(input) {
+      return { command: input.command, cwd: input.cwd ?? worktreePath, exitCode: 1, summary: reason, tier: "none", provider: null, unsandboxedOptIn: false };
     },
   };
 }
@@ -172,6 +180,10 @@ export interface AttemptToolboxInput {
   readonly worktreePath: string;
   readonly engine: HarnessRunEngine;
   readonly artifacts: LocalArtifactManager;
+  /** The answers to tools beyond the four above, bound by the caller to this attempt and no other. */
+  readonly ports?: Partial<Pick<AttemptMcpDependencies, "dependencyIntents" | "askOwner" | "disputeTest" | "blocked" | "assumptions">>;
+  /** Why `harness.run` runs nothing, when it must not. */
+  readonly runRefused?: string;
 }
 
 export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDependencies {
@@ -182,7 +194,8 @@ export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDepe
     // Kernel knowledge service: versioned reads, edge read-sets and FTS ranking, with sealed nodes
     // filtered in SQL and again in the service.
     knowledge: bindKnowledgeService(bindKnowledgeGraph(input.stateDb), bindKnowledgeSearch(input.stateDb)),
-    runner: commandRunner(input.engine, input.worktreePath, ownedArtifactIds),
+    runner: input.runRefused === undefined ? commandRunner(input.engine, input.worktreePath, ownedArtifactIds) : refusedRunner(input.worktreePath, input.runRefused),
     artifacts: artifactReader(input.artifacts, input.projectId, ownedArtifactIds),
+    ...input.ports,
   });
 }

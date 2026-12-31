@@ -19,7 +19,7 @@ import {
   type CliFailureClass,
   type CliOutputRingBuffer,
 } from "./cli-output-log.js";
-import { ANTIGRAVITY_MAX_WORKERS, ANTIGRAVITY_PLANNING_REFUSAL } from "./cli-antigravity-policy.js";
+import { antigravityRefusal, noteAntigravityRefusal } from "./cli-antigravity-policy.js";
 
 /**
  * Runs a headless structured turn (Discovery, Research, Architecture, Feature Planning, Task Authoring,
@@ -240,11 +240,11 @@ export function classifyCliFailure(input: {
     if (/\b403\b|permission[_ ]denied|terms of service|account[^\n]{0,40}(?:suspended|disabled|banned)|violat/.test(lower)) {
       return {
         failureClass: "account_refused",
-        hint: `Google refused this request for your account. EF has stopped using ${input.cliDisplayName}. Check your account with Google, or choose another AI for Workers.`,
+        hint: `Google refused this request for your account. EF has stopped using ${input.cliDisplayName}. Check your account with Google, or choose another AI.`,
         retryAfterMs: null,
       };
     }
-    if (/resource_exhausted|out of quota|quota (?:is )?(?:exceeded|exhausted|reached)|exhausted your [^\n]{0,40}quota|\b429\b|rate limit|too many requests/.test(lower)) {
+    if (/resource_exhausted|out of quota|quota (?:is )?(?:exceeded|exhausted|reached)|exhausted your [^\n]{0,40}quota/.test(lower)) {
       return {
         failureClass: "quota_exhausted",
         hint: `${input.cliDisplayName} hit its plan allowance limit. Switch to another connection in EF Center → Connections or wait for reset.`,
@@ -685,7 +685,11 @@ async function executeSingleAttempt(
   const runId = `cli-${request.cliId}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const model = request.model && request.model.trim().length > 0 ? request.model.trim() : spec.defaultModel;
   const effort: ReasoningEffortLevel = request.effort ?? "high";
-  const cwd = request.cwd && fs.existsSync(request.cwd) ? request.cwd : process.cwd();
+    // A single answer from `agy` is asked in an empty folder of EF's own, with no MCP file: there is nothing to explore.
+  const cwd =
+    request.cliId === "antigravity" && request.mode !== "worker"
+      ? answerFolder()
+      : request.cwd && fs.existsSync(request.cwd) ? request.cwd : process.cwd();
   // Most CLIs print nothing while the model is still writing, and a long document takes minutes at high effort.
   const timeoutMs = request.timeoutMs ?? (request.mode === "worker" ? 900_000 : 600_000);
   const stallTimeoutMs = request.stallTimeoutMs ?? 300_000;
@@ -695,7 +699,7 @@ async function executeSingleAttempt(
   let schemaJson: string | undefined;
   if (request.responseSchema && !compatFallback) {
     schemaJson = JSON.stringify(request.responseSchema);
-    if (request.cliId === "codex") {
+    if (request.cliId === "codex" || (request.cliId === "antigravity" && request.mode !== "worker")) {
       const tmpDir = path.join(os.tmpdir(), "ef-harness-cli-schemas");
       fs.mkdirSync(tmpDir, { recursive: true });
       tempSchemaFile = path.join(tmpDir, `${runId}.schema.json`);
@@ -717,6 +721,7 @@ async function executeSingleAttempt(
     if (!finalPrompt.includes("Return ONLY")) finalPrompt += schemaNote;
   }
   if (request.mode === "worker" && spec.workerPromptNote) finalPrompt += `\n\n${spec.workerPromptNote}`;
+  if (request.mode !== "worker" && spec.structuredPromptNote) finalPrompt += `\n\n${spec.structuredPromptNote}`;
   const stdinText = spec.encodeStdin ? spec.encodeStdin(finalPrompt) : finalPrompt;
   const sessionArgs = { resumeId: resume?.conversationId, newConversationId, usageFilePath };
 
@@ -1166,6 +1171,20 @@ async function executeSingleAttempt(
   }
 }
 
+let emptyFolder: string | undefined;
+/** One per EF process, private to this user, so a conversation is resumed where it began. */
+function answerFolder(): string {
+  if (!emptyFolder || !fs.existsSync(emptyFolder)) emptyFolder = fs.mkdtempSync(path.join(os.tmpdir(), "ef-agy-answer-"));
+  return emptyFolder;
+}
+
+/** After a quota or refusal no further `agy` is started, whatever the job. */
+function refusedAlready(cliId: SubscriptionCliId): void {
+  const refused = cliId === "antigravity" ? antigravityRefusal() : null;
+  if (refused === null) return;
+  throw new CliTurnError({ message: refused.message, failureClass: refused.kind, hint: refused.message, runId: `cli-antigravity-stopped-${Date.now().toString(36)}` });
+}
+
 const billingByBinary = new Map<string, { readonly perToken: boolean; readonly at: number }>();
 
 /** `claude auth status` names how it is signed in; a failed read counts as a plan. */
@@ -1228,15 +1247,7 @@ function remember(request: CliTurnRequest, result: CliTurnResult): void {
  */
 export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult> {
   const spec = CLI_COMMAND_CATALOG[request.cliId];
-  // The one door every CLI turn goes through: see `cli-antigravity-policy.ts`.
-  if (request.cliId === "antigravity" && request.mode !== "worker") {
-    throw new CliTurnError({
-      message: ANTIGRAVITY_PLANNING_REFUSAL,
-      failureClass: "account_refused",
-      hint: ANTIGRAVITY_PLANNING_REFUSAL,
-      runId: `cli-antigravity-refused-${Date.now().toString(36)}`,
-    });
-  }
+  refusedAlready(request.cliId);
   const effectivePath = await buildRefreshedEnvPath();
   const resolvedBinary =
     request.binaryOverride ?? (await resolveCliBinary(spec.binaries, effectivePath));
@@ -1251,15 +1262,11 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
     });
   }
 
-  const release = await acquireCliSlot(
-    request.cliId,
-    request.cliId === "antigravity"
-      ? Math.min(ANTIGRAVITY_MAX_WORKERS, request.maxConcurrency ?? spec.defaultMaxConcurrency)
-      : (request.maxConcurrency ?? spec.defaultMaxConcurrency),
-    request.signal,
-  );
+  const release = await acquireCliSlot(request.cliId, request.maxConcurrency ?? spec.defaultMaxConcurrency, request.signal);
 
   try {
+    // It may have been refused while this one waited its turn.
+    refusedAlready(request.cliId);
     let compatFallback = false;
     let resume = resumeFor(
       request,
@@ -1283,6 +1290,21 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
         if (!(error instanceof CliTurnError)) throw error;
         if (error.listCostUsd > 0 && (await isBilled())) lostUsd += error.listCostUsd;
         error.billedCostUsd = lostUsd;
+
+        // A quota or refusal is never retried around: Antigravity is done until the owner acts. A short rate limit waits
+        // below like every connection's, and counts as a quota only when it does not pass.
+        if (request.cliId === "antigravity") {
+          const kind =
+            error.failureClass === "account_refused"
+              ? "account_refused"
+              : error.failureClass === "quota_exhausted" || (error.failureClass === "rate_limited" && rateRetries >= 2)
+                ? "quota_exhausted"
+                : null;
+          if (kind !== null) {
+            const message = noteAntigravityRefusal(kind, error.message);
+            throw new CliTurnError({ message, failureClass: kind, hint: message, runId: error.runId, exitCode: error.exitCode });
+          }
+        }
 
         // The conversation is gone: start once more, in full.
         if (error.conversationGone && resume) {

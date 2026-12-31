@@ -1,7 +1,8 @@
 // Checks the real Antigravity CLI does a whole coding task the way EF Harness gives it one. Run on the machine that
 // has `agy`, signed in:
-//   node scripts/dev/agy-live-check.mjs
-// Two small turns on gemini-4-hydrogen-medium, in a throwaway git repository in TEMP that is removed afterwards.
+//   node scripts/dev/agy-live-check.mjs             two small coding turns on gemini-4-hydrogen-medium
+//   node scripts/dev/agy-live-check.mjs --planning  two small single answers with a schema on gemini-4-hydrogen-high
+// Each runs in a throwaway folder in TEMP that is removed afterwards.
 // Set AGY_BIN when `agy` is somewhere else.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -9,7 +10,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-const MODEL = "gemini-4-hydrogen-medium";
+const PLANNING = process.argv.includes("--planning");
+const MODEL = PLANNING ? "gemini-4-hydrogen-high" : "gemini-4-hydrogen-medium";
 const LIMIT_MS = 180_000;
 
 function findAgy() {
@@ -40,10 +42,11 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef agy check "));
 const git = (...args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }).stdout?.trim() ?? "";
 
 /** One message, started the way EF starts it: a whole task, one NDJSON line on stdin, `--conversation` to go on. */
-function turn({ prompt, conversation }) {
-  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "accept-edits"];
+function turn({ prompt, conversation, schema }) {
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", schema ? "plan" : "accept-edits"];
   args.push("--print-timeout", "0", "--disable-slash-commands", "--model", MODEL);
   if (conversation) args.push("--conversation", conversation);
+  if (schema) args.push("--json-schema", schema);
   return new Promise((resolve) => {
     const child = spawn(agy, args, { cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
@@ -86,6 +89,7 @@ function turn({ prompt, conversation }) {
         ok,
         why,
         tools,
+        response: String(result?.response ?? ""),
         cached: sum("cache_read_tokens"),
         fresh: sum("input_tokens"),
         output: sum("output_tokens"),
@@ -141,35 +145,69 @@ function show(label, result) {
   return edits.length;
 }
 
-try {
-  git("init", "-q");
-  git("-c", "user.name=check", "-c", "user.email=check@example.invalid", "commit", "-qm", "start", "--allow-empty");
-  await new Promise((resolve) => mcp.listen(0, "127.0.0.1", resolve));
-  fs.mkdirSync(path.join(root, ".agents"));
-  fs.writeFileSync(
-    path.join(root, ".agents", "mcp_config.json"),
-    JSON.stringify({ mcpServers: { "ef-harness": { serverUrl: `http://127.0.0.1:${mcp.address().port}/mcp`, headers: { Authorization: "Bearer check" } } } }),
-  );
-
-  const first = await turn({
-    prompt:
-      "Write add.mjs exporting a function add(a, b) that returns their sum, and add.test.mjs that checks it with node:assert. Only write and edit files; do not run any command. Then reply DONE.",
-  });
-  const made = show("task", first);
-  report(first.ok && made > 0 && fs.existsSync(path.join(root, "add.mjs")), "whole task writes its files", first.ok ? "" : first.why);
-
-  if (first.id) {
-    const second = await turn({
-      conversation: first.id,
-      prompt: 'EF\'s checks rejected your work:\nadd("2", "3") must return 5, not "23".\nYour files are still in the folder. Fix them.',
-    });
-    const fixed = show("after the rejection", second);
-    report(second.ok && fixed > 0, "rejection is fixed in the same conversation", second.ok ? "" : second.why);
+/** Planning and review: one answer each, from an empty folder, the second in the same conversation. */
+async function planning() {
+  const schema = path.join(os.tmpdir(), `${path.basename(root)}.schema.json`);
+  fs.writeFileSync(schema, JSON.stringify({ type: "object", properties: { answer: { type: "number" } }, required: ["answer"], additionalProperties: false }));
+  const note = "\nAnswer from this message only. Do not use any tools. Return ONLY one JSON object with a number field named answer.";
+  const parsed = (text) => {
+    try {
+      return JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, "")).answer;
+    } catch {
+      return undefined;
+    }
+  };
+  const tokens = (result) => `${result.fresh} new and ${result.cached} cached input tokens, ${result.output} output tokens`;
+  const check = (name, result, expected) => {
+    const pass = result.ok && parsed(result.response) === expected;
+    report(pass, name, pass ? tokens(result) : `${result.ok ? safe(result.response) || "empty reply" : result.why} (${tokens(result)})`);
+  };
+  try {
+    const first = await turn({ schema, prompt: `What is 2 + 3?${note}` });
+    check("answer follows the schema", first, 5);
+    if (!first.id) return report(false, "resumed turn", "the first turn gave no conversation id");
+    const second = await turn({ schema, conversation: first.id, prompt: `Add 4 to that.${note}` });
+    check("resumed turn", second, 9);
     report(second.id === first.id && second.cached > 0, "the cache is reused", second.id === first.id ? `${second.cached} tokens read from cache` : "a different conversation");
-  } else {
-    report(false, "rejection is fixed in the same conversation", "the first turn gave no conversation id");
+    report(fs.readdirSync(root).length === 0, "nothing was written to the folder");
+  } finally {
+    fs.rmSync(schema, { force: true });
   }
-  console.log(`INFO  .agents/mcp_config.json ${mcpCalls > 0 ? "was read: agy called the MCP server" : "was NOT used: agy never called the MCP server"}`);
+}
+
+try {
+  if (PLANNING) {
+    await planning();
+  } else {
+    git("init", "-q");
+    git("-c", "user.name=check", "-c", "user.email=check@example.invalid", "commit", "-qm", "start", "--allow-empty");
+    await new Promise((resolve) => mcp.listen(0, "127.0.0.1", resolve));
+    fs.mkdirSync(path.join(root, ".agents"));
+    fs.writeFileSync(
+      path.join(root, ".agents", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "ef-harness": { serverUrl: `http://127.0.0.1:${mcp.address().port}/mcp`, headers: { Authorization: "Bearer check" } } } }),
+    );
+
+    const first = await turn({
+      prompt:
+        "Write add.mjs exporting a function add(a, b) that returns their sum, and add.test.mjs that checks it with node:assert. Only write and edit files; do not run any command. Then reply DONE.",
+    });
+    const made = show("task", first);
+    report(first.ok && made > 0 && fs.existsSync(path.join(root, "add.mjs")), "whole task writes its files", first.ok ? "" : first.why);
+
+    if (first.id) {
+      const second = await turn({
+        conversation: first.id,
+        prompt: 'EF\'s checks rejected your work:\nadd("2", "3") must return 5, not "23".\nYour files are still in the folder. Fix them.',
+      });
+      const fixed = show("after the rejection", second);
+      report(second.ok && fixed > 0, "rejection is fixed in the same conversation", second.ok ? "" : second.why);
+      report(second.id === first.id && second.cached > 0, "the cache is reused", second.id === first.id ? `${second.cached} tokens read from cache` : "a different conversation");
+    } else {
+      report(false, "rejection is fixed in the same conversation", "the first turn gave no conversation id");
+    }
+    console.log(`INFO  .agents/mcp_config.json ${mcpCalls > 0 ? "was read: agy called the MCP server" : "was NOT used: agy never called the MCP server"}`);
+  }
 } finally {
   mcp.close();
   mcp.closeAllConnections();

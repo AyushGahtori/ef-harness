@@ -15,8 +15,9 @@ import { decisionSection } from "../pipeline/owner-answers.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
 import { composeAttemptBase, git as runGit, type AttemptBase } from "./attempt-base.js";
+import { runAntigravityJob } from "./antigravity-job.js";
 import type { BuildCoordinator, BuildRunOptions } from "./build-coordinator.js";
-import { randomHex, sqlRun, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { randomHex, sqlRun, taskGoal, type PlannedTaskRow } from "./build-coordinator-support.js";
 import { attemptConnection } from "./build-coordinator-task.js";
 import { runCodingWorker } from "./coding-run.js";
 import { pauseForModel } from "./coding-failures.js";
@@ -448,10 +449,27 @@ export async function runMergeWorker(
     return null;
   }
   const task: PlannedTaskRow = { ...input.owner, level: input.level ?? "L3" };
-  const { target, workerEffort, driver } = await attemptConnection(self, runtime, input.attemptId, task, 1);
+  const { target, workerEffort, connection, driver } = await attemptConnection(self, runtime, input.attemptId, task, 1);
   if (target.kind === "none") {
     pauseForModel(self, runtime, target.reason);
     return null;
+  }
+  // Antigravity is never one step of EF's worker: it takes the conflicted or broken folder as a whole job.
+  if (target.kind === "subscription" && target.id === "antigravity") {
+    const run = await runAntigravityJob(self, runtime, {
+      git,
+      taskId: input.owner.taskId,
+      featureId: input.owner.featureId,
+      attemptId: input.attemptId,
+      worktreePath: input.slot,
+      writeScope: input.files,
+      baseCommit: input.ours,
+      title: input.title ?? "Resolve a merge conflict",
+      brief: input.brief,
+      connection,
+    });
+    if (run.stop !== null) pauseForModel(self, runtime, run.stop);
+    return run.blocked;
   }
   const sandbox = await self.createCheckSandbox(runtime);
   const run = await runCodingWorker(self, runtime, driver, task.title, {
@@ -481,7 +499,7 @@ function mergeBrief(files: readonly string[], related: readonly PlannedTaskRow[]
     "Resolve a merge conflict. Two finished pieces of work changed the same files.",
     `Conflicted files (they contain git markers): ${files.join(", ")}`,
     "Edit only these files. The result must keep what BOTH sides do and every export of both sides, with no markers left.",
-    ...(related.length > 0 ? [`Work that touched these files: ${related.map((task) => task.title).join("; ")}`] : []),
+    ...(related.length > 0 ? [`Work that touched these files: ${related.map((task) => taskGoal(task).replaceAll("\n", " ")).join("; ")}`] : []),
     ...(problem !== "" ? [`Your previous try was rejected: ${problem}`] : []),
     "When the files are right, submit.",
   ].join("\n");

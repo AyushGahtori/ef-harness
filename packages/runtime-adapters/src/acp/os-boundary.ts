@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import os from "node:os";
 import net from "node:net";
-import { AttemptMcpServer, type AttemptMcpDependencies } from "@ef-harness/mcp-server";
+import { AttemptMcpServer, type AttemptMcpDependencies, type McpToolName } from "@ef-harness/mcp-server";
 import { AllowlistProxyServer, PORT_LEASE_MAX, PORT_LEASE_MIN, type PortLease } from "@ef-harness/sandbox";
 import { DeterministicSupervisionPolicyEngine } from "../core/policy.js";
 import type { SupervisionContext as CoreSupervisionContext } from "../core/policy.js";
@@ -103,7 +103,7 @@ export interface AttemptMcpLeaseInput {
   readonly baseCommit: string;
   readonly goal: string;
   readonly writeScope: readonly string[];
-  readonly tools: readonly ("kb.get" | "kb.search" | "harness.run" | "harness.read_result")[];
+  readonly tools: readonly McpToolName[];
   /**
    * Real toolbox ports for the leased tools. When omitted the lease answers `null` for every call,
    * which is only acceptable for a probe: the daemon always passes the kernel-backed toolbox.

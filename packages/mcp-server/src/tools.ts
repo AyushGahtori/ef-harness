@@ -362,7 +362,7 @@ export const TOOL_REGISTRATIONS: readonly RegisteredTool[] = [
           args.criterionId === undefined
             ? await ctx.deps.askOwner.askOwner(base)
             : await ctx.deps.askOwner.askOwner({ ...base, criterionId: args.criterionId });
-        return finishPlain(ctx, "harness.ask_owner", ctx.text({ mailboxId: sent.mailboxId, routedTo: "task_author" }));
+        return finishPlain(ctx, "harness.ask_owner", ctx.text({ mailboxId: sent.mailboxId, routedTo: "task_author", ...(sent.message === undefined ? {} : { message: sent.message }) }));
       });
     },
   }),
@@ -417,12 +417,13 @@ export const TOOL_REGISTRATIONS: readonly RegisteredTool[] = [
   }),
   defineTool({
     name: "harness.request_dependency",
-    description: "Append a structured dependency intent for the integrator. Does not install packages.",
+    description: "Ask for an npm package that is missing from package.json. Never run a package manager yourself: the answer says whether it is now installed.",
     schema: z
       .object({
         pkg: z.string().min(1),
-        range: z.string().min(1),
+        range: z.string().min(1).optional(),
         reason: z.string().min(1),
+        dev: z.boolean().optional(),
       })
       .strict(),
     call: async (ctx, args) => {
@@ -431,11 +432,38 @@ export const TOOL_REGISTRATIONS: readonly RegisteredTool[] = [
           taskId: ctx.lease.taskId,
           attemptId: ctx.lease.attemptId,
           packageName: args.pkg,
-          versionRange: args.range,
+          versionRange: args.range ?? "",
           rationale: args.reason,
-          devOnly: false,
+          devOnly: args.dev === true,
         });
-        return finishPlain(ctx, "harness.request_dependency", ctx.text({ intentId: appended.intentId }));
+        const answer = appended.message === undefined ? { intentId: appended.intentId } : { ok: appended.ok === true, message: appended.message };
+        return finishPlain(ctx, "harness.request_dependency", ctx.text(answer));
+      });
+    },
+  }),
+  defineTool({
+    name: "harness.record_assumption",
+    description: "Record a low- or medium-impact implementation assumption, only after the knowledge base had no decision, contract or rule on it. High-impact assumptions are refused.",
+    schema: z
+      .object({
+        topic: z.string().min(1),
+        assumption: z.string().min(1),
+        impact: z.enum(["low", "medium", "high"]),
+        kbQuery: z.string().optional(),
+      })
+      .strict(),
+    call: async (ctx, args) => {
+      return guarded(ctx, "harness.record_assumption", async () => {
+        const answer = (await ctx.deps.assumptions?.record({
+          topic: args.topic,
+          assumption: args.assumption,
+          impact: args.impact,
+          ...(args.kbQuery === undefined ? {} : { kbQuery: args.kbQuery }),
+          projectId: ctx.lease.projectId,
+          taskId: ctx.lease.taskId,
+          attemptId: ctx.lease.attemptId,
+        })) ?? { ok: false, message: "Assumptions are not recorded on this attempt." };
+        return finishPlain(ctx, "harness.record_assumption", ctx.text(answer));
       });
     },
   }),

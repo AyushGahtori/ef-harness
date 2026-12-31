@@ -1,8 +1,6 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
-import { antigravityBuild, antigravityChosenForWorkers, antigravityFollowUp, readAntigravityConversation, refuseAntigravity, saveAntigravityConversation } from "./antigravity-build.js";
-import { CliTurnError } from "../connections/cli-structured-turn.js";
-import { readConnectionRouting } from "../connections/routing-settings.js";
+import { antigravityFollowUp, readAntigravityConversation, saveAntigravityConversation } from "./antigravity-build.js";
 import type { ForeignRuntimeKey } from "./foreign-runtime-registry.js";
 import { testFileOf } from "@ef-harness/planner";
 import { repoProfile } from "@ef-harness/brownfield";
@@ -14,6 +12,7 @@ import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import { stackOverviewOf } from "./stack-overview.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
+import { antigravityDispatch, antigravityStopped, antigravityTools, antigravityUnusable } from "./antigravity-job.js";
 import { grantedManifests } from "./dependency-grant.js";
 import { alreadyFits } from "./already-fits.js";
 import crypto from "node:crypto";
@@ -380,6 +379,10 @@ export async function runSingleTask(
     // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
     // proof, and candidate verification.
     const sandbox = await self.createCheckSandbox(runtime);
+    const antigravity = target.kind === "subscription" && target.id === "antigravity";
+    const own = antigravity
+      ? antigravityTools(self, runtime, { git, taskId: task.taskId, featureId: task.featureId, attemptId, worktreePath, writeScope: task.writeScope })
+      : null;
     const mcpLease = await runtimeAcp.openAttemptMcpLease({
       projectId: runtime.projectId,
       taskId: task.taskId,
@@ -389,7 +392,7 @@ export async function runSingleTask(
       baseCommit: baseCommitSha,
       goal: taskGoal(task),
       writeScope: task.writeScope,
-      tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
+      tools: own?.tools ?? ["kb.get", "kb.search", "harness.run", "harness.read_result"],
       dependencies: runtimeAcp.createAttemptToolbox({
         stateDb: runtime.stateDb,
         projectId: runtime.projectId,
@@ -399,6 +402,7 @@ export async function runSingleTask(
         worktreePath,
         engine: sandbox.engine,
         artifacts: sandbox.artifacts,
+        ...(own === null ? {} : { ports: own.ports }),
       }),
     });
     releaseMcp = () => mcpLease.close();
@@ -411,10 +415,9 @@ export async function runSingleTask(
 
     // A local or subscription model is reached by EF's own worker only. Antigravity is the other way round: it is
     // never one step of EF's worker, so it takes the whole task itself.
-    const antigravity = target.kind === "subscription" && target.id === "antigravity";
     if (antigravity || (probe.activeRuntime !== "worker-loop" && probe.activeRuntime !== "antigravity" && target.kind !== "local" && target.kind !== "subscription")) {
       const foreignRuntime: ForeignRuntimeKey = antigravity ? "antigravity" : (probe.activeRuntime as ForeignRuntimeKey);
-      const stopped = antigravity ? antigravityBuild(self).refused : null;
+      const stopped = antigravity ? antigravityUnusable(self) : null;
       if (stopped !== null) {
         return holdForModel(self, runtime, task.taskId, { reason: "antigravity_stopped", scope: "build", message: stopped });
       }
@@ -426,18 +429,12 @@ export async function runSingleTask(
         dispatched = await dispatchForeignRuntimeAttempt({
         runtime: foreignRuntime,
         ...(antigravity
-          ? {
-              antigravityOptIn: antigravityChosenForWorkers(self),
-              antigravity: {
-                conversation: readAntigravityConversation(runtime, task.taskId),
-                followUp: antigravityFollowUp(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId)),
-                maxConcurrency: self.opts.getBroker() ? readConnectionRouting(self.opts.getBroker()!).connectionDefaults["cli:antigravity"]?.maxConcurrency : undefined,
-                signal: AbortSignal.any([self.stopSignal(), antigravityBuild(self).abort.signal]),
-                onConversation: (conversation: { readonly id: string; readonly model: string }) => saveAntigravityConversation(runtime, task.taskId, conversation),
-                onToolStep: (model: string, name: string, args: Record<string, unknown>) =>
-                  self.opts.onToolCall?.({ taskId: task.taskId, model, name, args }),
-              },
-            }
+          ? antigravityDispatch(self, {
+              taskId: task.taskId,
+              conversation: readAntigravityConversation(runtime, task.taskId),
+              followUp: antigravityFollowUp(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId)),
+              onConversation: (conversation) => saveAntigravityConversation(runtime, task.taskId, conversation),
+            })
           : {}),
         attemptId,
         taskId: task.taskId,
@@ -488,12 +485,7 @@ export async function runSingleTask(
           return { taskId: task.taskId, outcome: "held" };
         }
         const said = error instanceof Error ? error.message : String(error);
-        const kind = error instanceof CliTurnError ? error.failureClass : null;
-        // Google's quota or refusal ends it for this build: no retry, and the owner is told why.
-        if (kind === "quota_exhausted" || kind === "account_refused" || kind === "auth_required" || kind === "binary_not_found") {
-          refuseAntigravity(self, `EF stopped using Antigravity for this build. ${said}`);
-        }
-        const refused = antigravityBuild(self).refused;
+        const refused = antigravityStopped(self, error);
         if (refused !== null) {
           return holdForModel(self, runtime, task.taskId, { reason: "antigravity_stopped", scope: "build", message: refused });
         }
@@ -503,6 +495,7 @@ export async function runSingleTask(
         return { taskId: task.taskId, outcome: tried <= 1 ? "retry" : "failed" };
       }
       sessionId = dispatched.sessionId;
+      blockedBecause = own?.blocked() ?? blockedBecause;
 
       if (adapterRef.current !== null && sessionId !== null) {
         const inspected = adapterRef.current.inspect(sessionId) as unknown as {

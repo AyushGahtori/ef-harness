@@ -1,6 +1,7 @@
 // Each CLI's coding turn against a stand-in that writes a file and prints that CLI's own output format. The formats were
 // captured from codex 0.180.0, claude 2.1.358, copilot 1.0.129, gemini 0.74.1, opencode 1.19.6 (each run against a local
 // fake model server) and agy 1.5.25. Cursor's is what the parser already assumed.
+import { clearAntigravityRefusal } from "../cli-antigravity-policy.js";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -9,7 +10,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertAttemptContainment } from "../../execution/build-coordinator-support.js";
 import { dispatchForeignRuntimeAttempt, type ForeignRuntimeDispatchInput } from "../../execution/foreign-runtime-registry.js";
 import {
-  CLI_COMMAND_CATALOG,
   SUBSCRIPTION_CLI_IDS,
   parseAntigravityModelsOutput,
   probeSubscriptionCli,
@@ -325,8 +325,6 @@ describe("Antigravity CLI", () => {
     expect(call!.argv).toEqual(expect.arrayContaining(["--mode", "accept-edits", "--model", "gemini-4-hydrogen-high"]));
     expect(call!.argv).not.toContain("--dangerously-skip-permissions");
     expect(call!.argv).not.toContain("--effort");
-    // Planning turns are not coding tasks: refused before anything is started.
-    await expect(runCliTurn(request("antigravity", {}, { mode: "structured" }))).rejects.toThrow("only be used for coding whole tasks");
   });
 
   it("accepts a finished turn without words, and fails no result, a bad model and a spent quota with their own class", async () => {
@@ -344,8 +342,9 @@ describe("Antigravity CLI", () => {
     await expect(turn({ conversation_id: "", status: "ERROR", response: "", error: "invalid model selection x" }, 1)).rejects.toMatchObject({
       hint: expect.stringContaining("does not serve this model"),
     });
-    await expect(turn({ status: "ERROR", response: "", error: "RESOURCE_EXHAUSTED: quota exceeded" }, 1)).rejects.toMatchObject({ failureClass: "quota_exhausted" });
     await expect(turn({ status: "ERROR", response: "", error: "You are not signed in." }, 1)).rejects.toMatchObject({ failureClass: "auth_required" });
+    await expect(turn({ status: "ERROR", response: "", error: "RESOURCE_EXHAUSTED: quota exceeded" }, 1)).rejects.toMatchObject({ failureClass: "quota_exhausted" });
+    clearAntigravityRefusal();
   });
 
   it("is not probed before opt-in, then reads version, sign-in and models", async () => {
@@ -353,6 +352,25 @@ describe("Antigravity CLI", () => {
     const card = await probeSubscriptionCli("antigravity", { optedIn: true, refreshedPath: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
     expect(card).toMatchObject({ status: "ready", version: "1.5.25", signedIn: true, models: ["gemini-4-hydrogen-high", "claude-opus-5-5-low"] });
     expect(parseAntigravityModelsOutput("Fetching available models...\r\ngemini-helium-xhigh\tHelium\r\n")).toEqual(["gemini-helium-xhigh"]);
+  });
+
+  it("waits out a short rate limit, and stops for good only when it does not pass", async () => {
+    clearAntigravityRefusal();
+    const log = path.join(dir, "rate-limit.log");
+    const limited = () =>
+      runCliTurn(
+        request("antigravity", {
+          STAND_IN_OUT: jsonl({ event: "result", result: { status: "ERROR", response: "", error: "429 Too Many Requests, retry after 0" } }),
+          STAND_IN_EXIT: "1",
+          STAND_IN_LOG: log,
+        }),
+      );
+    const starts = () => readFileSync(log, "utf8").trim().split("\n").length;
+    await expect(limited()).rejects.toMatchObject({ failureClass: "quota_exhausted" });
+    expect(starts()).toBe(3);
+    await expect(limited()).rejects.toMatchObject({ failureClass: "quota_exhausted" });
+    expect(starts()).toBe(3);
+    clearAntigravityRefusal();
   });
 
   it("codes in the worktree through the runtime dispatch, only when turned on, and resumes for a repair", async () => {

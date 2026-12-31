@@ -3,6 +3,7 @@
  * itself. A rejection goes back into the same conversation, and a refusal by Google ends its use for the build.
  */
 import { isCliOptedIn } from "../connections/connections-hub-rpc.js";
+import { clearAntigravityRefusal } from "../connections/cli-antigravity-policy.js";
 import { resolveEffectiveRouteForRole } from "../connections/routing-settings.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
@@ -25,6 +26,7 @@ export function antigravityBuild(self: BuildCoordinator): BuildState {
 /** A new run may try it again. */
 export function resetAntigravityBuild(self: BuildCoordinator): void {
   builds.delete(self);
+  clearAntigravityRefusal();
 }
 
 export function refuseAntigravity(self: BuildCoordinator, reason: string): void {

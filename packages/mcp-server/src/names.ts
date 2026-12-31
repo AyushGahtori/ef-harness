@@ -5,6 +5,7 @@ export const HARNESS_TOOL_NAMES = [
   "harness.dispute_test",
   "harness.report_progress",
   "harness.request_dependency",
+  "harness.record_assumption",
   "harness.submit_candidate",
   "harness.run",
   "harness.read_log",

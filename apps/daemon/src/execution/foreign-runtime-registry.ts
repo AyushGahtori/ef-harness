@@ -389,7 +389,7 @@ async function probeAntigravity(optedIn: boolean): Promise<ForeignRuntimeProbeEn
     message: !optedIn
       ? "Antigravity CLI is off until you turn it on in Connections."
       : installed
-        ? "Antigravity CLI found. It codes whole tasks only."
+        ? "Antigravity CLI found."
         : "Antigravity CLI is not installed.",
   };
 }

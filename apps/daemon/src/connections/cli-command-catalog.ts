@@ -126,6 +126,8 @@ export interface CliCommandSpec {
   readonly encodeStdin?: (prompt: string) => string;
   /** Added to every worker prompt. */
   readonly workerPromptNote?: string;
+  /** Appended to a single-answer prompt, for a CLI that would rather go and do things. */
+  readonly structuredPromptNote?: string;
   readonly streamFormat: "stream_json" | "json" | "text";
   readonly buildStructuredArgs: (input: CliStructuredArgsInput) => readonly string[];
   readonly buildWorkerArgs: (input: CliWorkerArgsInput) => readonly string[];
@@ -227,6 +229,7 @@ function antigravityArgs(
   model: string | undefined,
   effort: ReasoningEffortLevel | undefined,
   resumeId: string | undefined,
+  schemaFilePath?: string,
 ): string[] {
   const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", mode];
   args.push("--print-timeout", "0", "--disable-slash-commands");
@@ -234,7 +237,20 @@ function antigravityArgs(
   // An id that already names its effort must not be contradicted by a second setting.
   if (effort && effort !== "off" && !(model && /-(?:low|medium|high|xhigh)$/.test(model))) args.push("--effort", effort);
   if (resumeId) args.push("--conversation", resumeId);
+  // A file, never the text: Windows limits the command line.
+  if (schemaFilePath) args.push("--json-schema", schemaFilePath);
   return args;
+}
+
+/**
+ * An `agy` model id names its effort, so a role's effort picks the sibling id (`gemini-4-hydrogen-low`). A model
+ * with no such sibling is left as chosen.
+ */
+export function antigravityModelForEffort(model: string, effort: ReasoningEffortLevel): string {
+  const named = /^(gemini-.+)-(low|medium|high|xhigh)$/.exec(model);
+  if (!named || effort === "off") return model;
+  const wanted = `${named[1]!}-${effort === "max" ? "xhigh" : effort}`;
+  return ANTIGRAVITY_MODELS.includes(wanted) ? wanted : model;
 }
 
 export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandSpec>> = {
@@ -620,8 +636,10 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     encodeStdin: (prompt) => `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`,
     workerPromptNote:
       "Only write and edit files. Do not run any shell command: it is refused and can end your turn. EF Harness runs the checks itself.",
-    buildStructuredArgs({ model, effort, resumeId }) {
-      return antigravityArgs("plan", model, effort, resumeId);
+    structuredPromptNote:
+      "Answer from this message only. Do not use any tools, do not read or write any file and do not run any command: your reply is the whole result.",
+    buildStructuredArgs({ model, effort, resumeId, schemaFilePath }) {
+      return antigravityArgs("plan", model, effort, resumeId, schemaFilePath);
     },
     buildWorkerArgs({ model, effort, resumeId }) {
       return antigravityArgs("accept-edits", model, effort, resumeId);
