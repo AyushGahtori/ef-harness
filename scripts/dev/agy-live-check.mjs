@@ -150,12 +150,17 @@ async function planning() {
   const schema = path.join(os.tmpdir(), `${path.basename(root)}.schema.json`);
   fs.writeFileSync(schema, JSON.stringify({ type: "object", properties: { answer: { type: "number" } }, required: ["answer"], additionalProperties: false }));
   const note = "\nAnswer from this message only. Do not use any tools. Return ONLY one JSON object with a number field named answer.";
+  // With a schema agy sends its own answer and then the checked one in the same reply. The last one counts, as in EF.
   const parsed = (text) => {
-    try {
-      return JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, "")).answer;
-    } catch {
-      return undefined;
+    const plain = text.replace(/^\s*```(?:json)?|```\s*$/g, "");
+    for (let at = plain.indexOf("{"); at >= 0; at = plain.indexOf("{", at + 1)) {
+      try {
+        return JSON.parse(plain.slice(at)).answer;
+      } catch {
+        // Not where the last one starts.
+      }
     }
+    return undefined;
   };
   const tokens = (result) => `${result.fresh} new and ${result.cached} cached input tokens, ${result.output} output tokens`;
   const check = (name, result, expected) => {

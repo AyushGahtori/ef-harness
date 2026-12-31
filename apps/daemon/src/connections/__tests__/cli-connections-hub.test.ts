@@ -100,6 +100,16 @@ describe("Connections Hub — CLI catalog, failure classification, redaction & r
     expect(extractJsonFromCliText("not json at all")).toEqual({ ok: false });
   });
 
+  it("takes the last of whole answers in a row, and never a piece of a cut-off one", () => {
+    // Seen live from `agy --json-schema`: its own answer, then the checked one.
+    expect(extractJsonFromCliText('{"answer": 5} {"answer":5}')).toEqual({ ok: true, value: { answer: 5 } });
+    expect(extractJsonFromCliText('{"a": {"b": "x } {"}}{"a":{"b":"y"}}')).toEqual({ ok: true, value: { a: { b: "y" } } });
+    expect(extractJsonFromCliText('Here it is: {"tasks": [{"n": 1}]}\n{"tasks":[{"n":1},{"n":2}]}')).toEqual({ ok: true, value: { tasks: [{ n: 1 }, { n: 2 }] } });
+    expect(extractJsonFromCliText('{"a": {"b": 1}')).toEqual({ ok: false });
+    expect(extractJsonFromCliText('{"a": {"b": 1}, "c": {"d": 2}')).toEqual({ ok: false });
+    expect(extractJsonFromCliText('{"a": 1} {"a": {"b": 2}')).toEqual({ ok: false });
+  });
+
   it("strips ANSI escapes and redacts secrets in the CLI terminal ring buffer", () => {
     const clean = stripAnsiAndRedact(
       "\u001b[32mAuth sk-ant-secretkey1234567890 Bearer eyJhbGciOiJIUzI1NiJ9.abcdefghijklmno\u001b[0m",

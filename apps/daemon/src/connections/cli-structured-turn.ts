@@ -582,6 +582,23 @@ function isEventStream(stdout: string): boolean {
 }
 
 /**
+ * The last of several whole objects in a row. `agy --json-schema` sends the model's own answer and then the checked one
+ * in the same reply. What comes before must itself be whole, so a piece of a cut-off answer is never taken for one.
+ */
+function lastOfWholeObjects(text: string): unknown {
+  for (let at = text.indexOf("{"); at >= 0; at = text.indexOf("{", at + 1)) {
+    try {
+      const value = JSON.parse(text.slice(at)) as unknown;
+      const before = text.slice(0, at).trim();
+      return at === text.indexOf("{") || (before.endsWith("}") && lastOfWholeObjects(before) !== undefined) ? value : undefined;
+    } catch {
+      // Not where the last one starts.
+    }
+  }
+  return undefined;
+}
+
+/**
  * Extracts a JSON object/array from raw CLI text (handles plain JSON, fenced ```json blocks,
  * or prose wrapping a JSON object).
  */
@@ -610,6 +627,8 @@ export function extractJsonFromCliText(text: string): { readonly ok: true; reado
       // Try array scan
     }
   }
+  const last = lastOfWholeObjects(trimmed);
+  if (last !== undefined) return { ok: true, value: last };
   const firstArr = trimmed.indexOf("[");
   const lastArr = trimmed.lastIndexOf("]");
   if (firstArr >= 0 && lastArr > firstArr) {
