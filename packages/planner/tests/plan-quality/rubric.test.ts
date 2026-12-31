@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { RUBRIC_CRITERIA, parseTaskMarkdown, scorePlan, scoreTask } from "../../src/plan-quality/index.js";
+import { RUBRIC_CRITERIA, comparableLines, parseTaskMarkdown, scorePlan, scoreTask } from "../../src/plan-quality/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const gold = fs.readFileSync(path.join(here, "../fixtures/gold/tasks-003-005.md"), "utf8");
@@ -90,6 +90,12 @@ describe("plan-quality rubric", () => {
     const failures = plan.tasks[0]!.failures.join("\n");
     expect(failures).toMatch(/shared with more than 3 other tasks|generic phrase/);
     expect(failures).toMatch(/paths: .*(too broad|overlaps)/);
+  });
+
+  it("does not count the link to the task list as text the tasks share, but counts any other repeated line", () => {
+    const compared = (line: string): string => comparableLines(parseTaskMarkdown(`${genericTask(1, "Swipe")}\n\n${line}`)[0]!).join("\n");
+    expect(compared("Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).")).not.toContain("index:");
+    expect(compared("Index: every task of this plan follows the same steps.")).toContain("index: every task");
   });
 
   describe("single criteria", () => {

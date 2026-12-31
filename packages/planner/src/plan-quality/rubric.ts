@@ -208,10 +208,13 @@ function normalizeLine(line: string): string {
   return line.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** Lines worth comparing across tasks: bullets and prose, not headings or short fragments. */
+/** The link back to the task list. EF writes the same one into every task file; it says nothing about the task. */
+const INDEX_LINK = /^Index: \[IMPLEMENTATION_TASKS\.md\]\([^)]*\)\.?$/;
+
+/** Lines worth comparing across tasks: bullets and prose, not headings, short fragments or the link to the index. */
 export function comparableLines(task: ParsedTask): string[] {
   return task.lines
-    .filter((line) => !line.startsWith("#") && line.length >= 24)
+    .filter((line) => !line.startsWith("#") && line.length >= 24 && !INDEX_LINK.test(line))
     .map(normalizeLine);
 }
 
