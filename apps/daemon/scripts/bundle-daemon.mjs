@@ -10,8 +10,6 @@ const DAEMON_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const REPO_ROOT = path.resolve(DAEMON_DIR, "..", "..");
 export const BUNDLE_DIR = path.join(DAEMON_DIR, "dist-bundle");
 export const BUNDLE_ENTRY_NAME = "harnessd.mjs";
-/** The backend itself. The entry stays small so it runs before this is read and compiled. */
-export const BUNDLE_APP_NAME = "harnessd-app.mjs";
 
 /**
  * esbuild is not a declared dependency of the daemon; it is installed in the workspace store and hoisted there. Resolve it
@@ -187,7 +185,7 @@ export function buildDaemonDist({ daemonDir = DAEMON_DIR, run = spawnSync, statF
 /** Builds both outputs: the daemon and the startup-probe worker it spawns from its own folder. */
 export async function bundleDaemon({ outDir = BUNDLE_DIR, daemonDir = DAEMON_DIR, skipBuild = false } = {}) {
   // The old bundle goes first: a run that fails must not leave one for a launcher to start.
-  for (const name of [BUNDLE_ENTRY_NAME, BUNDLE_APP_NAME, "startup-probe-worker.js", "l0-scan-worker.js"]) fs.rmSync(path.join(outDir, name), { force: true });
+  for (const name of [BUNDLE_ENTRY_NAME, "startup-probe-worker.js", "l0-scan-worker.js"]) fs.rmSync(path.join(outDir, name), { force: true });
   if (!skipBuild) buildDaemonDist({ daemonDir });
   const { build } = loadEsbuild();
   fs.mkdirSync(outDir, { recursive: true });
@@ -206,16 +204,15 @@ export async function bundleDaemon({ outDir = BUNDLE_DIR, daemonDir = DAEMON_DIR
   // The bundle is built from the compiled dist/ (the same code the unbundled launch runs), so it is only as fresh as dist.
   // It is used only when newer than dist/bootstrap/harnessd-main.js (see the launchers).
   const distEntry = path.join(daemonDir, "dist", "bootstrap", "harnessd-main.js");
-  const distBundleEntry = path.join(daemonDir, "dist", "bootstrap", "bundle-entry.js");
   const distWorker = path.join(daemonDir, "dist", "bootstrap", "startup-probe-worker.js");
   const distL0Worker = path.join(daemonDir, "dist", "bootstrap", "l0-scan-worker.js");
-  for (const file of [distEntry, distBundleEntry, distWorker, distL0Worker]) {
+  for (const file of [distEntry, distWorker, distL0Worker]) {
     if (!fs.existsSync(file)) throw new Error(`dist is not built (${file} is missing): run pnpm --filter @ef-harness/daemon build first`);
   }
   await build({
     ...common,
     entryPoints: [distEntry],
-    outfile: path.join(outDir, BUNDLE_APP_NAME),
+    outfile: path.join(outDir, BUNDLE_ENTRY_NAME),
   });
   // The worker keeps its .js name: startup-probe-runner.ts resolves "./startup-probe-worker.js" next to the daemon.
   await build({
@@ -229,17 +226,10 @@ export async function bundleDaemon({ outDir = BUNDLE_DIR, daemonDir = DAEMON_DIR
     entryPoints: [distL0Worker],
     outfile: path.join(outDir, "l0-scan-worker.js"),
   });
-  // Last: launchers look for the entry, so it appears only when everything it loads is there.
-  await build({
-    ...common,
-    entryPoints: [distBundleEntry],
-    outfile: path.join(outDir, BUNDLE_ENTRY_NAME),
-  });
   return {
     outDir,
     outputs: [
       path.join(outDir, BUNDLE_ENTRY_NAME),
-      path.join(outDir, BUNDLE_APP_NAME),
       path.join(outDir, "startup-probe-worker.js"),
       path.join(outDir, "l0-scan-worker.js"),
     ],

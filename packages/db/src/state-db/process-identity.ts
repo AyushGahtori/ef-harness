@@ -30,31 +30,27 @@ let startTimeReaderForTests: StartTimeReader | undefined;
  */
 export function setProcessStartTimeReaderForTests(reader: StartTimeReader | undefined): void {
   startTimeReaderForTests = reader;
-  shared[OWN_QUERY] = undefined;
+  ownStartTimeQuery = undefined;
 }
 
-/**
- * This process's own start-time query, shared by every caller on this thread. A query that got no answer is not kept.
- * Held on globalThis: the bundle's small entry and the code it loads each carry a copy of this module.
- */
-const OWN_QUERY = Symbol.for("ef-harness.own-start-time-query");
-const shared = globalThis as { [OWN_QUERY]?: Promise<string | null> | undefined };
+/** This process's own start-time query, shared by every caller on this thread. A query that got no answer is not kept. */
+let ownStartTimeQuery: Promise<string | null> | undefined;
 
 /**
  * This process's own OS start time, asked once and without blocking. Null when the OS cannot answer; the next call asks
  * again, and currentProcessIdentity keeps its synchronous query and `local:` fallback.
  */
 export function resolveOwnProcessStartTime(): Promise<string | null> {
-  const running = shared[OWN_QUERY];
-  if (running) return running;
-  const query: Promise<string | null> = queryStartTimeAsync(process.pid)
-    .catch(() => null)
-    .then((value) => {
-      if (value === null && shared[OWN_QUERY] === query) shared[OWN_QUERY] = undefined;
-      return value;
-    });
-  shared[OWN_QUERY] = query;
-  return query;
+  if (!ownStartTimeQuery) {
+    const query: Promise<string | null> = queryStartTimeAsync(process.pid)
+      .catch(() => null)
+      .then((value) => {
+        if (value === null && ownStartTimeQuery === query) ownStartTimeQuery = undefined;
+        return value;
+      });
+    ownStartTimeQuery = query;
+  }
+  return ownStartTimeQuery;
 }
 
 /** The pid and start time of one process, as one thread hands them to another. */
@@ -80,7 +76,7 @@ export function seedProcessIdentity(seed: ProcessIdentitySeed): boolean {
 /** Test seam (no production caller): forgets the cached identity and the shared query, as a new process would. */
 export function resetProcessIdentityForTests(): void {
   cachedIdentity = undefined;
-  shared[OWN_QUERY] = undefined;
+  ownStartTimeQuery = undefined;
 }
 
 export function currentProcessIdentity(): ProcessIdentity {
@@ -153,7 +149,7 @@ let windowsCommandRunnerForTests: WindowsCommandRunner | undefined;
  */
 export function setWindowsCommandRunnerForTests(runner: WindowsCommandRunner | undefined): void {
   windowsCommandRunnerForTests = runner;
-  shared[OWN_QUERY] = undefined;
+  ownStartTimeQuery = undefined;
 }
 
 /**
@@ -301,7 +297,7 @@ let windowsAsyncRunnerForTests: AsyncWindowsCommandRunner | undefined;
 /** Test seam (no production caller) for the asynchronous Windows runner. Pass undefined to restore the real runner. */
 export function setAsyncWindowsCommandRunnerForTests(runner: AsyncWindowsCommandRunner | undefined): void {
   windowsAsyncRunnerForTests = runner;
-  shared[OWN_QUERY] = undefined;
+  ownStartTimeQuery = undefined;
 }
 
 /**

@@ -180,6 +180,6 @@ const told = path.join(work, "told.log");
 const out = fs.openSync(told, "w");
 await backend(profile, "cached told", { ...kept, NODE_DEBUG_NATIVE: "COMPILE_CACHE" }, true, out);
 fs.closeSync(out);
-for (const line of fs.readFileSync(told, "utf8").split("\n").filter((l) => /harnessd(-app)?\.mjs/.test(l))) {
-  console.log(`BOOT ${line.replace(/(file:\/\/|[A-Z]:)\S*harnessd(-app)?\.mjs/g, "the bundle$2").replace(/(from|to) \S+/g, "$1 ...")}`);
+for (const line of fs.readFileSync(told, "utf8").split("\n").filter((l) => l.includes("harnessd.mjs"))) {
+  console.log(`BOOT ${line.replace(/(file:\/\/|[A-Z]:)\S*harnessd\.mjs/g, "the bundle").replace(/(from|to) \S+/g, "$1 ...")}`);
 }

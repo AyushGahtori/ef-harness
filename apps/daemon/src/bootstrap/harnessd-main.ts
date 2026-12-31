@@ -15,7 +15,6 @@ import { readDaemonLock } from "./process-lock.js";
 import { buildStamp, defaultPipePath, defaultProfileDir, lockFilePath, readyFilePath } from "./paths.js";
 import { isProcessAlive } from "./ready-file.js";
 import { installShutdownSignals } from "./signals.js";
-import { startupTrace } from "./startup-trace.js";
 
 /**
  * The reason this process is about to exit non-zero, kept so the final `process_exit_nonzero` line names it. A fatal exit
@@ -188,7 +187,6 @@ export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): 
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const profileDir = env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env);
   installHarnessdCrashHandlers(profileDir);
-  startupTrace(profileDir, "main: code loaded");
   // The same query boot-line.ts began; started here for a launch it does not recognise.
   void resolveOwnProcessStartTime();
   // The installed app carries Git, npm and pnpm in `harnessd/tools`, one folder above this bundle.

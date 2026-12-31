@@ -746,7 +746,6 @@ export class HarnessDaemon {
     }
     this.startupPhase = "acquire_lock";
     this.acquireLock();
-    startupTrace(this.opts.profileDir, "lock taken");
     // The pipe answers hello before any database work, so a slow open or migration never looks like a dead backend.
     let openGate = (): void => {};
     this.startupGate = new Promise<void>((resolve) => {
@@ -761,7 +760,6 @@ export class HarnessDaemon {
     writeSessionToken(tokenFile, this.token);
     try {
       await this.listenWithRetry();
-      startupTrace(this.opts.profileDir, "pipe listening");
     } catch (error) {
       // The pipe is another backend's: it keeps the token its clients read.
       if (before !== null) writeSessionToken(tokenFile, before);
@@ -781,7 +779,6 @@ export class HarnessDaemon {
     // Writing an owner row needs this process's start time. It was asked for when the backend began to load; when the OS
     // could not answer, the open below asks again itself, as it always has.
     const startTime = await resolveOwnProcessStartTime();
-    startupTrace(this.opts.profileDir, "own start time answered");
     if (this.stopped) return; // A stop during the wait gave the lock back: no job may be sent.
     const identity = startTime === null ? undefined : { pid: process.pid, processStartTime: startTime };
     if (identity !== undefined) seedProcessIdentity(identity);
@@ -1515,7 +1512,6 @@ export class HarnessDaemon {
       // The databases are still opening, so this start can still fail. A launcher keeps waiting for the outcome.
       ...(this.startupGate === null ? {} : { starting: true }),
     });
-    startupTrace(this.opts.profileDir, "hello answered");
     this.touchIdle();
     this.scheduleStartupProbes();
     setImmediate(this.releaseRecovery);
