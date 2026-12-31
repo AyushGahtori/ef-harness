@@ -150,6 +150,11 @@ export async function certifySlo1WorkersDb(dbPath: string): Promise<DbSloResult>
     const walStalls = walBytes > 64 * 1024 * 1024 ? 1 : 0;
     const peakRss = Math.max(rssBefore, peakRssMb());
     const judged = judgeDb(samples, busy, walStalls, peakRss);
+    if (!judged.pass) {
+      // One slow round of the eight, or all of them: a pause of the disk, or the queue itself.
+      const rounds = Array.from({ length: DB_ROUNDS }, (_, round) => Math.max(...samples.slice(round * DB_WORKERS, (round + 1) * DB_WORKERS)).toFixed(0));
+      judged.detail.push(`slowest write of each round: ${rounds.join(", ")} ms`);
+    }
     return { samples, busy, walStalls, peakRssMb: peakRss, ...judged };
   } finally {
     await queue.drainAndClose();

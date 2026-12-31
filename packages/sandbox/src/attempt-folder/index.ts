@@ -12,8 +12,8 @@ export {
   removeTreeWithRetry,
 } from "./checkout.js";
 export type { DisposeAttemptFolderOptions } from "./checkout.js";
-export { detachedRemovalAvailable, scheduleAttemptTreeRemoval } from "./detached-removal.js";
-export type { DetachedRemoval, DetachedRemovalOptions } from "./detached-removal.js";
+export { detachedRemovalAvailable, scheduleAttemptTreeRemoval, startAttemptTreeRemover } from "./detached-removal.js";
+export type { AttemptTreeRemover, DetachedRemoval, DetachedRemovalOptions } from "./detached-removal.js";
 export type {
   AttemptFingerprints,
   AttemptMarker,

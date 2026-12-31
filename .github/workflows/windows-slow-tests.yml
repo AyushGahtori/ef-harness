@@ -44,5 +44,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: The slow build inside its busy group
         run: node scripts/ci/spawn-times.mjs --group 3/4 ef-spec-
-      - name: Time the slow tests and the whole Antigravity run, one at a time, with what ran in between and which stayed
+      - name: Time the slow tests and the whole Antigravity run, one at a time, with what ran in between
         run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts

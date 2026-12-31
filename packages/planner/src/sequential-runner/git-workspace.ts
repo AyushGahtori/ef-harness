@@ -20,6 +20,8 @@ import {
   releaseAttemptFolderMarks,
   removeTreeWithRetry,
   scheduleAttemptTreeRemoval,
+  startAttemptTreeRemover,
+  type AttemptTreeRemover,
   type DetachedRemoval,
 } from "@ef-harness/sandbox";
 
@@ -116,9 +118,17 @@ export class GitWorkspace implements WorkspacePort {
   /** Renamed-out attempt trees this instance handed to a detached removal. dispose() waits for exactly these. */
   private readonly detachedTrash = new Map<string, DetachedRemoval>();
   private readonly pool: DependencyPool | null;
+  /** This instance's trees in the removing folder carry this name, so its remover leaves everything else alone. */
+  private readonly trashPrefix = `${randomBytes(4).toString("hex")}-`;
+  private readonly remover: AttemptTreeRemover;
 
   constructor(readonly repo: string, slotRoot?: string, dependencies?: DependencyOptions) {
     this.slotRoot = slotRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef095-slots-"));
+    this.remover = startAttemptTreeRemover({
+      folder: `${this.slotRoot}-removing`,
+      prefix: this.trashPrefix,
+      lease: path.join(this.slotRoot, `.removing-${this.trashPrefix.slice(0, -1)}`),
+    });
     this.pool = dependencies ? new DependencyPool(dependencies) : null;
     this.ensureWindowsLongPaths();
     // Every start sweeps. The hand-off does not wait, and sweepLeftoverRemovals logs instead of throwing.
@@ -311,7 +321,7 @@ export class GitWorkspace implements WorkspacePort {
         console.error(`GitWorkspace: detached removal script missing, tree left in place: ${resolved}`);
         return false;
       }
-      const trash = path.join(trashRoot, randomBytes(6).toString("hex"));
+      const trash = path.join(trashRoot, `${this.trashPrefix}${randomBytes(6).toString("hex")}`);
       try {
         fs.mkdirSync(trashRoot, { recursive: true });
         fs.renameSync(resolved, trash);
@@ -320,7 +330,7 @@ export class GitWorkspace implements WorkspacePort {
       }
       let removal: DetachedRemoval;
       try {
-        removal = scheduleAttemptTreeRemoval(trash);
+        removal = this.remover.arrived(trash);
       } catch (error) {
         // The child could not start: put the tree back where it was and let the caller remove it in place.
         fs.renameSync(trash, resolved);
@@ -543,10 +553,15 @@ export class GitWorkspace implements WorkspacePort {
    * own trees are waited for: a tree a crashed run left behind is never waited on.
    */
   private awaitDetachedRemovals(): void {
+    this.remover.finish();
     waitForDetachedRemovals(this.detachedTrash, Date.now() + 300_000);
     this.detachedTrash.clear();
     const trashRoot = `${this.slotRoot}-removing`;
-    if (fs.existsSync(trashRoot) && fs.readdirSync(trashRoot).length === 0) fs.rmdirSync(trashRoot);
+    try {
+      if (fs.existsSync(trashRoot) && fs.readdirSync(trashRoot).length === 0) fs.rmdirSync(trashRoot);
+    } catch {
+      // Windows refuses while the remover takes its last look. An empty folder does no harm.
+    }
   }
 
   porcelain(): string {

@@ -55,20 +55,61 @@ export interface DetachedRemovalOptions {
  * so the caller can leave the tree where it is and not count it as pending.
  */
 export function scheduleAttemptTreeRemoval(target: string, options: DetachedRemovalOptions = {}): DetachedRemoval {
+  const pid = startRemoval([target], options);
+  return {
+    target,
+    isRunning: () => processAlive(pid),
+  };
+}
+
+function startRemoval(args: readonly string[], options: DetachedRemovalOptions): number {
   const script = resolveDetachedRemovalScript(options.scriptCandidates);
   const start = options.spawn ?? spawn;
-  const child = start(process.execPath, [script, target], {
+  const child = start(process.execPath, [script, ...args], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
   });
   child.on("error", () => undefined);
   child.unref();
-  const pid = child.pid;
-  if (pid === undefined) throw new Error(`detached removal of ${target} did not start`);
+  if (child.pid === undefined) throw new Error(`detached removal of ${args[0] ?? ""} did not start`);
+  return child.pid;
+}
+
+/** One detached process that removes every tree arriving in a folder. */
+export interface AttemptTreeRemover {
+  /** Call after a tree was renamed into the folder. Starts the process when none is there to see it; throws when it cannot. */
+  arrived(tree: string): DetachedRemoval;
+  /** No more trees will come: the process ends when the folder has none left. */
+  finish(): void;
+}
+
+/**
+ * Removes the trees renamed into `folder` whose names start with `prefix`, as `scheduleAttemptTreeRemoval` does for one.
+ * `lease` is a file of the caller's own: while it exists, a process looks at the folder. The process ends with its owner,
+ * and after ten quiet seconds.
+ */
+export function startAttemptTreeRemover(
+  input: { readonly folder: string; readonly prefix: string; readonly lease: string },
+  options: DetachedRemovalOptions = {},
+): AttemptTreeRemover {
+  let pid: number | undefined;
   return {
-    target,
-    isRunning: () => processAlive(pid),
+    arrived(tree) {
+      if (pid === undefined || !fs.existsSync(input.lease) || !processAlive(pid)) {
+        fs.mkdirSync(path.dirname(input.lease), { recursive: true });
+        fs.writeFileSync(input.lease, "");
+        try {
+          pid = startRemoval([input.folder, input.prefix, input.lease, String(process.pid)], options);
+        } catch (error) {
+          fs.rmSync(input.lease, { force: true });
+          throw error;
+        }
+      }
+      const started = pid;
+      return { target: tree, isRunning: () => processAlive(started) };
+    },
+    finish: () => fs.rmSync(input.lease, { force: true }),
   };
 }
 

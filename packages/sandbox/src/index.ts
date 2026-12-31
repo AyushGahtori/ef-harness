@@ -613,9 +613,10 @@ export {
   releaseAttemptFolderMarks,
   removeTreeWithRetry,
   scheduleAttemptTreeRemoval,
+  startAttemptTreeRemover,
   detachedRemovalAvailable,
 } from "./attempt-folder/index.js";
-export type { DetachedRemoval, DetachedRemovalOptions } from "./attempt-folder/index.js";
+export type { AttemptTreeRemover, DetachedRemoval, DetachedRemovalOptions } from "./attempt-folder/index.js";
 export type {
   AclCheckTarget,
   AttemptAclState,
