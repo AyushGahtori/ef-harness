@@ -113,8 +113,9 @@ async function probeFromOptions(options: ProbeMxcOptions): Promise<MxcAvailabili
       launchBlocker: "mxc_requires_pinned_helper",
     };
   }
-  const runtime = options.runtime ?? (await probeRuntimeExport());
   const helper = options.helperPresent ?? helperFileExists(options.helperPath);
+  // Without the helper nothing can be launched, whatever Windows offers: then the quick look is enough.
+  const runtime = options.runtime ?? (helper ? await probeRuntimeExport() : { exportPresent: exportNamedInSystemFile() });
   const launchable = runtime.exportPresent && helper;
   let launchBlocker: MxcAvailability["launchBlocker"] = null;
   if (!runtime.exportPresent) launchBlocker = "mxc_runtime_export_missing";
@@ -188,6 +189,20 @@ export function probeRuntimeExport(): Promise<{ readonly exportPresent: boolean;
   return runtimeCache;
 }
 
+const EXPORT_NAME = "Experimental_CreateProcessInSandbox";
+
+/**
+ * Whether Windows' own file names the export. It starts no program; the full check below compiles a small class in
+ * PowerShell, which took up to seven seconds at the start of a build.
+ */
+export function exportNamedInSystemFile(file = path.join(systemRoot(), "System32", "processmodel.dll")): boolean {
+  try {
+    return fs.readFileSync(file).includes(EXPORT_NAME, 0, "latin1");
+  } catch {
+    return false;
+  }
+}
+
 function actuallyProbeRuntime(): Promise<{ readonly exportPresent: boolean; readonly detail: string }> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -205,7 +220,7 @@ function actuallyProbeRuntime(): Promise<{ readonly exportPresent: boolean; read
     "'@",
     "$mod = [EfMxcExportProbe]::LoadLibraryEx('processmodel.dll', [IntPtr]::Zero, 2048)",
     "if ($mod -eq [IntPtr]::Zero) { Write-Output 'absent'; exit 0 }",
-    "$proc = [EfMxcExportProbe]::GetProcAddress($mod, 'Experimental_CreateProcessInSandbox')",
+    `$proc = [EfMxcExportProbe]::GetProcAddress($mod, '${EXPORT_NAME}')`,
     "[EfMxcExportProbe]::FreeLibrary($mod) | Out-Null",
     "if ($proc -eq [IntPtr]::Zero) { Write-Output 'absent' } else { Write-Output 'present' }",
   ].join("\n");

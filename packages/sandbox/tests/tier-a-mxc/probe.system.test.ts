@@ -1,7 +1,11 @@
 // covers: AREA-SANDBOX — parses the Tier A build gate
 import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { tempDir } from "@ef-harness/test-kit";
 import { isMxcBuildEligible, probeMxcAvailability } from "../../src/tier-a-mxc/index.js";
+import { exportNamedInSystemFile, probeRuntimeExport } from "../../src/tier-a-mxc/probe.js";
 
 describe("probeMxcAvailability", () => {
   it("parses the Tier A build gate", async () => {
@@ -73,6 +77,17 @@ describe("probeMxcAvailability", () => {
     expect(blocked.policyBasedGrants).toBe(true);
     expect(blocked.launchable).toBe(false);
     expect(blocked.launchBlocker).toBe("mxc_requires_pinned_helper");
+  });
+
+  it("finds the export's name in the system file, as the full check does", async () => {
+    const file = path.join(tempDir("mxc"), "processmodel.dll");
+    expect(exportNamedInSystemFile(file)).toBe(false);
+    fs.writeFileSync(file, Buffer.from([0x4d, 0x5a, 0, 0xff]));
+    expect(exportNamedInSystemFile(file)).toBe(false);
+    fs.appendFileSync(file, "\0Experimental_CreateProcessInSandbox\0");
+    expect(exportNamedInSystemFile(file)).toBe(true);
+    // On Windows both look at the real file and must agree.
+    if (process.platform === "win32") expect(exportNamedInSystemFile()).toBe((await probeRuntimeExport()).exportPresent);
   });
 
   it("reports the live host without claiming a helper that is not linked", async () => {
