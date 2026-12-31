@@ -43,10 +43,11 @@ process.stdin.on('end', () => {
   const prefix = resumed ? 'alpha' : 'wrong';
   fs.writeFileSync('src/alpha.ts', 'export function alpha(value: string): string {\\n  return \`' + prefix + ':\${value}\`;\\n}\\n');
   fs.writeFileSync('src/index.ts', 'import { alpha } from "./alpha.js";\\n\\nexport const app = alpha("a");\\n');
+  // Seen live: the turn that fixed the work ended in SUCCESS with an empty response.
   const usage = { input_tokens: resumed ? 100 : 1000, output_tokens: 20, thinking_tokens: 0, cache_read_tokens: resumed ? 900 : 0 };
   out({ event: 'step_update', step_update: { conversation_id: id, step_index: resumed ? 3 : 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'write_file', tool_info: { name: 'write_file', parameters: { Path: 'src/alpha.ts' } } } });
-  out({ event: 'step_update', step_update: { conversation_id: id, step_index: resumed ? 4 : 2, state: 'DONE', step_type: 'agent_response', text_delta: 'DONE', usage } });
-  out({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: 'DONE\\n', usage: resumed ? { input_tokens: 1100, output_tokens: 40, cache_read_tokens: 900 } : usage } });
+  out({ event: 'step_update', step_update: { conversation_id: id, step_index: resumed ? 4 : 2, state: 'DONE', step_type: 'agent_response', text_delta: resumed ? '' : 'DONE', usage } });
+  out({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: resumed ? '' : 'DONE\\n', usage: resumed ? { input_tokens: 1100, output_tokens: 40, cache_read_tokens: 900 } : usage } });
 });
 `;
 

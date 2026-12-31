@@ -467,7 +467,7 @@ async function runAntigravityTask(input: ForeignRuntimeDispatchInput): Promise<{
   const model = /^(?:gemini-(?:\d|helium|pro)|claude-)/.test(input.connection.model)
     ? input.connection.model
     : CLI_COMMAND_CATALOG.antigravity.defaultModel;
-  const brief = `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop. EF's knowledge and check tools are on the "ef-harness" MCP server.`;
+  const brief = `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop. EF's knowledge and check tools are on the "ef-harness" MCP server. Run every command with its harness.run tool, not with your own shell tool. Finish with one short sentence saying what you did.`;
   let conversationId = host.conversation?.model === model ? host.conversation.id : undefined;
   const unmount = mountAntigravityMcp(input.worktreePath, input.mcp);
   const spent = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };

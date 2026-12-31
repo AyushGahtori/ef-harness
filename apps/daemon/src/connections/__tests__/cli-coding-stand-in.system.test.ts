@@ -329,7 +329,7 @@ describe("Antigravity CLI", () => {
     await expect(runCliTurn(request("antigravity", {}, { mode: "structured" }))).rejects.toThrow("only be used for coding whole tasks");
   });
 
-  it("fails an empty answer, a bad model and a spent quota with their own class", async () => {
+  it("accepts a finished turn without words, and fails no result, a bad model and a spent quota with their own class", async () => {
     const turn = (result: Record<string, unknown>, exit = 0) =>
       runCliTurn(
         request("antigravity", {
@@ -337,7 +337,10 @@ describe("Antigravity CLI", () => {
           STAND_IN_EXIT: String(exit),
         }),
       );
-    await expect(turn({ conversation_id: "c", status: "SUCCESS", response: "" })).rejects.toMatchObject({ failureClass: "empty_answer" });
+    // Its answer is the files it left. Seen live after a shell command was not run.
+    await expect(turn({ conversation_id: "c", status: "SUCCESS", response: "" })).resolves.toMatchObject({ conversationId: "c" });
+    const cutShort = request("antigravity", { STAND_IN_OUT: jsonl({ event: "init", conversation_id: "c" }) });
+    await expect(runCliTurn(cutShort)).rejects.toThrow("no answer");
     await expect(turn({ conversation_id: "", status: "ERROR", response: "", error: "invalid model selection x" }, 1)).rejects.toMatchObject({
       hint: expect.stringContaining("does not serve this model"),
     });

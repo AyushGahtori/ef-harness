@@ -76,10 +76,11 @@ function turn({ prompt, conversation }) {
         if (step?.tool_name && step.state === "ACTIVE") tools.push(step.tool_name);
       }
       const sum = (key) => [...steps.values()].reduce((total, usage) => total + (Number(usage[key]) || 0), 0);
-      const ok = exit === 0 && result?.status === "SUCCESS" && String(result.response ?? "").trim().length > 0;
+      // An empty reply is fine: the files are the answer, and a refused shell command can leave one.
+      const ok = exit === 0 && result?.status === "SUCCESS";
       const why = timedOut
         ? "no result in time"
-        : safe(result?.error || (result?.status === "SUCCESS" && !ok ? "SUCCESS with an empty response" : err || out || `exit ${exit}`));
+        : safe(result?.error || err || out || `exit ${exit}`);
       resolve({
         exit,
         ok,

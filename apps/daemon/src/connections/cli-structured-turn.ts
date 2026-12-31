@@ -1032,6 +1032,8 @@ async function executeSingleAttempt(
         // Resolve final clean answer text
         const cleanStdout = stripAnsiAndRedact(rawStdout, request.extraSecrets).trim();
         let text = (finalEnvelopeText ?? collectedDeltas).trim();
+        // A coding worker's answer is the files it left, which EF checks itself: a finished turn needs no words.
+        const finishedWithoutWords = emptyAnswer && request.mode === "worker";
         if (text.length === 0 && failureText === null) {
           // Handle single JSON envelope (`--output-format json`) if present
           const single = parseStreamJsonLine(cleanStdout);
@@ -1040,11 +1042,11 @@ async function executeSingleAttempt(
           listCostUsd = single?.costUsd ?? listCostUsd;
           const events = isEventStream(cleanStdout);
           text = (single?.finalResult ?? single?.textDelta ?? (events || failureText !== null ? "" : cleanStdout)).trim();
-          if (text.length === 0 && failureText === null && events) failureText = warningText ?? "it sent no answer";
+          if (text.length === 0 && failureText === null && events && !finishedWithoutWords) failureText = warningText ?? "it sent no answer";
         }
         const said = failureText ?? (exitCode !== 0 ? warningText : null);
         // Often follows a tool that was refused. Nothing the model said on the way is an answer.
-        if (exitCode === 0 && failureText === null && (emptyAnswer || (request.cliId === "antigravity" && !sawResult))) {
+        if (exitCode === 0 && failureText === null && ((emptyAnswer && !finishedWithoutWords) || (request.cliId === "antigravity" && !sawResult))) {
           failWith(
             new CliTurnError({
               message: `${spec.displayName} finished but sent no answer, which can happen after it was refused a tool. The turn counts as failed.`,
