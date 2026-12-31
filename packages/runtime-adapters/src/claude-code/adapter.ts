@@ -572,6 +572,11 @@ export class ClaudeCodeRuntimeAdapter {
         clearTimeout(timer);
         resolve(exitCode);
       });
+      // A program that is not there reports an error and never an exit.
+      child.on("error", () => {
+        clearTimeout(timer);
+        resolve(null);
+      });
     });
     if (code !== 0) return null;
     const match = /(\d+\.\d+\.\d+)/.exec(stdout);

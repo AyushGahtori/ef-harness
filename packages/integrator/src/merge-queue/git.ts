@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { revFromFiles } from "@ef-harness/planner";
 import { GitCommandError } from "./errors.js";
 
 export interface GitResult {
@@ -13,6 +14,8 @@ const IDENTITY = {
 };
 
 export function runGit(repo: string, args: readonly string[], input?: string): GitResult {
+  const known = input === undefined ? revFromFiles(repo, args) : null;
+  if (known !== null) return { status: 0, stdout: known, stderr: "" };
   const result = spawnSync(
     "git",
     [

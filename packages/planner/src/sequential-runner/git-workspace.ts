@@ -6,6 +6,7 @@ import path from "node:path";
 import { deleteOwnedFolder, deleteOwnedFolderAsync } from "@ef-harness/db";
 import { type DependencyOptions, DependencyPool, populateWorktree } from "./dependency-pool.js";
 import { attachStage, detectPackageManager, moduleDirsIn, type PopulationResult } from "./dependency-population.js";
+import { revFromFiles } from "./ref-files.js";
 import type { WorkspacePort } from "./workspace-port.js";
 import {
   ATTEMPT_LOCK_SUFFIX,
@@ -573,6 +574,8 @@ export class GitWorkspace implements WorkspacePort {
   }
 
   private gitIn(cwd: string, args: string[]): GitResult {
+    const known = revFromFiles(cwd, args);
+    if (known !== null) return { status: 0, stdout: known, stderr: "" };
     const result = spawnSync(
       "git",
       ["-c", "safe.directory=*", "-c", "user.name=EF Harness", "-c", "user.email=foundation@ef-harness.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", ...args],

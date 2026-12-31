@@ -756,6 +756,7 @@ export type {
 export {
   dependencyStoreRootOf,
   GitWorkspace,
+  revFromFiles,
   onDisk,
   PostMergeSmokeChecker,
   removeWarmPool,

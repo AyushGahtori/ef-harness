@@ -3,6 +3,8 @@
  * works, so status calls are still answered during a build.
  */
 import { spawn } from "node:child_process";
+import path from "node:path";
+import { revFromFiles } from "@ef-harness/planner";
 
 export interface GitExecOptions {
   readonly cwd?: string;
@@ -25,8 +27,18 @@ export interface GitExecResult {
   readonly stderr: string;
 }
 
+/** The options callers put before the command: `-C` names the folder, and no `-c` changes which commit a branch is at. */
+function knownRev(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv | undefined): string | null {
+  let at = 0;
+  let folder = cwd;
+  for (; args[at] === "-c" || args[at] === "-C"; at += 2) if (args[at] === "-C") folder = path.resolve(folder, args[at + 1] ?? "");
+  return revFromFiles(folder, args.slice(at), env);
+}
+
 /** Never rejects: a git that cannot run is a result with no status. */
 export function execGit(args: readonly string[], options: GitExecOptions = {}): Promise<GitExecResult> {
+  const known = options.input === undefined ? knownRev(args, options.cwd ?? process.cwd(), options.env) : null;
+  if (known !== null) return Promise.resolve({ status: 0, stdout: known, bytes: Buffer.from(known), stderr: "" });
   return new Promise((resolve) => {
     const out: Buffer[] = [];
     const err: Buffer[] = [];
