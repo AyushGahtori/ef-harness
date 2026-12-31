@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QUIET_AFTER_MS, TRIM_AFTER_MS } from "../../../src/swarm/reef/render/frameCap.js";
 import {
-  FREEZE_AFTER_MS,
   FrameScheduler,
   paceFor,
   QUIET_INTERVAL_MS,
@@ -85,17 +84,17 @@ function harness(hidden = false) {
 }
 
 describe("frame scheduler: which pace the state calls for", () => {
-  it("is stopped while hidden, the ticker while busy, the timer while still, and frozen after the freeze time", () => {
+  it("is stopped while hidden, the ticker while busy, the timer while still, and never frozen with motion on", () => {
     const base = { hidden: false, reducedMotion: false, fast: false };
     expect(paceFor({ ...base, hidden: true, idleMs: 0 })).toBe("stopped");
     expect(paceFor({ ...base, fast: true, idleMs: 0 })).toBe("ticker");
     expect(paceFor({ ...base, idleMs: 0 })).toBe("ticker");
     expect(paceFor({ ...base, idleMs: QUIET_AFTER_MS })).toBe("timer");
-    expect(paceFor({ ...base, idleMs: FREEZE_AFTER_MS - 1 })).toBe("timer");
-    expect(paceFor({ ...base, idleMs: FREEZE_AFTER_MS })).toBe("frozen");
+    // A visible scene keeps its ambient life however long it has been quiet.
+    expect(paceFor({ ...base, idleMs: 24 * 60 * 60_000 })).toBe("timer");
   });
 
-  it("under reduced motion the freeze comes after 10 s instead of 60 s", () => {
+  it("under reduced motion the scene freezes after 10 s", () => {
     const reduced = { hidden: false, reducedMotion: true, fast: false };
     expect(paceFor({ ...reduced, idleMs: REDUCED_FREEZE_AFTER_MS })).toBe("frozen");
     expect(paceFor({ ...reduced, idleMs: REDUCED_FREEZE_AFTER_MS - 1 })).toBe("ticker");
@@ -118,7 +117,7 @@ describe("frame scheduler: draw rates", () => {
     expect(host.draws).toBeLessThanOrEqual(61);
   });
 
-  it("a still scene stops the ticker and draws at 15 Hz from one timer", () => {
+  it("a still scene stops the ticker and draws at 12 Hz from one timer", () => {
     const { host, scheduler, run } = harness();
     scheduler.start();
     run(QUIET_AFTER_MS + 1000);
@@ -127,16 +126,17 @@ describe("frame scheduler: draw rates", () => {
     expect(host.timer?.ms).toBe(QUIET_INTERVAL_MS);
     host.draws = 0;
     run(1000);
-    expect(host.draws).toBeGreaterThanOrEqual(14);
-    expect(host.draws).toBeLessThanOrEqual(16);
+    expect(host.draws).toBeGreaterThanOrEqual(11);
+    expect(host.draws).toBeLessThanOrEqual(13);
   });
 });
 
-describe("frame scheduler: freeze", () => {
-  it("after 60 s idle there is no ticker, no timer and no draw, and scene time stands still", () => {
+describe("frame scheduler: freeze (reduced motion only)", () => {
+  it("after 10 s idle there is no ticker, no timer and no draw, and scene time stands still", () => {
     const { host, scheduler, run } = harness();
+    host.reduced = true;
     scheduler.start();
-    run(FREEZE_AFTER_MS + 1000);
+    run(REDUCED_FREEZE_AFTER_MS + 1000);
     expect(scheduler.currentPace).toBe("frozen");
     expect(host.ticker).toBe(false);
     expect(host.timer).toBeNull();
@@ -148,19 +148,21 @@ describe("frame scheduler: freeze", () => {
     expect(scheduler.sceneNow()).toBe(frozenAt);
   });
 
-  it("under reduced motion the scene freezes after 10 s", () => {
+  it("with motion on, a long-quiet scene is still drawing", () => {
     const { host, scheduler, run } = harness();
-    host.reduced = true;
     scheduler.start();
-    run(REDUCED_FREEZE_AFTER_MS + 500);
-    expect(scheduler.currentPace).toBe("frozen");
-    expect(host.timer).toBeNull();
+    run(600_000);
+    expect(scheduler.currentPace).toBe("timer");
+    host.draws = 0;
+    run(1000);
+    expect(host.draws).toBeGreaterThan(0);
   });
 
   it("a wake from frozen restarts the ticker at once, and the next tick draws", () => {
     const { host, scheduler, run } = harness();
+    host.reduced = true;
     scheduler.start();
-    run(FREEZE_AFTER_MS + 1000);
+    run(REDUCED_FREEZE_AFTER_MS + 1000);
     host.draws = 0;
 
     scheduler.wake();
@@ -173,9 +175,10 @@ describe("frame scheduler: freeze", () => {
 
   it("resume continuity: the first frame after a wake continues from the last frame before the freeze", () => {
     const { host, scheduler, run } = harness();
+    host.reduced = true;
     scheduler.start();
-    run(QUIET_AFTER_MS + 500); // still, drawing at 15 Hz
-    run(FREEZE_AFTER_MS); // the minute runs into the freeze
+    run(QUIET_AFTER_MS + 500); // still, drawing at 12 Hz
+    run(REDUCED_FREEZE_AFTER_MS); // the idle time runs into the freeze
     expect(scheduler.currentPace).toBe("frozen");
     const lastBeforeFreeze = host.drawTimes[host.drawTimes.length - 1] ?? Number.NaN;
     const drawsWhileFrozen = host.drawTimes.length;
@@ -187,17 +190,18 @@ describe("frame scheduler: freeze", () => {
     run(100);
     const firstAfterWake = host.drawTimes[drawsWhileFrozen] ?? Number.NaN;
     expect(host.drawTimes.length).toBeGreaterThan(drawsWhileFrozen);
-    // The scene time gap is about one 15 Hz interval, not the 30 s of wall time the scene was frozen for.
+    // The scene time gap is about one 12 Hz interval, not the 30 s of wall time the scene was frozen for.
     expect(firstAfterWake - lastBeforeFreeze).toBeGreaterThan(0);
     expect(firstAfterWake - lastBeforeFreeze).toBeLessThan(QUIET_INTERVAL_MS * 2);
   });
 
-  it("after a wake the scene is awake again, and freezes only after another full idle minute", () => {
-    const { scheduler, run } = harness();
+  it("after a wake the scene is awake again, and freezes only after another full idle spell", () => {
+    const { host, scheduler, run } = harness();
+    host.reduced = true;
     scheduler.start();
-    run(FREEZE_AFTER_MS + 1000);
+    run(REDUCED_FREEZE_AFTER_MS + 1000);
     scheduler.wake();
-    run(FREEZE_AFTER_MS - 2000);
+    run(REDUCED_FREEZE_AFTER_MS - 2000);
     expect(scheduler.currentPace).not.toBe("frozen");
     run(3000);
     expect(scheduler.currentPace).toBe("frozen");
@@ -205,8 +209,9 @@ describe("frame scheduler: freeze", () => {
 
   it("hidden from frozen to visible: scene time is unchanged while hidden, and visible resumes from it", () => {
     const { host, scheduler, run } = harness();
+    host.reduced = true;
     scheduler.start();
-    run(FREEZE_AFTER_MS + 1000);
+    run(REDUCED_FREEZE_AFTER_MS + 1000);
     const frozenAt = scheduler.sceneNow();
 
     scheduler.setHidden(true);

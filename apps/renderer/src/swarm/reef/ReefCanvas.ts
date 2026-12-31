@@ -129,12 +129,13 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
       if (state !== labelState || key !== labelKey) {
         labelState = state;
         labelKey = key;
+        if (labels !== null) labels.fade = !isReduced();
         labels?.update(buildStageLabels(state, snap, MAX_ROOM_WORKERS));
       }
       return isFastMotion(snap);
     };
 
-    // Who draws: the Pixi ticker while busy, one 15 Hz timer while still, nothing once frozen or hidden (render/frameScheduler.ts).
+    // Who draws: the Pixi ticker while busy, one 12 Hz timer while still, nothing while hidden or frozen (render/frameScheduler.ts).
     const scheduler = new FrameScheduler(
       {
         // Ticker.system (Pixi scheduler and event ticker) runs its own requestAnimationFrame loop, so it stops with the app ticker.

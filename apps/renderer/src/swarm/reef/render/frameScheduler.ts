@@ -1,9 +1,9 @@
 /**
  * Who draws, and when (owner rule: efficiency first). Four paces:
  *  - ticker: the Pixi ticker runs. A busy slow scene draws every second tick (30 Hz); fast motion draws every tick.
- *  - timer: idle for QUIET_AFTER_MS (10 s) and nothing fast moving. The Pixi ticker stops, and one timer draws at QUIET_HZ.
- *  - frozen: idle for FREEZE_AFTER_MS (60 s; 10 s under reduced motion). Nothing draws, and there is no timer and no
- *    ticker. The last frame stays on the canvas.
+ *  - timer: no event for QUIET_AFTER_MS (10 s) and nothing fast moving. The Pixi ticker stops, and one timer draws at
+ *    QUIET_HZ, enough for typing, breathing and the ambient life. A visible scene stays here.
+ *  - frozen: reduced motion only, after REDUCED_FREEZE_AFTER_MS (10 s). Nothing draws; the last frame stays.
  *  - stopped: hidden. Nothing draws, and there is no timer and no ticker.
  * A store event, a hover change, a resize or a return to the tab is a wake: back to the ticker at once, and the next
  * tick draws. Scene time (SceneClock) stands still while nothing draws, so the animations resume exactly where they
@@ -12,11 +12,9 @@
 import { ActivityClock, drawsThisTick, QUIET_AFTER_MS, TRIM_AFTER_MS } from "./frameCap.js";
 
 /** The still-scene draw rate. */
-export const QUIET_HZ = 15;
+export const QUIET_HZ = 12;
 export const QUIET_INTERVAL_MS = 1000 / QUIET_HZ;
-/** Idle time after which the scene freezes: nothing draws until the next wake. */
-export const FREEZE_AFTER_MS = 60_000;
-/** The freeze under reduced motion: no drift to show after the first ten seconds. */
+/** Under reduced motion nothing drifts, so a still scene freezes; otherwise a visible scene keeps its ambient life. */
 export const REDUCED_FREEZE_AFTER_MS = 10_000;
 
 export type Pace = "ticker" | "timer" | "frozen" | "stopped";
@@ -33,7 +31,7 @@ export interface PaceInput {
 export function paceFor(input: PaceInput): Pace {
   if (input.hidden) return "stopped";
   if (input.fast) return "ticker";
-  if (input.idleMs >= (input.reducedMotion ? REDUCED_FREEZE_AFTER_MS : FREEZE_AFTER_MS)) return "frozen";
+  if (input.reducedMotion && input.idleMs >= REDUCED_FREEZE_AFTER_MS) return "frozen";
   if (input.idleMs >= QUIET_AFTER_MS) return "timer";
   return "ticker";
 }
@@ -129,7 +127,7 @@ export class FrameScheduler {
     this.settle();
   }
 
-  /** The timer's callback. Runs only while the timer is the pace. Every call draws (15 Hz). */
+  /** The timer's callback. Runs only while the timer is the pace. Every call draws (12 Hz). */
   timerTick(): void {
     if (this.pace !== "timer") return;
     this.render();

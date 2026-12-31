@@ -190,6 +190,18 @@ export function routeToPipe(side: Side, seat: Point, layout: StageLayout = DEFAU
   return reversePath(routeFromPipe(side, seat, layout));
 }
 
+/** Where a worker enters or leaves: just past its own side of the stage, a little above its desk. */
+export function sideDoor(side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): Point {
+  return { x: side === "left" ? -24 : layout.width + 24, y: seat.y - 22 };
+}
+
+/** Route from the side of the stage down onto a desk seat, for arrivals. Reversed for departures. */
+export function routeFromSide(side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
+  const from = sideDoor(side, seat, layout);
+  const out = side === "left" ? -20 : 20;
+  return buildPath([{ p0: from, p1: { x: lerp(from.x, seat.x, 0.5), y: seat.y - 30 }, p2: { x: seat.x + out, y: seat.y - 20 }, p3: seat }]);
+}
+
 /** Route from the standby door (bottom left) to a desk seat, for promotions out of the queue. */
 export function routeFromDoor(door: Point, side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
   const wp = layout.waypoints[side];

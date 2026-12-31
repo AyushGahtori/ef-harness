@@ -34,12 +34,12 @@ import {
   reversePath,
   routeBenchToDock,
   routeFromDoor,
-  routeFromPipe,
-  routeToPipe,
+  routeFromSide,
+  sideDoor,
   travelTimeMs,
   type RoutedPath,
 } from "../paths/bezier.js";
-import { activeBeat, lerpClamped } from "../time/easing.js";
+import { activeBeat, easeInOutSine, lerpClamped } from "../time/easing.js";
 import {
   GLYPH_BOARD,
   GLYPH_BUDGET,
@@ -70,7 +70,12 @@ import { isBenchPhase, nextPhase, phaseForTruth, type PhaseEvent, type WorkerPha
 export const MAX_SCENE_LAG_MS = 3_000;
 /** A frame gap longer than this means the tab was hidden: jump to the current truth, no catch-up replay. */
 export const BIG_TICK_GAP_MS = 5_000;
-export const WAVE_EXIT_MS = 300;
+export const WAVE_EXIT_MS = 800;
+/** How long the one-shot moments play: the coordinator's stamp and bell, the ripple of light, the celebration. */
+export const STAMP_MS = 1_200;
+export const BELL_MS = 1_600;
+export const RIPPLE_MS = 1_600;
+export const CELEBRATE_MS = 4_000;
 export const POOL_CAPS = { ambientBubbles: 30, glyphs: 12, confetti: 40, sparkles: 24, inks: 8, envelopes: 5, plankton: 16 } as const;
 /** Plankton flecks drift up through the water: a new one every PLANKTON_EVERY_MS, each living PLANKTON_TTL_MS. */
 const PLANKTON_EVERY_MS = 700;
@@ -161,7 +166,20 @@ export interface WorkerSnapshot {
   readonly phaseAgeMs: number;
 }
 
+/** One-shot moments, each started by a real event. An age is null when that moment is not playing. */
+export interface SceneMoments {
+  readonly stampAgeMs: number | null;
+  readonly bellAgeMs: number | null;
+  readonly rippleAgeMs: number | null;
+  readonly rippleX: number;
+  readonly rippleY: number;
+  readonly celebrateAgeMs: number | null;
+  /** The worker whose state changed last: the coordinator looks its way. */
+  readonly lookAtId: string | null;
+}
+
 export interface SceneSnapshot {
+  readonly moments?: SceneMoments;
   readonly workers: readonly WorkerSnapshot[];
   /** `nodding` during the hand-off nod beat; `happy` while a reverse (task done) flow runs. */
   readonly head: { readonly mood: Mood; readonly nodding: boolean; readonly happy: boolean };
@@ -257,6 +275,12 @@ export class SceneDirector {
   private truth: TruthScene | null = null;
   private hoveredId: string | null = null;
   private nowMs = 0;
+  private stampAt = -Infinity;
+  private bellAt = -Infinity;
+  private rippleAt = -Infinity;
+  private rippleFrom: Point = { x: 0, y: 0 };
+  private celebrateAt = -Infinity;
+  private lookAtId: string | null = null;
   private lastTickMs: number | null = null;
   private lastFillerMs = 0;
   private lastAmbientMs = 0;
@@ -513,6 +537,7 @@ export class SceneDirector {
         questionsPending: this.truth?.questionsPending ?? 0,
         arcLoad: tokenLoad(this.tokens.deltaTokens(this.nowMs)),
       },
+      moments: this.moments(),
       bubbles: rects,
       bubbleRequests: requests,
       glyphs: this.particlesView(this.glyphs, this.nowMs),
@@ -525,6 +550,19 @@ export class SceneDirector {
       standbyCount,
       connection: this.truth?.connection ?? "paused",
       lagMs: Math.max(0, maxLag),
+    };
+  }
+
+  private moments(): SceneMoments {
+    const age = (at: number, length: number): number | null => (this.nowMs - at < length ? Math.max(0, this.nowMs - at) : null);
+    return {
+      stampAgeMs: age(this.stampAt, STAMP_MS),
+      bellAgeMs: age(this.bellAt, BELL_MS),
+      rippleAgeMs: age(this.rippleAt, RIPPLE_MS),
+      rippleX: this.rippleFrom.x,
+      rippleY: this.rippleFrom.y,
+      celebrateAgeMs: age(this.celebrateAt, CELEBRATE_MS),
+      lookAtId: this.lookAtId,
     };
   }
 
@@ -563,6 +601,8 @@ export class SceneDirector {
     this.envelopes.clear();
     this.ambientBubbles.clear();
     this.plankton.clear();
+    this.stampAt = this.bellAt = this.rippleAt = this.celebrateAt = -Infinity;
+    this.lookAtId = null;
   }
 
   private syncWorkers(truth: TruthScene, nowMs: number, burst: boolean): void {
@@ -583,8 +623,8 @@ export class SceneDirector {
           taken.add(bench);
           const b = this.bench(bench);
           const phase = burst ? phaseForTruth(w.status) : nextPhase("gone", { type: "spawn", inRoom: true });
-          const actor = this.makeActor(w, phase, bench, null, burst ? b.seat : { x: b.seat.x, y: -16 }, nowMs);
-          if (!burst) this.startPath(actor, routeFromPipe(b.side, b.seat, this.layout), b.seat, nowMs, 0);
+          const actor = this.makeActor(w, phase, bench, null, burst ? b.seat : sideDoor(b.side, b.seat, this.layout), nowMs);
+          if (!burst) this.startPath(actor, routeFromSide(b.side, b.seat, this.layout), b.seat, nowMs, 0);
           this.actors.set(w.id, actor);
         } else {
           this.actors.set(w.id, this.makeActor(w, "standby", null, standbyCount, this.door(), nowMs));
@@ -595,7 +635,10 @@ export class SceneDirector {
 
       const statusChanged = existing.truth.status !== w.status;
       existing.truth = w;
-      if (statusChanged) this.applyStatusBubble(existing, nowMs);
+      if (statusChanged) {
+        this.applyStatusBubble(existing, nowMs);
+        this.lookAtId = w.id;
+      }
       if (statusChanged && !burst) {
         const event: PhaseEvent = { type: "truth", phase: w.status };
         const updated = nextPhase(existing.phase, event);
@@ -631,7 +674,7 @@ export class SceneDirector {
     actor.phaseStartMs = nowMs;
     if (actor.phase === "despawning" && actor.benchIndex !== null) {
       const b = this.bench(actor.benchIndex);
-      this.startPath(actor, routeToPipe(b.side, b.seat, this.layout), { x: b.seat.x, y: -16 }, nowMs, WAVE_EXIT_MS);
+      this.startPath(actor, reversePath(routeFromSide(b.side, b.seat, this.layout)), sideDoor(b.side, b.seat, this.layout), nowMs, WAVE_EXIT_MS);
     }
   }
 
@@ -676,15 +719,24 @@ export class SceneDirector {
     else if (cue.kind === "phaseDone") {
       this.spawnGlyph(GLYPH_PROGRESS, nowMs);
       this.spawnBurst(this.confetti, "confetti", this.layout.head.x, this.layout.head.y, 12, "event", nowMs, 1_600);
-    } else if (cue.kind === "waiting") this.spawnGlyph(GLYPH_DEPENDENCY, nowMs);
-    else if (cue.kind === "question") this.spawnGlyph(GLYPH_QUESTION, nowMs);
-    else if (cue.kind === "taskFailed") {
+      if (cue.phase === "build") this.celebrateAt = nowMs;
+    } else if (cue.kind === "waiting") {
+      this.spawnGlyph(GLYPH_DEPENDENCY, nowMs);
+      this.lookAtId = cue.workerId;
+      if (cue.on === "user") this.bellAt = nowMs;
+    } else if (cue.kind === "question") {
+      this.spawnGlyph(GLYPH_QUESTION, nowMs);
+      this.bellAt = nowMs;
+    } else if (cue.kind === "taskFailed") {
       this.spawnGlyph(GLYPH_ERROR, nowMs);
       const actor = this.actors.get(cue.workerId);
       if (actor !== undefined) this.spawnBurst(this.inks, "ink", actor.x, actor.y, 1, "alert", nowMs, 900);
     } else if (cue.kind === "taskDone") {
       this.spawnGlyph(GLYPH_PROGRESS, nowMs);
       const actor = this.actors.get(cue.workerId);
+      // A finished task is merged work: the coordinator stamps it and a ripple of light leaves that desk.
+      this.stampAt = this.rippleAt = nowMs;
+      this.rippleFrom = actor === undefined ? this.layout.pad : { x: actor.x, y: actor.y };
       if (actor !== undefined) this.spawnBurst(this.confetti, "confetti", actor.x, actor.y, 6, "event", nowMs, 1_400);
     } else if (cue.kind === "action") {
       const g = glyphForAction(cue.verb, cue.object);
@@ -733,7 +785,7 @@ export class SceneDirector {
   private stepActor(actor: WorkerActor, nowMs: number): void {
     if (actor.path !== null && nowMs >= actor.pathStartMs) {
       const elapsed = nowMs - actor.pathStartMs;
-      const d = actor.pathDurationMs <= 0 ? actor.path.lengthPx : (elapsed / actor.pathDurationMs) * actor.path.lengthPx;
+      const d = actor.pathDurationMs <= 0 ? actor.path.lengthPx : easeInOutSine(elapsed / actor.pathDurationMs) * actor.path.lengthPx;
       const pt = pointAtDistance(actor.path, d);
       actor.x = pt.x;
       actor.y = pt.y + bobOffsetPx(elapsed);

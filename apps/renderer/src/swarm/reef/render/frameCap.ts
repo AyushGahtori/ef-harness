@@ -11,6 +11,8 @@ const TRANSITION_MS = 1_000;
 /** True when something on the stage is moving fast enough that a 30 Hz draw would show it stepping. */
 export function isFastMotion(snap: SceneSnapshot): boolean {
   if (snap.head.nodding || snap.head.happy) return true;
+  const moments = snap.moments;
+  if (moments !== undefined && (moments.stampAgeMs !== null || moments.bellAgeMs !== null || moments.rippleAgeMs !== null || moments.celebrateAgeMs !== null)) return true;
   if (snap.bubbleRequests.some((bubble) => bubble.popAgeMs !== null)) return true;
   // Glyphs are the ambient filler rising from the bottle (slow) as well as cue feedback. Only bursts count as fast.
   if (snap.confetti.length > 0 || snap.sparkles.length > 0) return true;
@@ -22,7 +24,7 @@ export function isFastMotion(snap: SceneSnapshot): boolean {
   return false;
 }
 
-/** After this long with no store event and no hover, a still scene stops the ticker and draws at 15 Hz (frameScheduler.ts). */
+/** After this long with no store event and no hover, a still scene stops the ticker and draws at 12 Hz (frameScheduler.ts). */
 export const QUIET_AFTER_MS = 10_000;
 
 /** After this long with no store event and no hover, the particle pools give back their spare sprites. */
@@ -30,7 +32,7 @@ export const TRIM_AFTER_MS = 30_000;
 
 /**
  * Whether this tick draws. Fast motion and a forced redraw (first frame, resize) always draw; otherwise the ticker draws
- * every second tick (30 Hz). A still scene does not use the ticker at all: frameScheduler.ts draws it at 15 Hz.
+ * every second tick (30 Hz). A still scene does not use the ticker at all: frameScheduler.ts draws it at 12 Hz.
  */
 export function drawsThisTick(tick: number, fastPreviousTick: boolean, forced: boolean): boolean {
   if (forced || fastPreviousTick) return true;

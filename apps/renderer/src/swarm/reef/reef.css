@@ -1,11 +1,8 @@
 /* The words on the Reef stage (overlay/labelLayer.ts). The scene is dark in both host themes. Text is never under 12px. */
 
-/* Water: deeper toward the floor, with soft shafts of light from the upper left. Static, so it costs nothing to draw. */
+/* Water: deeper toward the floor. Static; the drifting light is drawn on the canvas (render/effects.ts). */
 .reef-stage {
   background:
-    linear-gradient(104deg, transparent 12%, rgba(150, 225, 255, 0.07) 19%, transparent 27%),
-    linear-gradient(104deg, transparent 37%, rgba(150, 225, 255, 0.045) 46%, transparent 53%),
-    linear-gradient(101deg, transparent 62%, rgba(150, 225, 255, 0.06) 68%, transparent 77%),
     radial-gradient(120% 70% at 30% -10%, rgba(94, 200, 230, 0.22), transparent 70%),
     linear-gradient(180deg, #164766 0%, #0f2f4a 45%, #0a1b2e 100%);
 }

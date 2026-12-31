@@ -7,20 +7,6 @@ import { C, hueRamp } from "../palette.js";
 import { createRng } from "../director/random.js";
 import { bayerThreshold, Raster } from "./raster.js";
 
-/** A fan coral: ribs spreading from one foot, with rounded tips. */
-function fanCoral(r: Raster, x: number, base: number, size: number, color: number, tip: number): void {
-  for (let i = -3; i <= 3; i += 1) {
-    const angle = (i / 3) * 1.1;
-    const length = size * (1 - Math.abs(i) * 0.08);
-    const tx = x + Math.round(Math.sin(angle) * length);
-    const ty = base - Math.round(Math.cos(angle) * length);
-    r.line(x, base, tx, ty, color);
-    r.line(x + 1, base, tx + 1, ty, color);
-    r.fillRect(tx, ty - 1, 2, 2, tip);
-    r.line(x, base - 3, x + Math.round(Math.sin(angle + 0.18) * length * 0.7), base - Math.round(Math.cos(angle + 0.18) * length * 0.7), color);
-  }
-}
-
 /** A round brain coral with a lit top. */
 function domeCoral(r: Raster, cx: number, base: number, radius: number, color: number, tip: number): void {
   for (let y = 0; y <= radius; y += 1) {
@@ -34,10 +20,15 @@ function rock(r: Raster, cx: number, base: number, rx: number, ry: number): void
   r.fillEllipse(cx - 1, base - 1, rx - 2, ry - 2, C.bgBottom);
 }
 
+/** The floor line for a stage height; the swaying corals stand on it. */
+export function sceneryFloor(height: number): number {
+  return height - Math.max(8, Math.round(height * 0.055));
+}
+
 export function sceneryRaster(width: number, height: number, seed = 0x5ea): Raster {
   const r = new Raster(Math.max(1, width), Math.max(1, height));
   const rng = createRng(seed);
-  const floor = height - Math.max(8, Math.round(height * 0.055));
+  const floor = sceneryFloor(height);
 
   // Far ridge: a soft silhouette behind everything.
   for (let x = 0; x < width; x += 1) {
@@ -64,9 +55,7 @@ export function sceneryRaster(width: number, height: number, seed = 0x5ea): Rast
   // Rocks and corals in the two corners.
   rock(r, 6, floor + 4, 16, 9);
   rock(r, width - 8, floor + 5, 20, 11);
-  fanCoral(r, 13, floor + 2, 15, hueRamp(2).shade, hueRamp(2).base);
   domeCoral(r, 27, floor + 5, 5, hueRamp(4).shade, hueRamp(4).base);
-  fanCoral(r, width - 17, floor + 3, 13, hueRamp(6).shade, hueRamp(6).base);
   domeCoral(r, width - 33, floor + 6, 4, hueRamp(5).shade, hueRamp(5).base);
   return r;
 }

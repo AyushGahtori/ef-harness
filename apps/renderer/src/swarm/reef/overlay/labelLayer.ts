@@ -51,6 +51,8 @@ export class LabelLayer {
   private readonly note: HTMLDivElement;
   private readonly banner: HTMLDivElement;
   private coordinatorKey = "";
+  /** False under reduced motion: words then change at once. */
+  fade = true;
   private bannerKey: string | null = null;
 
   constructor(deskCount: number) {
@@ -133,6 +135,8 @@ export class LabelLayer {
   private updateDesk(desk: DeskNodes, label: DeskLabel): void {
     const key = `${label.workerId ?? ""}|${label.state}|${label.name}|${label.task}|${label.now}|${String(label.selected)}`;
     if (key === desk.key) return;
+    // Words change with a short fade; they never move.
+    if (desk.key !== "" && this.fade && label.workerId !== null) desk.root.animate?.([{ opacity: 0.45 }, { opacity: 1 }], 220);
     desk.key = key;
     desk.root.dataset["state"] = label.state;
     desk.root.dataset["selected"] = String(label.selected);

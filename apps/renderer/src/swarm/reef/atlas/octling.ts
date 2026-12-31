@@ -40,13 +40,16 @@ function strand(r: Raster, rootX: number, phase: number, amp: number, base: numb
 }
 
 /** A big eye: white with an ink pupil, so the face reads at a small size. */
-function openEye(r: Raster, x: number): void {
+function openEye(r: Raster, x: number, pupil = 1): void {
   r.fillRect(x, 11, 4, 5, C.foam);
-  r.fillRect(x + 1, 12, 3, 4, C.ink);
-  r.set(x + 1, 12, C.foam);
+  r.fillRect(x + pupil, 12, 3, 4, C.ink);
+  r.set(x + pupil, 12, C.foam);
 }
 
-function eyesFor(r: Raster, pose: WorkerPose, frame: number): void {
+/** Where the eyes are turned: ahead, left, right, or shut for a blink. */
+export type EyeLook = "" | "l" | "r" | "b";
+
+function eyesFor(r: Raster, pose: WorkerPose, frame: number, look: EyeLook): void {
   if (pose === "sleep") {
     r.hline(9, 13, 14 + (frame % 2), C.ink);
     r.hline(18, 22, 14 + (frame % 2), C.ink);
@@ -66,12 +69,18 @@ function eyesFor(r: Raster, pose: WorkerPose, frame: number): void {
     }
     return;
   }
-  openEye(r, 9);
-  openEye(r, 19);
+  if (look === "b") {
+    r.hline(9, 12, 14, C.ink);
+    r.hline(19, 22, 14, C.ink);
+    return;
+  }
+  const shift = look === "l" ? -1 : look === "r" ? 1 : 0;
+  openEye(r, 9 + shift, look === "l" ? 0 : 1);
+  openEye(r, 19 + shift, look === "l" ? 0 : 1);
 }
 
 /** A 32 x 32 Octling body for one hue, pose, and frame, lit from the top left. Pure and deterministic. */
-export function octlingBody(hueSlot: number, pose: WorkerPose, frame: number): Raster {
+export function octlingBody(hueSlot: number, pose: WorkerPose, frame: number, look: EyeLook = ""): Raster {
   const ramp = hueRamp(hueSlot);
   const f = Number.isInteger(frame) && frame >= 0 ? frame : 0;
   const r = new Raster(OCTLING_PX, OCTLING_PX);
@@ -109,7 +118,7 @@ export function octlingBody(hueSlot: number, pose: WorkerPose, frame: number): R
   r.fillRect(9, 6, 3, 2, C.foam);
   r.set(8, 8, C.foam);
 
-  eyesFor(r, pose, f);
+  eyesFor(r, pose, f, look);
   if (pose === "happy") {
     r.fillRect(14, 17, 4, 2, C.ink);
   } else if (pose === "error") {

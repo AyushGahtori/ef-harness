@@ -6,7 +6,8 @@
 import type { Mood } from "../../mood/moodEngine.js";
 import { C, HUE_SLOTS } from "../palette.js";
 import { MOODS, faceLayer, headBody } from "./faces.js";
-import { ACCESSORY_KEYS, POSE_FRAMES, accessory, octlingBody, type AccessoryKey, type WorkerPose } from "./octling.js";
+import { FX_FRAMES, FX_NAMES, fxRaster, fxVariants, type FxName } from "./fx.js";
+import { ACCESSORY_KEYS, POSE_FRAMES, accessory, octlingBody, type AccessoryKey, type EyeLook, type WorkerPose } from "./octling.js";
 import {
   ARC_FRAMES,
   BUBBLE_SLICE,
@@ -86,8 +87,9 @@ export const ATLAS = {
   head: (breath: 0 | 1 = 0): string => (breath === 0 ? "head|body" : "head|body|1"),
   plankton: (variant: 0 | 1): string => `plankton|${String(variant)}`,
   face: (mood: Mood, blink: boolean): string => `face|${mood}|${blink ? "b" : "o"}`,
-  octling: (hueSlot: number, pose: WorkerPose, frame: number): string =>
-    `octling|${String(hueSlot)}|${pose}|${String(frame)}`,
+  octling: (hueSlot: number, pose: WorkerPose, frame: number, look: EyeLook = ""): string =>
+    `octling|${String(hueSlot)}|${pose}|${String(frame)}${look === "" ? "" : `|${look}`}`,
+  fx: (name: FxName, variant = 0, frame = 0): string => `fx|${name}|${String(variant)}|${String(frame)}`,
   accessory: (key: AccessoryKey): string => `accessory|${key}`,
   bench: (hueSlot: number, screen: ScreenState, frame: number): string =>
     `bench|${String(hueSlot)}|${screen}|${String(frame)}`,
@@ -148,7 +150,14 @@ export function rasterFor(key: string): Raster {
     case "octling": {
       const pose = parts[2] ?? "";
       if (!POSES.includes(pose as WorkerPose)) throw new AtlasError(`unknown pose in "${key}"`);
-      return octlingBody(parseInt10(parts[1] ?? "", key), pose as WorkerPose, parseInt10(parts[3] ?? "", key));
+      const look = parts[4] ?? "";
+      if (look !== "" && look !== "l" && look !== "r" && look !== "b") throw new AtlasError(`unknown eye look in "${key}"`);
+      return octlingBody(parseInt10(parts[1] ?? "", key), pose as WorkerPose, parseInt10(parts[3] ?? "", key), look);
+    }
+    case "fx": {
+      const fx = parts[1] as FxName;
+      if (!FX_NAMES.includes(fx)) throw new AtlasError(`unknown effect in "${key}"`);
+      return fxRaster(fx, parseInt10(parts[2] ?? "", key), parseInt10(parts[3] ?? "", key));
     }
     case "accessory": {
       const acc = parts[1] ?? "";
@@ -251,6 +260,11 @@ export function atlasManifest(): string[] {
   for (let frame = 0; frame < SPARKLE_FRAMES; frame += 1) keys.push(ATLAS.sparkle(frame));
   for (let frame = 0; frame < INK_PUFF_FRAMES; frame += 1) keys.push(ATLAS.ink(frame));
   keys.push(ATLAS.sweat());
+  for (const name of FX_NAMES) {
+    for (const variant of fxVariants(name)) {
+      for (let frame = 0; frame < FX_FRAMES[name]; frame += 1) keys.push(ATLAS.fx(name, variant, frame));
+    }
+  }
   for (const icon of ICON_KEYS) keys.push(ATLAS.icon(icon));
   for (const variant of ["cream", "alert"] as const) keys.push(ATLAS.bubble(variant), ATLAS.tail(variant));
   for (const color of CONFETTI_COLORS) keys.push(ATLAS.confetti(color));

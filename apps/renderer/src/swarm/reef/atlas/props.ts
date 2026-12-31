@@ -12,7 +12,7 @@ export type ScreenAnim = "typing" | "pageFlip" | "testTube" | "gear";
 export type ScreenState = ScreenAnim | "off";
 
 export const SCREEN_ANIMS: readonly ScreenAnim[] = ["typing", "pageFlip", "testTube", "gear"];
-export const SCREEN_FRAMES = 3;
+export const SCREEN_FRAMES = 4;
 
 /** Which screen animation a worker's current action plays (spec §3.5: typing, page flip, test tube, gear). */
 export function screenForVerb(verb: string): ScreenAnim {
@@ -44,14 +44,17 @@ function drawScreen(r: Raster, anim: ScreenState, frame: number): void {
   const y = SCREEN_Y;
   switch (anim) {
     case "typing": {
-      [7, 4, 8, 5].forEach((w, row) => {
-        const indent = (row + f) % 2;
-        r.hline(x + indent, x + indent + w - 1, y + 1 + row * 2, row % 2 === 0 ? C.green : C.foam);
-      });
+      // Lines of code move up a row each frame.
+      const widths = [7, 4, 8, 5] as const;
+      for (let row = 0; row < 4; row += 1) {
+        const line = (row + f) % 4;
+        const indent = line % 2;
+        r.hline(x + indent, x + indent + (widths[line] ?? 5) - 1, y + 1 + row * 2, line % 2 === 0 ? C.green : C.foam);
+      }
       break;
     }
     case "pageFlip": {
-      const w = [11, 7, 3][f] ?? 11;
+      const w = [11, 8, 5, 2][f] ?? 11;
       r.fillRect(x, y + 1, w, 7, C.foam);
       r.hline(x + 1, x + w - 2, y + 3, C.water);
       r.hline(x + 1, x + w - 2, y + 5, C.water);
@@ -60,7 +63,7 @@ function drawScreen(r: Raster, anim: ScreenState, frame: number): void {
     case "testTube": {
       // A checklist that ticks itself off row by row.
       for (let row = 0; row < 3; row += 1) {
-        const ticked = row <= f;
+        const ticked = row < f;
         r.fillRect(x, y + 1 + row * 3, 2, 2, ticked ? C.green : C.foam);
         r.hline(x + 4, x + 9, y + 1 + row * 3, ticked ? C.green : C.water);
       }
@@ -73,7 +76,7 @@ function drawScreen(r: Raster, anim: ScreenState, frame: number): void {
       r.fillEllipse(cx, cy, 3, 3, C.foam);
       r.fillEllipse(cx, cy, 1, 1, C.bgBottom);
       for (let k = 0; k < 4; k += 1) {
-        const angle = (k * Math.PI) / 2 + f * (Math.PI / 6);
+        const angle = (k * Math.PI) / 2 + f * (Math.PI / 8);
         r.set(cx + Math.round(4 * Math.cos(angle)), cy + Math.round(4 * Math.sin(angle)), C.foam);
       }
       break;
