@@ -39,11 +39,21 @@ export interface SandboxedCommandRequest {
   readonly signal?: AbortSignal;
 }
 
+/** Which OS guard ran a command: the strict Windows guard, its low mode, or none. */
+export type RunGuard = "C" | "low" | "none";
+
+/** The guard in plain words, for whatever shows a receipt. */
+export const GUARD_LABELS: Readonly<Record<RunGuard, string>> = {
+  C: "strict sandbox guard",
+  low: "compatibility sandbox guard (writes outside its folder are mostly blocked)",
+  none: "no sandbox guard",
+};
+
 export interface SandboxedCommandResult {
   readonly tier: SandboxTier;
   readonly mode: ExecutionMode;
-  /** For tier "worktree": "C" when the low-integrity guard ran the command, "none" when no OS guard did. */
-  readonly guard?: "C" | "none";
+  /** For tier "worktree": the weakest guard any part of the command ran under. See `GUARD_LABELS`. */
+  readonly guard?: RunGuard;
   /** Set when a guarded command failed because the guard stopped something it needed. The line that shows it. */
   readonly guardBlock?: string;
   /** Set when the command ran without the guard because the guard had stopped it. The line that showed that. */

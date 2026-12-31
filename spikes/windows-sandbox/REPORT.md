@@ -98,6 +98,8 @@ Tier B and Tier C need NTFS or ReFS on a local disk. UNC, network, FAT32, and ex
 
 AppContainer is not a primary tier. It is a capability profile for one known application package, and Node, Git, and pnpm are not written for that profile: they load arbitrary tool DLLs, spawn compilers, and read toolchain directories the profile does not grant. Codex's MXC path refuses the older AppContainer fallback and requires the process security environment. This spike checks those tools under the write-restricted token instead, and does not launch an AppContainer.
 
+**Measured 2026-12-31** (`spikes/windows-sandbox/spawn-eperm`, GitHub Windows runner). Under the write-restricted token, a piped child process fails with EPERM (esbuild, vitest, next build). AppContainer: Node cannot start (EPERM on `lstat 'C:\'`, which would need a change to the drive root's permissions). Low integrity without the write restriction: every tool tried passed, and writes outside, HKCU and the parent's pipe were blocked. Two gaps: AppData\LocalLow and other Low-labelled worktrees stay writable. The run did not mark `node_modules` read-only as the product does. The product uses this as the "low" guard, tried after the strict one stops a command.
+
 ## Window station and input injection
 
 CreateDesktop succeeded: true. SendInput isolated by that call: false.

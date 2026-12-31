@@ -37,6 +37,7 @@ import type {
   DenialLogger,
   JobLimits,
   LocalTracer,
+  RunGuard,
   SandboxTier,
   SandboxTierSelector,
   SandboxedCommandRequest,
@@ -87,6 +88,11 @@ interface UnitOutput {
   readonly timedOut?: boolean;
 }
 
+const GUARD_RANK: Readonly<Record<RunGuard, number>> = { C: 0, low: 1, none: 2 };
+
+/** Said in the command's error output, so it is worded for the agent that reads it. */
+const LOW_GUARD_NOTE = "\nEF: ran in the sandbox's compatibility mode, which lets tools start helper programs.\n";
+
 function safeId(value: string): string {
   const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return cleaned.length > 0 ? cleaned.slice(0, 80) : "attempt";
@@ -103,8 +109,11 @@ export class HarnessRunEngine {
   private readonly pool: WarmExecutionPool | null;
   private readonly isolation: IsolationTierSelector | null;
   private readonly unguardedFallback: boolean;
-  /** Commands the guard stopped, per attempt and folder, with the line that showed it. */
-  private readonly stopped = new Map<string, string>();
+  /**
+   * Commands the strict guard stopped, per attempt and folder. They start in the low guard from then on. The value is
+   * the line that showed the low guard stopped them too, or null.
+   */
+  private readonly stopped = new Map<string, string | null>();
 
   constructor(deps: HarnessRunEngineDeps = {}) {
     this.policy = new CommandPolicyEvaluator(deps.trustedNodeFiles);
@@ -238,7 +247,7 @@ export class HarnessRunEngine {
     };
     let reportedTier: SandboxTier;
     let reportedMode = slot.mode;
-    let reportedGuard: "C" | "none" | undefined;
+    let reportedGuard: RunGuard | undefined;
     let ranUnguarded: string | undefined;
     try {
       const resolved = await this.resolveIsolation(request, commandId, segments);
@@ -287,7 +296,7 @@ export class HarnessRunEngine {
         const runUnit = async (
           unit: ChainUnit,
           timeoutMs: number,
-        ): Promise<{ readonly output: UnitOutput; readonly unguarded?: string }> => {
+        ): Promise<{ readonly output: UnitOutput; readonly guard?: RunGuard; readonly unguarded?: string }> => {
           const text = commandTextOf(unit.command);
           let argv = unit.argv;
           if (resolved.guard === "C" && process.platform === "win32" && !unit.useShell) {
@@ -317,7 +326,7 @@ export class HarnessRunEngine {
           const stoppedKey = JSON.stringify([request.attemptId, request.worktreePath, unit.command]);
           // A worker names its own commands. Only a build tool may leave the guard for it, never a file it just wrote.
           const mayLeaveGuard = this.unguardedFallback && (request.priority !== "worker" || isBuildTool(unit.command));
-          const knownStop = mayLeaveGuard && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
+          const known = resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
           // The command as the policy checked it, on the host: a scrubbed environment and its own temp folder.
           const runWithoutGuard = async (reason: string): Promise<UnitOutput> => {
             console.warn(
@@ -334,7 +343,8 @@ export class HarnessRunEngine {
             const note = `\nEF: ran outside the sandbox, which had blocked this command (${reason}).\n`;
             return { exitCode: output.code ?? 1, stdout: output.stdout, stderr: `${output.stderr}${note}`, timedOut: output.timedOut };
           };
-          if (knownStop !== undefined) return { output: await runWithoutGuard(knownStop), unguarded: knownStop };
+          const leave = async (reason: string) => ({ output: await runWithoutGuard(reason), guard: "none" as const, unguarded: reason });
+          if (mayLeaveGuard && typeof known === "string") return leave(known);
           if (resolved.direct === true) {
             // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
             // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
@@ -346,7 +356,10 @@ export class HarnessRunEngine {
               timeoutMs,
               ...signalPart,
             });
-            return { output: { exitCode: output.code ?? 1, stdout: output.stdout, stderr: output.stderr, timedOut: output.timedOut } };
+            return {
+              output: { exitCode: output.code ?? 1, stdout: output.stdout, stderr: output.stderr, timedOut: output.timedOut },
+              ...(resolved.guard !== undefined ? { guard: resolved.guard } : {}),
+            };
           }
           const provider = resolved.provider as SandboxTierProvider;
           const launchSpec: SandboxLaunchSpec = {
@@ -362,27 +375,41 @@ export class HarnessRunEngine {
               pidsLimit: limits.activeProcessLimit,
             },
           };
-          const instance = await provider.acquireWarmInstance(launchSpec);
-          let output: UnitOutput;
-          try {
-            output = await provider.executeCommand(instance, commandSpec);
-          } finally {
-            await provider.disposeInstance(instance);
-          }
-          if (mayLeaveGuard && resolved.guard === "C" && output.exitCode !== 0 && output.timedOut !== true) {
-            const reason = guardBlockReason(`${output.stdout}\n${output.stderr}`);
-            if (reason !== null) {
-              this.stopped.set(stoppedKey, reason);
-              return { output: await runWithoutGuard(reason), unguarded: reason };
+          const runGuarded = async (low: boolean): Promise<UnitOutput> => {
+            const instance = await provider.acquireWarmInstance(launchSpec);
+            try {
+              return await provider.executeCommand(instance, low ? { ...commandSpec, guard: "low" } : commandSpec);
+            } finally {
+              await provider.disposeInstance(instance);
             }
+          };
+          if (resolved.guard !== "C") {
+            const output = await runGuarded(false);
+            return { output, ...(resolved.guard !== undefined ? { guard: resolved.guard } : {}) };
           }
-          return { output };
+          const blockedBy = (output: UnitOutput): string | null =>
+            output.exitCode !== 0 && output.timedOut !== true ? guardBlockReason(`${output.stdout}\n${output.stderr}`) : null;
+          let low = known !== undefined;
+          let output = await runGuarded(low);
+          // First the low guard, which still refuses writes outside, so any command may use it.
+          if (!low && blockedBy(output) !== null) {
+            this.stopped.set(stoppedKey, null);
+            low = true;
+            output = await runGuarded(true);
+          }
+          if (!low) return { output, guard: "C" };
+          const reason = blockedBy(output);
+          if (mayLeaveGuard && reason !== null) {
+            this.stopped.set(stoppedKey, reason);
+            return leave(reason);
+          }
+          return { output: { ...output, stderr: `${output.stderr}${LOW_GUARD_NOTE}` }, guard: "low" };
         };
         // The units run in order. The first failure, timeout or output limit ends the command, as `&&` would. The timeout is
         // for the whole command: each unit gets the time that is left.
         let lastExit = 0;
         let chainTimedOut = false;
-        let chainGuard = resolved.guard;
+        let chainGuard: RunGuard | undefined;
         const chainStarted = performance.now();
         for (const [index, unit] of units.entries()) {
           const left = index === 0 ? limits.timeoutMs : limits.timeoutMs - (performance.now() - chainStarted);
@@ -392,16 +419,13 @@ export class HarnessRunEngine {
             chainTimedOut = left <= 0;
             break;
           }
-          const { output, unguarded } = await runUnit(unit, left);
+          const { output, guard, unguarded } = await runUnit(unit, left);
           if (output.stdout.length > 0) capture.onStdout(Buffer.from(output.stdout, "utf8"));
           if (output.stderr.length > 0) capture.onStderr(Buffer.from(output.stderr, "utf8"));
-          if (unguarded !== undefined) {
-            if (ranUnguarded === undefined) ranUnguarded = unguarded;
-            chainGuard = "none";
-          }
-          const unitGuard = unguarded === undefined ? resolved.guard : "none";
-          const note =
-            unitGuard === "C" && output.exitCode !== 0 ? missingPnpmNote(`${output.stdout}\n${output.stderr}`) : null;
+          if (unguarded !== undefined && ranUnguarded === undefined) ranUnguarded = unguarded;
+          if (guard !== undefined && (chainGuard === undefined || GUARD_RANK[guard] > GUARD_RANK[chainGuard])) chainGuard = guard;
+          const guarded = guard === "C" || guard === "low";
+          const note = guarded && output.exitCode !== 0 ? missingPnpmNote(`${output.stdout}\n${output.stderr}`) : null;
           if (note !== null) capture.onStderr(Buffer.from(note, "utf8"));
           lastExit = output.exitCode;
           if (output.timedOut === true) chainTimedOut = true;
@@ -438,7 +462,8 @@ export class HarnessRunEngine {
       const summary = summarizer.finalize(artifact.artifactId);
       const output = finished.body.toString("utf8");
       const timedOut = run.timedOut;
-      const guardBlock = reportedGuard === "C" && run.exitCode !== 0 ? guardBlockReason(output) : null;
+      const guardBlock =
+        (reportedGuard === "C" || reportedGuard === "low") && run.exitCode !== 0 ? guardBlockReason(output) : null;
       const outputLimitExceeded = run.outputLimitExceeded || finished.outputLimited;
       const terminationReason: TerminationReason = outputLimitExceeded
         ? "output_limit_exceeded"

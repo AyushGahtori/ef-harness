@@ -134,7 +134,9 @@ export class TierCRestrictedTokenProvider implements SandboxTierProvider {
     });
     // The guard does not let a process start a child with piped output, which `node --test` does once per file. With
     // no isolation the test files run in the runner's own process. The option exists from Node 23.
-    const env = Number(process.versions.node.split(".")[0]) >= 23 ? { ...scrubbed, NODE_OPTIONS: "--test-isolation=none" } : scrubbed;
+    // The low guard does allow it, so tests run there as the project wrote them.
+    const isolationOff = command.guard !== "low" && Number(process.versions.node.split(".")[0]) >= 23;
+    const env = isolationOff ? { ...scrubbed, NODE_OPTIONS: "--test-isolation=none" } : scrubbed;
     const pidFile = path.join(instance.tempPath, `${command.commandId}.pid`);
     const controlFile = path.join(instance.tempPath, `${command.commandId}.control`);
     // The broker gives the child no output pipes, so the capture wrapper runs inside the sandbox and writes the
@@ -190,6 +192,7 @@ export class TierCRestrictedTokenProvider implements SandboxTierProvider {
         cwd: instance.worktreePath,
         envText: environmentBlockText(env),
         timeoutMs,
+        ...(command.guard === "low" ? { guard: "low" as const } : {}),
       });
       // The pid wait also stops when the launch ends or the command is aborted, so a broker failure before the pid is
       // reported at once (with the broker's own error) instead of after the 15 second wait.

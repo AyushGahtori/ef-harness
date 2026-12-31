@@ -28,6 +28,7 @@ const SHARDS = {
     "packages/sandbox/tests/job-objects/assign-retry.system.test.ts",
     "packages/sandbox/tests/job-objects/windows-job-manager.system.test.ts",
     "packages/sandbox/tests/harness-run/engine.system.test.ts",
+    "packages/sandbox/tests/harness-run/low-guard.system.test.ts",
     "packages/sandbox/tests/attempt-folder/checkout.system.test.ts",
     "packages/planner/tests/sequential-runner/dependency-live.system.test.ts",
     "packages/planner/tests/sequential-runner/install-env.system.test.ts",

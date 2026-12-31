@@ -53,6 +53,8 @@ export interface CommandSpec {
   readonly executable: string;
   readonly args: readonly string[];
   readonly timeoutMs?: number;
+  /** "low": run in the Windows guard's low mode. Only Tier C reads it. */
+  readonly guard?: "low";
   /** Aborting stops the sandboxed command: Tier C terminates the suspended process, Tier D stops the container client. */
   readonly signal?: AbortSignal;
 }

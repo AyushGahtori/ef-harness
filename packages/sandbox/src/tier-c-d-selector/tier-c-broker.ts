@@ -67,6 +67,8 @@ export interface TierCBrokerApi {
     readonly cwd: string;
     readonly envText: string;
     readonly timeoutMs: number;
+    /** "low": no write-restricted check (see tier-c-broker.ps1). Unset is the strict guard. */
+    readonly guard?: "low";
   }): Promise<BrokerResult>;
 }
 
@@ -537,9 +539,11 @@ export class TierCBroker implements TierCBrokerApi {
     readonly cwd: string;
     readonly envText: string;
     readonly timeoutMs: number;
+    readonly guard?: "low";
   }): Promise<BrokerResult> {
     return this.invoke({
       action: "launch",
+      guard: input.guard,
       capabilitySid: input.capabilitySid,
       suspend: input.suspend,
       pidFile: input.pidFile,

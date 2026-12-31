@@ -27,6 +27,7 @@ export { computeFailureFingerprint } from "./fingerprint.js";
 export { NestedCommandJobManager, ensureJobHostExe } from "./job-host.js";
 export { WarmExecutionPool } from "./pool.js";
 export { StreamingSecretRedactor } from "./redactor.js";
+export { GUARD_LABELS } from "./types.js";
 export { looksLikeDevServer, serverRejectionHint } from "./server-hint.js";
 export { OutputSummarizer, stripAnsi } from "./summarizer.js";
 export { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
@@ -42,6 +43,7 @@ export type {
   ProgressEvent,
   RegisteredSecret,
   RetentionClass,
+  RunGuard,
   RunPriority,
   SandboxTier,
   SandboxTierSelector,

@@ -160,26 +160,25 @@ describe.skipIf(process.platform !== "win32")("a sealed folder under the guard, 
     expect(wrong.guardBlock).toBeUndefined();
   }, 240_000);
 
-  // Known limits of the guard: these need a cache inside node_modules or a piped child process.
-  it("says a vitest run, a vite build and git were stopped by the guard", async () => {
+  // Git is not on the guard's PATH. Whether the tests and the build pass in the low guard depends on their writing into
+  // node_modules, which stays read-only there.
+  it("tries the low guard, and says so when that stops the command too", async () => {
     for (const command of [["npm", "run", "unit"], ["npm", "run", "build"], ["git", "status"]]) {
       const result = await run(command);
-      expect(result.guard).toBe("C");
-      expect(result.exitCode).not.toBe(0);
-      expect(result.guardBlock, result.output).toBeDefined();
+      expect(result.guard).toBe("low");
       expect(result.unguarded).toBeUndefined();
+      if (result.exitCode !== 0 || command[0] === "git") expect(result.guardBlock, result.output).toBeDefined();
     }
   }, 240_000);
 
-  it("with their yes, runs a blocked vitest run and vite build outside the guard and records it", async () => {
+  it("with their yes, gets a vitest run and a vite build through, in the low guard or outside it", async () => {
     for (const command of [["npm", "run", "unit"], ["npm", "run", "build"]]) {
       // The second time goes straight there: the output holds no failed first try.
       for (let time = 1; time <= 2; time += 1) {
         const result = await run(command, undefined, consented);
         expect(result.exitCode, result.output).toBe(0);
-        expect(result.guard).toBe("none");
-        expect(result.unguarded).toMatch(/EPERM/);
-        expect(result.output).toContain("EF: ran outside the sandbox");
+        expect(result.guard).toBe(result.unguarded === undefined ? "low" : "none");
+        expect(result.output).toContain(result.unguarded === undefined ? "compatibility mode" : "EF: ran outside the sandbox");
         expect(result.guardBlock).toBeUndefined();
       }
     }

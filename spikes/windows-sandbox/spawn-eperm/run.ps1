@@ -41,7 +41,7 @@ $secret = Join-Path $env:USERPROFILE "efx-$id-secret.txt"
 $variants = @(
   @{ name = "host"; mode = "none" },
   @{ name = "A-tierC"; mode = "broker"; broker = $broker },
-  @{ name = "D-low"; mode = "broker" }
+  @{ name = "D-low"; mode = "broker"; broker = $broker; guard = "low" }
 )
 
 # A copy of the product broker with exact-text replacements, each of which must match once. The product file is untouched.
@@ -56,10 +56,6 @@ function New-PatchedBroker([string]$name, $replacements) {
   Save-Text $path $text
   return $path
 }
-# D: the broker's own launch without WRITE_RESTRICTED and without restricting SIDs. Nothing else differs.
-$noRestrict = @(
-  @("uint flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED;", "uint flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN;"),
-  @("3, restrict, out restricted", "0, null, out restricted"))
 
 function Get-Tool([string]$what) { return "`"$node`" $what" }
 $probes = [ordered]@{}
@@ -154,7 +150,7 @@ function Invoke-Probe($variant, $dirs, [string]$name, $probe, [int]$seconds) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if ($variant.mode -eq "broker") {
       $answer = Invoke-Broker $variant.broker @{
-        action = "launch"; capabilitySid = $variant.capability; suspend = $false
+        action = "launch"; capabilitySid = $variant.capability; suspend = $false; guard = $variant.guard
         pidFile = (Join-Path $root "pid"); controlFile = (Join-Path $root "control")
         executable = $cmd; commandLine = $line; cwd = $cwd; timeoutMs = $seconds * 1000
         envB64 = [Convert]::ToBase64String($utf8.GetBytes($vars -join "`n"))
@@ -257,7 +253,6 @@ try {
   New-Item -ItemType Directory -Force -Path (Join-Path $store "ef-linked"), (Split-Path $outside.temp), (Split-Path $outside.locallow), $documents, $npmCache, $pnpmStore | Out-Null
   Save-Text (Join-Path $store "ef-linked\index.js") "module.exports = 'linked';"
   Save-Text $secret "profile secret"
-  $variants[2].broker = New-PatchedBroker "broker-low" $noRestrict
   # A second attempt's folders, prepared the product's way (Low label).
   $otherDirs = @((Join-Path $root "other\wt"), (Join-Path $root "other\tmp"))
   New-Item -ItemType Directory -Force -Path $otherDirs | Out-Null
@@ -287,13 +282,13 @@ public static class Opener {
 }
 "@
 
-  # The process to attack: same user, not elevated, Medium integrity, not sandboxed. The same patched broker makes it,
+  # The process to attack: same user, not elevated, Medium integrity, not sandboxed. A patched copy of the broker makes it,
   # at Medium. Its DACL lets the logon SID in, so only the integrity level stands in the way.
-  $medium = New-PatchedBroker "broker-medium" ($noRestrict + , @('const string LOW_INTEGRITY_SID = "S-1-16-4096";', 'const string LOW_INTEGRITY_SID = "S-1-16-8192";'))
+  $medium = New-PatchedBroker "broker-medium" (, @('const string LOW_INTEGRITY_SID = "S-1-16-4096";', 'const string LOW_INTEGRITY_SID = "S-1-16-8192";'))
   $pidFile = Join-Path $root "target.pid"
   $control = Join-Path $root "target.control"
   Save-Text (Join-Path $root "target.json") (@{
-      action = "launch"; capabilitySid = "S-1-5-21-1-2-3-1002"; suspend = $true; pidFile = $pidFile; controlFile = $control
+      action = "launch"; capabilitySid = "S-1-5-21-1-2-3-1002"; suspend = $true; pidFile = $pidFile; controlFile = $control; guard = "low"
       executable = "$system32\ping.exe"; commandLine = "ping -n 1200 127.0.0.1"; cwd = $root; timeoutMs = 1200000
       envB64 = [Convert]::ToBase64String($utf8.GetBytes("SystemRoot=$env:SystemRoot"))
     } | ConvertTo-Json)

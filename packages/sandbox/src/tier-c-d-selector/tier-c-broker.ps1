@@ -757,7 +757,8 @@ public static class TierCBroker {
     string commandLine,
     string cwd,
     string envText,
-    int timeoutMs) {
+    int timeoutMs,
+    bool lowGuard) {
     IntPtr cap;
     if (!ConvertStringSidToSid(capabilitySid, out cap)) return Error("ConvertStringSidToSid failed: " + Marshal.GetLastWin32Error());
     IntPtr processToken;
@@ -774,8 +775,13 @@ public static class TierCBroker {
     restrict[2].Sid = everyone;
     restrict[2].Attributes = 0;
     IntPtr restricted;
-    uint flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED;
-    if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, 3, restrict, out restricted)) {
+    // The low guard is the same launch without the write-restricted check, under which a process cannot start a child
+    // with piped output. Low integrity still refuses writes and deletes on everything labelled Medium or unlabelled.
+    // Two gaps against the strict guard: AppData\LocalLow and other attempts' Low-labelled worktrees stay writable.
+    // They are left open: taking the label off an idle worktree rewrites every file in it (seconds on a large tree).
+    uint flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN;
+    if (!lowGuard) flags |= WRITE_RESTRICTED;
+    if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, lowGuard ? 0u : 3u, lowGuard ? null : restrict, out restricted)) {
       return Error("CreateRestrictedToken failed: " + Marshal.GetLastWin32Error());
     }
     // WRITE_RESTRICTED does not cover DELETE. Low integrity does: NO_WRITE_UP blocks write and delete on Medium objects.
@@ -939,7 +945,8 @@ public static class TierCBroker {
         [string]$req.commandLine,
         [string]$req.cwd,
         $envText,
-        $timeout)
+        $timeout,
+        ([string]$req.guard -eq "low"))
     }
     $script:unknownAction = $true
     return '{"ok":false,"error":"unknown action"}'
