@@ -1,5 +1,5 @@
 // covers: AREA-PLAN — writes deterministic views and does not touch bytes on a second export
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { runGit, useTestClock } from "@ef-harness/test-kit";
@@ -352,6 +352,9 @@ describe("GitExcludeGuard", () => {
     await rm(excludePath, { force: true });
     const mainExclude = await guard.ensure(main);
     const linkedExclude = await guard.ensure(linked);
+    // The guard answers for an ordinary checkout by itself; it must say what git says.
+    expect(await realpath(mainExclude)).toBe(await realpath(excludePath));
+    expect(await realpath(linkedExclude)).toBe(await realpath(excludePath));
     expect(await readFile(mainExclude, "utf8")).toContain(".harness/views/");
     expect(await readFile(linkedExclude, "utf8")).toContain(".harness/views/");
     expect(await ignored(main, ".harness/views/decisions.md")).toBe(true);

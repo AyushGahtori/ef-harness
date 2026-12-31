@@ -339,6 +339,9 @@ export async function runDeployedSmoke(
   };
 }
 
+/** Only stops a script that never ends. It is real time, so a short limit fails a healthy page on a busy PC. */
+const INLINE_SCRIPT_LIMIT_MS = 1_000;
+
 function collectInlineScriptErrors(html: string, into: string[]): void {
   const matcher = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   for (const match of html.matchAll(matcher)) {
@@ -374,7 +377,7 @@ function collectInlineScriptErrors(html: string, into: string[]): void {
           setTimeout: () => 0,
           clearTimeout: () => undefined,
         },
-        { timeout: 50 },
+        { timeout: INLINE_SCRIPT_LIMIT_MS },
       );
     } catch (error) {
       const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

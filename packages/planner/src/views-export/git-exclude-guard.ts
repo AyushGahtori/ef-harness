@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { errorCode, errorMessage } from "./fs-error.js";
@@ -52,6 +53,12 @@ export function hasExcludeEntry(text: string): boolean {
 }
 
 async function defaultGit(projectRoot: string, args: readonly string[]): Promise<string> {
+  // In an ordinary checkout the answer is always the same, and starting git for it is most of an export's time on Windows.
+  // A linked worktree (.git is a file), a subfolder and an environment that points git elsewhere still ask.
+  const own = path.join(projectRoot, ".git");
+  if (!process.env.GIT_DIR && !process.env.GIT_COMMON_DIR && fs.existsSync(path.join(own, "HEAD")) && fs.existsSync(path.join(own, "objects"))) {
+    return path.join(own, "info", "exclude");
+  }
   const stdout = await new Promise<string>((resolve, reject) => {
     execFile(
       "git",

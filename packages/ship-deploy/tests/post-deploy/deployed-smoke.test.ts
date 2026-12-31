@@ -8,6 +8,7 @@ import {
   assertSmokeRequestAllowed,
   createFallbackPacketSecurityRedactor,
 } from "../../src/post-deploy/index.js";
+import { createHttpLoopbackPlaywrightProbe } from "../../src/post-deploy/smoke.js";
 import { NEW_SHA, startMockDeploy, type MockDeploy } from "./helpers.js";
 
 const redactor = createFallbackPacketSecurityRedactor();
@@ -57,7 +58,7 @@ describe("post-deploy read-only smoke", () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(SmokeCheckFailedError);
     if (error instanceof SmokeCheckFailedError) {
-      expect(error.consoleErrors.some((line) => line === "ReferenceError: window is not defined")).toBe(true);
+      expect(error.consoleErrors).toContain("ReferenceError: window is not defined");
       expect(error.screenshotSha256).toMatch(/^[a-f0-9]{64}$/);
     }
     expect(app.requests.every((request) => request.method === "GET")).toBe(true);
@@ -97,6 +98,19 @@ describe("post-deploy read-only smoke", () => {
     if (unlocked instanceof SmokeCheckFailedError) {
       expect(unlocked.failures.some((failure) => failure.code === "protected-route-unlocked")).toBe(true);
     }
+  });
+
+  it("lets a slow inline script finish and still reports one that never ends", async () => {
+    const open = (script: string) =>
+      createHttpLoopbackPlaywrightProbe({
+        fetchImpl: async () => new Response(`<title>t</title><main data-app-shell><script>${script}</script></main>`, { headers: { "content-type": "text/html" } }),
+      }).open({ baseUrl: "http://127.0.0.1:1", viewport: { width: 375, height: 800 }, readOnly: true });
+    const slow = await open("const from = Date.now(); while (Date.now() - from < 120);");
+    await slow.goto("/");
+    expect(slow.consoleErrors()).toEqual([]);
+    const endless = await open("for (;;);");
+    await endless.goto("/");
+    expect(endless.consoleErrors()).toEqual([expect.stringContaining("timed out")]);
   });
 
   it("forbids mutating methods, email endpoints, and live Stripe URLs", () => {
