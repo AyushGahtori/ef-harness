@@ -37,7 +37,8 @@ describe("the backend's compiled code", () => {
     // Node says what it writes. The line wanted is the one for the backend's own entry file.
     fs.closeSync(out);
     const said = () => fs.readFileSync(log, "utf8");
-    const written = /writing cache for \w+ \S*harnessd-main\.js/;
+    // Node 24 names the kind of module before the file, Node 22 does not.
+    const written = /writing cache for (?:\w+ )?\S*harnessd-main\.js/;
     const until = Date.now() + 60_000;
     while (!written.test(said()) && Date.now() < until && child.exitCode === null) await new Promise((resolve) => setTimeout(resolve, 200));
     expect(child.exitCode).toBeNull();

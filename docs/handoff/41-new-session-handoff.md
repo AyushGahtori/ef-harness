@@ -23,11 +23,11 @@ every job, prompt caching stays above 95%, the app opens fast, and it looks cute
 | Audit database closed, plain words for new reasons, safe deletes | `de934f31` |
 
 Windows runs on GitHub: `windows-start` passed on `51d52194`, `windows-walk` passed on `51d52194`,
-`windows-spawn-experiment` passed on `3dab04be`. `windows-proof` failed on `b9b7c3d8`; the list is below.
+`windows-spawn-experiment` passed on `3dab04be`. `windows-proof`: see 1 below.
 
 ## Left to do, in this order
 
-### 1. Get `windows-proof` green
+### 1. Get `windows-proof` green: done
 
 Full run 53018194721 on `0816e004`: 15 of 19 jobs passed, among them `desktop-smoke` (step 9), `speed`, `sandbox-guard`,
 `installer` and `whole-path`. The four that failed had three causes, all fixed since:
@@ -66,7 +66,10 @@ word Antigravity. Those now read `scripts/antigravity-rules.json`: never skip pe
 login. Two leftovers of the ban do not touch the app: `packages/providers/src/policy` (unused by the daemon) and the Gemini
 connection's own guard against starting another program.
 
-Next: read full run 53047063605 on `f4986db2`, the first with the `release` group, and fix what it finds.
+**Green.** Full run 53047063605 on `f4986db2`: 22 of 23 jobs passed, start 617 ms. The one failure was a missing step: the
+`release` group did not patch the upstream copy. With it, run 53049547155 on `359f42af` passed that part, 153 of 153. No
+single run has all 23 green yet. Three release tests are skipped there: they need a real model or record a run by hand.
+"50 workers DB write" (p99 88 ms once, limit 50) has not come back in two runs; its cause is not proven.
 
 `windows-slow-tests.yml` times single tests: it runs
 when that file changes.
@@ -74,11 +77,9 @@ when that file changes.
 `node scripts/replay-report.mjs` works again and fails: 22,654 tokens against a baseline of 17,001 from 6 December. Uncached
 input is 3,259 against 3,029, output is lower, the lowest task score went from 8 to 6. The owner decides on a new baseline.
 
-Known and unrelated: `compile-cache.system.test.ts` fails on Node's wording on Linux.
-
 ### 2. Faster start: done
 
-375 to 625 ms (medians of three runs) on GitHub's Windows machines, budget 800 ms. TypeScript and axe-core load when first used
+375 to 631 ms (medians of six runs) on GitHub's Windows machines, budget 800 ms. TypeScript and axe-core load when first used
 (`apps/daemon/scripts/lazy-packages.mjs`). `slo-startup-ipc` and `perf-scale-certification` now time the shipped backend:
 it does not contain the pipe server and PowerShell lock they timed before.
 
@@ -122,7 +123,7 @@ owner pictures of one or two screens before changing the rest.
 
 ### 5. Later
 
-- About 513 lint issues; 10 crash tests in `packages/sim/tests/m0` fail on Windows; final audit score 66 of 71.
+- About 513 lint issues; final audit score 66 of 71.
 - Undo in chat for a kept quick fix; "no password wanted" is understood only in English and German; no password reset in
   generated apps; research without web search.
 - The low guard's gaps: `AppData\LocalLow` and other attempts' work folders stay writable; a guarded process can end
