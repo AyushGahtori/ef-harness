@@ -118,6 +118,30 @@ export function tempProfile(label: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `ef-m1-${label}-`));
 }
 
+/**
+ * Windows cannot delete a folder while a file in it is open or a process works in it. Linux can, so this says so there,
+ * just before a test deletes its folders. It does nothing on other systems.
+ */
+export function assertNothingOpenIn(...dirs: readonly string[]): void {
+  if (process.platform !== "linux") return;
+  // A test may list a folder it expects the product to have removed already.
+  const roots = dirs.filter((dir) => fs.existsSync(dir)).map((dir) => fs.realpathSync(dir));
+  const inside = (file: string): boolean => roots.some((root) => file === root || file.startsWith(`${root}${path.sep}`));
+  const link = (from: string): string => {
+    try {
+      return fs.readlinkSync(from);
+    } catch {
+      return ""; // Closed, or the process ended, between the listing and the read.
+    }
+  };
+  const held = fs.readdirSync("/proc/self/fd").map((fd) => link(`/proc/self/fd/${fd}`)).filter(inside);
+  for (const pid of fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    const cwd = link(`/proc/${pid}/cwd`);
+    if (inside(cwd)) held.push(`process ${pid} has its working folder at ${cwd}`);
+  }
+  if (held.length > 0) throw new Error(`still open before deletion:\n${held.join("\n")}`);
+}
+
 export class PipeClient {
   private readonly socket: net.Socket;
   private readonly codec = new FrameCodec();

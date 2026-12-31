@@ -15,7 +15,8 @@ import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../executi
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/build-coordinator-support.js";
 import { attemptConnection } from "../execution/build-coordinator-task.js";
-import { commandIn } from "../execution/build-coordinator-verify.js";
+import type { CheckSandbox } from "../execution/acceptance-checks.js";
+import { closeCheckSandbox, commandIn } from "../execution/build-coordinator-verify.js";
 import { resetAntigravityBuild } from "../execution/antigravity-build.js";
 import { runAntigravityJob } from "../execution/antigravity-job.js";
 import { runCodingWorker } from "../execution/coding-run.js";
@@ -580,6 +581,7 @@ async function change(input: QuickChangeInput): Promise<string> {
 
   let slot = "";
   let scratch: ProjectStateDb | null = null;
+  let opened: CheckSandbox | null = null;
   const scratchDir = path.join(dataDir, "quick-jobs", id);
   let keep = false;
   // An earlier build may have been stopped or paused; this is a new piece of work.
@@ -592,6 +594,7 @@ async function change(input: QuickChangeInput): Promise<string> {
     slot = await slots.checkout(branch, `quick-${id}`);
     // Without their yes, a command the sandbox blocks stays not run.
     const sandbox = await build.createCheckSandbox(runtime, runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed");
+    opened = sandbox;
     // The worker's own records go to a scratch database: this is no task of the plan, and must never look like one.
     scratch = openProjectStateDb({ rootDir: scratchDir, projectId: `quick-${id}` });
     seedAttempt(scratch, { taskId, attemptId, title, model: workerModel ?? driver.model, slot, base, now: build.now() });
@@ -699,6 +702,7 @@ async function change(input: QuickChangeInput): Promise<string> {
     }
     if (!keep) slots.dropBranch(branch);
     scratch?.close();
+    if (opened !== null) closeCheckSandbox(build, opened);
     try {
       removeSync(scratchDir);
     } catch {

@@ -23,7 +23,7 @@ import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
-import { tempProfile } from "../bootstrap/support.js";
+import { assertNothingOpenIn, tempProfile } from "../bootstrap/support.js";
 import { seedMultiFeatureProject } from "./execution-test-helpers.js";
 
 vi.setConfig({ testTimeout: 240_000, hookTimeout: 60_000 });
@@ -129,7 +129,9 @@ afterEach(() => {
   delete process.env.AGY_ARCHITECTURE;
   clearAntigravityRefusal();
   for (const close of closers.splice(0).reverse()) close();
-  for (const dir of cleanup.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  const dirs = cleanup.splice(0);
+  assertNothingOpenIn(...dirs);
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function project() {
@@ -152,6 +154,7 @@ async function project() {
     opened.broker.close();
     opened.project.close();
     opened.telemetry.close();
+    opened.readers.closeAll();
   });
   const runtime = await manager.createProject({ workspaceDir, title: "Coding" });
   new ApprovalGateStore(runtime.stateDb).approveStart({ explicitStartBuildClick: true });
@@ -186,6 +189,8 @@ async function project() {
     onEvents: (batch) => events.push(...batch),
     onToolCall: (call) => toolCalls.push(call.name),
   });
+  // Some tests call the merge and repair jobs directly; in a build, the run that calls them closes their sandboxes.
+  closers.push(() => coordinator.disposeCheckSandboxes());
   const workers = () =>
     writeConnectionRouting(broker, { roleRoutes: { worker: { kind: "cli", id: "antigravity", model: "default", effort: "high" } } });
   const calls = () =>

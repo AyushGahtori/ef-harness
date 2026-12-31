@@ -12,6 +12,7 @@ import { META_PIPELINE_PLAN, emptyPlanSnapshot } from "../../src/pipeline/pipeli
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 import { analyzeProjectContinuation } from "../../src/resume/continuation-analyzer.js";
+import { assertNothingOpenIn } from "../bootstrap/support.js";
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const out = await execGit(["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args], { cwd });
@@ -84,6 +85,9 @@ describe("a plan in the old form", () => {
       opened.broker.close();
       opened.project.close();
       opened.telemetry.close();
+      opened.readers.closeAll();
+      // Windows cannot delete a folder with an open database in it.
+      assertNothingOpenIn(profileDir);
     }
   });
 });

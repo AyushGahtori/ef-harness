@@ -16,6 +16,7 @@ import {
   refuseAntigravity,
   type AntigravityConversation,
 } from "./antigravity-build.js";
+import { closeCheckSandbox } from "./build-coordinator-verify.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { recordReportedSpend } from "./coding-run.js";
 import { grantDependency, registerDependencyHost } from "./dependency-grant.js";
@@ -152,63 +153,67 @@ export async function runAntigravityJob(
   const unusable = antigravityUnusable(self);
   if (unusable !== null) return { stop: unusable, blocked: null };
   const sandbox = await self.createCheckSandbox(runtime);
-  const toolbox = antigravityTools(self, runtime, job);
-  const lease = await runtimeAcp.openAttemptMcpLease({
-    projectId: runtime.projectId,
-    taskId: job.taskId,
-    attemptId: job.attemptId,
-    epoch: 1,
-    worktreePath: job.worktreePath,
-    baseCommit: job.baseCommit,
-    goal: job.title,
-    writeScope: job.writeScope,
-    tools: toolbox.tools,
-    dependencies: runtimeAcp.createAttemptToolbox({
-      stateDb: runtime.stateDb,
+  try {
+    const toolbox = antigravityTools(self, runtime, job);
+    const lease = await runtimeAcp.openAttemptMcpLease({
       projectId: runtime.projectId,
       taskId: job.taskId,
       attemptId: job.attemptId,
       epoch: 1,
       worktreePath: job.worktreePath,
-      engine: sandbox.engine,
-      artifacts: sandbox.artifacts,
-      ports: toolbox.ports,
-      ...(job.runRefused === undefined ? {} : { runRefused: job.runRefused }),
-    }),
-  });
-  const brief = `${job.brief}\n\nYou have no submit tool: where this says to submit, stop.`;
-  const followUp = `This is a new job, in a different copy of the project: the folder you are in now. Use paths relative to it and read a file again before you change it.\n\n${brief}\n\nWrite scope: ${job.writeScope.join(", ")}. Edit only files within the write scope, then stop.`;
-  try {
-    await dispatchForeignRuntimeAttempt({
-      runtime: "antigravity",
-      ...antigravityDispatch(self, {
-        taskId: job.taskId,
-        conversation: readAntigravityConversation(runtime, job.taskId),
-        followUp,
-        onConversation: () => undefined,
-      }),
-      attemptId: job.attemptId,
-      taskId: job.taskId,
-      worktreePath: job.worktreePath,
-      configDir: job.worktreePath,
-      brief,
+      baseCommit: job.baseCommit,
+      goal: job.title,
       writeScope: job.writeScope,
-      mustChecklist: [job.title],
-      pinnedBaseCommitSha: job.baseCommit,
-      connection: job.connection,
-      mcp: { url: lease.url, bearerToken: lease.bearerToken },
-      openCodeBinaryPath: "",
-      openCodeJobs: self.jobs,
-      onBilled: (spend) =>
-        recordReportedSpend(runtime, { featureId: job.featureId, taskId: job.taskId, tool: "antigravity", model: job.connection.model, at: self.now() }, spend),
+      tools: toolbox.tools,
+      dependencies: runtimeAcp.createAttemptToolbox({
+        stateDb: runtime.stateDb,
+        projectId: runtime.projectId,
+        taskId: job.taskId,
+        attemptId: job.attemptId,
+        epoch: 1,
+        worktreePath: job.worktreePath,
+        engine: sandbox.engine,
+        artifacts: sandbox.artifacts,
+        ports: toolbox.ports,
+        ...(job.runRefused === undefined ? {} : { runRefused: job.runRefused }),
+      }),
     });
-  } catch (error) {
-    if (self.paused || self.stopped) return { stop: null, blocked: null };
-    const stop = antigravityStopped(self, error);
-    if (stop === null) throw error;
-    return { stop, blocked: null };
+    const brief = `${job.brief}\n\nYou have no submit tool: where this says to submit, stop.`;
+    const followUp = `This is a new job, in a different copy of the project: the folder you are in now. Use paths relative to it and read a file again before you change it.\n\n${brief}\n\nWrite scope: ${job.writeScope.join(", ")}. Edit only files within the write scope, then stop.`;
+    try {
+      await dispatchForeignRuntimeAttempt({
+        runtime: "antigravity",
+        ...antigravityDispatch(self, {
+          taskId: job.taskId,
+          conversation: readAntigravityConversation(runtime, job.taskId),
+          followUp,
+          onConversation: () => undefined,
+        }),
+        attemptId: job.attemptId,
+        taskId: job.taskId,
+        worktreePath: job.worktreePath,
+        configDir: job.worktreePath,
+        brief,
+        writeScope: job.writeScope,
+        mustChecklist: [job.title],
+        pinnedBaseCommitSha: job.baseCommit,
+        connection: job.connection,
+        mcp: { url: lease.url, bearerToken: lease.bearerToken },
+        openCodeBinaryPath: "",
+        openCodeJobs: self.jobs,
+        onBilled: (spend) =>
+          recordReportedSpend(runtime, { featureId: job.featureId, taskId: job.taskId, tool: "antigravity", model: job.connection.model, at: self.now() }, spend),
+      });
+    } catch (error) {
+      if (self.paused || self.stopped) return { stop: null, blocked: null };
+      const stop = antigravityStopped(self, error);
+      if (stop === null) throw error;
+      return { stop, blocked: null };
+    } finally {
+      await lease.close();
+    }
+    return { stop: null, blocked: toolbox.blocked() };
   } finally {
-    await lease.close();
+    closeCheckSandbox(self, sandbox);
   }
-  return { stop: null, blocked: toolbox.blocked() };
 }

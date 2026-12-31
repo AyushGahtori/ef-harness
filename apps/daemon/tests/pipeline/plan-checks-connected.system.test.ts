@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
-import { openCanvasDaemonSession } from "../../src/canvas/session.js";
+import { openCanvasDaemonSession, type CanvasDaemonSession } from "../../src/canvas/session.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
@@ -15,14 +15,15 @@ import { ResearchStage } from "../../src/pipeline/research-stage.js";
 import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
 import { reviewBeforeTexts, reviewTasks } from "../../src/pipeline/task-review.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
+import { assertNothingOpenIn } from "../bootstrap/support.js";
 
 vi.mock("../../src/pipeline/product-plan-stage.js", async (original) => ({ ...(await original<object>()), settleProductPlan: vi.fn() }));
 vi.mock("../../src/pipeline/task-review.js", async (original) => ({ ...(await original<object>()), reviewTasks: vi.fn(async (input: { result: unknown }) => input.result), reviewBeforeTexts: vi.fn(async () => 0) }));
 
-const cleanup: Array<() => void> = [];
-afterEach(() => {
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
   vi.restoreAllMocks();
-  for (const close of cleanup.splice(0).reverse()) close();
+  for (const close of cleanup.splice(0).reverse()) await close();
 });
 
 /** One planning run with every stage played; `nodes` is what the design holds. Returns what each planning pass was asked. */
@@ -37,6 +38,8 @@ async function run(nodes: readonly object[]): Promise<string[]> {
     opened.broker.close();
     opened.project.close();
     opened.telemetry.close();
+    opened.readers.closeAll();
+    assertNothingOpenIn(root);
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   });
   const projects = new ProjectRuntimeManager({ profileDir, appVersion: "0.1.0-test", broker: opened.broker });
@@ -60,10 +63,18 @@ async function run(nodes: readonly object[]): Promise<string[]> {
     order.push("first walk");
     return 0;
   });
+  const sessions: CanvasDaemonSession[] = [];
+  cleanup.push(async () => {
+    for (const session of sessions) await session.close();
+  });
   const orchestrator = new PipelineOrchestrator({
     projectRuntime: projects,
     modelGateway: createModelGateway({ broker: opened.broker, telemetry: opened.telemetry }),
-    canvasSessionFor: (runtime) => openCanvasDaemonSession({ state: runtime.stateDb, profileDir }),
+    canvasSessionFor: (runtime) => {
+      const session = openCanvasDaemonSession({ state: runtime.stateDb, profileDir });
+      sessions.push(session);
+      return session;
+    },
     researchNetwork: "denied",
     disableZ3Wasm: true,
   });

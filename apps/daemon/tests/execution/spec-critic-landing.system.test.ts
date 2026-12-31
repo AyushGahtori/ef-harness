@@ -11,7 +11,7 @@ import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
-import { tempProfile } from "../bootstrap/support.js";
+import { assertNothingOpenIn, tempProfile } from "../bootstrap/support.js";
 import { hashOf, seedMultiFeatureProject } from "./execution-test-helpers.js";
 
 const cleanups: (() => void)[] = [];
@@ -33,13 +33,9 @@ async function build(critic: () => string) {
     opened.broker.close();
     opened.project.close();
     opened.telemetry.close();
-    for (const dir of [profileDir, workspaceDir]) {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      } catch {
-        // Windows can hold a worktree open for a moment.
-      }
-    }
+    opened.readers.closeAll();
+    assertNothingOpenIn(profileDir, workspaceDir);
+    for (const dir of [profileDir, workspaceDir]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   const runtime = await manager.createProject({ workspaceDir, title: "Spec" });
   new ApprovalGateStore(runtime.stateDb).approveStart({ explicitStartBuildClick: true });
@@ -182,6 +178,8 @@ describe("the critic's verdict", () => {
       opened.broker.close();
       opened.project.close();
       opened.telemetry.close();
+      opened.readers.closeAll();
+      assertNothingOpenIn(dir, state);
       for (const folder of [dir, state]) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
     });
     let calls = 0;

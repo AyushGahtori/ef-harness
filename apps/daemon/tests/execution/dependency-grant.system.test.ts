@@ -10,7 +10,7 @@ import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths
 import { composeAttemptBase } from "../../src/execution/attempt-base.js";
 import { grantDependency, grantedManifests, readGrants, registerDependencyHost } from "../../src/execution/dependency-grant.js";
 import { recordDependencyRequest } from "../../src/execution/worker-tools.js";
-import { tempProfile } from "../bootstrap/support.js";
+import { assertNothingOpenIn, tempProfile } from "../bootstrap/support.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -73,6 +73,8 @@ function project(options: { allowed?: boolean; fail?: string; delayMs?: number }
     opened.broker.close();
     opened.project.close();
     opened.telemetry.close();
+    opened.readers.closeAll();
+    assertNothingOpenIn(dir);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const ask = (packageName: string, more: { version?: string; dev?: boolean; attemptId?: string } = {}) =>
@@ -164,7 +166,10 @@ describe("two tasks that each add a package", () => {
 
   it("compose into one package.json without a model; other differences stay a conflict", async () => {
     const dir = tempProfile("ef-union-");
-    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    cleanups.push(() => {
+      assertNothingOpenIn(dir);
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
     const commit = (branch: string, from: string, text: string) => {
       run(dir, "checkout", "-q", "-B", branch, from);
       fs.writeFileSync(path.join(dir, "package.json"), text);

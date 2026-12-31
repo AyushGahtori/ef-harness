@@ -49,7 +49,7 @@ import { firstDayData } from "./first-day-data.js";
 import { FINAL_AUDIT_REVIEW_PROMPT } from "../prompts/final-audit.js";
 import { createFinalAuditRunner } from "./audit-blocking.js";
 import { staticRuleViolations } from "./rule-static-checks.js";
-import { commandIn } from "./build-coordinator-verify.js";
+import { closeCheckSandbox, commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 import { classifyEntryPoint, type CheckSandbox } from "./acceptance-checks.js";
@@ -534,9 +534,7 @@ export async function runLayerAAudit(
   } finally {
     // The sandbox keeps a telemetry database open inside the project folder. Close it here, as the build ends the audit,
     // so a Windows profile folder can be removed afterwards.
-    const index = self.checkSandboxes.indexOf(sandbox.engine);
-    if (index >= 0) self.checkSandboxes.splice(index, 1);
-    sandbox.engine.close();
+    closeCheckSandbox(self, sandbox);
   }
 }
 

@@ -84,6 +84,15 @@ export async function createCheckSandboxImpl(
   }
 }
 
+/** Closes one check sandbox with the job that opened it: its telemetry database is a file in the project's folder. */
+export function closeCheckSandbox(self: BuildCoordinator, { engine }: CheckSandbox): void {
+  const index = self.checkSandboxes.indexOf(engine);
+  // A build that ended meanwhile may have closed it already.
+  if (index < 0) return;
+  self.checkSandboxes.splice(index, 1);
+  engine.close();
+}
+
 /** Runs a command in the sandbox and reads its whole output back. */
 export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string) {
   return async (command: readonly string[]): Promise<{ readonly exitCode: number; readonly output: string; readonly blocked?: string }> => {

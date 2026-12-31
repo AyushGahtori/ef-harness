@@ -81,6 +81,8 @@ export async function executeBuildLoop(
   try {
     return await runClaimedBuild(self, runtime, options);
   } finally {
+    // Landing, repair and the last checks open sandboxes after the coding wave has closed its own.
+    self.disposeCheckSandboxes();
     releaseFolder();
   }
 }
