@@ -17,6 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const SHARDS = {
   "sandbox-guard": [
     "packages/sandbox/tests/worktree-isolation/guard-by-default.system.test.ts",
+    "packages/sandbox/tests/harness-run/build-chain.system.test.ts",
     "packages/sandbox/tests/worktree-isolation/guard-package-scripts.system.test.ts",
     "packages/sandbox/tests/worktree-isolation/guard-live.system.test.ts",
     "packages/sandbox/tests/tier-c-d-selector/tier-c-live.release.test.ts",
@@ -61,6 +62,8 @@ const SHARDS = {
     "apps/opencode-plugin/test/profile-mismatch.system.test.ts",
     "apps/daemon/src/connections/__tests__/cli-connections-hub.test.ts",
     "apps/daemon/src/connections/__tests__/cli-turn-stand-in.system.test.ts",
+    "apps/daemon/src/connections/__tests__/cli-coding-stand-in.system.test.ts",
+    "apps/daemon/tests/execution/worker-resume.system.test.ts",
     "packages/runtime-adapters/tests/opencode/bundled-binary.test.ts",
     "packages/runtime-adapters/tests/opencode/runtime-adapter.system.test.ts",
     "packages/runtime-adapters/tests/core/os-supervision.system.test.ts",
