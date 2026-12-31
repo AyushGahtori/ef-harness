@@ -53,6 +53,8 @@ function record() {
   const spawn = childProcess.ChildProcess.prototype.spawn;
   childProcess.ChildProcess.prototype.spawn = function (options) {
     const from = Date.now();
+    // A helper that stays never writes the line below, so its start is written on its own.
+    if (!/git(\.exe)?$/i.test(options.file)) fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, from, to: from, what: name(options.file, options.args?.slice(1)), how: "started" })}\n`);
     this.once("exit", () => write(from, name(options.file, options.args?.slice(1)), "beside"));
     return spawn.call(this, options);
   };
@@ -74,7 +76,8 @@ function report(files) {
     const count = new Map();
     for (const row of all) count.set(row.pid, (count.get(row.pid) ?? 0) + 1);
     const pid = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
-    const rows = all.filter((row) => row.pid === pid).sort((a, b) => a.from - b.from);
+    const starts = all.filter((row) => row.pid === pid && row.how === "started").sort((a, b) => a.from - b.from);
+    const rows = all.filter((row) => row.pid === pid && row.how !== "started").sort((a, b) => a.from - b.from);
     if (rows.length === 0) continue;
     let covered = 0;
     let end = rows[0].from;
@@ -93,6 +96,8 @@ function report(files) {
     }
     console.log("by program (times of programs running side by side add up):");
     for (const [key, kind] of [...kinds].sort((a, b) => b[1].ms - a[1].ms).slice(0, 25)) console.log(`  ${String(kind.ms).padStart(6)} ms  ${String(kind.n).padStart(4)} x  longest ${String(kind.max).padStart(5)}  ${key}`);
+    console.log("started beside the rest in the first 12 seconds:");
+    for (const row of starts.filter((start) => start.from - rows[0].from < 12_000)) console.log(`  ${String(row.from - rows[0].from).padStart(6)} ms  ${row.what}`);
     console.log("the longest single ones:");
     for (const row of [...rows].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 15)) console.log(`  ${String(row.to - row.from).padStart(6)} ms at ${String(row.from - rows[0].from).padStart(6)}  ${row.how}  ${row.what}`);
     console.log("the longest stretches with no program running, and what came next:");

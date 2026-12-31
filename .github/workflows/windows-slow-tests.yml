@@ -44,5 +44,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Which git.exe starts fastest
         run: node scripts/ci/git-start-times.mjs
-      - name: Time the slow tests and the whole Antigravity run, one at a time, with and what ran in between
-        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts packages/sandbox/tests/tier-a-mxc/probe.system.test.ts
+      - name: Time the slow tests and the whole Antigravity run, one at a time, with what ran in between and what stayed
+        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts apps/daemon/tests/execution/copilot-probe.system.test.ts

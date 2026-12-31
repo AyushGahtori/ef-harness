@@ -1,5 +1,6 @@
 import { execFile, spawn, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { GlobalBrokerDb } from "@ef-harness/db";
 import { batchCommandArgs } from "@ef-harness/governor";
@@ -155,7 +156,7 @@ function safeCliSpawn(
 }
 
 /**
- * Version of a CLI on PATH, or null. Asynchronous: the probes run one after another during daemon boot, and a
+ * Version of a CLI on PATH, or null. Asynchronous: the probes run during daemon boot, and a
  * synchronous spawn would block the event loop (and every client's hello) for up to 3 s per binary.
  */
 function readCliVersion(binary: string, args: readonly string[] = ["--version"]): Promise<string | null> {
@@ -181,6 +182,27 @@ function readCliVersion(binary: string, args: readonly string[] = ["--version"])
       resolve(null);
     }
   });
+}
+
+/** Where `gh` keeps what it installs for the user, as its own documentation names it. */
+function ghDataDirs(): string[] {
+  const home = os.homedir();
+  return [
+    ...(process.env.XDG_DATA_HOME ? [path.join(process.env.XDG_DATA_HOME, "gh")] : []),
+    ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "GitHub CLI")] : []),
+    path.join(home, ".local", "share", "gh"),
+  ];
+}
+
+/**
+ * Copilot on its own, or inside `gh`. A `gh` without it offers to download it and then waits for an answer nobody
+ * gives, which held every build for three seconds. So `gh` is asked only when it has Copilot.
+ */
+async function readCopilotVersion(): Promise<string | null> {
+  const version = await readCliVersion("copilot");
+  if (version !== null) return version;
+  const inGh = ghDataDirs().some((dir) => ["copilot", path.join("extensions", "gh-copilot")].some((name) => fs.existsSync(path.join(dir, name))));
+  return inGh ? readCliVersion("gh", ["copilot", "--version"]) : null;
 }
 
 function hasBrokerConnection(broker: GlobalBrokerDb | null, providers: readonly string[]): boolean {
@@ -217,25 +239,27 @@ export async function probeAllForeignRuntimes(
     jobs: input.openCodeJobs,
     connection: input.openCodeConnection,
   });
-  const ocProbe = await openCodeAdapter.probe();
-  const ocAuth = await openCodeAdapter.authStatus();
-
   const codexAdapter = new codex.CodexRuntimeAdapter({
     versionReader: async () => readCliVersion("codex"),
   });
-  const codexProbe = await codexAdapter.probe();
+  const claudeAdapter = new claudeCode.ClaudeCodeRuntimeAdapter({ spawner: claudeSpawner });
+  // Asked side by side: a build waits for these answers, and none needs another.
+  const [[ocProbe, ocAuth], codexProbe, copilotVersion, cursorVersion, claudeProbe, antigravityEntry] = await Promise.all([
+    openCodeAdapter.probe().then(async (probe) => [probe, await openCodeAdapter.authStatus()] as const),
+    codexAdapter.probe(),
+    readCopilotVersion(),
+    readCliVersion("cursor-agent").then(async (version) => version ?? (await readCliVersion("agent"))),
+    claudeAdapter.probe(),
+    probeAntigravity(input.antigravityOptIn === true),
+  ]);
   const codexSignedIn = hasBrokerConnection(input.broker, ["openai", "codex", "siwc"]);
 
-  const copilotVersion = (await readCliVersion("copilot")) ?? (await readCliVersion("gh", ["copilot", "--version"]));
   const copilotInstalled = Boolean(input.copilotSdk) || copilotVersion !== null;
   const copilotSignedIn = hasBrokerConnection(input.broker, ["copilot", "github"]);
 
-  const cursorVersion = (await readCliVersion("cursor-agent")) ?? (await readCliVersion("agent"));
   const cursorInstalled = Boolean(input.cursorSdk) || cursorVersion !== null;
   const cursorSignedIn = hasBrokerConnection(input.broker, ["cursor"]);
 
-  const claudeAdapter = new claudeCode.ClaudeCodeRuntimeAdapter({ spawner: claudeSpawner });
-  const claudeProbe = await claudeAdapter.probe();
   const claudeSignedIn = hasBrokerConnection(input.broker, ["anthropic"]);
 
   const geminiOptedIn = isGeminiOptedIn(input.broker, input.geminiOptIn);
@@ -366,7 +390,7 @@ export async function probeAllForeignRuntimes(
       message: claudeProbe.reason,
     },
     gemini: geminiEntry,
-    antigravity: await probeAntigravity(input.antigravityOptIn === true),
+    antigravity: antigravityEntry,
   };
 }
 
