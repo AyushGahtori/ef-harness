@@ -42,5 +42,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Which git.exe starts fastest
+        run: node scripts/ci/git-start-times.mjs
       - name: Time the slow tests, one at a time
-        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/antigravity-build.system.test.ts packages/sandbox/tests/harness-run/guard-retry.test.ts packages/db/tests/combination/combination-repository.test.ts apps/daemon/tests/execution/spec-critic-landing.system.test.ts apps/daemon/tests/execution/old-plan-setup.system.test.ts
+        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts apps/daemon/tests/bug-gate/antigravity-only.system.test.ts

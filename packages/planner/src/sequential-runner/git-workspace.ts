@@ -328,12 +328,25 @@ export class GitWorkspace implements WorkspacePort {
       }
       this.git(["worktree", "prune"]);
       this.detachedTrash.set(trash, removal);
-    } else {
+    } else if (this.mayBeRegistered(resolved)) {
       this.git(["worktree", "prune"]);
     }
     // The temp folder, marker and lock are small and carry no user deny, so they are removed here.
     disposeAttemptFolder(attemptLayout(attemptRoot, id), undefined, { releaseMarks: false });
     return true;
+  }
+
+  /** False when git's own list of worktrees has no folder of that name, so there is nothing to prune. */
+  private mayBeRegistered(worktree: string): boolean {
+    try {
+      const admin = path.join(this.repo, ".git", "worktrees");
+      if (!fs.statSync(path.join(this.repo, ".git")).isDirectory()) return true;
+      if (!fs.existsSync(admin)) return false;
+      const name = path.basename(worktree).toLowerCase();
+      return fs.readdirSync(admin).some((entry) => path.basename(path.dirname(fs.readFileSync(path.join(admin, entry, "gitdir"), "utf8").trim())).toLowerCase() === name);
+    } catch {
+      return true;
+    }
   }
 
   removeSlot(slot: string): void {

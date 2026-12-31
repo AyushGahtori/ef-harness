@@ -195,13 +195,13 @@ async function showAt(repo: string, ref: string, file: string): Promise<string |
   return out.status === 0 ? out.stdout : null;
 }
 
-/** The package.json and packed local packages at `ref`, and one id for all of them together. */
-async function installInputs(repo: string, ref: string): Promise<{ readonly manifests: readonly string[]; readonly inputs: string }> {
-  const listed = (await execGit(["-C", repo, "ls-tree", "-r", ref]))
-    .stdout.split(/\r?\n/)
-    .map((line) => line.split("\t"))
-    .filter(([, file]) => file !== undefined && !file.includes("node_modules/") && (path.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
-  return { manifests: listed.map(([, file]) => file!), inputs: createHash("sha256").update(JSON.stringify(listed)).digest("hex") };
+/** The package.json and packed local packages at `ref`, one id for all of them together, and every file there (null when git could not say). */
+async function installInputs(repo: string, ref: string): Promise<{ readonly manifests: readonly string[]; readonly inputs: string; readonly files: ReadonlySet<string> | null }> {
+  const tree = await execGit(["-C", repo, "ls-tree", "-r", ref]);
+  const lines = tree.stdout.split(/\r?\n/).map((line) => line.split("\t"));
+  const listed = lines.filter(([, file]) => file !== undefined && !file.includes("node_modules/") && (path.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
+  const inputs = createHash("sha256").update(JSON.stringify(listed)).digest("hex");
+  return { manifests: listed.map(([, file]) => file!), inputs, files: tree.status === 0 ? new Set(lines.map(([, file]) => file ?? "")) : null };
 }
 
 /** The lockfile that matches the manifests at `ref`, resolved in a throwaway folder with install scripts off. */
@@ -250,9 +250,10 @@ export async function withTaskPackages(
   changedFiles: readonly string[],
 ): Promise<string> {
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
-  const { manifests, inputs } = await installInputs(repo, sha);
+  const { manifests, inputs, files } = await installInputs(repo, sha);
   const changed = changedFiles.some((file) => path.posix.basename(file.replaceAll("\\", "/")) === "package.json");
-  const show = (file: string) => showAt(repo, sha, file);
+  // A file that is not in the list needs no question to git.
+  const show = async (file: string) => (files !== null && !files.has(file) ? null : await showAt(repo, sha, file));
   // A new project's first packages: nothing has written a lockfile yet, and a merge changes no file of its own.
   const unlocked =
     !known && (await lockAt(show, "pnpm-lock.yaml")) === null && (await show("package-lock.json")) === null && (await asksForPackages(manifests, show));

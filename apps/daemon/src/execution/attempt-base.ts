@@ -42,7 +42,7 @@ export async function composeAttemptBase(input: {
   ];
   for (const ref of others) {
     const other = await git(input.repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-    if (other.status !== 0) continue;
+    if (other.status !== 0 || other.out === current) continue;
     if ((await git(input.repo, ["merge-base", "--is-ancestor", other.out, current])).status === 0) continue;
     if ((await git(input.repo, ["merge-base", "--is-ancestor", current, other.out])).status === 0) {
       current = other.out;

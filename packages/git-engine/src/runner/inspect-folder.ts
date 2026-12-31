@@ -184,6 +184,22 @@ async function runReadOnly(ctx: CallContext, args: readonly string[]): Promise<E
   });
 }
 
+/**
+ * One `rev-parse` line per question, asked in a single call: on Windows each start of git costs about 45 ms. A name with
+ * a line break in it upsets the count; then each is asked on its own. An empty answer is a question git refused.
+ */
+async function readRepoFacts(ctx: CallContext, questions: readonly (readonly string[])[]): Promise<readonly string[]> {
+  const together = await runReadOnly(ctx, ["rev-parse", ...questions.flat()]);
+  const lines = together.stdout.split(/\r?\n/).filter((line) => line !== "");
+  if (together.exitCode === 0 && lines.length === questions.length) return lines;
+  const answers: string[] = [];
+  for (const question of questions) {
+    const one = await runReadOnly(ctx, ["rev-parse", ...question]);
+    answers.push(one.exitCode === 0 ? one.stdout.trim() : "");
+  }
+  return answers;
+}
+
 function blankIdentity(): IdentityStatus {
   return { name: null, email: null, missing: false };
 }
@@ -347,8 +363,9 @@ export async function inspectWorkspaceFolder(
     });
   }
 
-  const gitDirResult = await runReadOnly(ctx, ["rev-parse", "--git-dir"]);
-  const gitDir = gitDirResult.exitCode === 0 ? resolvePrintedPath(resolvedFolder, gitDirResult.stdout) : null;
+  const facts = await readRepoFacts(ctx, [["--git-dir"], ["--is-shallow-repository"], ...MARKERS.map((marker) => ["--git-path", marker.name])]);
+  const [printedGitDir, printedShallow, ...printedMarkers] = facts;
+  const gitDir = printedGitDir ? resolvePrintedPath(resolvedFolder, printedGitDir) : null;
   const headResult = await runReadOnly(ctx, ["rev-parse", "--verify", "HEAD"]);
   const unborn = headResult.exitCode !== 0;
   const head = unborn ? null : headResult.stdout.trim();
@@ -362,10 +379,10 @@ export async function inspectWorkspaceFolder(
 
   const markerNames: string[] = [];
   const kinds: MidOperationKind[] = [];
-  for (const marker of MARKERS) {
-    const printed = await runReadOnly(ctx, ["rev-parse", "--git-path", marker.name]);
-    if (printed.exitCode !== 0) continue;
-    const markerPath = resolvePrintedPath(resolvedFolder, printed.stdout);
+  for (const [index, marker] of MARKERS.entries()) {
+    const printed = printedMarkers[index];
+    if (!printed) continue;
+    const markerPath = resolvePrintedPath(resolvedFolder, printed);
     if (fs.existsSync(markerPath)) {
       markerNames.push(marker.name);
       if (!kinds.includes(marker.kind)) kinds.push(marker.kind);
@@ -392,8 +409,7 @@ export async function inspectWorkspaceFolder(
         }
       : null;
 
-  const shallowResult = await runReadOnly(ctx, ["rev-parse", "--is-shallow-repository"]);
-  const shallow = shallowResult.exitCode === 0 && shallowResult.stdout.trim() === "true";
+  const shallow = printedShallow === "true";
 
   if (unborn) matched.add("git_unborn");
   if (detached) matched.add("git_detached_head");
