@@ -22,7 +22,14 @@ import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
-import { isBuildTool, guardBlockReason, missingPnpmNote, packageScriptLaunch, projectToolLaunch } from "./package-manager.js";
+import {
+  buildChainSegments,
+  guardBlockReason,
+  isBuildTool,
+  missingPnpmNote,
+  packageScriptLaunch,
+  projectToolLaunch,
+} from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -59,6 +66,25 @@ export interface HarnessRunEngineDeps {
 
 function commandTextOf(command: string | readonly string[]): string {
   return typeof command === "string" ? command : command.join(" ");
+}
+
+/** One start of a command: the whole command, or one segment of a chain of build tools. */
+interface ChainUnit {
+  /** The command as the caller wrote it (the whole text), or one segment's words. Keys the guard's stopped map. */
+  readonly command: string | readonly string[];
+  /** The argv the command policy checked for this unit. */
+  readonly policyArgv: readonly string[];
+  /** The argv as it starts on Windows, before the guard's rewrite. */
+  readonly argv: readonly string[];
+  readonly useShell: boolean;
+}
+
+/** What a provider or the host runner returned for one unit. */
+interface UnitOutput {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly timedOut?: boolean;
 }
 
 function safeId(value: string): string {
@@ -237,83 +263,91 @@ export class HarnessRunEngine {
         readonly terminationReason: TerminationReason;
       };
       if (resolved?.provider || resolved?.direct === true) {
-        let firstSegment = segments[0];
-        const useShell =
-          segments.length !== 1 || (firstSegment?.redirects.length ?? 0) > 0;
-        if (resolved.guard === "C" && process.platform === "win32" && !useShell) {
-          // From the command as the policy checked it: the guard's PATH has no npm.cmd or pnpm.cmd.
-          const argv = packageScriptLaunch(decision.segments[0]?.argv ?? [], request.worktreePath);
-          if (argv !== null && firstSegment !== undefined) firstSegment = { ...firstSegment, argv };
-          // The guard's PATH has no `node`; this is the Node the engine itself runs on.
-          const [file, ...args] = firstSegment?.argv ?? [];
-          if (firstSegment !== undefined && /^node(\.exe)?$/i.test(file ?? "")) {
-            firstSegment = { ...firstSegment, argv: [process.execPath, ...args] };
-          }
-        }
-        const ownTool = useShell ? null : projectToolLaunch(decision.segments[0]?.argv ?? [], request.worktreePath);
-        if (ownTool !== null && firstSegment !== undefined) firstSegment = { ...firstSegment, argv: ownTool };
+        // On Windows a chain of build tools (`pnpm run lint && pnpm run typecheck`) is started one segment at a time, each
+        // as a single command is started, because the command shell cannot run it under the guard. Any other command is
+        // one unit, exactly as before.
+        const chain = process.platform === "win32" ? buildChainSegments(decision.segments, request.worktreePath) : null;
+        const units: readonly ChainUnit[] =
+          chain !== null
+            ? chain.map((segment) => ({
+                command: segment.argv,
+                policyArgv: segment.argv,
+                argv: startableOnWindows(segment).argv,
+                useShell: false,
+              }))
+            : [
+                {
+                  command: request.command,
+                  policyArgv: decision.segments[0]?.argv ?? [],
+                  argv: segments[0]?.argv ?? [],
+                  useShell: segments.length !== 1 || (segments[0]?.redirects.length ?? 0) > 0,
+                },
+              ];
         const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
-        const commandSpec: CommandSpec = useShell
-          ? {
-              commandId,
-              executable: process.platform === "win32" ? "cmd.exe" : "sh",
-              args: process.platform === "win32" ? ["/d", "/s", "/c", text] : ["-c", text],
-              timeoutMs: limits.timeoutMs,
-              ...signalPart,
-            }
-          : {
-              commandId,
-              executable: firstSegment?.argv[0] ?? text,
-              args: firstSegment?.argv.slice(1) ?? [],
-              timeoutMs: limits.timeoutMs,
-              ...signalPart,
-            };
-        let providerResult: {
-          readonly exitCode: number;
-          readonly stdout: string;
-          readonly stderr: string;
-          readonly timedOut?: boolean;
-        };
-        let unguarded: string | undefined;
-        const stoppedKey = JSON.stringify([request.attemptId, request.worktreePath, request.command]);
-        // A worker names its own commands. Only a build tool may leave the guard for it, never a file it just wrote.
-        const mayLeaveGuard = this.unguardedFallback && (request.priority !== "worker" || isBuildTool(request.command));
-        const knownStop = mayLeaveGuard && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
-        // The command as the policy checked it, on the host: a scrubbed environment and its own temp folder.
-        const runWithoutGuard = async (reason: string): Promise<typeof providerResult> => {
-          unguarded = reason;
-          console.warn(`[harness] ran without the sandbox, which had blocked it: attempt ${safeId(request.attemptId)}, ${safeCommand.slice(0, 200)} (${reason})`);
-          const direct = ownTool === null ? segments[0] : { argv: ownTool };
-          const env = buildScrubbedEnv(process.env, path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId)));
-          env.NoDefaultCurrentDirectoryInExePath = "1";
-          const output = await createProcessRunner().run(
-            useShell ? commandSpec.executable : (direct?.argv[0] ?? text),
-            useShell ? commandSpec.args : (direct?.argv.slice(1) ?? []),
-            { cwd, env, timeoutMs: limits.timeoutMs, ...signalPart },
-          );
-          const note = `\nEF: ran outside the sandbox, which had blocked this command (${reason}).\n`;
-          return { exitCode: output.code ?? 1, stdout: output.stdout, stderr: `${output.stderr}${note}`, timedOut: output.timedOut };
-        };
-        if (knownStop !== undefined) {
-          providerResult = await runWithoutGuard(knownStop);
-        } else if (resolved.direct === true) {
-          // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
-          // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
-          const env = buildScrubbedEnv(process.env, attemptTemp);
-          env.NoDefaultCurrentDirectoryInExePath = "1";
-          const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
-            cwd,
-            env,
-            timeoutMs: limits.timeoutMs,
-            ...signalPart,
-          });
-          providerResult = {
-            exitCode: output.code ?? 1,
-            stdout: output.stdout,
-            stderr: output.stderr,
-            timedOut: output.timedOut,
+        const runUnit = async (
+          unit: ChainUnit,
+          timeoutMs: number,
+        ): Promise<{ readonly output: UnitOutput; readonly unguarded?: string }> => {
+          const text = commandTextOf(unit.command);
+          let argv = unit.argv;
+          if (resolved.guard === "C" && process.platform === "win32" && !unit.useShell) {
+            // From the command as the policy checked it: the guard's PATH has no npm.cmd or pnpm.cmd.
+            argv = packageScriptLaunch(unit.policyArgv, request.worktreePath) ?? argv;
+            // The guard's PATH has no `node`; this is the Node the engine itself runs on.
+            const [file, ...args] = argv;
+            if (/^node(\.exe)?$/i.test(file ?? "")) argv = [process.execPath, ...args];
+          }
+          const ownTool = unit.useShell ? null : projectToolLaunch(unit.policyArgv, request.worktreePath);
+          if (ownTool !== null) argv = ownTool;
+          const commandSpec: CommandSpec = unit.useShell
+            ? {
+                commandId,
+                executable: process.platform === "win32" ? "cmd.exe" : "sh",
+                args: process.platform === "win32" ? ["/d", "/s", "/c", text] : ["-c", text],
+                timeoutMs,
+                ...signalPart,
+              }
+            : {
+                commandId,
+                executable: argv[0] ?? text,
+                args: argv.slice(1),
+                timeoutMs,
+                ...signalPart,
+              };
+          const stoppedKey = JSON.stringify([request.attemptId, request.worktreePath, unit.command]);
+          // A worker names its own commands. Only a build tool may leave the guard for it, never a file it just wrote.
+          const mayLeaveGuard = this.unguardedFallback && (request.priority !== "worker" || isBuildTool(unit.command));
+          const knownStop = mayLeaveGuard && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
+          // The command as the policy checked it, on the host: a scrubbed environment and its own temp folder.
+          const runWithoutGuard = async (reason: string): Promise<UnitOutput> => {
+            console.warn(
+              `[harness] ran without the sandbox, which had blocked it: attempt ${safeId(request.attemptId)}, ${new StreamingSecretRedactor(request.secrets ?? []).redact(text).slice(0, 200)} (${reason})`,
+            );
+            const env = buildScrubbedEnv(process.env, path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId)));
+            env.NoDefaultCurrentDirectoryInExePath = "1";
+            const direct = ownTool ?? unit.argv;
+            const output = await createProcessRunner().run(
+              unit.useShell ? commandSpec.executable : (direct[0] ?? text),
+              unit.useShell ? commandSpec.args : direct.slice(1),
+              { cwd, env, timeoutMs, ...signalPart },
+            );
+            const note = `\nEF: ran outside the sandbox, which had blocked this command (${reason}).\n`;
+            return { exitCode: output.code ?? 1, stdout: output.stdout, stderr: `${output.stderr}${note}`, timedOut: output.timedOut };
           };
-        } else {
+          if (knownStop !== undefined) return { output: await runWithoutGuard(knownStop), unguarded: knownStop };
+          if (resolved.direct === true) {
+            // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
+            // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
+            const env = buildScrubbedEnv(process.env, attemptTemp);
+            env.NoDefaultCurrentDirectoryInExePath = "1";
+            const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
+              cwd,
+              env,
+              timeoutMs,
+              ...signalPart,
+            });
+            return { output: { exitCode: output.code ?? 1, stdout: output.stdout, stderr: output.stderr, timedOut: output.timedOut } };
+          }
           const provider = resolved.provider as SandboxTierProvider;
           const launchSpec: SandboxLaunchSpec = {
             projectId: request.projectId ?? request.attemptId,
@@ -329,41 +363,61 @@ export class HarnessRunEngine {
             },
           };
           const instance = await provider.acquireWarmInstance(launchSpec);
+          let output: UnitOutput;
           try {
-            providerResult = await provider.executeCommand(instance, commandSpec);
+            output = await provider.executeCommand(instance, commandSpec);
           } finally {
             await provider.disposeInstance(instance);
           }
-          if (mayLeaveGuard && resolved.guard === "C" && providerResult.exitCode !== 0 && providerResult.timedOut !== true) {
-            const reason = guardBlockReason(`${providerResult.stdout}\n${providerResult.stderr}`);
+          if (mayLeaveGuard && resolved.guard === "C" && output.exitCode !== 0 && output.timedOut !== true) {
+            const reason = guardBlockReason(`${output.stdout}\n${output.stderr}`);
             if (reason !== null) {
               this.stopped.set(stoppedKey, reason);
-              providerResult = await runWithoutGuard(reason);
+              return { output: await runWithoutGuard(reason), unguarded: reason };
             }
           }
+          return { output };
+        };
+        // The units run in order. The first failure, timeout or output limit ends the command, as `&&` would. The timeout is
+        // for the whole command: each unit gets the time that is left.
+        let lastExit = 0;
+        let chainTimedOut = false;
+        let chainGuard = resolved.guard;
+        const chainStarted = performance.now();
+        for (const [index, unit] of units.entries()) {
+          const left = index === 0 ? limits.timeoutMs : limits.timeoutMs - (performance.now() - chainStarted);
+          if (index > 0 && (left <= 0 || request.signal?.aborted === true)) {
+            // Out of time, or cancelled, before this segment started: the command did not finish.
+            lastExit = 1;
+            chainTimedOut = left <= 0;
+            break;
+          }
+          const { output, unguarded } = await runUnit(unit, left);
+          if (output.stdout.length > 0) capture.onStdout(Buffer.from(output.stdout, "utf8"));
+          if (output.stderr.length > 0) capture.onStderr(Buffer.from(output.stderr, "utf8"));
+          if (unguarded !== undefined) {
+            if (ranUnguarded === undefined) ranUnguarded = unguarded;
+            chainGuard = "none";
+          }
+          const unitGuard = unguarded === undefined ? resolved.guard : "none";
+          const note =
+            unitGuard === "C" && output.exitCode !== 0 ? missingPnpmNote(`${output.stdout}\n${output.stderr}`) : null;
+          if (note !== null) capture.onStderr(Buffer.from(note, "utf8"));
+          lastExit = output.exitCode;
+          if (output.timedOut === true) chainTimedOut = true;
+          if (chainTimedOut || lastExit !== 0 || capture.shouldAbort().abort) break;
         }
-        if (providerResult.stdout.length > 0) {
-          capture.onStdout(Buffer.from(providerResult.stdout, "utf8"));
-        }
-        if (providerResult.stderr.length > 0) {
-          capture.onStderr(Buffer.from(providerResult.stderr, "utf8"));
-        }
-        const guard = unguarded === undefined ? resolved.guard : "none";
-        ranUnguarded = unguarded;
-        const note = guard === "C" && providerResult.exitCode !== 0 ? missingPnpmNote(`${providerResult.stdout}\n${providerResult.stderr}`) : null;
-        if (note !== null) capture.onStderr(Buffer.from(note, "utf8"));
-        const timedOut = providerResult.timedOut === true;
         run = {
-          exitCode: providerResult.exitCode,
-          timedOut,
+          exitCode: lastExit,
+          timedOut: chainTimedOut,
           oomKilled: false,
           peakMemoryBytes: 0,
           outputLimitExceeded: capture.shouldAbort().abort,
-          terminationReason: timedOut ? "timeout" : "completed",
+          terminationReason: chainTimedOut ? "timeout" : "completed",
         };
         reportedTier = resolved.tier;
         reportedMode = resolved.mode;
-        reportedGuard = guard;
+        reportedGuard = chainGuard;
         bind({ tier: reportedTier, mode: reportedMode });
       } else {
         // No sandbox provider resolved (no isolation configured, or no tier available). The command is refused, never

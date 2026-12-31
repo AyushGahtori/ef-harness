@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { PolicySegment } from "./command-policy.js";
 
 /** Where each manager keeps its own script, relative to the folder that holds its `.cmd`. */
 const ENTRIES = {
@@ -120,6 +121,33 @@ export function isBuildTool(command: string | readonly string[]): boolean {
   if (name === "npx") return BUILD_TOOLS.test(/^-/.test(first) ? second : first);
   if (name === "node") return /(?:^|[\\/])node_modules[\\/]/.test(first);
   return BUILD_TOOLS.test(name);
+}
+
+/**
+ * A command that is nothing but build tools joined by `&&` (`pnpm run lint && pnpm run typecheck`), as the policy split
+ * it: its segments when every one can be started on its own under the guard, else null, which keeps any other shape as
+ * one command. A segment qualifies when it has no redirect and is rewritable or passes `isBuildTool`. The operators are
+ * the policy's own: a denied command has no decision to split, and the policy denies `&`, subshells, substitutions and
+ * heredocs outright, so an allowed decision holds none of them. A quoted `&&` stays inside its argument.
+ *
+ * The caller checks the command policy on the whole command first, and starts each returned segment as a single command.
+ */
+export function buildChainSegments(
+  segments: readonly PolicySegment[],
+  worktreePath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): readonly PolicySegment[] | null {
+  if (segments.length < 2) return null;
+  const runnable = segments.every(
+    (segment, index) =>
+      segment.operator === (index === 0 ? null : "&&") &&
+      segment.argv.length > 0 &&
+      segment.redirects.length === 0 &&
+      (isBuildTool(segment.argv) ||
+        packageScriptLaunch(segment.argv, worktreePath, env) !== null ||
+        projectToolLaunch(segment.argv, worktreePath) !== null),
+  );
+  return runnable ? segments : null;
 }
 
 /** Programs of the person's own that the guard's PATH leaves out. A name that is not here is read as the project's fault. */
