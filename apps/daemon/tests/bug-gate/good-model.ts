@@ -80,8 +80,13 @@ const source = (file: string, brief: string): string => {
 };
 
 /** The coding model: writes every file the task may change, then hands the work in. */
+/** The step a worker is at: one more than it has done. The prompt only grows, and holds one `step N tool=` row for each. */
+export function nextStep(text: string): number {
+  return [...text.matchAll(/^step \d+ tool=/gm)].length + 1;
+}
+
 function worker(text: string) {
-  const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
+  const step = nextStep(text);
   const scope = [...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "";
   // The last wiring task may change the app's entry files, which exist: a real worker edits those or adds its end to
   // end test. This one adds the test, a new file.

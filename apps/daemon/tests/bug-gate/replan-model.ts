@@ -1,5 +1,5 @@
 // Test helper: the scripted model with several features, whose plan can be changed between two planning runs.
-import { goodAnswer, jsonTurn } from "./good-model.js";
+import { goodAnswer, jsonTurn, nextStep } from "./good-model.js";
 import type { Answer, ModelRequest, Said } from "./scripted-host.js";
 
 export interface Shape {
@@ -32,7 +32,7 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
       const scope = /e2e\/\*\*/.test([...text.matchAll(/^write scope (.+)$/gm)].at(-1)?.[1] ?? "") ? ["e2e/journey.test.ts"] : listed;
       const failing = options.fail?.() ?? null;
       if (failing !== null && scope.some((file) => file.endsWith(`/${failing}.ts`))) return reply({ say: "no", tool_calls: [{ name: "harness.submit_candidate", arguments: {} }] });
-      const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
+      const step = nextStep(text);
       const calls = step === 1 && scope.length > 0
         ? scope.map((file) => ({ name: "write_new_file", arguments: { path: file, content: source(file, text) } }))
         : [{ name: "harness.submit_candidate", arguments: {} }];

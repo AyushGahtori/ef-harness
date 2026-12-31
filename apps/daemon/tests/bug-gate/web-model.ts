@@ -1,7 +1,7 @@
 // Test helper: the stand-in model building a small web app with screens, a to-do list on the React and Vite starter EF
 // writes. It answers the design, planning, coding and wiring stages; the questions are left to good-model.
 import { advertisedRequirementIds } from "@ef-harness/planner";
-import { jsonTurn } from "./good-model.js";
+import { jsonTurn, nextStep } from "./good-model.js";
 import type { ModelRequest, Said } from "./scripted-host.js";
 
 export const WEB_IDEA =
@@ -289,7 +289,7 @@ export function webModel(faults: WebFaults = { deleteBroken: false, repairs: tru
 
   const worker = (request: ModelRequest): Said | undefined => {
     const text = request.text;
-    const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
+    const step = nextStep(text);
     if (text.includes("The finished app was checked and this is wrong")) {
       if (step > 1 || !faults.repairs) return reply(SUBMIT);
       return reply([

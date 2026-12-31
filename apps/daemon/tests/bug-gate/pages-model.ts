@@ -1,7 +1,7 @@
 // Test helper: the shop of shop-model, built for real: every part has a page, a server address and a menu entry, all
 // listed in src/server.ts by the last task. "Take out the news" is a new answer the product plan follows.
 import { ASK, shopModel, shopPlan } from "./shop-model.js";
-import { goodAnswer, jsonTurn } from "./good-model.js";
+import { goodAnswer, jsonTurn, nextStep } from "./good-model.js";
 import type { Answer, ModelRequest, Said } from "./scripted-host.js";
 
 export const PARTS = ["counter", "news", "orders", "products"] as const;
@@ -65,7 +65,7 @@ export function pagesModel(options: { readonly shared?: boolean } = {}) {
 
   const worker = (request: ModelRequest): Said => {
     const text = request.text;
-    const step = Number([...text.matchAll(/^step (\d+)/gm)].at(-1)?.[1] ?? "1");
+    const step = nextStep(text);
     // The job EF hands over when more than whole lines point at what it takes out.
     if (text.includes("Its files are already deleted")) {
       if (step > 1) return reply(SUBMIT);
