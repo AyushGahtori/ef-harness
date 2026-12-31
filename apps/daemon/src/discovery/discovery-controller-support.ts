@@ -26,6 +26,7 @@ import type {
 } from "@ef-harness/shared-contracts";
 import { connectionTrouble, connectionTroubleText } from "@ef-harness/shared-contracts";
 import { redactChatText } from "../chat/send-chat.js";
+import { ANTIGRAVITY_OFF } from "../connections/cli-antigravity-policy.js";
 import { type ActiveProjectRuntime, type PersistedChatTurn } from "../project/project-runtime.js";
 import type { DiscoveryChatLine } from "./discovery-controller.js";
 
@@ -45,6 +46,10 @@ export function chatNoReplyError(cause: unknown): ChatNoReplyError {
   }
   if (cause === null || cause === undefined || (cause instanceof Error && "code" in cause && cause.code === "no_provider_key")) {
     return new ChatNoReplyError("Add a provider key under System, Connections to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
+  }
+  // A warning not yet accepted is no fault of a key: say only what to do.
+  if (cause instanceof Error && cause.message === ANTIGRAVITY_OFF) {
+    return new ChatNoReplyError(ANTIGRAVITY_OFF, "antigravity_off", `${ANTIGRAVITY_OFF} The message is saved.`);
   }
   const trouble = connectionTrouble(cause);
   if (trouble !== null) {

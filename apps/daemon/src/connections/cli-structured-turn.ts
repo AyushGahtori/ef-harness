@@ -19,6 +19,7 @@ import {
   type CliFailureClass,
   type CliOutputRingBuffer,
 } from "./cli-output-log.js";
+import { answerFolder } from "./cli-answer-folders.js";
 import { antigravityRefusal, noteAntigravityRefusal } from "./cli-antigravity-policy.js";
 
 /**
@@ -1104,7 +1105,9 @@ async function executeSingleAttempt(
             retryAfterMs: classified.retryAfterMs,
           });
           const report = stripAnsiAndRedact(`${said ?? ""}\n${rawStderr}`, request.extraSecrets);
-          failed.conversationGone = resume !== undefined && (CONVERSATION_GONE[request.cliId]?.test(report) ?? false);
+          // `agy`'s own words for a lost conversation are not known, so one that stops before its first step counts too.
+          const neverStarted = request.cliId === "antigravity" && classified.failureClass === "nonzero_exit_crash" && !rawStdout.includes('"step_update"');
+          failed.conversationGone = resume !== undefined && (neverStarted || (CONVERSATION_GONE[request.cliId]?.test(report) ?? false));
           failWith(failed);
           return;
         }
@@ -1188,13 +1191,6 @@ async function executeSingleAttempt(
       }
     }
   }
-}
-
-let emptyFolder: string | undefined;
-/** One per EF process, private to this user, so a conversation is resumed where it began. */
-function answerFolder(): string {
-  if (!emptyFolder || !fs.existsSync(emptyFolder)) emptyFolder = fs.mkdtempSync(path.join(os.tmpdir(), "ef-agy-answer-"));
-  return emptyFolder;
 }
 
 /** After a quota or refusal no further `agy` is started, whatever the job. */
@@ -1302,6 +1298,12 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
     for (;;) {
       try {
         const result = await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback, resume);
+        // `agy` may open a new conversation instead of saying the old one is gone: that one was sent only what is new.
+        // One it can continue keeps its id (seen with 1.6.7).
+        if (request.cliId === "antigravity" && resume && result.conversationId && result.conversationId !== resume.conversationId) {
+          resume = undefined;
+          continue;
+        }
         remember(request, result);
         const billed = (result.listCostUsd !== undefined && (await isBilled()) ? result.listCostUsd : 0) + lostUsd;
         return billed > 0 ? { ...result, billedCostUsd: billed } : result;

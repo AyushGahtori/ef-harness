@@ -1,4 +1,5 @@
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import { sweepAnswerFoldersOnce } from "../connections/cli-answer-folders.js";
 import { ANTIGRAVITY_OFF, isAntigravityAccepted } from "../connections/cli-antigravity-policy.js";
 import { runStopSignal } from "../pipeline/run-stop.js";
 import crypto from "node:crypto";
@@ -794,6 +795,10 @@ export class ModelGateway {
   async discoveryModels(): Promise<DiscoveryPromptModels> {
     if (!this.overrideAdapters.discoveryPrimary || !this.overrideAdapters.discoveryStrongerReviewer) {
       const configured = this.resolveConfiguredRouteForRole("discoveryPrimary");
+      // Refused here, before a message is read: otherwise the chat says the model gave no usable answer.
+      if (configured?.kind === "cli" && configured.id === "antigravity" && !isAntigravityAccepted(this.connectionsCtx?.broker)) {
+        throw new ModelGatewayError(ANTIGRAVITY_OFF, "unsupported_provider");
+      }
       // A model of the app chosen for this role needs no provider key: the app answers, as in every other stage.
       const override = this.roleModelsOverride.discoveryPrimary ?? this.settingsRoleModel("discoveryPrimary");
       const byApp = !configured && (this.hostAdapter?.isAvailable() ?? false) && parseOpenCodeHostModel(override) !== null;
@@ -3030,6 +3035,7 @@ export class ModelGateway {
 }
 
 export function createModelGateway(options: ModelGatewayOptions = {}): ModelGateway {
+  sweepAnswerFoldersOnce();
   return new ModelGateway(options);
 }
 

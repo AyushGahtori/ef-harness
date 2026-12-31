@@ -51,6 +51,12 @@ process.stdin.on('end', () => {
     return;
   }
   const id = 'agy-conv-1';
+  // A saved conversation it no longer has, in words EF does not know.
+  if (argv.includes('agy-lost')) {
+    out({ event: 'result', result: { conversation_id: '', status: 'ERROR', response: '', error: 'trajectory could not be restored' } });
+    process.exitCode = 1;
+    return;
+  }
   out({ event: 'init', conversation_id: id, init: { model: 'gemini-4-hydrogen-high', cwd: process.cwd(), permission_mode: 'request-review' } });
   fs.mkdirSync('src', { recursive: true });
   if (job !== 'task') return side(job, id, said, mcp);
@@ -223,6 +229,22 @@ describe("Antigravity as the coding worker", () => {
     expect(said).toContain("EF's checks rejected your work");
     expect(said).not.toContain("Write scope");
     expect(toolCalls).toContain("write_file");
+  });
+
+  // "agy-lost" answers with an error; any other unknown id is answered in a new conversation without a word.
+  it.each(["agy-lost", "agy-before-restart"])("starts a new conversation with the whole task when %s cannot be continued", async (saved) => {
+    const { coordinator, runtime, workers, calls, show, events } = await project();
+    workers();
+    saveAntigravityConversation(runtime, "task-alpha", { id: saved, model: "gemini-4-hydrogen-high" });
+    const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 2 });
+    expect(result, JSON.stringify(events.slice(-12))).toMatchObject({ status: "completed" });
+    expect(show("src/alpha.ts").stdout).toContain("alpha:${value}");
+    const [lost, fresh] = calls();
+    expect(lost!.argv[lost!.argv.indexOf("--conversation") + 1]).toBe(saved);
+    expect(fresh!.argv).not.toContain("--conversation");
+    expect(fresh!.stdin).toContain("Write scope");
+    expect(fresh!.stdin).toContain("The work was interrupted before it was finished.");
+    expect(events.map((event) => event.type).filter((type) => /task_failed|task_held|build\.paused/.test(type))).toEqual([]);
   });
 
   it("stops at once on a spent quota and says why", async () => {

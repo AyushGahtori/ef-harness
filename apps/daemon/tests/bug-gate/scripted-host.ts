@@ -31,6 +31,8 @@ export interface RunOptions {
   answer?: Answer;
   /** The backend as its own process, from this built file, so that a test can kill it. */
   processFrom?: string;
+  /** No role is given a model of this host: the test sets up its own connection. A request still arrives here. */
+  noHostRoles?: boolean;
 }
 
 /** Starts the backend process and waits for its pipe. Only ever stopped through the handle returned here. */
@@ -119,7 +121,7 @@ async function connect(root: string, options: RunOptions) {
   });
   await call("events.subscribe", { since_seq: 0 });
   await call("host.register", { capabilities: ["models"], kind: "opencode" });
-  await call("models.roles.set", { roles: Object.fromEntries(GATEWAY_ROLES.map((role) => [role, "opencode:test/scripted"])) });
+  if (options.noHostRoles !== true) await call("models.roles.set", { roles: Object.fromEntries(GATEWAY_ROLES.map((role) => [role, "opencode:test/scripted"])) });
 
   const stop = async (): Promise<void> => {
     await daemon?.shutdown("test");
@@ -130,6 +132,8 @@ async function connect(root: string, options: RunOptions) {
     }
   };
   return {
+    root,
+    stop,
     workspaceDir,
     call,
     events,
