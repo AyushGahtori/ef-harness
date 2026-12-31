@@ -2,6 +2,7 @@
 // It runs vitest with this same file loaded first in every process: there it times the children and writes a line for each.
 import childProcess, { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { Session } from "node:inspector";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -14,10 +15,18 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === self) rep
 else if (log) record();
 
 function record() {
+  // A CPU profile of the process, to say what ran while no program did.
+  const session = new Session();
+  session.connect();
+  session.post("Profiler.enable");
+  session.post("Profiler.start");
+  const began = Date.now();
+  process.once("exit", () => session.post("Profiler.stop", (_error, result) => result && fs.writeFileSync(`${log}.${process.pid}.json`, JSON.stringify({ began, ...result.profile }))));
   const name = (file, args) => {
     const words = Array.isArray(args) ? args.map(String) : [];
     const base = path.basename(String(file)).replace(/\.(exe|cmd)$/i, "");
     // git's options before its command say nothing here.
+    if (/^cmd$/i.test(base)) return `cmd ${words.slice(3).join(" ")}`.slice(0, 110);
     const shown = base === "git" ? words.filter((word, at) => !(word === "-c" || word === "-C" || words[at - 1] === "-c" || words[at - 1] === "-C")).slice(0, 2) : words.slice(0, 3);
     return `${base} ${shown.join(" ")}`.replace(/\s+/g, " ").slice(0, 110);
   };
@@ -79,6 +88,31 @@ function report(files) {
     console.log("the longest single ones:");
     for (const row of [...rows].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 15)) console.log(`  ${String(row.to - row.from).padStart(6)} ms at ${String(row.from - rows[0].from).padStart(6)}  ${row.how}  ${row.what}`);
     console.log("the longest stretches with no program running, and what came next:");
-    for (const gap of gaps.sort((a, b) => b.ms - a.ms).slice(0, 12)) console.log(`  ${String(gap.ms).padStart(6)} ms at ${String(gap.at).padStart(6)}  then ${gap.before}`);
+    for (const gap of gaps.sort((a, b) => b.ms - a.ms).slice(0, 12)) {
+      console.log(`  ${String(gap.ms).padStart(6)} ms at ${String(gap.at).padStart(6)}  then ${gap.before}`);
+      if (gap.ms >= 400) for (const line of ranBetween(`${out}.${pid}.json`, rows[0].from + gap.at, rows[0].from + gap.at + gap.ms)) console.log(`            ${line}`);
+    }
   }
+}
+
+/** What the process did between two moments: the functions with the most own time, and the project's code that called them. */
+function ranBetween(file, from, to) {
+  if (!fs.existsSync(file)) return ["(no profile)"];
+  const profile = JSON.parse(fs.readFileSync(file, "utf8"));
+  const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+  for (const node of profile.nodes) for (const child of node.children ?? []) nodes.get(child).parent = node;
+  const place = ({ callFrame: at }) => `${at.functionName || "(anonymous)"} ${at.url.replace(/^.*?(node_modules|packages|apps)[\\/]/, "$1/").replace(/\?.*/, "")}:${at.lineNumber + 1}`;
+  const spent = new Map();
+  let now = profile.startTime;
+  profile.samples.forEach((id, index) => {
+    now += profile.timeDeltas[index];
+    const wall = profile.began + (now - profile.startTime) / 1000;
+    if (wall < from || wall > to) return;
+    const node = nodes.get(id);
+    let caller = node;
+    while (caller && (!/[\\/](packages|apps)[\\/]/.test(caller.callFrame.url) || /node_modules/.test(caller.callFrame.url))) caller = caller.parent;
+    const key = `${place(node)}${caller && caller !== node ? `  <- ${place(caller)}` : ""}`;
+    spent.set(key, (spent.get(key) ?? 0) + (profile.timeDeltas[index + 1] ?? 0) / 1000);
+  });
+  return [...spent].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, ms]) => `${ms.toFixed(0).padStart(5)} ms  ${key}`);
 }
