@@ -1,6 +1,6 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
-import { antigravityFollowUp, readAntigravityConversation, saveAntigravityConversation } from "./antigravity-build.js";
+import { antigravityChosenForWorkers, antigravityFollowUp, readAntigravityConversation, saveAntigravityConversation } from "./antigravity-build.js";
 import type { ForeignRuntimeKey } from "./foreign-runtime-registry.js";
 import { testFileOf } from "@ef-harness/planner";
 import { repoProfile } from "@ef-harness/brownfield";
@@ -193,8 +193,9 @@ export async function runSingleTask(
   }
   const baseCommitSha = base.sha;
   const branchName = `harness/t/${task.taskId}/${attemptId}`;
-  // Antigravity's conversation names its files by path, so its tries of one task use one folder.
-  const slotName = probe.activeRuntime === "antigravity" ? `wt-${task.taskId}-agy` : `wt-${task.taskId}-${attemptId}`;
+  // Antigravity's conversation names its files by path, so its tries of one task use one folder. The owner's choice
+  // decides, as it does for the attempt itself: the look at the start of the build can have missed `agy`.
+  const slotName = antigravityChosenForWorkers(self) ? `wt-${task.taskId}-agy` : `wt-${task.taskId}-${attemptId}`;
 
   await governor.admitThinking(task.taskId);
   const slotToken: portabilityBroker.SlotToken | null = self.opts.multiProjectBroker
@@ -1041,7 +1042,7 @@ export async function runSingleTask(
       },
     ]);
     keepBranch = true;
-    if (probe.activeRuntime === "antigravity") saveAntigravityConversation(runtime, task.taskId, null);
+    if (antigravity) saveAntigravityConversation(runtime, task.taskId, null);
     self.retryFeedback.delete(task.taskId);
     self.failureMemory.delete(task.taskId);
     self.attemptBranches.retain(task.featureId, branchName);

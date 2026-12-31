@@ -39,7 +39,11 @@ Full run 53018194721 on `0816e004`: 15 of 19 jobs passed, among them `desktop-sm
   starts, the sandbox questions and the folder helper start beside the build, no PowerShell for an answer that cannot
   matter. The limit is unchanged.
 
-Next: read full run 53026064296 on `44d7aa9b` and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
+Full run 53026064296 on `44d7aa9b`: 17 of 19 jobs passed, start 521 ms. Fixed since: on a busy PC `where.exe` ran out of
+time, so an installed CLI counted as missing and Antigravity's retry got a new folder (EF now looks on the path itself);
+two tests left reader connections open; the answer folders use EF's safe delete.
+
+Next: read the full run started after that commit and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
 when that file changes.
 
 Release tests under `apps/daemon/tests/bug-gate` are in no Windows group. Two had failed since `51d52194` without anyone

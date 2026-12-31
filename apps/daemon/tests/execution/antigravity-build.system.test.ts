@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { GitWorkspace } from "@ef-harness/planner";
 import { clearAntigravityRefusal } from "../../src/connections/cli-antigravity-policy.js";
-import { saveAntigravityConversation } from "../../src/execution/antigravity-build.js";
+import { readAntigravityConversation, saveAntigravityConversation } from "../../src/execution/antigravity-build.js";
 import { runAntigravityJob } from "../../src/execution/antigravity-job.js";
 import { repairAuditFindings } from "../../src/execution/audit-repair.js";
 import { composeWithMergeAgent, recordMergeAttempt } from "../../src/execution/merge-agent.js";
@@ -229,6 +229,18 @@ describe("Antigravity as the coding worker", () => {
     expect(said).toContain("EF's checks rejected your work");
     expect(said).not.toContain("Write scope");
     expect(toolCalls).toContain("write_file");
+  });
+
+  it("keeps one folder and one conversation when the look at the start of the build missed agy", async () => {
+    const { coordinator, runtime, workers, calls } = await project();
+    workers();
+    const probe = coordinator.probeRuntime.bind(coordinator);
+    coordinator.probeRuntime = async (...args) => ({ ...(await probe(...args)), activeRuntime: "worker-loop", fallbackActive: true });
+    const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 2 });
+    expect(result).toMatchObject({ status: "completed" });
+    const [first, second] = calls();
+    expect(second!.cwd).toBe(first!.cwd);
+    expect(readAntigravityConversation(runtime, "task-alpha")).toBeNull();
   });
 
   // "agy-lost" answers with an error; any other unknown id is answered in a new conversation without a word.

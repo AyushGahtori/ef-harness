@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { assertOwnedFolder, removeSync } from "@ef-harness/db";
 
 const PREFIX = "ef-agy-answer-";
 /** The prefix, the maker's process id, and the six characters `mkdtemp` adds: nothing else is EF's to remove. */
@@ -15,7 +16,9 @@ let removesOnExit = false;
 
 const remove = (dir: string): void => {
   try {
-    fs.rmSync(dir, { recursive: true, force: true });
+    assertOwnedFolder(dir, path.dirname(dir));
+    // No waiting: this also runs while EF exits.
+    removeSync(dir, 0);
   } catch {
     // Windows holds it while a process works in it: the next start takes it.
   }

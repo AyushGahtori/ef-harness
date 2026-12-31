@@ -50,6 +50,7 @@ afterAll(() => {
   opened.broker.close();
   opened.project.close();
   opened.telemetry.close();
+  opened.readers.closeAll();
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   } catch {

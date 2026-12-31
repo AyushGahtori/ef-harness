@@ -12,7 +12,7 @@ import { OPENCODE_BUILD_MIN_VERSION } from "@ef-harness/shared-contracts";
  * Covers every Windows edge case:
  * - Dynamic PATH refresh from Windows Registry (HKCU + HKLM) + well-known install directories so
  *   newly installed CLIs (Cursor, Codex, Copilot, Gemini, Claude) are found without restarting EF.
- * - Safe `.exe` / `.cmd` resolution via `where.exe` without `shell: true` (avoids DEP0190 & spaces bugs).
+ * - Safe `.exe` / `.cmd` resolution on the PATH without `shell: true` (avoids DEP0190 & spaces bugs).
  * - Prompt delivery via stdin/temp-file (avoids Windows 8,191-char `cmd.exe` command-line limit).
  * - PowerShell `-ExecutionPolicy Bypass` for guided Windows installers.
  * - Primary + compatibility-fallback flags so vendor CLI flag renames degrade gracefully.
@@ -735,34 +735,46 @@ export async function buildRefreshedEnvPath(): Promise<string> {
 }
 
 /**
+ * Every file on `searchPath` that `name` can start, in the order of the path. EF looks itself: `where.exe` took over
+ * 2.5 seconds on a busy PC, and an installed CLI then counted as missing.
+ */
+function programsOnPath(name: string, searchPath: string): string[] {
+  const windows = process.platform === "win32";
+  const endings = windows ? ["", ...(process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
+  const found: string[] = [];
+  for (const entry of searchPath.split(path.delimiter)) {
+    const dir = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!path.isAbsolute(dir)) continue;
+    for (const ending of endings) {
+      const file = path.join(dir, `${name}${ending}`);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        if (!windows) fs.accessSync(file, fs.constants.X_OK);
+        found.push(file);
+      } catch {
+        // Not here.
+      }
+    }
+  }
+  return found;
+}
+
+/**
  * Resolves a CLI command safely on Windows (`.exe` preferred over `.cmd`/`.bat`) and Unix (W2).
  */
 export async function resolveCliBinary(
   candidates: readonly string[],
   refreshedPath?: string,
 ): Promise<string | null> {
-  const env: NodeJS.ProcessEnv = refreshedPath
-    ? { ...process.env, PATH: refreshedPath, Path: refreshedPath }
-    : process.env;
   for (const bin of candidates) {
     if (path.isAbsolute(bin) && fs.existsSync(bin)) return bin;
-    const locator = process.platform === "win32" ? "where.exe" : "which";
-    const found = await execAsync(locator, [bin], { timeoutMs: 2_500, env });
-    if (found.exitCode === 0 && found.stdout.trim().length > 0) {
-      const lines = found.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0 && fs.existsSync(l));
-      if (lines.length === 0) continue;
-      if (process.platform === "win32") {
-        // Prefer native .exe, then .cmd/.bat, avoiding extensionless POSIX bash shims on Windows.
-        const exe = lines.find((l) => /\.exe$/i.test(l));
-        if (exe) return exe;
-        const cmd = lines.find((l) => /\.(?:cmd|bat)$/i.test(l));
-        if (cmd) return cmd;
-      }
-      return lines[0]!;
+    const found = programsOnPath(bin, refreshedPath || (process.env.PATH ?? process.env.Path ?? ""));
+    if (process.platform === "win32") {
+      // Prefer native .exe, then .cmd/.bat, avoiding extensionless POSIX bash shims on Windows.
+      const program = found.find((file) => /\.exe$/i.test(file)) ?? found.find((file) => /\.(?:cmd|bat)$/i.test(file));
+      if (program) return program;
     }
+    if (found[0]) return found[0];
   }
   return null;
 }
