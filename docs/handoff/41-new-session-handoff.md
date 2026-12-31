@@ -47,10 +47,15 @@ Full run 53029084736 on `f8f6b1df`: 18 of 19 jobs passed, start 375 ms. The one 
 on a machine 1.45 times slower than the one before. Since then a build no longer waits 3 s for a `gh` without Copilot, 5 s
 for a missing Claude Code (Linux, Mac) or up to 3 s for `docker info`, and starts 159 git programs, not 209: EF reads a
 branch's commit from git's files (`packages/planner/src/sequential-runner/ref-files.ts`). On an equally slow machine the
-test took 26 s, before the Docker change. More could be won in the folder remover, which starts Node and PowerShell anew
-for each of about seven folders of a build.
+test took 26 s, before the Docker change. Full run 53036304908 on `f8dfac80`: 17 of 19 passed. `spec-critic-landing` failed again, on a fast machine: at the start of
+a group every program start takes twice as long. `spawn-times.mjs --group 3/4 ef-spec-` records exactly that. One process
+now removes all finished folders of a build, instead of Node, PowerShell and a compiler for each (`95cee30c`): alone the
+test takes 10.7 s, at first 29.6 s. `speed` failed on "50 workers DB write", p99 88 ms against 50; it passed in the three
+runs before and is 5 to 9 ms here. One slow disk moment in its eight rounds is enough; the test now names the slow round.
 
-Next: read the full run started after that and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
+Next: read full run 53040573059 on `95cee30c` and fix what it finds.
+
+`windows-slow-tests.yml` times single tests: it runs
 when that file changes.
 
 Release tests under `apps/daemon/tests/bug-gate` are in no Windows group. Two had failed since `51d52194` without anyone
