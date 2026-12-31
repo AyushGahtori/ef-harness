@@ -1,4 +1,6 @@
 // Which programs a slow test starts, and how long each takes. Use: node scripts/ci/spawn-times.mjs <test file> [...]
+// `--group <part> <folder>` runs a part of the system tier for two minutes instead, and tells what the test that works in
+// a folder of that name waited for, and what the other tests did meanwhile.
 // It runs vitest with this same file loaded first in every process: there it times the children and writes a line for each.
 import childProcess, { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const self = fileURLToPath(import.meta.url);
 const log = process.env.EF_SPAWN_LOG;
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === self) report(process.argv.slice(2));
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === self) (process.argv[2] === "--group" ? group : report)(process.argv.slice(2));
 else if (log) record();
 
 function record() {
@@ -38,7 +40,7 @@ function record() {
     const shown = base === "git" ? words.filter((word, at) => !(word === "-c" || word === "-C" || words[at - 1] === "-c" || words[at - 1] === "-C")).slice(0, 2) : words.slice(0, 3);
     return `${base} ${shown.join(" ")}`.replace(/\s+/g, " ").slice(0, 110);
   };
-  const write = (from, what, how) => fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, from, to: Date.now(), what, how })}\n`);
+  const write = (from, what, how, cwd) => fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, from, to: Date.now(), what, how, cwd })}\n`);
   for (const fn of ["spawnSync", "execFileSync", "execSync"]) {
     const real = childProcess[fn];
     childProcess[fn] = (file, args, ...rest) => {
@@ -46,7 +48,7 @@ function record() {
       try {
         return real(file, args, ...rest);
       } finally {
-        write(from, name(file, args), "waits");
+        write(from, name(file, args), "waits", `${rest[0]?.cwd ?? ""} ${(Array.isArray(args) ? args : []).join(" ")}`.slice(0, 200));
       }
     };
   }
@@ -55,10 +57,49 @@ function record() {
     const from = Date.now();
     // A helper that stays never writes the line below, so its start is written on its own.
     if (!/git(\.exe)?$/i.test(options.file)) fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, from, to: from, what: name(options.file, options.args?.slice(1)), how: "started" })}\n`);
-    this.once("exit", () => write(from, name(options.file, options.args?.slice(1)), "beside"));
+    this.once("exit", () => write(from, name(options.file, options.args?.slice(1)), "beside", `${options.cwd ?? ""} ${(options.args ?? []).join(" ")}`.slice(0, 200)));
     return spawn.call(this, options);
   };
   syncBuiltinESMExports();
+}
+
+async function group([, part, folder]) {
+  const root = path.resolve(path.dirname(self), "..", "..");
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ef-spawns-")), "log.jsonl");
+  const env = { ...process.env, EF_SPAWN_LOG: out, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(self).href}`.trim() };
+  const run = childProcess.spawn(process.execPath, [path.join(root, "scripts", "ci", "run-shard.mjs"), "system", part], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  let said = "";
+  for (const pipe of [run.stdout, run.stderr]) pipe.on("data", (chunk) => (said += chunk));
+  await Promise.race([new Promise((resolve) => run.once("exit", resolve)), new Promise((resolve) => setTimeout(resolve, Number(process.env.EF_GROUP_MS ?? 120_000)))]);
+  if (run.exitCode === null) {
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(run.pid), "/T", "/F"]);
+    else process.kill(-run.pid, "SIGKILL");
+  }
+  const all = fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).sort((a, b) => a.from - b.from);
+  const pid = all.find((row) => row.cwd?.includes(folder))?.pid;
+  const own = all.filter((row) => row.pid === pid && row.how !== "started");
+  const first = own.findIndex((row) => row.cwd?.includes(folder));
+  const zero = own[first]?.from ?? 0;
+  console.log(said.split("\n").filter((line) => /[✓×❯] /.test(line) && / \d{5,}ms/.test(line)).join("\n"));
+  setTimeout(() => process.exit(0), 5_000).unref();
+  console.log(`process ${pid}: what took 250 ms or more, and every stretch of 250 ms without a program (ms since the test's first program)`);
+  if (pid === undefined) process.exit(1);
+  let end = zero;
+  for (const row of own.slice(first)) {
+    if (row.from - zero > 60_000) break;
+    if (row.from - end >= 250) console.log(`  ${String(end - zero).padStart(6)}  ${String(row.from - end).padStart(6)} ms  nothing ran`);
+    if (row.to - row.from >= 250) console.log(`  ${String(row.from - zero).padStart(6)}  ${String(row.to - row.from).padStart(6)} ms  ${row.how}  ${row.what}`);
+    end = Math.max(end, row.to);
+  }
+  console.log("per 5 seconds: programs this test started and their mean time; programs the others ran at the time");
+  for (let at = 0; at < 60_000; at += 5_000) {
+    const during = (row) => row.from < zero + at + 5_000 && row.to >= zero + at && row.how !== "started";
+    const git = own.filter((row) => row.from >= zero + at && row.from < zero + at + 5_000 && row.what.startsWith("git "));
+    const others = new Map();
+    for (const row of all) if (row.pid !== pid && during(row)) others.set(row.what.split(" ").slice(0, 2).join(" ").slice(0, 60), (others.get(row.what.split(" ").slice(0, 2).join(" ").slice(0, 60)) ?? 0) + 1);
+    const mean = git.length > 0 ? Math.round(git.reduce((sum, row) => sum + row.to - row.from, 0) / git.length) : 0;
+    console.log(`  ${String(at / 1000).padStart(3)} s  ${git.length} git, ${mean} ms each   others: ${[...others].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([what, n]) => `${n} ${what}`).join(", ")}`);
+  }
 }
 
 function report(files) {

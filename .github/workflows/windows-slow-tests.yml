@@ -42,7 +42,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: How long the folder helper takes to start
-        run: node scripts/ci/broker-start-times.mjs
+      - name: The slow build inside its busy group
+        run: node scripts/ci/spawn-times.mjs --group 3/4 ef-spec-
       - name: Time the slow tests and the whole Antigravity run, one at a time, with what ran in between and which stayed
         run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts
