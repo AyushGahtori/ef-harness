@@ -126,7 +126,8 @@ export class TierDContainerProvider implements SandboxTierProvider {
   }
 
   private async probeDocker(): Promise<DockerProbe> {
-    const result = await this.runBounded(this.dockerCommand, ["info", "--format", "{{.OSType}}"], DOCKER_PROBE_MS);
+    // Not `docker info`: that gathers a whole report first, one to three seconds of every build's start.
+    const result = await this.runBounded(this.dockerCommand, ["version", "--format", "{{.Server.Os}}"], DOCKER_PROBE_MS);
     if (result.notFound) return { available: false, installed: false, reason: "not_installed" };
     if (result.timedOut || result.code !== 0) return { available: false, installed: true, reason: "daemon_not_running" };
     // Docker Desktop can be switched to Windows containers. It answers, but cannot run our Linux image or its paths.

@@ -80,7 +80,7 @@ describe("Tier D containers", () => {
     const runner: CommandRunner = {
       run: (_command, args) => {
         calls.push([...args]);
-        if (args[0] === "info") return Promise.resolve(output({ code: 1, stderr: "error during connect" }));
+        if (args[0] === "version") return Promise.resolve(output({ code: 1, stderr: "error during connect" }));
         if (args[0] === "--status") return Promise.resolve(output({ notFound: true, code: 1 }));
         if (args[0] === "ps") return Promise.resolve(output({ stdout: "abc\ndef\n" }));
         return Promise.resolve(output({}));
@@ -117,7 +117,7 @@ describe("Tier D containers", () => {
 
   it("does not use Docker when it is switched to Windows containers", async () => {
     const runner: CommandRunner = {
-      run: (_command, args) => Promise.resolve(output(args[0] === "info" ? { stdout: "windows\n" } : { notFound: true, code: 1 })),
+      run: (_command, args) => Promise.resolve(output(args[0] === "version" ? { stdout: "windows\n" } : { notFound: true, code: 1 })),
     };
     await expect(new TierDContainerProvider({ runner }).probe()).resolves.toMatchObject({
       available: false,
@@ -148,7 +148,7 @@ describe("Tier D containers", () => {
     let seen: readonly string[] = [];
     const runner: CommandRunner = {
       run: (command, args) => {
-        if (args[0] === "info") return Promise.resolve(output({ code: 0, stdout: "ok" }));
+        if (args[0] === "version") return Promise.resolve(output({ code: 0, stdout: "ok" }));
         if (command === "docker") seen = args;
         return Promise.resolve(output({ stdout: "tier-d-ok" }));
       },
