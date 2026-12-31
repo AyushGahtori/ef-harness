@@ -1,17 +1,17 @@
+// covers: AREA-EXEC — observation masking runs by prompt pressure, at one deliberate epoch, and is append-only otherwise.
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_HYBRID_MASKING_POLICY,
-  LocalSixZoneContextBuilder,
-  maskCutoffStep,
-} from "../../src/executor/context-builder.js";
-import type { ContextBuildInput } from "../../src/executor/ports.js";
-import type { TurnLogRow } from "../../src/executor/types.js";
+import { DEFAULT_HYBRID_MASKING_POLICY, LocalSixZoneContextBuilder } from "../../src/executor/context-builder.js";
+import type { ContextBuildInput, HistoryView } from "../../src/executor/ports.js";
 
-function makeInput(step: number, history: readonly TurnLogRow[]): ContextBuildInput {
+const RESULT_CHARS = 320;
+
+function input(step: number, contextWindow: number, overrides: Partial<ContextBuildInput> = {}): ContextBuildInput {
   return {
+    attemptId: "A1",
     step,
     briefVersion: 1,
     packet: {
+      taskId: "T1",
       kernelRules: "Follow write scope.",
       goal: "Implement feature",
       must: ["Pass tests"],
@@ -19,64 +19,118 @@ function makeInput(step: number, history: readonly TurnLogRow[]): ContextBuildIn
       checks: ["chk-1"],
       writeScope: ["src/a.ts"],
     },
-    profile: {
-      contextWindow: 128_000,
-    },
-    history,
-    workingMemory: { step },
+    profile: { contextWindow },
+    history: rows(step - 1),
+    workingMemory: { planSteps: [], doneByMustId: {}, openProblems: [], learnedFacts: [] },
     contradiction: false,
-    contextOverflow: false,
-    wipRef: null,
+    restarted: false,
     wipDiff: null,
-    steerNotice: null,
+    wipRef: null,
+    steer: null,
+    budgetNudge: null,
+    contextOverflow: false,
+    ...overrides,
   } as unknown as ContextBuildInput;
 }
 
-function makeLongHistory(count: number): TurnLogRow[] {
-  return Array.from({ length: count }, (_, idx) => ({
-    step: idx + 1,
-    toolCall: `read_file(src/file-${String(idx + 1)}.ts)`,
-    resultSummary: `RESULT_${String(idx + 1)}_` + "x".repeat(320),
+function rows(count: number): HistoryView[] {
+  return Array.from({ length: count }, (_, index) => ({
+    step: index + 1,
+    toolCall: `read_file(src/file-${String(index + 1)}.ts)`,
+    resultSummary: `RESULT_${String(index + 1)}_` + "x".repeat(RESULT_CHARS),
     items: [],
-  })) as unknown as TurnLogRow[];
+  }));
 }
 
-describe("V2 P2.1 epoch-batched observation masking (KV-cache preserving)", () => {
-  it("stays 100% append-only below 35 steps and advances cutoff only every K=25 turns", () => {
-    expect(maskCutoffStep(1)).toBe(0);
-    expect(maskCutoffStep(34)).toBe(0);
-    expect(maskCutoffStep(35)).toBe(25);
-    expect(maskCutoffStep(45)).toBe(25);
-    expect(maskCutoffStep(59)).toBe(25);
-    expect(maskCutoffStep(60)).toBe(50);
-    expect(maskCutoffStep(80)).toBe(50);
-    expect(DEFAULT_HYBRID_MASKING_POLICY.batchIntervalTurns).toBe(25);
+/** Builds steps 1..count with one builder, as the loop does, and returns each request's segments. */
+function runAttempt(count: number, contextWindow: number): string[][] {
+  const builder = new LocalSixZoneContextBuilder();
+  const out: string[][] = [];
+  for (let step = 1; step <= count; step += 1) {
+    const built = builder.buildRequest(input(step, contextWindow));
+    if (built.status !== "ok") throw new Error(built.status);
+    out.push([...built.segments]);
+  }
+  return out;
+}
+
+/** Steps at which the request no longer starts with the request before it. */
+function breaks(requests: readonly string[][]): number[] {
+  const found: number[] = [];
+  for (let index = 1; index < requests.length; index += 1) {
+    const before = requests[index - 1] ?? [];
+    const now = requests[index] ?? [];
+    if (!before.every((segment, position) => now[position] === segment)) found.push(index + 1);
+  }
+  return found;
+}
+
+describe("observation masking by prompt pressure", () => {
+  it("masks nothing and stays append-only at any step count while the prompt is under the pressure limit", () => {
+    const requests = runAttempt(60, 128_000);
+    expect(requests[59]?.join("\n")).not.toContain("[masked output:");
+    expect(requests[59]?.join("\n")).toContain("RESULT_1_");
+    expect(breaks(requests)).toEqual([]);
   });
 
-  it("keeps identical history prefix across consecutive turns inside an epoch and masks stale large outputs on epoch flush", () => {
-    const builder = new LocalSixZoneContextBuilder();
-    const h34 = makeLongHistory(34);
-    const r34 = builder.buildRequest(makeInput(34, h34));
-    expect(r34.status).toBe("ok");
-    if (r34.status === "ok") {
-      expect(r34.body).toContain("RESULT_1_");
-      expect(r34.body).not.toContain("[masked output:");
-    }
+  it("runs one epoch when pressure passes the limit, then stays append-only", () => {
+    const window = 8_000;
+    const requests = runAttempt(60, window);
+    const broken = breaks(requests);
+    expect(broken).toHaveLength(1);
+    const epochStep = broken[0] ?? 0;
+    const before = requests[epochStep - 2]?.join("\n") ?? "";
+    const atEpoch = requests[epochStep - 1]?.join("\n") ?? "";
+    expect(before).not.toContain("[masked output:");
+    expect(atEpoch).toContain("step 1 tool=read_file(src/file-1.ts) result=[masked output: ");
+    // The last ten steps stay verbatim at the epoch.
+    expect(atEpoch).toContain(`RESULT_${String(epochStep - 1)}_`);
+    expect(atEpoch).not.toContain(`step ${String(epochStep - 11)} tool=read_file(src/file-${String(epochStep - 11)}.ts) result=RESULT_`);
+    expect(requests[59]?.join("\n")).toContain("[masked output:");
+    // The epoch fired after the estimated prompt crossed the limit, not at a step number.
+    const limit = Math.min(DEFAULT_HYBRID_MASKING_POLICY.pressureRatio * window, DEFAULT_HYBRID_MASKING_POLICY.pressureCapTokens);
+    const estimateBefore = Math.ceil((requests[epochStep - 2]?.join("\n").length ?? 0) / 4);
+    expect(estimateBefore).toBeLessThanOrEqual(limit);
+  });
 
-    const h35 = makeLongHistory(35);
-    const r35 = builder.buildRequest(makeInput(35, h35));
-    const h36 = makeLongHistory(36);
-    const r36 = builder.buildRequest(makeInput(36, h36));
-    expect(r35.status).toBe("ok");
-    expect(r36.status).toBe("ok");
-    if (r35.status === "ok" && r36.status === "ok") {
-      expect(r35.body).toContain("step 1 tool=read_file(src/file-1.ts) result=[masked output:");
-      expect(r35.body).toContain("step 25 tool=read_file(src/file-25.ts) result=[masked output:");
-      expect(r35.body).toContain("RESULT_26_");
-      // Prefix up to step 35 must be byte-for-byte identical on step 36 -> zero KV-cache invalidation!
-      const prefix35 = r35.body.slice(0, r35.body.indexOf("\n[zone:working_memory]"));
-      const prefix36 = r36.body.slice(0, r36.body.indexOf("\nstep 36 "));
-      expect(prefix36).toBe(prefix35);
+  it("a retry of the same step returns the same segments, and an epoch is not made twice", () => {
+    const window = 8_000;
+    const builder = new LocalSixZoneContextBuilder();
+    let last: ReturnType<LocalSixZoneContextBuilder["buildRequest"]> | null = null;
+    for (let step = 1; step <= 60; step += 1) {
+      last = builder.buildRequest(input(step, window));
     }
+    expect(last?.status).toBe("ok");
+    const first = builder.buildRequest(input(60, window));
+    const again = builder.buildRequest(input(60, window));
+    if (first.status !== "ok" || again.status !== "ok") throw new Error("expected ok");
+    expect(again.requestDigest).toBe(first.requestDigest);
+    expect(again.segments).toEqual(first.segments);
+  });
+
+  it("an overflow retry still tightens when its step already had a pressure epoch", () => {
+    const builder = new LocalSixZoneContextBuilder();
+    const big: HistoryView[] = [{ step: 1, toolCall: "read_file(a.ts)", resultSummary: "z".repeat(3_000), items: [] }];
+    const first = builder.buildRequest(input(2, 1_000, { history: big }));
+    const retry = builder.buildRequest(input(2, 1_000, { history: big, contextOverflow: true }));
+    if (first.status !== "ok" || retry.status !== "ok") throw new Error("expected ok");
+    expect(first.tightened).toBe(false);
+    expect(retry.tightened).toBe(true);
+    expect(retry.body).not.toContain("Keep code clean");
+    const again = builder.buildRequest(input(2, 1_000, { history: big, contextOverflow: true }));
+    if (again.status !== "ok") throw new Error("expected ok");
+    expect(again.requestDigest).toBe(retry.requestDigest);
+  });
+
+  it("a context overflow forces one epoch that drops the should text, and then stays append-only", () => {
+    const builder = new LocalSixZoneContextBuilder();
+    const before = builder.buildRequest(input(3, 128_000, { history: rows(2) }));
+    const after = builder.buildRequest(input(3, 128_000, { history: rows(2), contextOverflow: true }));
+    const later = builder.buildRequest(input(4, 128_000, { history: rows(3), contextOverflow: true }));
+    if (before.status !== "ok" || after.status !== "ok" || later.status !== "ok") throw new Error("expected ok");
+    expect(before.body).toContain("Keep code clean");
+    expect(after.body).not.toContain("Keep code clean");
+    expect(after.tightened).toBe(true);
+    expect(later.segments.slice(0, after.segments.length)).toEqual(after.segments);
   });
 });

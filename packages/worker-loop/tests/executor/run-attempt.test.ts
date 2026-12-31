@@ -69,20 +69,24 @@ describe("native worker loop runAttempt", () => {
     expect(note.lastCheckResults).toEqual([{ id: "AC-1", status: "pass" }]);
     expect(note.lastFailingCheck).toBeNull();
     expect(fixture.model.calls.every((call) => call.store === false)).toBe(true);
-    expect(fixture.model.calls[0]?.zones).toEqual([
-      "kernel",
-      "must",
-      "should",
-      "history",
-      "working_memory",
-      "tail",
-    ]);
+    expect(fixture.model.calls[0]?.zones).toEqual(["kernel", "must", "should", "history", "working_memory"]);
     const body = fixture.model.calls[0]?.body ?? "";
     expect(body.indexOf("[zone:kernel]")).toBeLessThan(body.indexOf("[zone:must]"));
     expect(body.indexOf("[zone:must]")).toBeLessThan(body.indexOf("[zone:should]"));
-    expect(body.indexOf("[zone:should]")).toBeLessThan(body.indexOf("[zone:history]"));
-    expect(body.indexOf("[zone:history]")).toBeLessThan(body.indexOf("[zone:working_memory]"));
-    expect(body.indexOf("[zone:working_memory]")).toBeLessThan(body.indexOf("[zone:tail]"));
+    expect(body.indexOf("[zone:should]")).toBeLessThan(body.indexOf("\nchecks "));
+    expect(body.indexOf("\nchecks ")).toBeLessThan(body.indexOf("\nwrite scope "));
+    expect(body).not.toContain("[zone:tail]");
+    // Pinned part first, then one segment per recorded step; each later request repeats the earlier ones unchanged.
+    const fourth = fixture.model.calls[3]?.segments ?? [];
+    expect(fourth[0]).toBe(fixture.model.calls[0]?.segments[0]);
+    expect(fourth.filter((segment) => segment.startsWith("step ")).map((segment) => segment.slice(0, 7))).toEqual([
+      "step 1 ",
+      "step 2 ",
+      "step 3 ",
+    ]);
+    expect(fourth.join("\n")).toBe(fixture.model.calls[3]?.body);
+    const first = fixture.model.calls[0]?.segments ?? [];
+    expect(fixture.model.calls[1]?.segments.slice(0, first.length)).toEqual(first);
     expect(fixture.model.calls[1]?.replayItems.map((item) => item.encryptedContent)).toContain(
       "opaque-reasoning-blob",
     );

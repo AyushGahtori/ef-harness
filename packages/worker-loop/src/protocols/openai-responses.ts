@@ -1,4 +1,9 @@
-import { openAiCacheBodyFields } from "./cache-policy.js";
+import {
+  EXPLICIT_BREAKPOINT,
+  explicitBreakpointsOn,
+  openAiCacheBodyFields,
+  retryWithoutCacheBreakpoints,
+} from "./cache-policy.js";
 import { assertRoute } from "./profiles.js";
 import { assertSiwcCompliantBody, classifyProviderFailure } from "./errors.js";
 import { SiwcHostedToolError } from "./model-error.js";
@@ -15,6 +20,7 @@ import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
   exemptReplayItems,
+  isReplayOnlyMessage,
   localOutputBudget,
   malformedToolArgs,
   opaqueReplayItem,
@@ -37,17 +43,22 @@ export class OpenAIResponsesAdapter implements ModelProtocolAdapter {
   stream(request: ModelTurnRequest, options: AdapterCallOptions): AsyncIterable<StreamEvent> {
     assertModelTurnRequest(request);
     assertRoute(this.protocol, request.route, ["api_key", "siwc"]);
-    const prepared = prepareOpenAIResponses(request, options);
-    const events = postProviderStream(
-      prepared,
-      options,
-      () =>
-        new OpenAIResponsesTranslator(
-          options.redactor,
-          request.clientRequestId,
-          request.idempotencyKey,
-        ),
-    );
+    // The first body is built here, so a request the route refuses throws at once, as it always has.
+    let first: PreparedHttpRequest | null = prepareOpenAIResponses(request, options);
+    const events = retryWithoutCacheBreakpoints(request.model, () => {
+      const prepared = first ?? prepareOpenAIResponses(request, options);
+      first = null;
+      return postProviderStream(
+        prepared,
+        options,
+        () =>
+          new OpenAIResponsesTranslator(
+            options.redactor,
+            request.clientRequestId,
+            request.idempotencyKey,
+          ),
+      );
+    });
     return withOwnToolNames(events, request.tools);
   }
 
@@ -79,10 +90,19 @@ export function prepareOpenAIResponses(
   }
   const replay = exemptReplayItems(request.replayItems);
   const opaque = new Set<unknown>(replay.opaque);
-  const input: unknown[] = [
-    { role: "system", content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n") },
-  ];
+  const systemText = [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n");
+  const input: unknown[] = [{ role: "system", content: systemText }];
   const messages = [...request.messages];
+  const explicit = explicitBreakpointsOn({
+    provider: request.profile.provider,
+    route: request.route,
+    model: request.model,
+    cache: request.cache,
+    stableMessageCount: request.stableMessageCount,
+    messageCount: messages.length,
+  });
+  // Where each message's items end in `input`, so the last stable message can be marked.
+  const endOf: number[] = new Array<number>(messages.length).fill(0);
   let lastAssistantIdx = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.role === "assistant") {
@@ -92,9 +112,17 @@ export function prepareOpenAIResponses(
   }
   const splitAt =
     lastAssistantIdx >= 0 ? lastAssistantIdx : messages.length > 0 ? messages.length - 1 : 0;
-  for (const message of messages.slice(0, splitAt)) appendResponsesMessage(input, message, opaque);
+  const appendAt = (index: number): void => {
+    appendResponsesMessage(input, messages[index]!, opaque);
+    endOf[index] = input.length;
+  };
+  for (let index = 0; index < splitAt; index += 1) appendAt(index);
   for (const item of replay.values) input.push(item);
-  for (const message of messages.slice(splitAt)) appendResponsesMessage(input, message, opaque);
+  for (let index = splitAt; index < messages.length; index += 1) appendAt(index);
+  if (explicit) {
+    const stable = request.stableMessageCount ?? 0;
+    markExplicitBreakpoints(input, systemText, stable > 0 ? endOf[stable - 1]! : 0);
+  }
 
   const body: Record<string, unknown> = {
     model: request.model,
@@ -113,6 +141,7 @@ export function prepareOpenAIResponses(
     body,
     openAiCacheBodyFields(request.cache, request.profile.provider, request.route, request.model),
   );
+  if (explicit) body.prompt_cache_options = { mode: "explicit" };
   const tools = request.tools
     .filter((tool) => tool.kind !== "hosted" || request.route !== "siwc")
     .map(toResponsesTool);
@@ -151,6 +180,25 @@ export function prepareOpenAIResponses(
   };
 }
 
+/**
+ * Puts an explicit breakpoint on the system message and on the last stable message. A breakpoint needs a block array,
+ * so a plain string is turned into one block. A stable message that has no text block (a tool result) is passed over
+ * for the nearest one before it.
+ */
+function markExplicitBreakpoints(input: unknown[], systemText: string, lastStableEnd: number): void {
+  if (systemText.length > 0) input[0] = { role: "system", content: [{ type: "input_text", text: systemText, prompt_cache_breakpoint: EXPLICIT_BREAKPOINT }] };
+  for (let index = Math.min(lastStableEnd, input.length) - 1; index >= 1; index -= 1) {
+    const item = input[index] as Record<string, unknown> | undefined;
+    if (item === undefined || typeof item.role !== "string" || item.type === "function_call") continue;
+    const role = item.role;
+    const type = role === "assistant" ? "output_text" : "input_text";
+    const blocks: Record<string, unknown>[] = typeof item.content === "string" ? [{ type, text: item.content }] : (item.content as Record<string, unknown>[]);
+    if (!Array.isArray(blocks) || blocks.length === 0) continue;
+    input[index] = { ...item, content: [...blocks.slice(0, -1), { ...blocks[blocks.length - 1], prompt_cache_breakpoint: EXPLICIT_BREAKPOINT }] };
+    return;
+  }
+}
+
 function appendResponsesMessage(
   target: unknown[],
   message: ConversationMessage,
@@ -164,6 +212,8 @@ function appendResponsesMessage(
         target.push(item);
       }
     }
+    // A replay-only message is just its reasoning items: no empty assistant message follows them.
+    if (isReplayOnlyMessage(message)) return;
     if (message.toolCalls && message.toolCalls.length > 0) {
       if (message.text.length > 0) target.push({ role: "assistant", content: message.text });
       for (const call of message.toolCalls) {

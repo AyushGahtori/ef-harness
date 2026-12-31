@@ -42,6 +42,7 @@ import {
 } from "./acceptance-checks.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { browserProblems } from "./browser-split.js";
+import { grantedManifests } from "./dependency-grant.js";
 import { typeErrors, withTaskPackages } from "./project-setup.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
@@ -341,12 +342,13 @@ export async function verifyInCleanCheckout(
     },
   };
 
+  const granted = await grantedManifests(runtime.stateDb, git.repo, `${candidateSha}^`, candidateSha, [task.taskId]);
   const gate = bindCompletenessGate(createBuildAuditRunner(), (input) =>
     verifierLeafAudit({
       taskId: input.taskId,
       featureId: task.featureId,
       candidateRef: input.commitSha,
-      writeScope: [...task.writeScope],
+      writeScope: [...task.writeScope, ...granted],
       files: changedFiles,
       workspaceFiles,
       vaultSecrets,

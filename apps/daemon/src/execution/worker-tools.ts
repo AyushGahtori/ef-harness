@@ -91,7 +91,7 @@ export function harnessToolSpec(name: string): { description: string; parameters
   if (name === "harness.request_dependency") {
     return {
       description:
-        "Request an npm package that is missing from package.json. Do not run npm/pnpm install yourself; EF reviews and installs approved dependencies safely.",
+        "Add an npm package that is missing from package.json. EF installs it at once, with install scripts off, and adds it to package.json: then import it, and do not edit package.json or run npm/pnpm install yourself. When installs are not allowed for this project the request is only recorded for the owner.",
       parameters: params(
         {
           packageName: text("Exact npm package name (e.g. 'lucide-react' or '@radix-ui/react-dialog')."),
@@ -655,7 +655,7 @@ export function listProjectAssumptions(stateDb: ProjectStateDb, limit = 100): As
   });
 }
 
-const VALID_NPM_PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+export const VALID_NPM_PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 export function recordDependencyRequest(
   stateDb: ProjectStateDb,
@@ -693,7 +693,7 @@ export function recordDependencyRequest(
     ok: true,
     filed,
     message: filed
-      ? `Dependency request for ${spec} recorded for serialized install. Do not run npm/pnpm install in this worktree; either use already-installed packages/Node built-ins or call harness.flag_blocked if the task cannot proceed without ${pkg}.`
+      ? `Dependency request for ${spec} recorded for the owner: packages cannot be installed in this project yet. Do not run npm/pnpm install in this worktree; either use already-installed packages/Node built-ins or call harness.flag_blocked if the task cannot proceed without ${pkg}.`
       : `Dependency request for ${spec} was already recorded. Use already-installed packages/Node built-ins or call harness.flag_blocked if blocked.`,
   };
 }

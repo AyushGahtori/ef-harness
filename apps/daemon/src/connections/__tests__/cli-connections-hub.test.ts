@@ -31,7 +31,7 @@ function fakeBroker(): GlobalBrokerDb {
 
 describe("Connections Hub — CLI catalog, failure classification, redaction & routing", () => {
   it("generates structured, worker & compatibility-fallback args with model and thinking effort", () => {
-    expect(SUBSCRIPTION_CLI_IDS).toEqual(["cursor", "codex", "copilot", "gemini", "claude-code", "opencode"]);
+    expect(SUBSCRIPTION_CLI_IDS).toEqual(["cursor", "codex", "copilot", "gemini", "claude-code", "opencode", "antigravity"]);
 
     const codexArgs = CLI_COMMAND_CATALOG.codex.buildStructuredArgs({
       model: "gpt-5.3-codex",

@@ -50,6 +50,7 @@ import {
   type ModelProfile,
   type ModelProtocolAdapter,
   type ModelRoute,
+  type ExecutorModelTurnRequest,
   type ModelTurnRequest,
   type NativeWorkerLoopDependencies,
   type OpaqueReplayItem,
@@ -101,6 +102,8 @@ export interface NativeWorkerDriverInput {
   readonly apiKey: string;
   readonly protocol?: ProtocolFamily;
   readonly fetchImpl?: typeof fetch;
+  /** The model behind `fetchImpl` answers in text (app or subscription): each step stays a message of its own. */
+  readonly textModel?: boolean;
   readonly now?: () => number;
   readonly maxSteps?: number;
   /** Asked before every model call; false once the spending cap is reached. */
@@ -453,7 +456,63 @@ export class StateDbAttemptCoordinator implements AttemptCoordinator {
   }
 }
 
-function createProtocolModelStream(input: {
+const DEFAULT_ENDPOINT_HOSTS: Readonly<Record<string, string>> = {
+  deepseek: "api.deepseek.com",
+  openai: "api.openai.com",
+  openrouter: "openrouter.ai",
+  anthropic: "api.anthropic.com",
+  gemini: "generativelanguage.googleapis.com",
+};
+
+/** True when the provider's own host is called. A local server, a relay or a custom endpoint is not. */
+function servesFromDefaultHost(provider: string, baseUrl: string): boolean {
+  const host = DEFAULT_ENDPOINT_HOSTS[provider];
+  if (host === undefined) return false;
+  try {
+    return new URL(baseUrl).hostname === host;
+  } catch {
+    return false;
+  }
+}
+
+function replayItemsOf(items: readonly ProviderItem[]): OpaqueReplayItem[] {
+  const out: OpaqueReplayItem[] = [];
+  for (const item of items) {
+    if (item.type === "reasoning" && item.encryptedContent) {
+      out.push({ canonicalJson: JSON.stringify({ encrypted_content: item.encryptedContent }) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The messages of one request. Each segment is a user message of its own, so a later request repeats the earlier
+ * messages unchanged and adds to the end. Local servers and custom endpoints get one joined user message, because some
+ * chat templates refuse two in a row. On the Responses protocol a step's encrypted reasoning items go directly before
+ * that step's segment, as an assistant message with no text; the adapter sends just the items.
+ */
+function workerConversation(
+  request: ExecutorModelTurnRequest,
+  protocol: ProtocolFamily,
+  joined: boolean,
+): ConversationMessage[] {
+  const pieces = request.segments.length > 0 ? request.segments : [request.body];
+  // One copy of the kernel rules, and tool names as the tool list spells them. Only the pinned part is rewritten.
+  const texts = pieces.map((text, index) =>
+    index === 0 ? wireRequestText(text, KERNEL_RULES_TEXT, request.tools) : text,
+  );
+  if (joined && protocol !== "openai_responses") return [{ role: "user", text: texts.join("\n") }];
+  const messages: ConversationMessage[] = [];
+  texts.forEach((text, index) => {
+    const items = protocol === "openai_responses" ? replayItemsOf(request.segmentItems[index] ?? []) : [];
+    if (items.length > 0) messages.push({ role: "assistant", text: "", replayItems: items });
+    messages.push({ role: "user", text });
+  });
+  return messages;
+}
+
+/** The stream of one worker model call, over whichever protocol adapter the provider uses. Exported for tests. */
+export function createProtocolModelStream(input: {
   readonly provider: string;
   readonly model: string;
   readonly reasoningEffort?: ReasoningEffort;
@@ -462,6 +521,7 @@ function createProtocolModelStream(input: {
   readonly protocol: ProtocolFamily;
   readonly profile: ModelProfile;
   readonly fetchImpl?: typeof fetch;
+  readonly textModel?: boolean;
   readonly replaceModel?: (refused: string) => Promise<string | null>;
   readonly onModelError?: (error: unknown) => void;
   readonly abortSignal?: AbortSignal | undefined;
@@ -489,14 +549,13 @@ function createProtocolModelStream(input: {
 
   return {
     async *stream(request, options): AsyncIterable<LoopStreamEvent> {
-      const replayItems: OpaqueReplayItem[] = [];
-      for (const item of request.replayItems) {
-        if (item.type === "reasoning" && item.encryptedContent) {
-          replayItems.push({ canonicalJson: JSON.stringify({ encrypted_content: item.encryptedContent }) });
-        }
-      }
-      // One copy of the kernel rules, and tool names as the tool list spells them.
-      const messages: ConversationMessage[] = [{ role: "user", text: wireRequestText(request.body, KERNEL_RULES_TEXT, request.tools) }];
+      // Built once per request, so a retry sends the same messages.
+      const messages = workerConversation(
+        request,
+        input.protocol,
+        // A text model's conversation can only be continued when the earlier messages stay as they were.
+        !input.textModel && !servesFromDefaultHost(input.provider, input.baseUrl),
+      );
       const workerCachePolicy = cachePolicyFor({
         provider: input.provider,
         role: "worker",
@@ -514,7 +573,8 @@ function createProtocolModelStream(input: {
           prefix: { zone1: wireToolNamesIn(KERNEL_RULES_TEXT, new Set(request.tools)), zone2: "" },
           messages,
           tools: buildToolDefinitions(request.tools),
-          replayItems,
+          // Reasoning items travel with their segments in `messages`, not as one list.
+          replayItems: [],
           reservedOutputTokens: effectiveMaxOutputTokens,
           ...(input.provider === "deepseek" ? { maxOutputTokens: effectiveMaxOutputTokens } : {}),
           clientRequestId: attempt === 0 ? request.clientRequestId : `${request.clientRequestId}-retry${String(attempt)}`,
@@ -861,6 +921,7 @@ export async function runNativeWorkerLoopAttempt(
       profile,
       ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      ...(input.textModel ? { textModel: true } : {}),
       ...(input.telemetryDb ? { telemetryDb: input.telemetryDb } : {}),
       projectId: input.projectId ?? input.stateDb.projectId,
       featureId: input.featureId,
@@ -1176,19 +1237,9 @@ export async function runNativeWorkerLoopAttempt(
     },
     requestDependency: {
       async request(req) {
-        const res = recordDependencyRequest(input.stateDb, {
-          taskId: input.taskId,
-          packageName: req.packageName,
-          version: req.version,
-          reason: req.reason,
-          dev: req.dev,
-          now: Date.now(),
-        });
-        return makeToolBody({
-          ok: res.ok,
-          summary: res.ok ? `dependency_requested:${req.packageName}` : "invalid_dependency_request",
-          output: res.message,
-        });
+        const { grantDependency } = await import("./dependency-grant.js");
+        const res = await grantDependency(input, req, recordDependencyRequest);
+        return makeToolBody({ ok: res.ok, summary: res.summary, output: res.message });
       },
     },
     flagBlocked: {

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { WindowsDpapiSecretsVault } from "@ef-harness/governor";
+import { promptCacheKeyOf } from "@ef-harness/worker-loop";
 import type { ReasoningEffortLevel } from "./cli-command-catalog.js";
 import { extractJsonFromCliText } from "./cli-structured-turn.js";
 import type { ConnectionKeyContext } from "./usage-and-keys.js";
@@ -24,6 +25,13 @@ export interface NativeTurnInput {
   readonly expectJson?: boolean;
   readonly signal?: AbortSignal;
   readonly onDelta?: (delta: string) => void;
+  /** Prompt-cache lineage: calls that share it are routed to one cache. ChatGPT sends it as `prompt_cache_key`. */
+  readonly cacheKey?: string;
+  /**
+   * How many leading messages a later call sends again unchanged. Neither route has a marker syntax in the
+   * vendored OpenCode, so nothing is sent for it yet.
+   */
+  readonly stableMessageCount?: number;
 }
 
 export interface NativeTurnResult {
@@ -528,12 +536,16 @@ export async function runOpenAiSiwcTurn(
   if (input.effort !== "off") {
     body.reasoning = { effort: input.effort === "max" ? "high" : input.effort };
   }
+  // OpenCode sends the session's affinity both as the body key and as the `session-id` header, and nothing else.
+  const cacheKey = input.cacheKey && input.cacheKey.length > 0 ? promptCacheKeyOf(input.cacheKey) : undefined;
+  if (cacheKey !== undefined) body.prompt_cache_key = cacheKey;
 
   const res = await post("ChatGPT", "Check your internet connection and retry.", "https://api.openai.com/v1/responses", {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
       Accept: "text/event-stream",
+      ...(cacheKey !== undefined ? { "session-id": cacheKey } : {}),
     },
     body: JSON.stringify(body),
     ...(input.signal ? { signal: input.signal } : {}),

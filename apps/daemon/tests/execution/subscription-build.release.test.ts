@@ -92,7 +92,9 @@ describe("build on an app subscription", () => {
       expect(requests[0]).toMatchObject({ providerID: "anthropic", modelID: "claude-test", expectJson: true });
       expect(requests[0]!.layout.stageGuide).toContain("write_new_file");
       // The second call carries what the first tool did.
-      expect(JSON.stringify(requests[1]!.layout.volatile)).toContain("src/alpha.ts");
+      const { history, volatile } = requests[1]!.layout;
+      expect(JSON.stringify([...history, ...volatile])).toContain("tool=write_new_file");
+      expect(JSON.stringify([...history, ...volatile])).toContain("src/alpha.ts");
       const landed = spawnSync("git", ["show", "harness/integration:src/alpha.ts"], {
         cwd: runtime.workspaceDir,
         encoding: "utf8",

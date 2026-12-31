@@ -201,9 +201,16 @@ function createPkcePair(): { readonly verifier: string; readonly challenge: stri
   return { verifier, challenge };
 }
 
-function isGeminiOptedIn(ctx: ConnectionKeyContext): boolean {
+/** Where the owner's "yes, use it" for Antigravity CLI is stored, in the shape the Gemini one has. */
+export const ANTIGRAVITY_SETTINGS_KEY = "ef_antigravity_cli_opt_in";
+const ANTIGRAVITY_NOTICE_VERSION = 1;
+
+/** True when the owner turned this CLI on, or it needs no turning on. */
+export function isCliOptedIn(ctx: Pick<ConnectionKeyContext, "broker">, id: SubscriptionCliId): boolean {
+  if (!CLI_COMMAND_CATALOG[id].requiresOptIn) return true;
+  const key = id === "gemini" ? geminiCli.SETTINGS_KEY : ANTIGRAVITY_SETTINGS_KEY;
   try {
-    const row = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", [geminiCli.SETTINGS_KEY]) as
+    const row = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", [key]) as
       | { value?: unknown }
       | undefined;
     if (typeof row?.value !== "string") return false;
@@ -258,7 +265,6 @@ export async function probeAllSubscriptionClis(
 ): Promise<readonly CliProbeSnapshot[]> {
   const refreshedPath = await buildRefreshedEnvPath();
   const saved = listConnections(ctx);
-  const geminiOpted = isGeminiOptedIn(ctx);
   const hasProvider = (providers: readonly string[]): boolean =>
     saved.some((c) => c.enabled && providers.includes(c.provider));
 
@@ -275,7 +281,7 @@ export async function probeAllSubscriptionClis(
                 ? ["deepseek", "openai", "anthropic", "openrouter", "gemini"]
                 : [id];
       return probeSubscriptionCli(id, {
-        optedIn: id === "gemini" ? geminiOpted : true,
+        optedIn: isCliOptedIn(ctx, id),
         brokerHasAuth: hasProvider(providerMatches),
         refreshedPath,
       });
@@ -364,7 +370,8 @@ export async function getConnectionsCatalogRpc(
     routing,
     oauthFlows,
     cliLogs,
-    geminiOptIn: isGeminiOptedIn(ctx),
+    geminiOptIn: isCliOptedIn(ctx, "gemini"),
+    antigravityOptIn: isCliOptedIn(ctx, "antigravity"),
     platform: process.platform,
     checking,
   };
@@ -453,15 +460,17 @@ export function setGeminiOptInRpc(
   params: Record<string, unknown>,
 ): { readonly ok: true; readonly optedIn: boolean } {
   const optedIn = params.enabled === true || params.optedIn === true;
+  // `cliId: "antigravity"` turns that one on; with no cliId this is the Gemini toggle it has always been.
+  const antigravity = params.cliId === "antigravity";
   const payload = JSON.stringify({
     enabled: optedIn,
     optedIn,
     optedInAt: optedIn ? new Date().toISOString() : null,
-    noticeVersion: geminiCli.NOTICE_VERSION,
+    noticeVersion: antigravity ? ANTIGRAVITY_NOTICE_VERSION : geminiCli.NOTICE_VERSION,
   });
   ctx.broker.writer.run(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [geminiCli.SETTINGS_KEY, payload],
+    [antigravity ? ANTIGRAVITY_SETTINGS_KEY : geminiCli.SETTINGS_KEY, payload],
   );
   return { ok: true, optedIn };
 }
@@ -512,8 +521,8 @@ export async function launchCliLoginRpc(
   const cliId = typeof params.cliId === "string" ? params.cliId.trim() : "";
   if (!isSubscriptionCliId(cliId)) throw new Error(`Unknown CLI: ${cliId}`);
   const spec = CLI_COMMAND_CATALOG[cliId];
-  if (spec.requiresOptIn && !isGeminiOptedIn(ctx)) {
-    throw new Error("Acknowledge the Gemini CLI policy toggle before launching Gemini CLI login.");
+  if (!isCliOptedIn(ctx, cliId)) {
+    throw new Error(`Acknowledge the ${spec.displayName} policy toggle before launching its login.`);
   }
   const commandText = [spec.loginCommand.bin, ...spec.loginCommand.args].join(" ");
   return launchVisibleTerminalCommand({
@@ -529,8 +538,8 @@ export async function runCliSmokeTestRpc(
   const cliId = typeof params.cliId === "string" ? params.cliId.trim() : "";
   if (!isSubscriptionCliId(cliId)) throw new Error(`Unknown CLI: ${cliId}`);
   const spec = CLI_COMMAND_CATALOG[cliId];
-  if (spec.requiresOptIn && !isGeminiOptedIn(ctx)) {
-    throw new Error("Enable Gemini CLI opt-in first.");
+  if (!isCliOptedIn(ctx, cliId)) {
+    throw new Error(`Enable ${spec.displayName} opt-in first.`);
   }
   const model = typeof params.model === "string" && params.model.trim().length > 0 ? params.model.trim() : spec.defaultModel;
   const effort = (typeof params.effort === "string" ? params.effort : "low") as ReasoningEffortLevel;

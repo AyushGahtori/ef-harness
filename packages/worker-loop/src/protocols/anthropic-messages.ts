@@ -1,4 +1,3 @@
-import { cacheSegments } from "../executor/context-builder.js";
 import { AnthropicBreakpointBudget, anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
 import { assertRoute } from "./profiles.js";
 import { classifyProviderFailure } from "./errors.js";
@@ -14,6 +13,7 @@ import {
 import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
+  isReplayOnlyMessage,
   localOutputBudget,
   malformedToolArgs,
   parseToolArguments,
@@ -53,6 +53,12 @@ export function prepareAnthropicMessages(
   const caching = cachingEnabled(request.cache);
   const control = anthropicCacheControl(request.cache);
   const breakpoints = new AnthropicBreakpointBudget();
+  // The conversation marker goes on the last stable message: a volatile message after it is never written.
+  const conversation = request.messages.filter((message) => message.role !== "system" && !isReplayOnlyMessage(message));
+  const stableCount = request.stableMessageCount ?? request.messages.length;
+  const stableConversation = request.messages
+    .slice(0, stableCount)
+    .filter((message) => message.role !== "system" && !isReplayOnlyMessage(message)).length;
   const body: Record<string, unknown> = {
     model: request.model,
     max_tokens: request.maxOutputTokens ?? request.profile.maxOutputTokens,
@@ -66,9 +72,7 @@ export function prepareAnthropicMessages(
         text,
         ...(caching && breakpoints.take() ? { cache_control: control } : {}),
       })),
-    messages: request.messages
-      .filter((message) => message.role !== "system")
-      .map((message) => toAnthropicMessage(message, opaque)),
+    messages: conversation.map((message) => toAnthropicMessage(message, opaque)),
   };
   const tools: Record<string, unknown>[] = request.tools
     .filter((tool) => tool.kind === "function")
@@ -88,7 +92,9 @@ export function prepareAnthropicMessages(
     }
     body.tools = [...tools, ...search];
   }
-  if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
+  if (caching && stableConversation > 0 && breakpoints.take()) {
+    markConversationTail(body.messages as Record<string, unknown>[], control, stableConversation - 1);
+  }
   if (request.temperature !== undefined && acceptsSampling(request.model)) body.temperature = request.temperature;
   // Only ever downwards: a step asked to think little saves output tokens; other steps keep the model's default.
   if ((request.reasoningEffort === "off" || request.reasoningEffort === "low") && acceptsEffort(request.model)) {
@@ -133,27 +139,19 @@ function messagesUrl(baseUrl: string): string {
 }
 
 /**
- * Puts the last breakpoint on the end of the conversation, so the next call of a growing history or
- * tool loop reads everything before its new messages from the cache instead of paying for it again.
+ * Puts a breakpoint on the end of the last stable message, so the next call of a growing history or tool loop reads
+ * everything before its new messages from the cache instead of paying for it again.
  */
 function markConversationTail(
   messages: Record<string, unknown>[],
   control: Record<string, unknown>,
+  index: number,
 ): void {
-  const index = messages.length - 1;
   const last = messages[index];
   if (last === undefined) return;
   const content = last.content;
   if (typeof content === "string") {
     if (content.length === 0) return;
-    // A worker body ends in a part that changes each step: a marker there would be written and never read.
-    const zoned = cacheSegments(content);
-    if (zoned) {
-      const blocks: Record<string, unknown>[] = zoned.stable.map((text) => ({ type: "text", text }));
-      blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: control };
-      messages[index] = { ...last, content: [...blocks, { type: "text", text: zoned.volatile }] };
-      return;
-    }
     messages[index] = { ...last, content: [{ type: "text", text: content, cache_control: control }] };
     return;
   }

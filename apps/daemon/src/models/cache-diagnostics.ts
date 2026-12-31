@@ -26,6 +26,11 @@ export interface CacheRoleRow {
   /** cache read / whole prompt, 0 when nothing was sent. */
   readonly hitRatio: number;
   /**
+   * `hitRatio` over the warm calls only: every call except the first of its lineage. A short task's cold
+   * start is not read as a cache fault. 0 when a role has no warm call.
+   */
+  readonly warmHitRatio: number;
+  /**
    * Money the cache saved on prompt tokens, in micro-USD: what the prompts would have cost with no
    * caching minus what they did cost. Negative when cache writes cost more than the reads saved.
    */
@@ -132,6 +137,8 @@ export function buildCacheDiagnostics(
   const lastByLineage = new Map<string, UsageReceiptRow>();
   const totalMisses = emptyMisses();
   let totalSaved = 0;
+  const warm = new Map<string, { promptTokens: number; cacheReadTokens: number }>();
+  const totalWarm = { promptTokens: 0, cacheReadTokens: 0 };
 
   for (const row of scoped) {
     const usage = usageOf(row);
@@ -148,7 +155,17 @@ export function buildCacheDiagnostics(
     totalSaved += delta;
 
     const lineage = row.lineageKey === undefined ? `${row.project}:${row.role}` : row.lineageKey;
-    const reason = missReasonOf(row, lastByLineage.get(lineage));
+    const previous = lastByLineage.get(lineage);
+    const reason = missReasonOf(row, previous);
+    if (previous !== undefined) {
+      const prompt = promptTokensOf(row.provider, usage);
+      const perRole = warm.get(row.role) ?? { promptTokens: 0, cacheReadTokens: 0 };
+      perRole.promptTokens += prompt;
+      perRole.cacheReadTokens += row.cachedTokens;
+      warm.set(row.role, perRole);
+      totalWarm.promptTokens += prompt;
+      totalWarm.cacheReadTokens += row.cachedTokens;
+    }
     lastByLineage.set(lineage, row);
     if (reason !== null) {
       const perRole = misses.get(row.role) ?? emptyMisses();
@@ -158,6 +175,8 @@ export function buildCacheDiagnostics(
     }
   }
 
+  const warmRatio = (hit: number, prompt: number): number =>
+    Number(cacheHitRatio(hit, Math.max(0, prompt - hit)).toFixed(4));
   const toRoleRow = (ledgerRow: TokenRow): CacheRoleRow => ({
     role: ledgerRow.stage,
     calls: ledgerRow.calls,
@@ -165,6 +184,7 @@ export function buildCacheDiagnostics(
     cacheReadTokens: ledgerRow.cacheHitTokens,
     cacheWriteTokens: ledgerRow.cacheWriteTokens,
     hitRatio: Number(ledgerRow.cacheHitRatio.toFixed(4)),
+    warmHitRatio: warmRatio(warm.get(ledgerRow.stage)?.cacheReadTokens ?? 0, warm.get(ledgerRow.stage)?.promptTokens ?? 0),
     savedMicroUsd: saved.get(ledgerRow.stage) ?? 0,
     misses: misses.get(ledgerRow.stage) ?? emptyMisses(),
   });
@@ -183,6 +203,7 @@ export function buildCacheDiagnostics(
     total: {
       ...sum,
       hitRatio: Number(cacheHitRatio(sum.cacheReadTokens, Math.max(0, sum.promptTokens - sum.cacheReadTokens)).toFixed(4)),
+      warmHitRatio: warmRatio(totalWarm.cacheReadTokens, totalWarm.promptTokens),
       savedMicroUsd: totalSaved,
       misses: totalMisses,
     },

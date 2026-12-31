@@ -29,15 +29,38 @@ import {
  * - Live `stream-json` / NDJSON parsing + guaranteed 5s progress heartbeats so OpenCode chat & EF Center
  *   always show smooth progress even if a CLI buffers stdout until exit.
  * - Full Windows process-tree kill (`taskkill /T /F`) on abort/timeout/interactive-prompt hang.
- * - Deterministic 9-class failure classification with automatic `flag_incompatible` fallback & `rate_limited` backoff.
+ * - Deterministic failure classification with automatic `flag_incompatible` fallback & `rate_limited` backoff.
+ * - A CLI that can continue its own conversation is sent only what is new, and started afresh when that is gone.
  */
+
+/** Running totals of one CLI conversation, for the CLIs that report those and not what one turn used. */
+export interface CliConversationTotals extends CliTurnUsage {
+  readonly costUsd: number;
+}
+
+/** Where to pick a conversation up again. Hand back `CliTurnResult.resume` as it is. */
+export interface CliResume {
+  readonly conversationId: string;
+  /** How many of `CliTurnRequest.messages` the conversation already holds. */
+  readonly sentMessages: number;
+  /** The prompt cache belongs to one model and effort: a change starts a new conversation. */
+  readonly model?: string | undefined;
+  readonly effort?: ReasoningEffortLevel | undefined;
+  readonly totals?: CliConversationTotals | undefined;
+}
 
 export interface CliTurnRequest {
   readonly cliId: SubscriptionCliId;
   readonly mode: "structured" | "worker";
   readonly stage: string;
   readonly role: string;
+  /** The whole prompt, sent when a conversation starts. */
   readonly prompt: string;
+  /** The same conversation in order. Needed to resume: only those after `sentMessages` are sent then. */
+  readonly messages?: readonly string[] | undefined;
+  readonly resume?: CliResume | undefined;
+  /** With `messages`: the conversation is remembered under this name and resumed by itself on the next call. */
+  readonly conversationKey?: string | undefined;
   readonly model?: string | undefined;
   readonly effort?: ReasoningEffortLevel | undefined;
   readonly cwd?: string | undefined;
@@ -83,6 +106,12 @@ export interface CliTurnResult {
   readonly listCostUsd?: number;
   /** Set when the CLI is signed in with a key billed per token, so the turn counts against the project's cap. */
   readonly billedCostUsd?: number;
+  /** The CLI's own id for this conversation, when it gave one. */
+  readonly conversationId?: string;
+  /** Set when the next turn can continue this conversation. */
+  readonly resume?: CliResume;
+  /** True when this turn continued an earlier conversation. */
+  readonly resumed?: boolean;
 }
 
 export class CliTurnError extends Error {
@@ -94,6 +123,8 @@ export class CliTurnError extends Error {
   /** What the failed turn cost at list price, and what of it was billed. */
   listCostUsd = 0;
   billedCostUsd = 0;
+  /** The conversation that was to be resumed no longer exists. */
+  conversationGone = false;
 
   constructor(input: {
     readonly message: string;
@@ -196,6 +227,24 @@ export function classifyCliFailure(input: {
     };
   }
 
+  // Antigravity's own words. Scoped to it: other CLIs' transcripts may say the same of the work.
+  if (/^agy\b/.test(input.loginCmd) && !input.timedOut && !input.interactiveHang) {
+    if (/resource_exhausted|out of quota|quota (?:is )?(?:exceeded|exhausted|reached)|exhausted your [^\n]{0,40}quota/.test(lower)) {
+      return {
+        failureClass: "quota_exhausted",
+        hint: `${input.cliDisplayName} hit its plan allowance limit. Switch to another connection in EF Center → Connections or wait for reset.`,
+        retryAfterMs: null,
+      };
+    }
+    if (/not (?:signed|logged) in|sign[- ]?in (?:is )?required|please (?:sign|log) ?in|unauthenticated/.test(lower)) {
+      return {
+        failureClass: "auth_required",
+        hint: `${input.cliDisplayName} needs sign-in. Open EF Center → Connections and click Open Login Terminal ('${input.loginCmd}').`,
+        retryAfterMs: null,
+      };
+    }
+  }
+
   if (input.interactiveHang) {
     return {
       failureClass: "interactive_prompt_hang",
@@ -276,9 +325,74 @@ export function classifyCliFailure(input: {
 }
 
 /**
- * Parses one NDJSON / `stream-json` line emitted by Cursor, Codex, Claude Code, or Gemini CLI.
+ * Parses one NDJSON / `stream-json` line emitted by Cursor, Codex, Claude Code, Gemini, OpenCode or Antigravity CLI.
  */
-function parseStreamJsonLine(line: string): {
+function parseStreamJsonLine(line: string): ParsedLine | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null;
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof obj.event === "string" || (typeof obj.conversation_id === "string" && typeof obj.status === "string")) {
+    return parseAntigravityEvent(obj);
+  }
+  const conversationId = [obj.session_id, obj.sessionID, obj.thread_id].find((id): id is string => typeof id === "string" && id.length > 0);
+  const parsed = parseEventObject(obj);
+  return conversationId ? { ...parsed, conversationId } : parsed;
+}
+
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const num = (value: unknown): number => Number(value ?? 0) || 0;
+
+/** Antigravity's `input_tokens` leaves the cache reads out; EF counts them in for every provider but Anthropic. */
+function antigravityUsage(raw: unknown): CliTurnUsage {
+  const usage = asObject(raw);
+  const cached = num(usage.cache_read_tokens);
+  return {
+    inputTokens: num(usage.input_tokens) + cached,
+    outputTokens: num(usage.output_tokens),
+    reasoningTokens: num(usage.thinking_tokens),
+    cachedInputTokens: cached,
+  };
+}
+
+function parseAntigravityEvent(obj: Record<string, unknown>): ParsedLine | null {
+  const id = (value: unknown): { conversationId?: string } => (typeof value === "string" && value ? { conversationId: value } : {});
+  if (obj.event === "init") return id(obj.conversation_id);
+  if (obj.event === "step_update") {
+    const step = asObject(obj.step_update);
+    const answering = step.step_type === "agent_response" && typeof step.text_delta === "string" && step.text_delta.length > 0;
+    return {
+      ...id(step.conversation_id),
+      ...(answering ? { textDelta: step.text_delta as string } : {}),
+      // A step reports its own usage, so a turn is the sum of its steps.
+      ...(step.usage ? { stepUsage: { key: String(step.step_index ?? ""), usage: antigravityUsage(step.usage) } } : {}),
+      ...(typeof step.tool_name === "string" && step.state === "ACTIVE" ? { thinkingDelta: `Using ${step.tool_name}\n` } : {}),
+    };
+  }
+  // The `result` event, or the same envelope on its own. Its usage is the whole conversation's.
+  const envelope = obj.event === "result" ? asObject(obj.result) : obj.event === undefined ? obj : null;
+  if (envelope === null) return null;
+  const response = typeof envelope.response === "string" ? envelope.response : "";
+  const base = { ...id(envelope.conversation_id), ...(envelope.usage ? { conversationUsage: antigravityUsage(envelope.usage) } : {}) };
+  if (envelope.status !== "SUCCESS") {
+    return { ...base, failure: typeof envelope.error === "string" && envelope.error ? envelope.error : "the turn failed" };
+  }
+  return response.trim().length > 0 ? { ...base, finalResult: response } : { ...base, emptyAnswer: true };
+}
+
+interface ParsedLine {
+  readonly conversationId?: string;
+  /** Usage of one step of the turn; the turn is their sum. */
+  readonly stepUsage?: { readonly key: string; readonly usage: CliTurnUsage };
+  /** Running total of the whole conversation, not of this turn. */
+  readonly conversationUsage?: CliTurnUsage;
+  /** The CLI reported success and said nothing. */
+  readonly emptyAnswer?: boolean;
   readonly textDelta?: string;
   readonly thinkingDelta?: string;
   readonly finalResult?: string;
@@ -291,26 +405,20 @@ function parseStreamJsonLine(line: string): {
   /** An error event a CLI may recover from; it only counts when no answer follows. */
   readonly warning?: string;
   readonly usage?: Partial<CliTurnUsage>;
-} | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null;
-  let obj: Record<string, unknown>;
-  try {
-    obj = JSON.parse(trimmed) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+}
 
+function parseEventObject(obj: Record<string, unknown>): ParsedLine | null {
   // Token usage extraction across common CLI schemas
-  const usageRaw = (obj.usage ?? (obj.stats as Record<string, unknown> | undefined)?.usage) as
+  // Gemini CLI puts its counts directly in `stats`.
+  const usageRaw = (obj.usage ?? (obj.stats as Record<string, unknown> | undefined)?.usage ?? obj.stats) as
     | Record<string, unknown>
     | undefined;
   const usage: Partial<CliTurnUsage> | undefined = usageRaw
     ? {
         inputTokens: Number(usageRaw.input_tokens ?? usageRaw.prompt_tokens ?? usageRaw.inputTokens ?? 0) || 0,
         outputTokens: Number(usageRaw.output_tokens ?? usageRaw.completion_tokens ?? usageRaw.outputTokens ?? 0) || 0,
-        reasoningTokens: Number(usageRaw.reasoning_tokens ?? usageRaw.reasoningTokens ?? 0) || 0,
-        cachedInputTokens: Number(usageRaw.cached_input_tokens ?? usageRaw.cache_read_input_tokens ?? 0) || 0,
+        reasoningTokens: Number(usageRaw.reasoning_tokens ?? usageRaw.reasoning_output_tokens ?? usageRaw.reasoningTokens ?? 0) || 0,
+        cachedInputTokens: Number(usageRaw.cached_input_tokens ?? usageRaw.cache_read_input_tokens ?? usageRaw.cached ?? 0) || 0,
       }
     : undefined;
 
@@ -333,6 +441,11 @@ function parseStreamJsonLine(line: string): {
     return obj.severity === "warning" ? null : { warning: detail };
   }
 
+  // Codex counts the whole thread here, also after a resume.
+  if (type === "turn.completed" && usage) {
+    return { conversationUsage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0, ...usage } };
+  }
+
   // Claude Code and Cursor repeat the prompt as a `user` event, Gemini as a `user` message.
   const sender = obj.message && typeof obj.message === "object" ? (obj.message as Record<string, unknown>).role : undefined;
   if (type === "user" || type === "system" || obj.role === "user" || sender === "user") return usage ? { usage } : null;
@@ -353,11 +466,15 @@ function parseStreamJsonLine(line: string): {
       const cache = tokens.cache as Record<string, unknown> | undefined;
       return {
         ...(typeof part.cost === "number" && part.cost > 0 ? { stepCostUsd: part.cost } : {}),
-        usage: {
-          inputTokens: Number(tokens.input ?? 0) || 0,
-          outputTokens: Number(tokens.output ?? 0) || 0,
-          reasoningTokens: Number(tokens.reasoning ?? 0) || 0,
-          cachedInputTokens: Number(cache?.read ?? 0) || 0,
+        // OpenCode's `input` leaves out what was read from or written to the cache.
+        stepUsage: {
+          key: String(part.id ?? JSON.stringify(part)),
+          usage: {
+            inputTokens: num(tokens.input) + num(cache?.read) + num(cache?.write),
+            outputTokens: num(tokens.output),
+            reasoningTokens: num(tokens.reasoning),
+            cachedInputTokens: num(cache?.read),
+          },
         },
       };
     }
@@ -437,7 +554,8 @@ function isEventStream(stdout: string): boolean {
     lines.length > 0 &&
     lines.every((line) => {
       try {
-        return typeof (JSON.parse(line) as { type?: unknown }).type === "string";
+        const event = JSON.parse(line) as { type?: unknown; event?: unknown };
+        return typeof event.type === "string" || typeof event.event === "string";
       } catch {
         return false;
       }
@@ -486,11 +604,63 @@ export function extractJsonFromCliText(text: string): { readonly ok: true; reado
   return { ok: false };
 }
 
+const NO_USAGE: CliTurnUsage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0 };
+
+function addUsage(a: CliTurnUsage, b: CliTurnUsage): CliTurnUsage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    reasoningTokens: a.reasoningTokens + b.reasoningTokens,
+    cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
+  };
+}
+
+/** What this turn used, from a running total. A figure below the earlier total was already per turn. */
+function sinceTotals(total: CliTurnUsage, before: CliTurnUsage | undefined): CliTurnUsage {
+  if (!before || total.inputTokens < before.inputTokens) return total;
+  return {
+    inputTokens: total.inputTokens - before.inputTokens,
+    outputTokens: Math.max(0, total.outputTokens - before.outputTokens),
+    reasoningTokens: Math.max(0, total.reasoningTokens - before.reasoningTokens),
+    cachedInputTokens: Math.max(0, total.cachedInputTokens - before.cachedInputTokens),
+  };
+}
+
+/** Copilot's `--usage-output-file`: the whole session, per model. Its input count includes the cache reads. */
+function readCopilotUsage(file: string): CliTurnUsage | null {
+  try {
+    const report = asObject(JSON.parse(fs.readFileSync(file, "utf8")));
+    return Object.values(asObject(report.modelMetrics)).reduce<CliTurnUsage>((sum, entry) => {
+      const usage = asObject(asObject(entry).usage);
+      return addUsage(sum, {
+        inputTokens: num(usage.inputTokens),
+        outputTokens: num(usage.outputTokens),
+        reasoningTokens: num(usage.reasoningTokens),
+        cachedInputTokens: num(usage.cacheReadTokens),
+      });
+    }, NO_USAGE);
+  } catch {
+    return null;
+  }
+}
+
+/** What each CLI says when asked to resume a conversation it no longer has. Antigravity's wording is a guess. */
+const CONVERSATION_GONE: Readonly<Record<SubscriptionCliId, RegExp | null>> = {
+  codex: /no rollout found for thread/i,
+  "claude-code": /no conversation found with session id/i,
+  opencode: /session not found/i,
+  copilot: /no session, task, or name matched/i,
+  gemini: /error resuming session/i,
+  antigravity: /conversation[^\n]{0,80}(?:not found|does not exist|no longer|unknown|invalid)|(?:unknown|invalid|no such|failed to (?:load|resume))[^\n]{0,20}conversation/i,
+  cursor: null,
+};
+
 async function executeSingleAttempt(
   request: CliTurnRequest,
   resolvedBinary: string,
   effectivePath: string,
   compatFallback: boolean,
+  resume: CliResume | undefined,
 ): Promise<CliTurnResult> {
   const spec = CLI_COMMAND_CATALOG[request.cliId];
   const log = request.outputLog ?? sharedCliOutputLog;
@@ -515,24 +685,33 @@ async function executeSingleAttempt(
     }
   }
 
+  // Copilot prints no session id in this mode, so EF names a new session, and reads its counts from a file.
+  const newConversationId = request.cliId === "copilot" && !resume && !compatFallback ? crypto.randomUUID() : undefined;
+  const usageFilePath =
+    request.cliId === "copilot" && !compatFallback ? path.join(os.tmpdir(), `${runId}.usage.json`) : undefined;
+
   // Embed schema & JSON discipline cleanly inside the prompt as defense-in-depth (especially on compatFallback).
-  let finalPrompt = request.prompt;
+  let finalPrompt = resume ? (request.messages ?? []).slice(resume.sentMessages).join("\n\n") : request.prompt;
   if (request.expectJson) {
     const schemaNote = request.responseSchema
       ? `\n\nReturn ONLY one valid JSON object conforming to this JSON Schema (no prose, no markdown fences):\n${JSON.stringify(request.responseSchema)}`
       : "\n\nReturn ONLY valid JSON (no prose, no markdown fences).";
     if (!finalPrompt.includes("Return ONLY")) finalPrompt += schemaNote;
   }
+  if (request.mode === "worker" && spec.workerPromptNote) finalPrompt += `\n\n${spec.workerPromptNote}`;
+  const stdinText = spec.encodeStdin ? spec.encodeStdin(finalPrompt) : finalPrompt;
+  const sessionArgs = { resumeId: resume?.conversationId, newConversationId, usageFilePath };
 
   const cliArgs =
     request.mode === "worker"
-      ? spec.buildWorkerArgs({ model, effort, cwd, compatFallback })
+      ? spec.buildWorkerArgs({ model, effort, cwd, compatFallback, ...sessionArgs })
       : spec.buildStructuredArgs({
           model,
           effort,
           schemaFilePath: tempSchemaFile,
           schemaJson,
           compatFallback,
+          ...sessionArgs,
         });
 
   const invocation = buildSafeSpawnCommand(resolvedBinary, cliArgs);
@@ -583,7 +762,15 @@ async function executeSingleAttempt(
       let listCostUsd = 0;
       let failureText: string | null = null;
       let warningText: string | null = null;
-      let usage: CliTurnUsage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0 };
+      let usage: CliTurnUsage = NO_USAGE;
+      const stepUsage = new Map<string, CliTurnUsage>();
+      let conversationUsage: CliTurnUsage | null = null;
+      let conversationId: string | undefined;
+      let reportedCostUsd: number | null = null;
+      let emptyAnswer = false;
+      let sawResult = false;
+      // Antigravity keeps its stream flags on a retry, so its stream is read then too.
+      const streams = spec.streamFormat === "stream_json" && (!compatFallback || request.cliId === "antigravity");
       let lastActivityAt = Date.now();
       let lastProgressEmitAt = Date.now();
       let settled = false;
@@ -722,7 +909,17 @@ async function executeSingleAttempt(
             cachedInputTokens: Math.max(usage.cachedInputTokens, parsed.usage.cachedInputTokens ?? 0),
           };
         }
-        if (parsed.costUsd !== undefined) listCostUsd = parsed.costUsd;
+        if (parsed.conversationId !== undefined) conversationId = parsed.conversationId;
+        if (parsed.stepUsage) stepUsage.set(parsed.stepUsage.key, parsed.stepUsage.usage);
+        if (parsed.conversationUsage) conversationUsage = parsed.conversationUsage;
+        if (parsed.emptyAnswer) emptyAnswer = true;
+        if (parsed.emptyAnswer || parsed.finalResult !== undefined || parsed.failure !== undefined) sawResult = true;
+        if (parsed.costUsd !== undefined) {
+          // A resumed Claude Code session reports the cost of the whole session.
+          reportedCostUsd = parsed.costUsd;
+          const before = resume?.totals?.costUsd ?? 0;
+          listCostUsd = parsed.costUsd >= before ? parsed.costUsd - before : parsed.costUsd;
+        }
         if (parsed.stepCostUsd !== undefined) listCostUsd += parsed.stepCostUsd;
         if (parsed.failure !== undefined) failureText = parsed.failure;
         if (parsed.warning) warningText = parsed.warning;
@@ -754,7 +951,7 @@ async function executeSingleAttempt(
         const text = stdoutDecoder.write(chunk);
         rawStdout += text;
         log.appendChunk(runId, "stdout", text, request.extraSecrets);
-        if (spec.streamFormat === "stream_json" && !compatFallback) {
+        if (streams) {
           lineBuf += stripAnsiAndRedact(text, request.extraSecrets);
           let nl = lineBuf.indexOf("\n");
           while (nl >= 0) {
@@ -803,7 +1000,7 @@ async function executeSingleAttempt(
           lineBuf += stripAnsiAndRedact(tailOut, request.extraSecrets);
         }
         if (tailErr) rawStderr += tailErr;
-        if (lineBuf.trim().length > 0 && spec.streamFormat === "stream_json" && !compatFallback) {
+        if (lineBuf.trim().length > 0 && streams) {
           processStdoutLine(lineBuf);
         }
 
@@ -816,12 +1013,26 @@ async function executeSingleAttempt(
           // Handle single JSON envelope (`--output-format json`) if present
           const single = parseStreamJsonLine(cleanStdout);
           failureText = single?.failure ?? null;
+          conversationId = single?.conversationId ?? conversationId;
           listCostUsd = single?.costUsd ?? listCostUsd;
           const events = isEventStream(cleanStdout);
           text = (single?.finalResult ?? single?.textDelta ?? (events || failureText !== null ? "" : cleanStdout)).trim();
           if (text.length === 0 && failureText === null && events) failureText = warningText ?? "it sent no answer";
         }
         const said = failureText ?? (exitCode !== 0 ? warningText : null);
+        // Often follows a tool that was refused. Nothing the model said on the way is an answer.
+        if (exitCode === 0 && failureText === null && (emptyAnswer || (request.cliId === "antigravity" && !sawResult))) {
+          failWith(
+            new CliTurnError({
+              message: `${spec.displayName} finished but sent no answer, which can happen after it was refused a tool. The turn counts as failed.`,
+              failureClass: "empty_answer",
+              hint: "Retry, or check the CLI Terminal Log for a refused command.",
+              runId,
+              exitCode,
+            }),
+          );
+          return;
+        }
         if (exitCode !== 0 || failureText !== null) {
           const classified = classifyCliFailure({
             exitCode,
@@ -834,16 +1045,17 @@ async function executeSingleAttempt(
             loginCmd: [spec.loginCommand.bin, ...spec.loginCommand.args].join(" "),
           });
           const words = said === null ? "" : ` It said: ${stripAnsiAndRedact(said, request.extraSecrets).slice(0, 200)}`;
-          failWith(
-            new CliTurnError({
-              message: `${spec.displayName} failed${exitCode === 0 ? "" : ` (exit ${String(exitCode)})`}: ${classified.hint}${words}`,
-              failureClass: classified.failureClass,
-              hint: classified.hint,
-              runId,
-              exitCode,
-              retryAfterMs: classified.retryAfterMs,
-            }),
-          );
+          const failed = new CliTurnError({
+            message: `${spec.displayName} failed${exitCode === 0 ? "" : ` (exit ${String(exitCode)})`}: ${classified.hint}${words}`,
+            failureClass: classified.failureClass,
+            hint: classified.hint,
+            runId,
+            exitCode,
+            retryAfterMs: classified.retryAfterMs,
+          });
+          const report = stripAnsiAndRedact(`${said ?? ""}\n${rawStderr}`, request.extraSecrets);
+          failed.conversationGone = resume !== undefined && (CONVERSATION_GONE[request.cliId]?.test(report) ?? false);
+          failWith(failed);
           return;
         }
 
@@ -866,6 +1078,24 @@ async function executeSingleAttempt(
           text = JSON.stringify(parsedJson);
         }
 
+        if (usageFilePath) conversationUsage = readCopilotUsage(usageFilePath) ?? conversationUsage;
+        const before = resume?.totals;
+        const steps = [...stepUsage.values()].reduce(addUsage, NO_USAGE);
+        const turnUsage =
+          stepUsage.size > 0
+            ? steps
+            : conversationUsage
+              ? // Without the earlier total, a resumed conversation's running total says nothing about this turn.
+                resume && !before
+                ? NO_USAGE
+                : sinceTotals(conversationUsage, before)
+              : usage;
+        const totals: CliConversationTotals = {
+          ...(conversationUsage ?? addUsage(before ?? NO_USAGE, turnUsage)),
+          costUsd: reportedCostUsd ?? before?.costUsd ?? 0,
+        };
+        const id = conversationId ?? newConversationId ?? resume?.conversationId;
+
         settled = true;
         cleanupTimers();
         log.finishRun(runId, { status: "completed", exitCode: 0 });
@@ -880,25 +1110,31 @@ async function executeSingleAttempt(
           rawStderr: stripAnsiAndRedact(rawStderr, request.extraSecrets).trim(),
           exitCode: 0,
           elapsedMs,
-          usage,
+          usage: turnUsage,
           ...(listCostUsd > 0 ? { listCostUsd } : {}),
+          ...(id ? { conversationId: id } : {}),
+          ...(id && spec.supportsResume
+            ? { resume: { conversationId: id, sentMessages: request.messages?.length ?? 1, model, effort, totals } }
+            : {}),
+          resumed: resume !== undefined,
         });
       });
 
       // Deliver prompt cleanly via stdin so Windows 8191-char command-line limits never apply (W1)
       try {
-        child.stdin?.write(finalPrompt, "utf8");
+        child.stdin?.write(stdinText, "utf8");
         child.stdin?.end();
       } catch {
         // Ignore broken pipe if child exited immediately; close handler reports the real error.
       }
     });
   } finally {
-    if (tempSchemaFile) {
+    for (const file of [tempSchemaFile, usageFilePath]) {
+      if (!file) continue;
       try {
-        fs.unlinkSync(tempSchemaFile);
+        fs.unlinkSync(file);
       } catch {
-        // Best-effort temp schema cleanup.
+        // Best-effort temp file cleanup.
       }
     }
   }
@@ -925,6 +1161,39 @@ async function billsPerToken(binary: string, effectivePath: string, overrides: R
     : /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
   billingByBinary.set(key, { perToken, at: Date.now() });
   return perToken;
+}
+
+const MAX_REMEMBERED = 200;
+const remembered = new Map<string, { readonly resume: CliResume; readonly sentHash: string; readonly cwd: string }>();
+const sentHash = (messages: readonly string[]): string => crypto.createHash("sha256").update(JSON.stringify(messages)).digest("hex");
+
+/** The conversation this request may continue, or none: then it starts in full. */
+function resumeFor(request: CliTurnRequest, model: string, effort: ReasoningEffortLevel): CliResume | undefined {
+  const messages = request.messages;
+  if (!messages || !CLI_COMMAND_CATALOG[request.cliId].supportsResume) return undefined;
+  let resume = request.resume;
+  if (!resume && request.conversationKey) {
+    const known = remembered.get(`${request.cliId}\n${request.conversationKey}`);
+    // Only when everything already sent is still how this request begins.
+    if (known && known.cwd === (request.cwd ?? "") && known.sentHash === sentHash(messages.slice(0, known.resume.sentMessages))) {
+      // The CLI holds its own reply; do not send it back.
+      const own = messages[known.resume.sentMessages]?.startsWith("[ASSISTANT]") ? 1 : 0;
+      resume = { ...known.resume, sentMessages: known.resume.sentMessages + own };
+    }
+  }
+  if (!resume?.conversationId || resume.sentMessages < 1 || resume.sentMessages >= messages.length) return undefined;
+  if ((resume.model !== undefined && resume.model !== model) || (resume.effort !== undefined && resume.effort !== effort)) return undefined;
+  return resume;
+}
+
+function remember(request: CliTurnRequest, result: CliTurnResult): void {
+  if (!request.conversationKey || !request.messages) return;
+  const key = `${request.cliId}\n${request.conversationKey}`;
+  remembered.delete(key);
+  if (!result.resume) return;
+  remembered.set(key, { resume: result.resume, sentHash: sentHash(request.messages), cwd: request.cwd ?? "" });
+  const oldest = remembered.keys().next().value;
+  if (remembered.size > MAX_REMEMBERED && oldest !== undefined) remembered.delete(oldest);
 }
 
 /**
@@ -955,6 +1224,11 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
 
   try {
     let compatFallback = false;
+    let resume = resumeFor(
+      request,
+      request.model && request.model.trim().length > 0 ? request.model.trim() : spec.defaultModel,
+      request.effort ?? "high",
+    );
     let rateRetries = 0;
     /** Billed by attempts that failed: a retry does not give that money back. */
     let lostUsd = 0;
@@ -964,7 +1238,8 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
 
     for (;;) {
       try {
-        const result = await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback);
+        const result = await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback, resume);
+        remember(request, result);
         const billed = (result.listCostUsd !== undefined && (await isBilled()) ? result.listCostUsd : 0) + lostUsd;
         return billed > 0 ? { ...result, billedCostUsd: billed } : result;
       } catch (error) {
@@ -972,9 +1247,18 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
         if (error.listCostUsd > 0 && (await isBilled())) lostUsd += error.listCostUsd;
         error.billedCostUsd = lostUsd;
 
+        // The conversation is gone: start once more, in full.
+        if (error.conversationGone && resume) {
+          resume = undefined;
+          if (request.conversationKey) remembered.delete(`${request.cliId}\n${request.conversationKey}`);
+          continue;
+        }
+
         // Automatic fallback if a vendor CLI renamed/removed a flag (D6)
         if (error.failureClass === "flag_incompatible" && !compatFallback) {
           compatFallback = true;
+          // An older CLI without the resume flag gets the whole prompt.
+          resume = undefined;
           continue;
         }
 

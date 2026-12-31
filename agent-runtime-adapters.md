@@ -90,7 +90,7 @@ Prefer the **Agent Client Protocol (ACP)** as the common denominator: one JSON-R
 | Gemini CLI | `gemini --acp` (native ACP) | `session/request_permission`; ACP file-system proxy | The CLI owns Google login; headless runs reuse its cached login |
 | Any ACP agent | `session/new`, `session/prompt`, `session/update` notifications | `session/request_permission` | ACP lets the **client** serve `fs/read_text_file`, `fs/write_text_file` and terminals, so our kernel can own file I/O directly |
 
-The harness never wraps a vendor binary in a way the vendor forbids. Claude Code runs unmodified with a Claude Console **API key** (`claude -p` stream-json, or the Agent SDK, which Anthropic reserves for API-key use); the harness doesn't drive Claude plan logins (see [provider connections](provider-connections.md)). Gemini CLI runs unmodified with its own login. Antigravity is not offered (see [provider connections](provider-connections.md)).
+The harness never wraps a vendor binary in a way the vendor forbids. Claude Code runs unmodified with a Claude Console **API key** (`claude -p` stream-json, or the Agent SDK, which Anthropic reserves for API-key use); the harness doesn't drive Claude plan logins (see [provider connections](provider-connections.md)). Gemini CLI runs unmodified with its own login. Antigravity is offered the same way: the user's own unmodified `agy` with its own login, which EF never reads or stores; off by default, with a notice that Google may restrict automated use (see [provider connections](provider-connections.md)).
 
 ## Talking back: our tools inside their agent
 

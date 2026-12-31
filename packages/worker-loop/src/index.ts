@@ -48,6 +48,7 @@ export {
   mergeTokenUsage,
   normalizeModelProfile,
   openAiCacheBodyFields,
+  isReplayOnlyMessage,
   opaqueReplayItem,
   parseDelayMs,
   parseRateLimitHeaders,

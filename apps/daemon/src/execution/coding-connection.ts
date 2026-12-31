@@ -144,8 +144,10 @@ export async function resolveCodingConnection(
 
 export interface TextAnswer {
   readonly text: string;
+  /** Counts the cached tokens. */
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cachedInputTokens?: number;
 }
 
 export interface TextAsk {
@@ -185,7 +187,7 @@ export function textModelFetch(
           });
           let index = 0;
           const reply = parseToolReply(answer.text, () => `text_${Date.now().toString(36)}_${String((index += 1))}`);
-          controller.enqueue(encoder.encode(chatEventStream(model, reply, { inputTokens: answer.inputTokens, outputTokens: answer.outputTokens })));
+          controller.enqueue(encoder.encode(chatEventStream(model, reply, answer)));
           controller.close();
         } catch (error) {
           onError(error);

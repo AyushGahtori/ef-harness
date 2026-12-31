@@ -34,26 +34,52 @@ export interface HistoryView {
 }
 
 export interface ContextBuildInput {
+  /** The attempt whose conversation this request continues. The builder keeps its notes per attempt. */
+  attemptId: string;
   packet: TaskPacketView;
   profile: ModelProfileView;
   workingMemory: WorkingMemory;
   history: readonly HistoryView[];
   step: number;
   briefVersion: number;
+  /** True only on the first request of a conversation restarted after a brief contradiction (no steps yet). */
   contradiction: boolean;
+  /** True once the attempt's conversation has been restarted after a brief contradiction, for good. */
+  restarted: boolean;
   wipDiff: string | null;
   wipRef: string | null;
-  steerNotice: string | null;
+  /** An unacknowledged additive steer. Its notice is logged once per id. */
+  steer: { readonly id: string; readonly notice: string } | null;
+  /** The write-scope nudge for this step, or null. Its text names the step, so it is logged when it is due. */
+  budgetNudge: string | null;
   contextOverflow: boolean;
+}
+
+/** A note the builder appends after a step, in the order it was logged. Its text is frozen when logged. */
+export interface ContextNote {
+  readonly afterStep: number;
+  readonly kind: "restart" | "memory" | "steer" | "nudge" | "reminder" | "wip";
+  readonly text: string;
+  /** The steer id for a steer note, so a note for a pending steer survives an epoch. */
+  readonly key?: string;
 }
 
 export interface BuiltContext {
   status: "ok";
   requestDigest: string;
+  /** `segments.join("\n")`. Digests and readers of the whole prompt use this. */
   body: string;
-  zones: readonly ["kernel", "must", "should", "history", "working_memory", "tail"];
+  /**
+   * The prompt as separate pieces, in order: segment 0 is the pinned part, then one per recorded step and the notes
+   * logged after it. Each request extends the one before it by appending segments.
+   */
+  segments: readonly string[];
+  /** Reasoning items that go directly before each segment (same index as `segments`). */
+  segmentItems: readonly (readonly ProviderItem[])[];
+  zones: readonly ["kernel", "must", "should", "history", "working_memory"];
   rebuiltFromContradiction: boolean;
   briefVersion: number;
+  /** Every recorded step's reasoning items, as one list. The request carries them per segment instead. */
   replayItems: ProviderItem[];
   store: false;
   tightened: boolean;
@@ -75,6 +101,8 @@ export interface ModelTurnRequest {
   model: string;
   requestDigest: string;
   body: string;
+  segments: readonly string[];
+  segmentItems: readonly (readonly ProviderItem[])[];
   replayItems: readonly ProviderItem[];
   tools: readonly string[];
   clientRequestId: string;

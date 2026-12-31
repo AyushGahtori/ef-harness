@@ -1,4 +1,5 @@
-export { DEPENDENCY_SECTIONS, mergePackageManifests } from "./manifest-merge.js";
+export { DEPENDENCY_SECTIONS, formatLike, mergePackageManifests } from "./manifest-merge.js";
+export { resolveManifestConflicts } from "./manifest-tree.js";
 export type { ManifestMergeResult } from "./manifest-merge.js";
 export {
   BARREL_REGION_END,

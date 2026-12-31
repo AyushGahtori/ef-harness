@@ -189,6 +189,22 @@ export interface ModelTurnRequest {
   readonly includeEncryptedReasoning?: boolean;
   /** Prompt-cache policy. Absent means `{ mode: "auto" }` with no TTL or lineage key. */
   readonly cache?: CachePolicy;
+  /** How many leading `messages` will be sent again unchanged by a later call. Absent means all of them. */
+  readonly stableMessageCount?: number;
+}
+
+/**
+ * An assistant message that carries only `replayItems` (no text, no tool calls) means "put these reasoning
+ * items here". The Responses adapter emits just the items; every other adapter skips the message.
+ */
+export function isReplayOnlyMessage(message: ConversationMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    message.text.length === 0 &&
+    (message.toolCalls === undefined || message.toolCalls.length === 0) &&
+    message.replayItems !== undefined &&
+    message.replayItems.length > 0
+  );
 }
 
 export interface AdapterCallOptions {

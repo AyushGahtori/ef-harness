@@ -47,8 +47,15 @@ import {
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
 import { buildCacheDiagnostics, type CacheDiagnostics } from "./cache-diagnostics.js";
-import { cacheLifetimeMs, cachePolicyFor } from "./cache-policy.js";
-import { layerHashes, layoutFromLegacy, layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
+import { cacheLifetimeMs, cachePolicyFor, defaultLineageKey } from "./cache-policy.js";
+import {
+  layerHashes,
+  layoutFromLegacy,
+  layoutToTurn,
+  prefixHash,
+  stableMessageCount,
+  type PromptLayout,
+} from "./prompt-layout.js";
 import { ProjectSnapshotEpochs, snapshotRevisionOf, type SnapshotInput } from "./snapshot-epoch.js";
 import { ModelSessions } from "./model-session.js";
 import { TokenLedger, promptTokensOf, type TokenRow } from "./token-ledger.js";
@@ -112,6 +119,17 @@ import {
 
 export const DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD = 10_000_000;
 export const DEFAULT_CALL_RESERVATION_MICRO_USD = 1_000;
+
+/**
+ * Planning calls whose requests are sent again with the same leading messages: their siblings share the role,
+ * the wave pack and the history, so the request says where the volatile tail starts.
+ */
+export const PLANNING_CACHE_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayRole>([
+  "architect",
+  "taskAuthor",
+  "featurePlanner",
+  "discoveryStrongerReviewer",
+]);
 
 /** Roles that plan and write the architecture and plan pack. They default to the strong model. */
 export const PLANNING_GATEWAY_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayRole>([
@@ -250,6 +268,11 @@ export interface GatewayTurnInput {
   readonly expectJson?: boolean;
   readonly allowUnparsedJson?: boolean;
   readonly maxOutputTokens?: number;
+  /**
+   * A primer call (see ModelSession.primeCache): it stores the shared prefix and sends no message. It is recorded
+   * under the ledger stage `cachePrimer`, is not retried for an empty reply, and is never sent on a non-API route.
+   */
+  readonly cachePrimer?: boolean;
   readonly temperature?: number;
   readonly taskId?: string;
   readonly feature?: string;
@@ -1289,7 +1312,7 @@ export class ModelGateway {
         this.onLog?.("warn", "model.substituted", { projectId: this.activeProjectId(), role, from: error.model, to: error.substitute });
         return this.completeRoleTurnOnce(role, rawInput);
       }
-      if (!(error instanceof EmptyReplyError) || rawInput.signal?.aborted) throw error;
+      if (!(error instanceof EmptyReplyError) || rawInput.signal?.aborted || rawInput.cachePrimer === true) throw error;
       // A reply that ran out of room would do so again with the same limit: retry only with more.
       if (error.truncated && error.roomierLimit === undefined) throw error;
       this.onLog?.("warn", "model.empty_reply.retry", { projectId: this.activeProjectId(), role, feature: rawInput.feature ?? null, truncated: error.truncated });
@@ -1453,6 +1476,7 @@ export class ModelGateway {
       const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });
       const layoutPrefixHash = prefixHash(layout);
       const layoutLayers = layerHashes(layout);
+      const stableCount = stableMessageCount(layout);
 
       const retryDelaysMs = [...RUNTIME_LIMITS.gatewayRetryDelaysMs];
       let reasoningEffort = baseEffort;
@@ -1596,6 +1620,7 @@ export class ModelGateway {
           tools,
           replayItems: [],
           cache: cachePolicy,
+          ...(PLANNING_CACHE_ROLES.has(role) && stableCount < turn.messages.length ? { stableMessageCount: stableCount } : {}),
           reservedOutputTokens: effectiveMaxOutputTokens ?? profile.maxOutputTokens,
           clientRequestId: requestId,
           idempotencyKey: requestId,
@@ -1743,7 +1768,7 @@ export class ModelGateway {
         maxOutputTokens: effectiveMaxOutputTokens ?? null,
         elapsedMs,
         outcome,
-        ...(input.stage !== undefined ? { stage: input.stage } : {}),
+        ...(input.cachePrimer === true ? { stage: "cachePrimer" } : input.stage !== undefined ? { stage: input.stage } : {}),
         ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
         promptVersion,
       });
@@ -2139,6 +2164,11 @@ export class ModelGateway {
     this.connectionsCtx?.broker.setSetting(SWITCH_ON_REPEAT_SETTING, allowed ? "true" : "false");
   }
 
+  /** Whether a primer may be sent for `role`: only on a per-token API route, never a subscription, CLI or local server. */
+  canPrimeCache(role: GatewayRole): boolean {
+    return this.resolveConfiguredRouteForRole(role)?.kind === "api";
+  }
+
   private resolveConfiguredRouteForRole(role: GatewayRole): RouteTarget | null {
     if (this.runRoute && PLANNING_GATEWAY_ROLES.has(role)) return this.runRoute;
     const broker = this.connectionsCtx?.broker;
@@ -2174,19 +2204,26 @@ export class ModelGateway {
     const callId = crypto.randomUUID();
     const stage = inferLiveThinkingStage(input);
     const projectId = this.activeProjectId();
+    const lineageKey =
+      input.lineageKey !== undefined && input.lineageKey.length > 0 ? input.lineageKey : defaultLineageKey(projectId, role);
 
+    // The native message list drops the empty system text and empty messages, so the stable count is
+    // re-counted over what is actually sent.
     const messages: NativeTurnMessage[] = [];
     const systemText = [turn.systemPrompt.trim(), turn.zone2.trim()].filter((s) => s.length > 0).join("\n\n");
     if (systemText.length > 0) messages.push({ role: "system", content: systemText });
-    for (const msg of turn.messages) {
+    const stableTurnMessages = stableMessageCount(layout);
+    let stableNativeCount = messages.length;
+    turn.messages.forEach((msg, index) => {
       const content = typeof msg.text === "string" ? msg.text.trim() : "";
       if (content.length > 0) {
         messages.push({
           role: msg.role === "assistant" ? "assistant" : "user",
           content,
         });
+        if (index < stableTurnMessages) stableNativeCount = messages.length;
       }
-    }
+    });
 
     const displayLabel =
       route.kind === "oauth"
@@ -2222,6 +2259,8 @@ export class ModelGateway {
         model,
         effort,
         messages,
+        cacheKey: lineageKey,
+        stableMessageCount: stableNativeCount,
         expectJson: input.expectJson === true || input.responseSchema !== undefined,
         signal,
         onDelta: (delta: string) => {
@@ -2424,6 +2463,8 @@ export class ModelGateway {
         stage,
         role,
         prompt: promptText,
+        // Lets a CLI continue its own conversation and be sent only what is new.
+        ...(input.taskId ? { messages: promptParts, conversationKey: `${projectId}\n${input.lineageKey ?? input.taskId}\n${role}` } : {}),
         model,
         effort,
         expectJson: input.expectJson === true || input.responseSchema !== undefined,

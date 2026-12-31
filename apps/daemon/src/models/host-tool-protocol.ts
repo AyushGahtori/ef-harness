@@ -24,6 +24,8 @@ export interface HostReply {
 export interface HostReplyUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Part of `inputTokens` that was read from the cache. */
+  readonly cachedInputTokens?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -129,6 +131,7 @@ export function chatEventStream(model: string, reply: HostReply, usage: HostRepl
         prompt_tokens: usage.inputTokens,
         completion_tokens: usage.outputTokens,
         total_tokens: usage.inputTokens + usage.outputTokens,
+        ...(usage.cachedInputTokens ? { prompt_tokens_details: { cached_tokens: usage.cachedInputTokens } } : {}),
       },
     }),
     "data: [DONE]\n\n",

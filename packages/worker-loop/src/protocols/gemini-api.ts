@@ -8,6 +8,7 @@ import {
 } from "./transport.js";
 import {
   assertModelTurnRequest,
+  isReplayOnlyMessage,
   localOutputBudget,
   malformedToolArgs,
   opaqueReplayItem,
@@ -45,7 +46,7 @@ export function prepareGemini(
   const opaque = new Set<unknown>();
   const contents: unknown[] = [];
   for (const message of request.messages) {
-    if (message.role === "system") continue;
+    if (message.role === "system" || isReplayOnlyMessage(message)) continue;
     contents.push(toGeminiContent(message, opaque));
   }
   const generationConfig: Record<string, unknown> = {};

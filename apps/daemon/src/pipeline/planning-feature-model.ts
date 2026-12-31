@@ -37,6 +37,7 @@ import {
   type MasterPlan,
   type PlannerOracleModel,
 } from "@ef-harness/planner";
+import { primedGate } from "../models/cache-primer.js";
 import type { ModelSession } from "../models/model-session.js";
 import {
   ModelSessionStore,
@@ -766,7 +767,12 @@ export async function authorTaskDetails(
     const taskTotal = world.tasks.length;
     const taskNumber = new Map(world.tasks.map((task, index) => [task.id, index + 1] as const));
     const taskTitle = new Map(world.tasks.map((task) => [task.id, task.title] as const));
-    const modelPort = options.useModel ? self.taskAuthorPort(options.signal) : undefined;
+    const siblings = new Map<string, number>();
+    for (const task of world.tasks) {
+      if (task.type === "phase0") continue;
+      siblings.set(task.featureId, (siblings.get(task.featureId) ?? 0) + 1);
+    }
+    const modelPort = options.useModel ? self.taskAuthorPort(options.signal, { siblings }) : undefined;
     const observedPort = modelPort === undefined
       ? null
       : observeTaskStarts(modelPort, (taskId) => {
@@ -992,7 +998,13 @@ export function observeTaskStarts(
   return { open: (shared) => wrap(port.open(shared)) };
 }
 
-export function taskAuthorPort(self: PlanningStage, signal?: AbortSignal): TaskAuthorPort | undefined {
+/** What the task-author port needs to know about the calls it will make. */
+export interface TaskAuthorPortOptions {
+  /** Tasks with a model call per feature. A feature with enough of them gets a primer before its first call. */
+  readonly siblings?: ReadonlyMap<string, number>;
+}
+
+export function taskAuthorPort(self: PlanningStage, signal?: AbortSignal, options: TaskAuthorPortOptions = {}): TaskAuthorPort | undefined {
   const gateway = self.modelGateway;
   if (gateway === undefined || typeof gateway.sessions !== "function") return undefined;
   let db;
@@ -1016,7 +1028,8 @@ export function taskAuthorPort(self: PlanningStage, signal?: AbortSignal): TaskA
         reason: error instanceof Error ? error.message : String(error),
       }),
   });
-  const wrap = (session: ModelSession, open: (key: string) => ModelSession): TaskAuthorNode => {
+  // `gate` holds this node's calls until its feature's primer, if it has one, has finished.
+  const wrap = (session: ModelSession, open: (key: string) => ModelSession, gate?: () => Promise<void>): TaskAuthorNode => {
     const common = (meta: TaskAuthorCallMeta) =>
       ({
         taskId: meta.taskId,
@@ -1028,15 +1041,34 @@ export function taskAuthorPort(self: PlanningStage, signal?: AbortSignal): TaskA
     return {
       fork: (key) => {
         // A new run starts a fresh conversation; the previous one stays for audit.
-        let child = open(key);
-        if (child.history().length > 0) {
-          child.close();
-          child = open(key);
+        let opened = open(key);
+        if (opened.history().length > 0) {
+          opened.close();
+          opened = open(key);
         }
-        return wrap(child, (inner) => child.fork(inner));
+        const node = opened;
+        // A feature's tasks are its siblings: the first of them to ask stores the feature's shared prefix, and the rest
+        // wait for that. Only per-token API routes are primed (ModelSession.primeCache decides).
+        const featureId = key.startsWith("feature:") ? key.slice("feature:".length) : undefined;
+        const siblings = featureId === undefined ? 0 : (options.siblings?.get(featureId) ?? 0);
+        const featureGate =
+          featureId === undefined
+            ? gate
+            : primedGate(() =>
+                node.primeCache({
+                  siblings,
+                  onFailure: (error) =>
+                    self.onLog?.("warn", "planning.cache_primer.failed", {
+                      featureId,
+                      reason: error instanceof Error ? error.message : String(error),
+                    }),
+                }),
+              );
+        return wrap(node, (inner) => node.fork(inner), featureGate);
       },
       prime: (text) => session.prime(text),
       ask: async (instruction, meta) => {
+        await gate?.();
         const result = await withNetworkRetry(
           () =>
             session.ask({

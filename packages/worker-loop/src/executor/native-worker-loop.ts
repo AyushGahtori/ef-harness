@@ -703,9 +703,13 @@ export class NativeWorkerLoop {
         : null;
     const steer =
       current.additiveSteer && !current.additiveSteer.acknowledged
-        ? `Steer ${current.additiveSteer.id}: ${current.additiveSteer.text}. Acknowledge this steer before the next edit.`
-        : writeNudge;
+        ? {
+            id: current.additiveSteer.id,
+            notice: `Steer ${current.additiveSteer.id}: ${current.additiveSteer.text}. Acknowledge this steer before the next edit.`,
+          }
+        : null;
     return this.deps.context.buildRequest({
+      attemptId: current.id,
       packet: current.packet,
       profile: current.profile,
       workingMemory: current.workingMemory,
@@ -713,9 +717,11 @@ export class NativeWorkerLoop {
       step,
       briefVersion: current.briefVersion,
       contradiction: fresh,
+      restarted: current.contradictionApplied,
       wipDiff: current.contradictionApplied ? await this.deps.snapshots.diffFromRef(wipRef) : null,
       wipRef,
-      steerNotice: steer,
+      steer,
+      budgetNudge: writeNudge,
       contextOverflow: current.overflowRetried,
     });
   }
@@ -745,6 +751,8 @@ export class NativeWorkerLoop {
       model: attempt.model,
       requestDigest: built.requestDigest,
       body: built.body,
+      segments: built.segments,
+      segmentItems: built.segmentItems,
       replayItems: built.replayItems,
       tools: allowedTools(attempt.packet.tools, attempt.profile.editFormat),
       clientRequestId: `${attempt.id}:${built.requestDigest}`,

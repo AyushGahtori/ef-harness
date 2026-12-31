@@ -3,12 +3,14 @@ import type { LiveThinkingStage } from "../diagnostics/live-activity.js";
 import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "./model-gateway.js";
 import {
   compactHistoryCacheAware,
+  layoutToTurn,
   snapshotText,
   type CacheAwareCompactionOptions,
   type CacheAwareCompactionResult,
   type PromptLayout,
 } from "./prompt-layout.js";
 import { waveLineageKey } from "./cache-policy.js";
+import { shouldPrime } from "./cache-primer.js";
 import { sha256Hex, type ModelSessionStore, type SessionRecord, type SessionTurn } from "./model-session-store.js";
 import { promptTokensOf } from "./token-ledger.js";
 import type { TaskProfile } from "./task-model-policy.js";
@@ -16,6 +18,8 @@ import type { TaskProfile } from "./task-model-policy.js";
 /** The one gateway method sessions need. */
 export interface SessionGateway {
   completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult>;
+  /** Whether a primer may be sent for `role`: per-token API routes only. Absent means never. */
+  canPrimeCache?(role: GatewayRole): boolean;
   noteAnswerChecked?(input: { readonly projectId: string; readonly stage: string; readonly label: string; readonly problems: readonly string[] }): void;
 }
 
@@ -155,6 +159,35 @@ export class ModelSession {
   compactT2(options: CacheAwareCompactionOptions): CacheAwareCompactionResult {
     const rawHistory: ConversationMessage[] = this.history().map((turn) => ({ role: turn.role, text: turn.content }));
     return compactHistoryCacheAware(rawHistory, options);
+  }
+
+  /**
+   * Stores this session's stable part (role, wave pack, history) in the provider's cache with one call that adds
+   * nothing to the history and asks for one token of output. Sibling calls started afterwards read it. Resolves to
+   * whether a primer was sent; a failure goes to `onFailure` and is otherwise ignored.
+   */
+  async primeCache(input: { readonly siblings: number; readonly onFailure?: (error: unknown) => void }): Promise<boolean> {
+    try {
+      const layout = this.layout([]);
+      const turn = layoutToTurn(layout, { check: false });
+      const sharedText = [turn.systemPrompt, turn.zone2, ...turn.messages.map((message) => message.text)].join("\n");
+      const perTokenRoute = this.gateway.canPrimeCache?.(this.spec.role) === true;
+      if (!shouldPrime({ siblings: input.siblings, sharedText, perTokenRoute })) return false;
+      await this.gateway.completeRoleTurn(this.spec.role, {
+        layout,
+        lineageKey: this.lineageKey(),
+        messages: [],
+        taskProfile: { kind: "planning" },
+        maxOutputTokens: 1,
+        reasoningEffort: "off",
+        cachePrimer: true,
+        activityLabel: "cache primer",
+      });
+      return true;
+    } catch (error) {
+      input.onFailure?.(error);
+      return false;
+    }
   }
 
   /** Appends the instruction, calls the model, appends the answer, and records token and cache numbers. */

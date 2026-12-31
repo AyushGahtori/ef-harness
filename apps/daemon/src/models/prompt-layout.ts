@@ -251,6 +251,16 @@ export function layoutToTurn(
   };
 }
 
+/**
+ * How many leading messages of `layoutToTurn` a later call sends again unchanged: the role message, the wave
+ * pack, then the history with its deltas. Everything after them is `volatile` and may differ on the next call.
+ */
+export function stableMessageCount(
+  layout: Pick<PromptLayout, "role" | "stageGuide" | "wavePack" | "history" | "deltas">,
+): number {
+  return 1 + (wavePackMessage(layout) ? 1 : 0) + historyWithDeltas(layout).length;
+}
+
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** SHA-256 over every tier before the volatile part: the whole cacheable prefix. */

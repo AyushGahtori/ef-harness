@@ -328,7 +328,7 @@ export async function checkoutForChecks(
   return git.checkout(await withTaskPackages(self, runtime, git.repo, ref, []), slotName);
 }
 
-function askToInstall(self: BuildCoordinator, runtime: ActiveProjectRuntime): void {
+export function askToInstall(self: BuildCoordinator, runtime: ActiveProjectRuntime): void {
   if (runtime.stateDb.getMeta(META_ASKED)) return;
   runtime.stateDb.setMeta(META_ASKED, "1");
   const subject =
@@ -342,7 +342,7 @@ function askToInstall(self: BuildCoordinator, runtime: ActiveProjectRuntime): vo
   self.emit([{ type: "build.install_needs_permission", payload: { detail: subject } }]);
 }
 
-const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
+export const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
   const args =
     manager === "pnpm"
       ? ["install", "--lockfile-only", "--ignore-scripts", "--store-dir", path.join(storeRoot, "pnpm-store"), "--reporter", "silent"]

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { NormalizedModelError } from "./model-error.js";
 import type { ModelRoute } from "./types.js";
 
 /**
@@ -96,4 +97,71 @@ export function openAiCacheBodyFields(
     fields.prompt_cache_retention = "24h";
   }
   return fields;
+}
+
+/**
+ * OpenAI models that take explicit cache breakpoints on an API key: GPT-5.6 to GPT-5.9 and GPT-6. An allow list,
+ * because a field an older model does not know is a 400.
+ */
+export function supportsCacheBreakpoints(provider: string, route: ModelRoute, model: string): boolean {
+  return provider === "openai" && route === "api_key" && /^gpt-(5\.[6-9]|6)(-|$)/.test(model.toLowerCase());
+}
+
+const refusedBreakpointModels = new Set<string>();
+
+/** A model that answered 400 about `prompt_cache` gets no breakpoints from now on (for this process). */
+export function refuseCacheBreakpoints(model: string): void {
+  refusedBreakpointModels.add(model.toLowerCase());
+}
+
+export function cacheBreakpointsRefused(model: string): boolean {
+  return refusedBreakpointModels.has(model.toLowerCase());
+}
+
+/**
+ * True when this call marks explicit breakpoints: the caller declared a stable prefix shorter than its messages, the
+ * caching is on, the model takes breakpoints, and it has not refused them. Otherwise nothing is sent: the provider's
+ * default already marks the last message.
+ */
+export function explicitBreakpointsOn(input: {
+  readonly provider: string;
+  readonly route: ModelRoute;
+  readonly model: string;
+  readonly cache: CachePolicy | undefined;
+  readonly stableMessageCount: number | undefined;
+  readonly messageCount: number;
+}): boolean {
+  if (!cachingEnabled(input.cache) || input.stableMessageCount === undefined) return false;
+  if (input.stableMessageCount >= input.messageCount) return false;
+  return supportsCacheBreakpoints(input.provider, input.route, input.model) && !cacheBreakpointsRefused(input.model);
+}
+
+/** The explicit breakpoint field, as the provider reads it on the last block that is marked. */
+export const EXPLICIT_BREAKPOINT = { mode: "explicit" } as const;
+
+/**
+ * A 400 that names `prompt_cache` means the model refused the breakpoint fields. The request is sent once more without
+ * them (the refusal is remembered, so the next call does not send them either). Anything else is passed on.
+ * The retry happens only before any event, so a stream that already told the caller something is never repeated.
+ */
+export async function* retryWithoutCacheBreakpoints<T>(
+  model: string,
+  send: () => AsyncIterable<T>,
+): AsyncIterable<T> {
+  let yielded = false;
+  try {
+    for await (const event of send()) {
+      yielded = true;
+      yield event;
+    }
+  } catch (error) {
+    if (yielded || !isPromptCacheRefusal(error)) throw error;
+    refuseCacheBreakpoints(model);
+    yield* send();
+  }
+}
+
+function isPromptCacheRefusal(error: unknown): boolean {
+  if (!(error instanceof NormalizedModelError)) return false;
+  return error.httpStatus === 400 && /prompt_cache/i.test(`${error.message} ${error.providerCode ?? ""}`);
 }

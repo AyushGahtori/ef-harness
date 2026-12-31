@@ -72,11 +72,25 @@ function mergeDependencyMap(section: string, base: Json | undefined, ours: Json 
     if (ov === undefined || tv === undefined) {
       return { ok: false, reason: `${section}.${name} removed on one side and changed on the other` };
     }
-    const both = intersectRanges(ov, tv);
+    // Two tasks each added the package (the base had none): ranges with no overlap settle on the higher minimum.
+    const both = intersectRanges(ov, tv) ?? (bv === undefined ? higherMinimum(ov, tv) : null);
     if (both === null) return { ok: false, reason: `${section}.${name} ranges ${ov} and ${tv} do not intersect` };
     out[name] = both;
   }
   return { ok: true, value: out };
+}
+
+/** The range whose lowest version is higher; null when either is not a plain `^`, `~`, `>=` or exact range. */
+function higherMinimum(left: string, right: string): string | null {
+  const lowest = (range: string): number[] | null => {
+    const found = /^\s*(?:\^|~|>=|=)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[\w.-]+)?\s*$/.exec(range);
+    return found === null ? null : [1, 2, 3].map((part) => Number(found[part] ?? 0));
+  };
+  const a = lowest(left);
+  const b = lowest(right);
+  if (a === null || b === null) return null;
+  const difference = a.map((part, index) => part - b[index]!).find((part) => part !== 0) ?? 0;
+  return difference >= 0 ? left : right;
 }
 
 function parseObject(text: string): Record<string, Json> | null {

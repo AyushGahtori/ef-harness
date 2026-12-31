@@ -2,9 +2,9 @@ export {
   DEFAULT_HYBRID_MASKING_POLICY,
   LocalSixZoneContextBuilder,
   cacheSegments,
-  maskCutoffStep,
 } from "./context-builder.js";
 export type { HybridMaskingPolicy } from "./context-builder.js";
+export type { ContextNote } from "./ports.js";
 export { collectModelTurn } from "./collect-turn.js";
 export { generateHandoffNote } from "./handoff-note.js";
 export {

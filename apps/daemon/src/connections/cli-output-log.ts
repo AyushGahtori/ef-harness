@@ -15,6 +15,7 @@ export type CliFailureClass =
   | "flag_incompatible"
   | "malformed_json"
   | "timeout_or_stall"
+  | "empty_answer"
   | "nonzero_exit_crash";
 
 export interface CliRunLogEntry {

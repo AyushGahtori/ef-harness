@@ -61,10 +61,11 @@ export const SUBSCRIPTION_DEFAULT_MODELS: Readonly<Record<string, string>> = {
   gemini: "gemini-3.8-flash",
   "claude-code": "claude-sonnet-5-6",
   opencode: "deepseek/deepseek-flash",
+  antigravity: "gemini-4-hydrogen-high",
   openai: "gpt-6.2-sol",
 };
 
-export type SubscriptionCliId = "cursor" | "codex" | "copilot" | "gemini" | "claude-code" | "opencode";
+export type SubscriptionCliId = "cursor" | "codex" | "copilot" | "gemini" | "claude-code" | "opencode" | "antigravity";
 export type ReasoningEffortLevel = "off" | "low" | "medium" | "high" | "max";
 
 export interface CliInstallGuide {
@@ -81,6 +82,12 @@ export interface CliStructuredArgsInput {
   readonly schemaFilePath?: string | undefined;
   readonly schemaJson?: string | undefined;
   readonly compatFallback?: boolean | undefined;
+  /** Continue this conversation. Only passed to a spec with `supportsResume`. */
+  readonly resumeId?: string | undefined;
+  /** The id a new conversation must take, for a CLI that does not print one (Copilot). */
+  readonly newConversationId?: string | undefined;
+  /** Where the CLI writes its token counts (Copilot). */
+  readonly usageFilePath?: string | undefined;
 }
 
 export interface CliWorkerArgsInput {
@@ -88,6 +95,9 @@ export interface CliWorkerArgsInput {
   readonly effort?: ReasoningEffortLevel | undefined;
   readonly cwd: string;
   readonly compatFallback?: boolean | undefined;
+  readonly resumeId?: string | undefined;
+  readonly newConversationId?: string | undefined;
+  readonly usageFilePath?: string | undefined;
 }
 
 export interface CliCommandSpec {
@@ -109,6 +119,12 @@ export interface CliCommandSpec {
   readonly defaultMaxConcurrency: number;
   readonly install: CliInstallGuide;
   readonly promptDelivery: "stdin" | "arg_dash";
+  /** True only where the flag was confirmed against the CLI itself. */
+  readonly supportsResume: boolean;
+  /** What is written to stdin, when it is not the prompt itself. */
+  readonly encodeStdin?: (prompt: string) => string;
+  /** Added to every worker prompt. */
+  readonly workerPromptNote?: string;
   readonly streamFormat: "stream_json" | "json" | "text";
   readonly buildStructuredArgs: (input: CliStructuredArgsInput) => readonly string[];
   readonly buildWorkerArgs: (input: CliWorkerArgsInput) => readonly string[];
@@ -164,6 +180,62 @@ function openCodeModelRef(model: string | undefined): string | undefined {
   return model.startsWith("deepseek") ? `deepseek/${model}` : undefined;
 }
 
+function copilotSessionArgs(
+  compatFallback: boolean | undefined,
+  resumeId: string | undefined,
+  newId: string | undefined,
+  usageFile: string | undefined,
+): string[] {
+  if (compatFallback) return [];
+  const args: string[] = [];
+  if (resumeId) args.push(`--resume=${resumeId}`);
+  else if (newId) args.push(`--session-id=${newId}`);
+  if (usageFile) args.push("--usage-output-file", usageFile);
+  return args;
+}
+
+/** Used when `agy models` cannot be read. The effort is part of each id. */
+const ANTIGRAVITY_MODELS: readonly string[] = [
+  "gemini-4-hydrogen-high",
+  "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-low",
+  "gemini-4-hydrogen-xhigh",
+  "gemini-4-carbon-high",
+  "gemini-4-carbon-medium",
+  "gemini-4-carbon-low",
+  "gemini-4-neon-xhigh",
+  "gemini-4-neon-high",
+  "gemini-4-neon-medium",
+  "gemini-4-neon-low",
+  "gemini-helium-xhigh",
+  "gemini-helium-high",
+  "gemini-helium-medium",
+  "gemini-helium-low",
+  "gemini-pro-orchestrator",
+  "claude-opus-5-5-high",
+  "claude-opus-5-5-medium",
+  "claude-opus-5-5-low",
+  "claude-sonnet-5-5-high",
+  "claude-sonnet-5-5-medium",
+  "claude-sonnet-5-5-low",
+];
+
+/** The prompt goes to stdin as one NDJSON message: `-p` cannot carry a long one and fails when empty. */
+function antigravityArgs(
+  mode: "plan" | "accept-edits",
+  model: string | undefined,
+  effort: ReasoningEffortLevel | undefined,
+  resumeId: string | undefined,
+): string[] {
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", mode];
+  args.push("--print-timeout", "0", "--disable-slash-commands");
+  if (model) args.push("--model", model);
+  // An id that already names its effort must not be contradicted by a second setting.
+  if (effort && effort !== "off" && !(model && /-(?:low|medium|high|xhigh)$/.test(model))) args.push("--effort", effort);
+  if (resumeId) args.push("--conversation", resumeId);
+  return args;
+}
+
 export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandSpec>> = {
   cursor: {
     id: "cursor",
@@ -207,6 +279,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://cursor.com/docs/cli/overview",
     },
     promptDelivery: "stdin",
+    // Cursor ships no package or source to check its resume flag against.
+    supportsResume: false,
     streamFormat: "stream_json",
     buildStructuredArgs({ model, compatFallback }) {
       // Read-only `--mode ask` keeps Planning/Discovery/Architecture turns strictly non-mutating.
@@ -263,23 +337,28 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://developers.openai.com/codex/cli",
     },
     promptDelivery: "stdin",
+    supportsResume: true,
     streamFormat: "stream_json",
-    buildStructuredArgs({ model, effort, schemaFilePath, compatFallback }) {
+    buildStructuredArgs({ model, effort, schemaFilePath, compatFallback, resumeId }) {
       const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only"];
       if (!compatFallback) args.push("--json");
       if (model) args.push("--model", model);
       const mapped = mapCodexEffort(effort);
       if (mapped && !compatFallback) args.push("-c", `model_reasoning_effort="${mapped}"`);
       if (schemaFilePath && !compatFallback) args.push("--output-schema", schemaFilePath);
+      // `exec` options go before the `resume` subcommand, which has no --sandbox of its own.
+      if (resumeId) args.push("resume", resumeId);
       args.push("-");
       return args;
     },
-    buildWorkerArgs({ model, effort, compatFallback }) {
+    buildWorkerArgs({ model, effort, compatFallback, resumeId }) {
       const args = ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write"];
       if (!compatFallback) args.push("--json");
       if (model) args.push("--model", model);
       const mapped = mapCodexEffort(effort);
       if (mapped && !compatFallback) args.push("-c", `model_reasoning_effort="${mapped}"`);
+      // `exec` options go before the `resume` subcommand, which has no --sandbox of its own.
+      if (resumeId) args.push("resume", resumeId);
       args.push("-");
       return args;
     },
@@ -317,16 +396,17 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
     },
     promptDelivery: "stdin",
+    supportsResume: true,
     streamFormat: "text",
-    buildStructuredArgs({ model, effort, compatFallback }) {
-      const args = ["-s"];
+    buildStructuredArgs({ model, effort, compatFallback, resumeId, newConversationId, usageFilePath }) {
+      const args = ["-s", ...copilotSessionArgs(compatFallback, resumeId, newConversationId, usageFilePath)];
       if (model && !compatFallback) args.push("--model", model);
       const mapped = mapCopilotEffort(effort);
       if (mapped && !compatFallback) args.push(`--reasoning-effort=${mapped}`);
       return args;
     },
-    buildWorkerArgs({ model, effort, compatFallback }) {
-      const args = ["--allow-all-tools", "-s"];
+    buildWorkerArgs({ model, effort, compatFallback, resumeId, newConversationId, usageFilePath }) {
+      const args = ["--allow-all-tools", "-s", ...copilotSessionArgs(compatFallback, resumeId, newConversationId, usageFilePath)];
       if (model && !compatFallback) args.push("--model", model);
       const mapped = mapCopilotEffort(effort);
       if (mapped && !compatFallback) args.push(`--reasoning-effort=${mapped}`);
@@ -368,17 +448,20 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://geminicli.com/docs/get-started/authentication/",
     },
     promptDelivery: "stdin",
+    supportsResume: true,
     streamFormat: "stream_json",
-    buildStructuredArgs({ model, compatFallback }) {
+    buildStructuredArgs({ model, compatFallback, resumeId }) {
       const args = ["-p", ""];
       if (!compatFallback) args.push("--output-format", "stream-json");
       if (model) args.push("--model", model);
+      if (resumeId) args.push("--resume", resumeId);
       return args;
     },
-    buildWorkerArgs({ model, compatFallback }) {
+    buildWorkerArgs({ model, compatFallback, resumeId }) {
       const args = ["-p", "", "--approval-mode", "yolo"];
       if (!compatFallback) args.push("--output-format", "stream-json");
       if (model) args.push("--model", model);
+      if (resumeId) args.push("--resume", resumeId);
       return args;
     },
   },
@@ -417,8 +500,9 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://code.claude.com/docs/en/cli-reference",
     },
     promptDelivery: "stdin",
+    supportsResume: true,
     streamFormat: "stream_json",
-    buildStructuredArgs({ model, effort, schemaJson, compatFallback }) {
+    buildStructuredArgs({ model, effort, schemaJson, compatFallback, resumeId }) {
       const args = ["-p"];
       if (!compatFallback) {
         args.push("--output-format", "stream-json", "--verbose");
@@ -429,14 +513,16 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
         args.push("--output-format", "json");
       }
       if (model) args.push("--model", model);
+      if (resumeId) args.push("--resume", resumeId);
       return args;
     },
-    buildWorkerArgs({ model, effort, compatFallback }) {
+    buildWorkerArgs({ model, effort, compatFallback, resumeId }) {
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
       if (!compatFallback) args.push("--permission-mode", "acceptEdits");
       if (model) args.push("--model", model);
       const mapped = mapClaudeEffort(effort);
       if (mapped && !compatFallback) args.push("--effort", mapped);
+      if (resumeId) args.push("--resume", resumeId);
       return args;
     },
   },
@@ -471,22 +557,75 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://opencode.ai/docs",
     },
     promptDelivery: "stdin",
+    supportsResume: true,
     streamFormat: "stream_json",
-    buildStructuredArgs({ model, effort, compatFallback }) {
+    buildStructuredArgs({ model, effort, compatFallback, resumeId }) {
       const args = ["run"];
       if (!compatFallback) args.push("--format", "json");
       const ref = openCodeModelRef(model);
       if (ref) args.push("--model", ref);
       if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
+      if (resumeId) args.push("--session", resumeId);
       return args;
     },
-    buildWorkerArgs({ model, effort, compatFallback }) {
+    buildWorkerArgs({ model, effort, compatFallback, resumeId }) {
       const args = ["run"];
       if (!compatFallback) args.push("--format", "json");
       const ref = openCodeModelRef(model);
       if (ref) args.push("--model", ref);
       if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
+      if (resumeId) args.push("--session", resumeId);
       return args;
+    },
+  },
+
+  antigravity: {
+    id: "antigravity",
+    displayName: "Antigravity CLI",
+    provider: "antigravity",
+    billingKind: "plan_allowance",
+    billingLabel: "Google AI Plan Quota (Opt-In)",
+    authMode: "opt_in_cli",
+    requiresOptIn: true,
+    policyNotice:
+      "Off until you turn it on. EF Harness runs your own unmodified Antigravity CLI (`agy`) and never reads its sign-in or signs in to Google itself. Google's FAQ permits running the CLI headless, also from another tool, but not using it as a raw model proxy for another agent loop or sharing your entitlements. Older Google forum replies were stricter. Google may restrict automated use and could limit or suspend your account: turning this on is at your own risk.",
+    binaries: ["agy"],
+    versionArgs: ["--version"],
+    // Shows the quota without using any, and fails when not signed in.
+    authStatusArgs: ["usage", "--output-format", "json"],
+    loginCommand: {
+      bin: "agy",
+      args: [],
+      note: "Starts Antigravity CLI in your terminal; sign in with your Google account inside it, then exit.",
+    },
+    defaultModel: "gemini-4-hydrogen-high",
+    models: ANTIGRAVITY_MODELS,
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    defaultMaxConcurrency: 1,
+    install: {
+      // Google's install command is not confirmed here, so the terminal only says where to get it: nothing is run.
+      windows: "Write-Host 'Install Antigravity CLI from antigravity.google, then click Refresh Probes.'",
+      macos: "echo 'Install Antigravity CLI from antigravity.google, then click Refresh Probes.'",
+      linux: "echo 'Install Antigravity CLI from antigravity.google, then click Refresh Probes.'",
+      steps: [
+        "Turn on Antigravity CLI after reading Google's policy notice.",
+        "Install Antigravity CLI from antigravity.google (the command is `agy`).",
+        "Click Open Login Terminal (`agy`), sign in with your Google account, then exit.",
+        "Click Verify & Test Turn.",
+      ],
+      docsUrl: "https://antigravity.google",
+    },
+    promptDelivery: "stdin",
+    supportsResume: true,
+    streamFormat: "stream_json",
+    encodeStdin: (prompt) => `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`,
+    workerPromptNote:
+      "Only write and edit files. Do not run any shell command: it is refused and can end your turn. EF Harness runs the checks itself.",
+    buildStructuredArgs({ model, effort, resumeId }) {
+      return antigravityArgs("plan", model, effort, resumeId);
+    },
+    buildWorkerArgs({ model, effort, resumeId }) {
+      return antigravityArgs("accept-edits", model, effort, resumeId);
     },
   },
 };
@@ -498,6 +637,7 @@ export const SUBSCRIPTION_CLI_IDS: readonly SubscriptionCliId[] = [
   "gemini",
   "claude-code",
   "opencode",
+  "antigravity",
 ];
 
 function execAsync(
@@ -553,6 +693,7 @@ export async function buildRefreshedEnvPath(): Promise<string> {
     path.join(localAppData, "Programs", "cursor", "resources", "app", "bin"),
     path.join(localAppData, "Programs", "cursor"),
     path.join(home, ".bun", "bin"),
+    path.join(localAppData, "agy", "bin"),
   ];
   for (const dir of wellKnown) {
     if (fs.existsSync(dir)) parts.add(dir);
@@ -678,7 +819,7 @@ export async function probeSubscriptionCli(
       resolvedBinary: null,
       version: null,
       signedIn: false,
-      authDetail: "Opt-in required before probing or launching Gemini CLI.",
+      authDetail: `Opt-in required before probing or launching ${spec.displayName}.`,
       status: "opt_in_required",
       defaultModel: spec.defaultModel,
       models: spec.models,
@@ -732,7 +873,8 @@ export async function probeSubscriptionCli(
   const verInv = buildSafeSpawnCommand(resolved, spec.versionArgs);
   const runAuthProbe = Boolean(spec.authStatusArgs && spec.authStatusArgs !== spec.versionArgs && id !== "gemini");
   const authInv = runAuthProbe && spec.authStatusArgs ? buildSafeSpawnCommand(resolved, spec.authStatusArgs) : null;
-  const listModelsInv = id === "cursor" ? buildSafeSpawnCommand(resolved, ["--list-models"]) : null;
+  const listModelsArgs = id === "cursor" ? ["--list-models"] : id === "antigravity" ? ["models"] : null;
+  const listModelsInv = listModelsArgs ? buildSafeSpawnCommand(resolved, listModelsArgs) : null;
   const [verRes, authRes, listModelsRes] = await Promise.all([
     execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: verInv.windowsVerbatimArguments }),
     authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: authInv.windowsVerbatimArguments }) : Promise.resolve(null),
@@ -775,7 +917,13 @@ export async function probeSubscriptionCli(
   let signedIn = options.brokerHasAuth === true;
   let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
 
-  if (authRes) {
+  if (authRes && id === "antigravity") {
+    const out = `${authRes.stdout}\n${authRes.stderr}`;
+    signedIn = authRes.exitCode === 0 && !/"status"\s*:\s*"ERROR"|not (?:signed|logged) in|sign in required|unauthenticated/i.test(out);
+    authDetail = signedIn
+      ? "Signed in: `agy usage` shows your quota."
+      : "Installed, but `agy usage` did not answer as signed in. Click Open Login Terminal.";
+  } else if (authRes) {
     if (id === "claude-code" && authRes.exitCode === 0) noteClaudeAuthStatus(authRes.stdout);
     const out = `${authRes.stdout}\n${authRes.stderr}`.trim();
     const lower = out.toLowerCase();
@@ -799,8 +947,8 @@ export async function probeSubscriptionCli(
   }
 
   const discoveredModels =
-    id === "cursor" && listModelsRes && listModelsRes.exitCode === 0
-      ? parseCursorListModelsOutput(listModelsRes.stdout)
+    listModelsRes && listModelsRes.exitCode === 0
+      ? (id === "antigravity" ? parseAntigravityModelsOutput : parseCursorListModelsOutput)(listModelsRes.stdout)
       : [];
   const models = discoveredModels.length > 0 ? discoveredModels : spec.models;
 
@@ -846,6 +994,15 @@ export function parseCursorListModelsOutput(raw: string): readonly string[] {
     }
   }
   return out;
+}
+
+/** `agy models` prints `id<TAB>label` lines after a "Fetching available models..." line. */
+export function parseAntigravityModelsOutput(raw: string): readonly string[] {
+  const ids = raw
+    .split(/\r?\n/)
+    .map((line) => /^([a-z0-9][a-z0-9.-]{1,64})\t/.exec(line.trim())?.[1])
+    .filter((id): id is string => id !== undefined);
+  return [...new Set(ids)];
 }
 
 /**

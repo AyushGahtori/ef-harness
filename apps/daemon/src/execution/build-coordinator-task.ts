@@ -10,6 +10,7 @@ import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import { stackOverviewOf } from "./stack-overview.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
+import { grantedManifests } from "./dependency-grant.js";
 import { alreadyFits } from "./already-fits.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -706,13 +707,15 @@ export async function runSingleTask(
     // Completeness Gate static audit on candidate diff.
     self.updateTaskState(runtime.stateDb, task.taskId, "STATIC_AUDIT", attemptId, true);
     const gateRunner: CompletenessGateRunner = createBuildAuditRunner();
+    // A package.json EF itself added a package to is not the worker stepping outside its files.
+    const granted = await grantedManifests(runtime.stateDb, git.repo, `${candidateSha}^`, candidateSha, [task.taskId]);
     const staticAuditReport: GateStaticAuditReport = gateRunner.runLeafStaticAudit(
       verifierLeafAudit({
         taskId: task.taskId,
         featureId: task.featureId,
         baseRef: baseCommitSha,
         candidateRef: candidateSha,
-        writeScope: [...task.writeScope],
+        writeScope: [...task.writeScope, ...granted],
         files: changedFiles,
         workspaceFiles,
         vaultSecrets: keyInfo ? [keyInfo.apiKey] : [],

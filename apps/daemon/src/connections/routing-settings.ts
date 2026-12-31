@@ -9,7 +9,7 @@ import { SUBSCRIPTION_CLI_IDS } from "./cli-command-catalog.js";
  * Allows seamless 1-click toggling between:
  * - Any API key connection (`api:<provider>`)
  * - Direct browser OAuth subscriptions (`oauth:siwc`, `oauth:copilot`, `oauth:openrouter`)
- * - Subscription CLI runtimes (`cli:cursor`, `cli:codex`, `cli:copilot`, `cli:gemini`, `cli:claude-code`, `cli:opencode`)
+ * - Subscription CLI runtimes (`cli:cursor`, `cli:codex`, `cli:copilot`, `cli:gemini`, `cli:claude-code`, `cli:opencode`, `cli:antigravity`)
  * - Local models (`local:ollama`, `local:lmstudio`)
  *
  * And lets the user configure exact Model + Thinking/Reasoning Effort per connection AND per EF role/stage.

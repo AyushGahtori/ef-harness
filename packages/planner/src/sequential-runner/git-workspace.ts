@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type DependencyOptions, DependencyPool, populateWorktree } from "./dependency-pool.js";
-import { detectPackageManager, type PopulationResult } from "./dependency-population.js";
+import { attachStage, detectPackageManager, moduleDirsIn, type PopulationResult } from "./dependency-population.js";
 import type { WorkspacePort } from "./workspace-port.js";
 import {
   ATTEMPT_LOCK_SUFFIX,
@@ -227,6 +227,47 @@ export class GitWorkspace implements WorkspacePort {
       this.pool.log(`packages were not installed for ${path.basename(worktree)}: ${errorText(error)}`);
     } finally {
       this.pool.release();
+    }
+  }
+
+  /**
+   * Gives a worktree a running agent works in the packages `files` asks for (package.json files, config and lockfile).
+   * The install runs in a fresh folder holding only those files, never in the worktree: nothing the agent wrote there
+   * is read by the package manager on the host. The finished `node_modules` then replaces the worktree's. Throws when
+   * it cannot, and the worktree keeps what it had.
+   */
+  async installStagedPackages(worktree: string, manager: "pnpm" | "npm", files: ReadonlyMap<string, Uint8Array>): Promise<void> {
+    const pool = this.pool;
+    if (pool === null || !this.ignorePackages(worktree)) throw new Error("this checkout cannot take installed packages");
+    pool.hold();
+    const stage = pool.stagingDir();
+    const aside = pool.stagingDir();
+    try {
+      for (const [file, bytes] of files) {
+        const target = path.join(stage, ...file.split("/"));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, bytes);
+      }
+      await pool.installInto(manager, stage, false);
+      const dirs = moduleDirsIn(stage);
+      await pool.protectTrees(stage, dirs);
+      const moved: string[] = [];
+      try {
+        for (const dir of dirs) {
+          if (!fs.existsSync(path.join(worktree, dir))) continue;
+          fs.mkdirSync(path.dirname(path.join(aside, dir)), { recursive: true });
+          fs.renameSync(path.join(worktree, dir), path.join(aside, dir));
+          moved.push(dir);
+        }
+        attachStage(stage, dirs, worktree);
+      } catch (error) {
+        for (const dir of moved) fs.renameSync(path.join(aside, dir), path.join(worktree, dir));
+        throw error;
+      }
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true });
+      fs.promises.rm(aside, { recursive: true, force: true }).catch(() => undefined);
+      pool.release();
     }
   }
 

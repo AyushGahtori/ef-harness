@@ -1,3 +1,4 @@
+import { resolveManifestConflicts } from "@ef-harness/integrator";
 import { execGit } from "./git-exec.js";
 
 const IDENTITY = {
@@ -47,9 +48,15 @@ export async function composeAttemptBase(input: {
       current = other.out;
       continue;
     }
-    const tree = await git(input.repo, ["merge-tree", "--write-tree", current, other.out]);
-    if (tree.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
-    const treeSha = tree.out.split(/\r?\n/)[0] ?? "";
+    const tree = await git(input.repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", current, other.out]);
+    let [treeSha = "", ...conflicts] = tree.out.split(/\r?\n/).filter((line) => line !== "");
+    if (tree.status !== 0) {
+      // Packages both sides added are no conflict worth a model call: the lists are joined.
+      if (tree.status !== 1) return { ok: false, conflictWith: ref, partialSha: current };
+      const manifests = await resolveManifestConflicts(input.repo, { ours: current, theirs: other.out, tree: treeSha, paths: conflicts });
+      if (manifests.remaining.length > 0) return { ok: false, conflictWith: ref, partialSha: current };
+      treeSha = manifests.tree;
+    }
     const commit = await git(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
     if (commit.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
     current = commit.out;

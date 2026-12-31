@@ -66,7 +66,8 @@ describe("CLI turns against a stand-in CLI", () => {
       { type: "step_finish", part: { type: "step-finish", tokens: { input: 11, output: 2, cache: { read: 7 } } } },
     ]);
     expect(result.text).toBe("Done.");
-    expect(result.usage).toMatchObject({ inputTokens: 11, outputTokens: 2, cachedInputTokens: 7 });
+    // OpenCode leaves the cache reads out of `input`; EF counts them in.
+    expect(result.usage).toMatchObject({ inputTokens: 18, outputTokens: 2, cachedInputTokens: 7 });
   });
 
   it("does not take a Claude Code error result as the answer", async () => {

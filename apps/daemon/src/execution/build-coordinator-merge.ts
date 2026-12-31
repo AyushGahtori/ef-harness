@@ -6,6 +6,8 @@ import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
 import { composeAttemptBase, featuresBefore, git as harnessGit, landingOrder } from "./attempt-base.js";
 import { BuildBlockedError } from "./build-preflight.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
+import { specGate } from "./spec-critic-landing.js";
+import { grantedManifests } from "./dependency-grant.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { execGit } from "./git-exec.js";
 import fs from "node:fs";
@@ -263,7 +265,7 @@ export async function landAcceptedFeatures(
         self.emit([{ type: "build.feature_refused", payload: { featureId, reason: "waits_for_feature", waitsFor } }]);
         continue;
       }
-      const request = await self.buildMergeRequest(
+      let request = await self.buildMergeRequest(
         runtime,
         git,
         featureId,
@@ -282,6 +284,12 @@ export async function landAcceptedFeatures(
         earlierDone.push(featureId);
         continue;
       }
+      const reviewed = await specGate(self, runtime, git, featureId, featureTasks, earlierDone, request);
+      if (typeof reviewed === "string") {
+        refused[featureId] = reviewed;
+        continue;
+      }
+      request = reviewed;
       try {
         queue.enqueue(request);
       } catch (error) {
@@ -438,6 +446,8 @@ export async function buildMergeRequest(
     ]);
     return null;
   }
+  // A package.json EF itself added a package to is not the worker stepping outside its files.
+  const granted = await grantedManifests(runtime.stateDb, git.repo, integrationBase, merged, featureTasks.map((task) => task.taskId));
   const sandbox = await self.createCheckSandbox(runtime);
   let slot = "";
   let checksPass = true;
@@ -487,7 +497,7 @@ export async function buildMergeRequest(
         featureId,
         baseRef: integrationBase,
         candidateRef: merged,
-        writeScope: featureScopes,
+        writeScope: [...featureScopes, ...granted],
         files: changedFiles,
         workspaceFiles: changed.workspaceFiles,
         vaultSecrets: [],

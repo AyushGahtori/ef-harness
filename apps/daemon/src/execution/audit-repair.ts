@@ -12,6 +12,7 @@ import { SERVER_OUTPUT_KEPT } from "./build-coordinator-final-audit.js";
 import { projectDataDirOf, randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
 import { readFeatureJourneys, runJourneys } from "./journey-check.js";
 import { checkoutForChecks } from "./project-setup.js";
+import { grantedManifests } from "./dependency-grant.js";
 import { failingCheck, finishMergeAttempt, recordMergeAttempt, runMergeWorker, snapshot } from "./merge-agent.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 
@@ -212,7 +213,8 @@ async function repairOne(
       return await repairOne(self, runtime, git, finding, round, said);
     }
     if (touched.length === 0) return reject(said === null ? "nothing was changed" : `nothing was changed: ${said}`);
-    const outside = touched.filter((file) => !inScope(file, scope));
+    const granted = await grantedManifests(runtime.stateDb, git.repo, base, resolved, [owner.taskId]);
+    const outside = touched.filter((file) => !inScope(file, scope) && !granted.includes(file));
     if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
     const commit = await runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);
     if (commit.status !== 0) return reject("the repair could not be committed");

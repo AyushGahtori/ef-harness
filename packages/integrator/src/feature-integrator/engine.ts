@@ -24,6 +24,7 @@ import {
 } from "./journey-gate.js";
 import { gitSnapshots } from "./snapshots.js";
 import { MergeTreePreflightScanner } from "./merge-tree-preflight.js";
+import { resolveManifestConflicts } from "../stage0/manifest-tree.js";
 import { createGitRefCas } from "./ref-cas.js";
 import { isBlockedOutput, parseFeatureIntegratorV1 } from "./schema.js";
 import { assertNoTestWeakening } from "./test-weakening.js";
@@ -338,14 +339,25 @@ export class FeatureIntegratorEngine {
       const scan = await this.scanner.scan({ repo, ours: current, theirs: leaf.sha });
       let tree = scan.treeOid;
       if (!scan.clean) {
-        const resolved = await resolvePreflight({
-          repo,
-          report: scan,
-          objectives,
-          ...(request.resolutionOverrides ? { overrides: request.resolutionOverrides } : {}),
+        // Two leaves that each added a package keep both: joining the text lines would not be valid JSON.
+        const manifests = await resolveManifestConflicts(repo, {
+          ours: current,
+          theirs: leaf.sha,
+          tree: scan.treeOid,
+          paths: scan.conflicts.map((conflict) => conflict.path),
         });
-        tree = await replaceFiles(repo, scan.treeOid, resolved.files);
-        summaries.push(...resolved.summaries);
+        tree = manifests.tree;
+        const left = scan.conflicts.filter((conflict) => manifests.remaining.includes(conflict.path));
+        if (left.length > 0) {
+          const resolved = await resolvePreflight({
+            repo,
+            report: { ...scan, treeOid: tree, conflicts: left },
+            objectives,
+            ...(request.resolutionOverrides ? { overrides: request.resolutionOverrides } : {}),
+          });
+          tree = await replaceFiles(repo, tree, resolved.files);
+          summaries.push(...resolved.summaries);
+        }
       }
       current = await commitTree(repo, tree, [current, leaf.sha], `Assemble ${leaf.taskId}\n`);
     }

@@ -1,5 +1,11 @@
-import { cacheSegments } from "../executor/context-builder.js";
-import { openAiCacheBodyFields, anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
+import {
+  EXPLICIT_BREAKPOINT,
+  anthropicCacheControl,
+  cachingEnabled,
+  explicitBreakpointsOn,
+  openAiCacheBodyFields,
+  retryWithoutCacheBreakpoints,
+} from "./cache-policy.js";
 import { usdToMicroUnits } from "./currency-port.js";
 import { assertRoute } from "./profiles.js";
 import { asRecord, asString, parseJsonRecord, type SseFrame } from "./sse.js";
@@ -12,6 +18,7 @@ import {
 import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
+  isReplayOnlyMessage,
   localOutputBudget,
   malformedToolArgs,
   parseToolArguments,
@@ -31,11 +38,13 @@ export class OpenAICompatibleChatAdapter implements ModelProtocolAdapter {
   stream(request: ModelTurnRequest, options: AdapterCallOptions): AsyncIterable<StreamEvent> {
     assertModelTurnRequest(request);
     assertRoute(this.protocol, request.route, ["api_key", "openrouter", "ollama", "lm_studio"]);
-    return withOwnToolNames(postProviderStream(
-      prepareOpenAICompatibleChat(request, options),
-      options,
-      () => new ChatTranslator(),
-    ), request.tools);
+    let first: PreparedHttpRequest | null = prepareOpenAICompatibleChat(request, options);
+    const events = retryWithoutCacheBreakpoints(request.model, () => {
+      const prepared = first ?? prepareOpenAICompatibleChat(request, options);
+      first = null;
+      return postProviderStream(prepared, options, () => new ChatTranslator());
+    });
+    return withOwnToolNames(events, request.tools);
   }
 }
 
@@ -179,16 +188,34 @@ export function prepareOpenAICompatibleChat(
 ): PreparedHttpRequest {
   const dialect = detectChatDialect(request);
   const hasTools = request.profile.supportsToolCalling && request.tools.length > 0;
-  const messages: unknown[] = [
-    {
-      role: "system",
-      content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n\n"),
-    },
-  ];
-  for (const message of request.messages) messages.push(toChatMessage(message, dialect, hasTools));
+  const systemText = [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n\n");
+  const messages: unknown[] = [{ role: "system", content: systemText }];
+  const explicit = explicitBreakpointsOn({
+    provider: request.profile.provider,
+    route: request.route,
+    model: request.model,
+    cache: request.cache,
+    stableMessageCount: request.stableMessageCount,
+    messageCount: request.messages.length,
+  });
+  // The index in `messages` where each conversation message ends (replay-only messages send nothing).
+  const endOf: number[] = [];
+  for (const message of request.messages) {
+    if (!isReplayOnlyMessage(message)) messages.push(toChatMessage(message, dialect, hasTools));
+    endOf.push(messages.length);
+  }
+  if (explicit) {
+    const stable = request.stableMessageCount ?? 0;
+    markExplicitChatBreakpoints(messages as Record<string, unknown>[], systemText, stable > 0 ? endOf[stable - 1]! : 0);
+  }
   // Claude behind OpenRouter caches only what is marked; DeepSeek, OpenAI and Gemini cache on their own.
   if (request.route === "openrouter" && request.model.startsWith("anthropic/") && cachingEnabled(request.cache)) {
-    markForClaude(messages as Record<string, unknown>[], anthropicCacheControl(request.cache));
+    const stable = request.stableMessageCount ?? request.messages.length;
+    markForClaude(
+      messages as Record<string, unknown>[],
+      anthropicCacheControl(request.cache),
+      stable > 0 ? endOf[Math.min(stable, endOf.length) - 1]! - 1 : -1,
+    );
   }
   const body: Record<string, unknown> = {
     model: request.model,
@@ -199,6 +226,7 @@ export function prepareOpenAICompatibleChat(
     body,
     openAiCacheBodyFields(request.cache, request.profile.provider, request.route, request.model),
   );
+  if (explicit) body.prompt_cache_options = { mode: "explicit" };
   const localRoute = request.route === "ollama" || request.route === "lm_studio";
   if (!localRoute) body.stream_options = { include_usage: true };
   if (
@@ -246,15 +274,33 @@ export function prepareOpenAICompatibleChat(
   };
 }
 
-/** Two breakpoints: the end of the system prompt, and the end of what will be sent again next turn. */
-function markForClaude(messages: Record<string, unknown>[], control: Record<string, unknown>): void {
-  for (const index of new Set([0, messages.length - 1])) {
+/**
+ * Explicit breakpoints (GPT-5.6 and later): on the system message and on the last stable message. Content becomes a
+ * block array, and a message with no text (a tool call) is passed over for the nearest one before it.
+ */
+function markExplicitChatBreakpoints(messages: Record<string, unknown>[], systemText: string, lastStableEnd: number): void {
+  if (systemText.length > 0) messages[0] = { role: "system", content: [{ type: "text", text: systemText, prompt_cache_breakpoint: EXPLICIT_BREAKPOINT }] };
+  for (let index = Math.min(lastStableEnd, messages.length) - 1; index >= 1; index -= 1) {
     const message = messages[index];
-    if (!message || typeof message.content !== "string" || message.content.length === 0) continue;
-    const zoned = cacheSegments(message.content);
-    const parts: Record<string, unknown>[] = (zoned?.stable ?? [message.content]).map((text) => ({ type: "text", text }));
-    parts[parts.length - 1] = { ...parts[parts.length - 1], cache_control: control };
-    messages[index] = { ...message, content: zoned ? [...parts, { type: "text", text: zoned.volatile }] : parts };
+    if (message === undefined) continue;
+    const blocks: Record<string, unknown>[] | null = typeof message.content === "string"
+      ? (message.content.length > 0 ? [{ type: "text", text: message.content }] : null)
+      : Array.isArray(message.content) && message.content.length > 0 ? (message.content as Record<string, unknown>[]) : null;
+    if (blocks === null) continue;
+    messages[index] = { ...message, content: [...blocks.slice(0, -1), { ...blocks[blocks.length - 1], prompt_cache_breakpoint: EXPLICIT_BREAKPOINT }] };
+    return;
+  }
+}
+
+/**
+ * Two breakpoints: the end of the system prompt, and the end of the last stable message (what will be sent again
+ * next turn). `lastStable` is the index in `messages`; a negative index means there is no stable message to mark.
+ */
+function markForClaude(messages: Record<string, unknown>[], control: Record<string, unknown>, lastStable: number): void {
+  for (const index of new Set([0, lastStable])) {
+    const message = messages[index];
+    if (!message || index < 0 || typeof message.content !== "string" || message.content.length === 0) continue;
+    messages[index] = { ...message, content: [{ type: "text", text: message.content, cache_control: control }] };
   }
 }
 

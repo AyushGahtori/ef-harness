@@ -55,6 +55,7 @@ import {
   readArchitectureFacts,
   resolveFeatureModel,
   taskAuthorPort,
+  type TaskAuthorPortOptions,
 } from "./planning-feature-model.js";
 import {
   buildCompilationInput,
@@ -579,8 +580,8 @@ export class PlanningStage {
   /** Counts from the last task-author pass, for tests and the run report. */
   taskAuthorStats: { tasks: number; cached: number; model: number; calls: number } = { tasks: 0, cached: 0, model: 0, calls: 0 };
 
-  taskAuthorPort(signal?: AbortSignal): TaskAuthorPort | undefined {
-    return taskAuthorPort(this, signal);
+  taskAuthorPort(signal?: AbortSignal, options?: TaskAuthorPortOptions): TaskAuthorPort | undefined {
+    return taskAuthorPort(this, signal, options);
   }
 
   /** Logs a swallowed failure at warn level with a redacted description of the error. */

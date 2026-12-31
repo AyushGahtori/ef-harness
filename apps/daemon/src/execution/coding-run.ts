@@ -1,4 +1,6 @@
 /** One run of EF's own coding worker on the resolved connection, with what its model errors mean. */
+import { createHash } from "node:crypto";
+import { promptTokensOf } from "../models/token-ledger.js";
 import { listProviderModels, substituteModel } from "../models/model-catalog.js";
 import type { opencode } from "@ef-harness/runtime-adapters";
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
@@ -7,6 +9,7 @@ import type { BuildCoordinator } from "./build-coordinator.js";
 import { HOST_CONNECTION_ID } from "./build-coordinator-runtime.js";
 import { toProviderId } from "./build-coordinator-support.js";
 import { APP_CURRENT_MODEL, connectionName, localModels, textModelFetch, type CodingConnection, type TextAsk } from "./coding-connection.js";
+import { registerDependencyHost } from "./dependency-grant.js";
 import { codingStop, type CodingStop } from "./coding-failures.js";
 import { runNativeWorkerLoopAttempt, type NativeWorkerDriverInput } from "./native-worker-driver.js";
 import { parseOpenCodeHostModel } from "../models/task-model-policy.js";
@@ -24,6 +27,8 @@ export interface CodingDriver {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly fetchImpl?: typeof fetch;
+  /** Set for a model that only answers in text, reached through `fetchImpl`. */
+  readonly textModel?: boolean;
   /** What a local server keeps of a prompt: the worker trims its context to fit. */
   readonly contextWindow?: number;
   /** False where the spend is recorded elsewhere or cannot be known. */
@@ -133,6 +138,7 @@ export async function codingEndpoint(
         recordSpend: target.model !== APP_CURRENT_MODEL,
         failure,
         fetchImpl: textModelFetch(target.model, (ask) => askApp(self, ref!, attempt, ask), onError),
+        textModel: true,
       },
     };
   }
@@ -152,6 +158,7 @@ export async function codingEndpoint(
       recordSpend: false,
       failure,
       fetchImpl: textModelFetch(model, (ask) => askGateway(self, attempt, ask), onError),
+      textModel: true,
     },
   };
 }
@@ -178,20 +185,38 @@ async function askApp(self: BuildCoordinator, ref: { readonly providerID: string
     },
     { ...(ask.signal ? { signal: ask.signal } : {}), timeoutMs: 300_000 },
   );
-  return { text: response.text, inputTokens: response.tokens?.input ?? 0, outputTokens: response.tokens?.output ?? 0 };
+  const usage = {
+    inputTokens: response.tokens?.input ?? 0,
+    cacheReadInputTokens: response.tokens?.cacheRead ?? 0,
+    cacheCreationInputTokens: response.tokens?.cacheWrite ?? 0,
+  };
+  return {
+    text: response.text,
+    inputTokens: promptTokensOf(ref.providerID, usage),
+    outputTokens: response.tokens?.output ?? 0,
+    cachedInputTokens: usage.cacheReadInputTokens,
+  };
 }
 
 /** A signed-in tool or plan is reached the way planning reaches it. */
 async function askGateway(self: BuildCoordinator, attempt: Attempt, ask: TextAsk) {
+  // One conversation and cache key per attempt, so a retry never continues the one before. The token itself stays here.
+  const lineageKey = `${attempt.taskId}:${createHash("sha256").update(attempt.token).digest("hex").slice(0, 12)}`;
   const result = await self.opts.modelGateway.completeRoleTurn("worker", {
     systemPrompt: ask.stageGuide,
     messages: [...ask.history, ask.last],
     expectJson: true,
     allowUnparsedJson: true,
     taskId: attempt.taskId,
+    lineageKey,
     ...(ask.signal ? { signal: ask.signal } : {}),
   });
-  return { text: result.text, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens };
+  return {
+    text: result.text,
+    inputTokens: promptTokensOf(result.provider, result.usage),
+    outputTokens: result.usage.outputTokens,
+    cachedInputTokens: result.usage.cacheReadInputTokens,
+  };
 }
 
 /** Records what a command-line worker reports it cost, so it counts against the spending caps like any other call. */
@@ -266,6 +291,7 @@ export async function runCodingWorker(
   }, wallTimeoutMs);
   timer.unref?.();
   const combinedSignal = AbortSignal.any([self.stopSignal(), taskAbort.signal]);
+  registerDependencyHost(self, runtime);
   try {
     result = await runNativeWorkerLoopAttempt({
       ...workerInput,
@@ -276,6 +302,7 @@ export async function runCodingWorker(
       baseUrl: driver.baseUrl,
       apiKey: driver.apiKey,
       ...(driver.fetchImpl ? { fetchImpl: driver.fetchImpl } : {}),
+      ...(driver.textModel ? { textModel: true } : {}),
       ...(driver.contextWindow === undefined ? {} : { contextWindow: driver.contextWindow }),
       now: self.now,
       spendAllowed: () => self.checkProjectSpendCap(runtime).allowed && self.checkGlobalDailySpendCap(self.now()).allowed,

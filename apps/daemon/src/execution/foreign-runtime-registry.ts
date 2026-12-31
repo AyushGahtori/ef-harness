@@ -70,7 +70,8 @@ function reportCliSpend(input: ForeignRuntimeDispatchInput, result: CliTurnResul
 }
 
 export interface ForeignRuntimeDispatchInput {
-  readonly runtime: ForeignRuntimeKey;
+  /** `antigravity` can code here; no build selects it until the runtime-mode contract lists it. */
+  readonly runtime: ForeignRuntimeKey | "antigravity";
   readonly attemptId: string;
   readonly taskId: string;
   /** A shell ask from the runtime became a card; the host answers it through the relay. */
@@ -88,6 +89,8 @@ export interface ForeignRuntimeDispatchInput {
   readonly openCodeBinaryPath: string;
   readonly openCodeJobs: opencode.WindowsJobObjectPort;
   readonly geminiOptIn?: boolean;
+  /** Antigravity CLI runs only when the owner turned it on. */
+  readonly antigravityOptIn?: boolean;
   /** The owner's stored answer to "may packages be installed" for this project. */
   readonly packageInstallAllowed?: boolean;
   /** Money a command-line worker reports it spent on a per-token key; a plan's list price is not a bill. */
@@ -353,6 +356,40 @@ export async function probeAllForeignRuntimes(
   };
 }
 
+/** What each worker conversation was told, so a repair of the same task in the same worktree continues it. */
+const workerPrompts = new Map<string, readonly string[]>();
+
+async function runWorkerCli(
+  input: ForeignRuntimeDispatchInput,
+  cliId: "copilot" | "cursor" | "antigravity",
+  model: string | undefined,
+  env: Readonly<Record<string, string>> | undefined,
+): Promise<{ readonly sessionId: string; readonly mode: "wrapped"; readonly pid: number }> {
+  const prompt = `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop.`;
+  const conversationKey = `worker\n${input.taskId}\n${input.worktreePath}`;
+  const key = `${cliId}\n${conversationKey}`;
+  const messages = [...(workerPrompts.get(key) ?? []), prompt];
+  const result = await runCliTurn({
+    cliId,
+    mode: "worker",
+    stage: "coding",
+    role: "worker",
+    prompt,
+    messages,
+    conversationKey,
+    model,
+    cwd: input.worktreePath,
+    envOverrides: env,
+    extraSecrets: env ? Object.values(env) : undefined,
+  });
+  workerPrompts.delete(key);
+  workerPrompts.set(key, messages);
+  const oldest = workerPrompts.keys().next().value;
+  if (workerPrompts.size > 100 && oldest !== undefined) workerPrompts.delete(oldest);
+  reportCliSpend(input, result);
+  return { sessionId: result.runId, mode: "wrapped", pid: 0 };
+}
+
 /**
  * Dispatches a coding attempt to the selected foreign runtime adapter.
  */
@@ -494,33 +531,19 @@ export async function dispatchForeignRuntimeAttempt(
     return { sessionId: session.sessionId, mode: session.mode, pid: 0 };
   }
 
+  const apiKey = input.connection.apiKey;
+
   if (input.runtime === "copilot") {
-    const result = await runCliTurn({
-      cliId: "copilot",
-      mode: "worker",
-      stage: "coding",
-      role: "worker",
-      prompt: `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop.`,
-      model: input.connection.model,
-      cwd: input.worktreePath,
-      envOverrides: input.connection.apiKey ? { GH_TOKEN: input.connection.apiKey } : undefined,
-      extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
-    });
-    reportCliSpend(input, result);
-    return { sessionId: result.runId, mode: "wrapped", pid: 0 };
+    return runWorkerCli(input, "copilot", input.connection.model, apiKey ? { GH_TOKEN: apiKey } : undefined);
   }
 
-  const result = await runCliTurn({
-    cliId: "cursor",
-    mode: "worker",
-    stage: "coding",
-    role: "worker",
-    prompt: `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop.`,
-    model: input.connection.model,
-    cwd: input.worktreePath,
-    envOverrides: input.connection.apiKey ? { CURSOR_API_KEY: input.connection.apiKey } : undefined,
-    extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
-  });
-  reportCliSpend(input, result);
-  return { sessionId: result.runId, mode: "wrapped", pid: 0 };
+  if (input.runtime === "antigravity") {
+    if (input.antigravityOptIn !== true) throw new Error("Antigravity CLI is off until you turn it on in Connections.");
+    // Signed in inside `agy`: no key of EF's is handed to it. A model of another provider means nothing to it,
+    // and a Claude model in it is only ever the user's own choice in Connections.
+    const model = /^gemini-(?:4|helium|pro)/.test(input.connection.model) ? input.connection.model : undefined;
+    return runWorkerCli(input, "antigravity", model, undefined);
+  }
+
+  return runWorkerCli(input, "cursor", input.connection.model, apiKey ? { CURSOR_API_KEY: apiKey } : undefined);
 }
