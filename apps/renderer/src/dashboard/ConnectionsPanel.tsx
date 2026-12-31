@@ -835,7 +835,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
         {/* Instant 1-Click Seamless Toggle Bar between Subscriptions, CLIs, APIs & Local */}
         {allTargets.length > 0 ? (
           <div className="ef-conn-switcher-row">
-            {allTargets.map((item) => {
+            {allTargets.filter((item) => item.key !== "cli:antigravity").map((item) => {
               const isSelected = activeKey === item.key;
               const def = routing.connectionDefaults[item.key];
               const model = def?.model || item.defaultModel;
@@ -1161,7 +1161,16 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                        {cli.status === "ready" ? (
+                        {cli.status === "ready" && cli.id === "antigravity" ? (
+                          // Antigravity codes whole tasks only, so it can be chosen for Workers and nothing else.
+                          <button
+                            type="button"
+                            className={`ef-btn ${routing.roleRoutes.worker?.id === "antigravity" ? "primary-cyan" : ""}`}
+                            onClick={() => void handleUpdateRoleRoute("worker", { kind: "cli", id: cli.id, model: chosenModel, effort: chosenEffort })}
+                          >
+                            {routing.roleRoutes.worker?.id === "antigravity" ? "✓ Coding Workers use it" : "Use for Coding Workers"}
+                          </button>
+                        ) : cli.status === "ready" ? (
                           <button
                             type="button"
                             className={`ef-btn ${isActive ? "primary-cyan" : ""}`}
@@ -1603,7 +1612,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     value={selectedKey}
                     options={[
                       { value: "__global__", label: "Use Active Global Backend" },
-                      ...allTargets.map((t) => ({
+                      ...allTargets.filter((t) => role.id === "worker" || t.key !== "cli:antigravity").map((t) => ({
                         value: t.key,
                         disabled: !t.ready,
                         label: `${t.label} (${t.billingLabel})${!t.ready ? " — setup needed" : ""}`,

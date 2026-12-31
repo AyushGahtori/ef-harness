@@ -1,4 +1,6 @@
 import { execFile, spawn, type SpawnOptions } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import type { GlobalBrokerDb } from "@ef-harness/db";
 import { batchCommandArgs } from "@ef-harness/governor";
 import {
@@ -11,7 +13,8 @@ import {
 } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
 import { PermissionRelay, type PermissionCard } from "./permission-relay.js";
-import { cliBillsPerToken, runCliTurn, type CliTurnResult } from "../connections/cli-structured-turn.js";
+import { cliBillsPerToken, CliTurnError, runCliTurn, type CliTurnResult } from "../connections/cli-structured-turn.js";
+import { buildRefreshedEnvPath, CLI_COMMAND_CATALOG, resolveCliBinary } from "../connections/cli-command-catalog.js";
 
 export const FOREIGN_RUNTIME_KEYS = [
   "opencode",
@@ -20,6 +23,7 @@ export const FOREIGN_RUNTIME_KEYS = [
   "cursor",
   "claude-code",
   "gemini",
+  "antigravity",
 ] as const;
 
 export type ForeignRuntimeKey = (typeof FOREIGN_RUNTIME_KEYS)[number];
@@ -48,6 +52,7 @@ export interface ForeignRuntimeProbeInput {
   /** The OpenCode command runner the caller already uses for this binary; the synchronous one when omitted. */
   readonly openCodeCommandRunner?: opencode.CommandRunner;
   readonly geminiOptIn?: boolean;
+  readonly antigravityOptIn?: boolean;
   readonly copilotSdk?: copilot.CopilotSdkClientPort | null;
   readonly cursorSdk?: cursor.CursorRuntimeDeps["sdk"] | null;
 }
@@ -70,8 +75,7 @@ function reportCliSpend(input: ForeignRuntimeDispatchInput, result: CliTurnResul
 }
 
 export interface ForeignRuntimeDispatchInput {
-  /** `antigravity` can code here; no build selects it until the runtime-mode contract lists it. */
-  readonly runtime: ForeignRuntimeKey | "antigravity";
+  readonly runtime: ForeignRuntimeKey;
   readonly attemptId: string;
   readonly taskId: string;
   /** A shell ask from the runtime became a card; the host answers it through the relay. */
@@ -91,6 +95,15 @@ export interface ForeignRuntimeDispatchInput {
   readonly geminiOptIn?: boolean;
   /** Antigravity CLI runs only when the owner turned it on. */
   readonly antigravityOptIn?: boolean;
+  /** Antigravity only: the conversation to go on in, what to say next, and what the build listens to. */
+  readonly antigravity?: {
+    readonly conversation?: { readonly id: string; readonly model: string } | null;
+    readonly followUp: string;
+    readonly maxConcurrency?: number | undefined;
+    readonly signal?: AbortSignal;
+    readonly onConversation: (conversation: { readonly id: string; readonly model: string }) => void;
+    readonly onToolStep?: (model: string, name: string, parameters: Record<string, unknown>) => void;
+  };
   /** The owner's stored answer to "may packages be installed" for this project. */
   readonly packageInstallAllowed?: boolean;
   /** Money a command-line worker reports it spent on a per-token key; a plan's list price is not a bill. */
@@ -191,7 +204,7 @@ function isGeminiOptedIn(broker: GlobalBrokerDb | null, explicitOptIn?: boolean)
 }
 
 /**
- * Probes all 6 foreign runtime adapters honestly without faking availability.
+ * Probes all the foreign runtime adapters honestly without faking availability.
  * `gemini` is off by default and requires explicit opt-in.
  */
 export async function probeAllForeignRuntimes(
@@ -353,6 +366,31 @@ export async function probeAllForeignRuntimes(
       message: claudeProbe.reason,
     },
     gemini: geminiEntry,
+    antigravity: await probeAntigravity(input.antigravityOptIn === true),
+  };
+}
+
+/** Installed and turned on. No `usage` or model call: EF asks Google nothing until there is a task. */
+async function probeAntigravity(optedIn: boolean): Promise<ForeignRuntimeProbeEntry> {
+  const binary = optedIn ? await resolveCliBinary(CLI_COMMAND_CATALOG.antigravity.binaries, await buildRefreshedEnvPath()) : null;
+  const installed = binary !== null;
+  return {
+    runtime: "antigravity",
+    displayName: "Antigravity CLI",
+    authKind: "cli_login",
+    enabled: optedIn,
+    optedIn,
+    installed,
+    version: binary ? await readCliVersion(binary) : null,
+    status: !optedIn ? "disabled" : installed ? "ready" : "missing",
+    compliant: installed,
+    gateReason: !optedIn ? "opt_in_required" : installed ? "ok" : "missing",
+    signedIn: installed,
+    message: !optedIn
+      ? "Antigravity CLI is off until you turn it on in Connections."
+      : installed
+        ? "Antigravity CLI found. It codes whole tasks only."
+        : "Antigravity CLI is not installed.",
   };
 }
 
@@ -361,7 +399,7 @@ const workerPrompts = new Map<string, readonly string[]>();
 
 async function runWorkerCli(
   input: ForeignRuntimeDispatchInput,
-  cliId: "copilot" | "cursor" | "antigravity",
+  cliId: "copilot" | "cursor",
   model: string | undefined,
   env: Readonly<Record<string, string>> | undefined,
 ): Promise<{ readonly sessionId: string; readonly mode: "wrapped"; readonly pid: number }> {
@@ -388,6 +426,92 @@ async function runWorkerCli(
   if (workerPrompts.size > 100 && oldest !== undefined) workerPrompts.delete(oldest);
   reportCliSpend(input, result);
   return { sessionId: result.runId, mode: "wrapped", pid: 0 };
+}
+
+const ANTIGRAVITY_MCP_FILE = path.join(".agents", "mcp_config.json");
+
+/** `agy` reads the attempt's MCP server from the workspace. The file is there only while it runs, never in a commit. */
+function mountAntigravityMcp(worktree: string, mcp: opencode.LeasedMcpAttachment): () => void {
+  const file = path.join(worktree, ANTIGRAVITY_MCP_FILE);
+  const folderExisted = fs.existsSync(path.dirname(file));
+  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  let servers: Record<string, unknown> = {};
+  try {
+    servers = (JSON.parse(before?.toString("utf8") ?? "{}") as { mcpServers?: Record<string, unknown> }).mcpServers ?? {};
+  } catch {
+    // A project file that does not parse is put back as it was.
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ mcpServers: { ...servers, "ef-harness": { serverUrl: mcp.url, headers: { Authorization: `Bearer ${mcp.bearerToken}` } } } }),
+  );
+  return () => {
+    if (before) fs.writeFileSync(file, before);
+    else fs.rmSync(file, { force: true });
+    if (!folderExisted) {
+      try {
+        fs.rmdirSync(path.dirname(file));
+      } catch {
+        // Not empty: the worker put its own files there, and the scope check sees them.
+      }
+    }
+  };
+}
+
+/** One whole task for the owner's own `agy`, which edits the worktree itself. */
+async function runAntigravityTask(input: ForeignRuntimeDispatchInput): Promise<{ readonly sessionId: string; readonly mode: "wrapped"; readonly pid: number }> {
+  const host = input.antigravity;
+  if (!host) throw new Error("Antigravity needs the build's conversation record.");
+  // A model of another provider means nothing to it; a Claude model in it is only ever the owner's own choice.
+  const model = /^(?:gemini-(?:\d|helium|pro)|claude-)/.test(input.connection.model)
+    ? input.connection.model
+    : CLI_COMMAND_CATALOG.antigravity.defaultModel;
+  const brief = `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop. EF's knowledge and check tools are on the "ef-harness" MCP server.`;
+  let conversationId = host.conversation?.model === model ? host.conversation.id : undefined;
+  const unmount = mountAntigravityMcp(input.worktreePath, input.mcp);
+  const spent = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
+  try {
+    let message = conversationId ? host.followUp : brief;
+    for (let crashed = false; ; ) {
+      try {
+        const result = await runCliTurn({
+          cliId: "antigravity",
+          mode: "worker",
+          stage: "coding",
+          role: "worker",
+          // Sent whole only when the conversation is new, or is gone.
+          prompt: conversationId ? `${brief}\n\n${message}` : message,
+          // The first entry stands for what the conversation already holds: only `message` is sent on resume.
+          messages: ["", message],
+          ...(conversationId ? { resume: { conversationId, sentMessages: 1, model, effort: "high" as const } } : {}),
+          model,
+          cwd: input.worktreePath,
+          maxConcurrency: host.maxConcurrency,
+          signal: host.signal,
+          onConversation: (id) => {
+            conversationId = id;
+            host.onConversation({ id, model });
+          },
+          onToolStep: (step) => host.onToolStep?.(model, step.name, step.parameters),
+        });
+        spent.inputTokens += result.usage.inputTokens;
+        spent.outputTokens += result.usage.outputTokens;
+        spent.cachedTokens += result.usage.cachedInputTokens;
+        return { sessionId: result.conversationId ?? result.runId, mode: "wrapped", pid: 0 };
+      } catch (error) {
+        // A process that died part way is continued once; a refusal, a quota or a stop never is.
+        if (crashed || !(error instanceof CliTurnError) || error.failureClass !== "nonzero_exit_crash" || !conversationId || host.signal?.aborted) {
+          throw error;
+        }
+        crashed = true;
+        message = "You were interrupted before you finished. Look at the files in this folder and complete the task.";
+      }
+    }
+  } finally {
+    unmount();
+    if (spent.inputTokens > 0) input.onBilled?.({ costUsd: 0, ...spent });
+  }
 }
 
 /**
@@ -539,10 +663,7 @@ export async function dispatchForeignRuntimeAttempt(
 
   if (input.runtime === "antigravity") {
     if (input.antigravityOptIn !== true) throw new Error("Antigravity CLI is off until you turn it on in Connections.");
-    // Signed in inside `agy`: no key of EF's is handed to it. A model of another provider means nothing to it,
-    // and a Claude model in it is only ever the user's own choice in Connections.
-    const model = /^gemini-(?:4|helium|pro)/.test(input.connection.model) ? input.connection.model : undefined;
-    return runWorkerCli(input, "antigravity", model, undefined);
+    return runAntigravityTask(input);
   }
 
   return runWorkerCli(input, "cursor", input.connection.model, apiKey ? { CURSOR_API_KEY: apiKey } : undefined);

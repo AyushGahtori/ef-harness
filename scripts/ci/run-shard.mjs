@@ -64,6 +64,7 @@ const SHARDS = {
     "apps/daemon/src/connections/__tests__/cli-turn-stand-in.system.test.ts",
     "apps/daemon/src/connections/__tests__/cli-coding-stand-in.system.test.ts",
     "apps/daemon/tests/execution/worker-resume.system.test.ts",
+    "apps/daemon/tests/execution/antigravity-build.system.test.ts",
     "packages/runtime-adapters/tests/opencode/bundled-binary.test.ts",
     "packages/runtime-adapters/tests/opencode/runtime-adapter.system.test.ts",
     "packages/runtime-adapters/tests/core/os-supervision.system.test.ts",

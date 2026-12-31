@@ -1,5 +1,6 @@
 /** BuildCoordinator: OpenCode runtime wiring (probe, provider relay, live sessions, adapter disposal). */
 
+import { antigravityChosenForWorkers } from "./antigravity-build.js";
 import { opencode } from "@ef-harness/runtime-adapters";
 import { type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
@@ -76,11 +77,13 @@ export async function probeRuntime(
     openCodeJobs: self.jobs,
     openCodeCommandRunner: commandRunner,
     ...(options?.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+    antigravityOptIn: antigravityChosenForWorkers(self),
   });
 
   const openCodeReady =
     probe.installed && probe.supportsAcp && probe.trust === "conformance_verified";
-  const preferred = options?.preferredRuntime;
+  // Choosing Antigravity for Workers is what selects it: it only codes whole tasks, through this path.
+  const preferred = antigravityChosenForWorkers(self) ? "antigravity" : options?.preferredRuntime;
   let activeRuntime: RuntimeSelectionMode = openCodeReady ? "opencode" : "worker-loop";
   if (preferred === "worker-loop") {
     activeRuntime = "worker-loop";

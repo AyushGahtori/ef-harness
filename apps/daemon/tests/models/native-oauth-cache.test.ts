@@ -140,12 +140,36 @@ describe("ChatGPT subscription turn", () => {
 describe("GitHub Copilot turn", () => {
   const copilot = () => ctxFor("copilot", "copilot_sdk", { accessToken: "gh-oauth" });
 
-  it("sends the same body as before, with no cache field, even when a lineage is given", async () => {
+  it("marks what a Claude model should cache, and sends no other cache field", async () => {
     const sent = stubFetch(copilotReply);
-    await runGitHubCopilotTurn(copilot(), input({ model: "claude-sonnet-5.6", cacheKey: "proj-1:conversation" }));
-    expect(sent).toHaveLength(1);
+    await runGitHubCopilotTurn(copilot(), input({ model: "claude-sonnet-5.6", cacheKey: "proj-1:conversation", stableMessageCount: 2 }));
+    expect(Object.keys(sent[0]!.body).sort()).toEqual(["messages", "model", "stream"]);
+    const messages = sent[0]!.body.messages as Record<string, unknown>[];
+    expect(messages.map((m) => m.copilot_cache_control)).toEqual([{ type: "ephemeral" }, { type: "ephemeral" }, { type: "ephemeral" }]);
+    expect(sent[0]!.headers).not.toHaveProperty("session-id");
+  });
+
+  it("sends an OpenAI model the lineage and model as prompt_cache_key, and no Claude marker", async () => {
+    const sent = stubFetch(copilotReply);
+    await runGitHubCopilotTurn(copilot(), input({ cacheKey: "proj-1:conversation" }));
+    expect(sent[0]!.body.prompt_cache_key).toBe(`${promptCacheKeyOf("proj-1:conversation")}:gpt-6.2-sol`);
+    expect(JSON.stringify(sent[0]!.body)).not.toContain("cache_control");
+  });
+
+  it("sends neither to another family", async () => {
+    const sent = stubFetch(copilotReply);
+    await runGitHubCopilotTurn(copilot(), input({ model: "gemini-3.8-pro", cacheKey: "proj-1:conversation" }));
     expect(Object.keys(sent[0]!.body).sort()).toEqual(["messages", "model", "stream"]);
     expect(JSON.stringify(sent[0]!.body)).not.toContain("cache_control");
-    expect(sent[0]!.headers).not.toHaveProperty("session-id");
+  });
+
+  it("asks once more without the field when the server rejects it", async () => {
+    let calls = 0;
+    const sent = stubFetch((url) =>
+      !url.includes("copilot_internal") && ++calls === 1 ? new Response("unknown field prompt_cache_key", { status: 400 }) : copilotReply(url),
+    );
+    await runGitHubCopilotTurn(copilot(), input({ cacheKey: "proj-1:conversation" }));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.body).not.toHaveProperty("prompt_cache_key");
   });
 });

@@ -16,6 +16,7 @@ export const RUNTIME_NAMES: Readonly<Record<RuntimeSnapshotSection["activeRuntim
   cursor: "Cursor",
   "claude-code": "Claude Code",
   gemini: "Gemini",
+  antigravity: "Antigravity",
   "worker-loop": "EF's built-in worker",
   none: "No coding tool",
 };

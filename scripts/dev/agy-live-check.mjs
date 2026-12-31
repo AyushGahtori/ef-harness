@@ -1,9 +1,11 @@
-// Checks the real Antigravity CLI behaves the way EF Harness drives it. Run on the machine that has `agy`, signed in:
+// Checks the real Antigravity CLI does a whole coding task the way EF Harness gives it one. Run on the machine that
+// has `agy`, signed in:
 //   node scripts/dev/agy-live-check.mjs
-// At most four tiny turns on gemini-4-hydrogen-medium, in a temporary folder that is removed afterwards.
+// Two small turns on gemini-4-hydrogen-medium, in a throwaway git repository in TEMP that is removed afterwards.
 // Set AGY_BIN when `agy` is somewhere else.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -35,11 +37,12 @@ if (!agy) {
   process.exit(1);
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef agy check "));
+const git = (...args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }).stdout?.trim() ?? "";
 
-/** One turn, started the way EF starts it: the prompt is one NDJSON message on stdin. */
-function turn({ mode, prompt, model = MODEL, conversation }) {
-  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", mode];
-  args.push("--print-timeout", "0", "--disable-slash-commands", "--model", model);
+/** One message, started the way EF starts it: a whole task, one NDJSON line on stdin, `--conversation` to go on. */
+function turn({ prompt, conversation }) {
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "accept-edits"];
+  args.push("--print-timeout", "0", "--disable-slash-commands", "--model", MODEL);
   if (conversation) args.push("--conversation", conversation);
   return new Promise((resolve) => {
     const child = spawn(agy, args, { cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -66,16 +69,27 @@ function turn({ mode, prompt, model = MODEL, conversation }) {
       const result = events.find((event) => event.event === "result")?.result ?? null;
       // The result line totals the whole conversation; this turn is the sum of its steps.
       const steps = new Map();
+      const tools = [];
       for (const event of events) {
         const step = event.event === "step_update" ? event.step_update : null;
         if (step?.usage) steps.set(step.step_index, step.usage);
+        if (step?.tool_name && step.state === "ACTIVE") tools.push(step.tool_name);
       }
-      const cacheRead = [...steps.values()].reduce((sum, usage) => sum + (Number(usage.cache_read_tokens) || 0), 0);
+      const sum = (key) => [...steps.values()].reduce((total, usage) => total + (Number(usage[key]) || 0), 0);
       const ok = exit === 0 && result?.status === "SUCCESS" && String(result.response ?? "").trim().length > 0;
       const why = timedOut
         ? "no result in time"
         : safe(result?.error || (result?.status === "SUCCESS" && !ok ? "SUCCESS with an empty response" : err || out || `exit ${exit}`));
-      resolve({ exit, ok, result, cacheRead, why, id: result?.conversation_id || events[0]?.conversation_id || "" });
+      resolve({
+        exit,
+        ok,
+        why,
+        tools,
+        cached: sum("cache_read_tokens"),
+        fresh: sum("input_tokens"),
+        output: sum("output_tokens"),
+        id: result?.conversation_id || events[0]?.conversation_id || "",
+      });
     };
     child.on("error", (error) => {
       err += error.message;
@@ -86,39 +100,78 @@ function turn({ mode, prompt, model = MODEL, conversation }) {
   });
 }
 
+/** A stand-in for EF's MCP server: it only notes whether `agy` found it in `.agents/mcp_config.json`. */
+let mcpCalls = 0;
+const mcp = http.createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => (body += chunk));
+  request.on("end", () => {
+    mcpCalls += 1;
+    let call = {};
+    try {
+      call = JSON.parse(body);
+    } catch {
+      // Not a JSON-RPC post.
+    }
+    if (call.id === undefined) return void response.writeHead(202).end();
+    const result =
+      call.method === "initialize"
+        ? { protocolVersion: call.params?.protocolVersion ?? "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "ef-harness", version: "0" } }
+        : { tools: [] };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: call.id, result }));
+  });
+});
+
 let failed = 0;
 function report(pass, name, detail = "") {
   if (!pass) failed += 1;
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
 }
 
+/** What the turn changed, and what it cost. */
+function show(label, result) {
+  const edits = git("status", "--porcelain", "--untracked-files=all")
+    .split("\n")
+    .filter((line) => line && !line.includes(".agents/"));
+  console.log(`      ${label}: exit ${result.exit}, ${result.fresh} new and ${result.cached} cached input tokens, ${result.output} output tokens`);
+  console.log(`      tools: ${result.tools.join(", ") || "none"}; files changed: ${edits.join(", ") || "none"}`);
+  git("add", "-A", "--", ".", ":!.agents");
+  git("-c", "user.name=check", "-c", "user.email=check@example.invalid", "commit", "-qm", label);
+  return edits.length;
+}
+
 try {
-  const first = await turn({ mode: "plan", prompt: "Reply with the single word READY." });
-  report(first.ok, "stdin message shape", first.ok ? "" : first.why);
+  git("init", "-q");
+  git("-c", "user.name=check", "-c", "user.email=check@example.invalid", "commit", "-qm", "start", "--allow-empty");
+  await new Promise((resolve) => mcp.listen(0, "127.0.0.1", resolve));
+  fs.mkdirSync(path.join(root, ".agents"));
+  fs.writeFileSync(
+    path.join(root, ".agents", "mcp_config.json"),
+    JSON.stringify({ mcpServers: { "ef-harness": { serverUrl: `http://127.0.0.1:${mcp.address().port}/mcp`, headers: { Authorization: "Bearer check" } } } }),
+  );
+
+  const first = await turn({
+    prompt:
+      "Write add.mjs exporting a function add(a, b) that returns their sum, and add.test.mjs that checks it with node:assert. Only write and edit files; do not run any command. Then reply DONE.",
+  });
+  const made = show("task", first);
+  report(first.ok && made > 0 && fs.existsSync(path.join(root, "add.mjs")), "whole task writes its files", first.ok ? "" : first.why);
 
   if (first.id) {
-    const second = await turn({ mode: "plan", prompt: "Reply with the single word AGAIN.", conversation: first.id });
-    const same = second.id === first.id;
-    report(
-      second.ok && same && second.cacheRead > 0,
-      "resume with cache reads",
-      second.ok ? `${second.cacheRead} tokens read from cache${same ? "" : ", but a different conversation"}` : second.why,
-    );
+    const second = await turn({
+      conversation: first.id,
+      prompt: 'EF\'s checks rejected your work:\nadd("2", "3") must return 5, not "23".\nYour files are still in the folder. Fix them.',
+    });
+    const fixed = show("after the rejection", second);
+    report(second.ok && fixed > 0, "rejection is fixed in the same conversation", second.ok ? "" : second.why);
+    report(second.id === first.id && second.cached > 0, "the cache is reused", second.id === first.id ? `${second.cached} tokens read from cache` : "a different conversation");
   } else {
-    report(false, "resume with cache reads", "the first turn gave no conversation id");
+    report(false, "rejection is fixed in the same conversation", "the first turn gave no conversation id");
   }
-
-  const coding = await turn({
-    mode: "accept-edits",
-    prompt: "Create the file hello.txt in the current folder containing the word OK. Only write files; do not run any command. Then reply DONE.",
-  });
-  const written = fs.existsSync(path.join(root, "hello.txt"));
-  report(written && coding.ok, "coding turn writes a file", written ? (coding.ok ? "" : `file written, but ${coding.why}`) : coding.why);
-
-  const bad = await turn({ mode: "plan", prompt: "Reply READY.", model: "no-such-model" });
-  const refused = bad.exit !== 0 && /invalid model|unknown model/i.test(`${bad.result?.error ?? ""} ${bad.why}`);
-  report(refused, "bad model error", refused ? "" : bad.why);
+  console.log(`INFO  .agents/mcp_config.json ${mcpCalls > 0 ? "was read: agy called the MCP server" : "was NOT used: agy never called the MCP server"}`);
 } finally {
+  mcp.close();
+  mcp.closeAllConnections();
   try {
     fs.rmSync(root, { recursive: true, force: true });
   } catch {

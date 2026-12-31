@@ -225,25 +225,23 @@ describe.each(SUBSCRIPTION_CLI_IDS)("%s as a coding worker", (cliId) => {
   });
 });
 
-const RESUME_FLAG: Record<Exclude<SubscriptionCliId, "cursor">, (argv: string[]) => string | undefined> = {
+const RESUME_FLAG: Record<Exclude<SubscriptionCliId, "cursor" | "copilot">, (argv: string[]) => string | undefined> = {
   codex: (argv) => argv[argv.indexOf("resume") + 1],
   "claude-code": (argv) => argv[argv.indexOf("--resume") + 1],
-  copilot: (argv) => argv.find((a) => a.startsWith("--resume="))?.slice("--resume=".length),
   gemini: (argv) => argv[argv.indexOf("--resume") + 1],
   opencode: (argv) => argv[argv.indexOf("--session") + 1],
   antigravity: (argv) => argv[argv.indexOf("--conversation") + 1],
 };
 
-const GONE: Record<Exclude<SubscriptionCliId, "cursor">, string> = {
+const GONE: Record<Exclude<SubscriptionCliId, "cursor" | "copilot">, string> = {
   codex: "Error: thread/resume: thread/resume failed: no rollout found for thread id codex-1 (code -32600)",
   "claude-code": "No conversation found with session ID: claude-1",
-  copilot: "Error: No session, task, or name matched 'x'.",
   gemini: 'Error resuming session: Invalid session identifier "gemini-1".',
   opencode: "\u001b[91m\u001b[1mError: \u001b[0mSession not found",
   antigravity: "error: conversation agy-1 not found",
 };
 
-const resumable = SUBSCRIPTION_CLI_IDS.filter((id): id is Exclude<SubscriptionCliId, "cursor"> => id !== "cursor");
+const resumable = SUBSCRIPTION_CLI_IDS.filter((id): id is Exclude<SubscriptionCliId, "cursor" | "copilot"> => id !== "cursor" && id !== "copilot");
 
 const HISTORY = ["SYSTEM RULES", "[USER]\nfirst ask"];
 const LATER = [...HISTORY, "[ASSISTANT]\nDone.", "[USER]\nsecond ask"];
@@ -290,6 +288,19 @@ describe.each(resumable)("%s continues its conversation", (cliId) => {
   });
 });
 
+// `copilot -p --resume` compacts the history before the turn, so it gets the whole prompt every time.
+it("never resumes Copilot CLI", async () => {
+  const log = path.join(dir, "copilot-full.log");
+  const talk = (messages: string[]) =>
+    runCliTurn(request("copilot", { ...standIn("copilot", FIRST), STAND_IN_LOG: log }, { messages, prompt: messages.join("\n\n"), conversationKey: "full" }));
+  await talk(HISTORY);
+  const second = await talk(LATER);
+  expect(second.resumed).toBe(false);
+  expect(second.resume).toBeUndefined();
+  expect(logged(log)[1]!.stdin).toContain("first ask");
+  expect(logged(log)[1]!.argv.some((a) => a.startsWith("--resume"))).toBe(false);
+});
+
 describe("Antigravity CLI", () => {
   const onPath = async <T>(run: () => Promise<T>, env: Record<string, string>): Promise<T> => {
     const before = { ...process.env };
@@ -314,9 +325,8 @@ describe("Antigravity CLI", () => {
     expect(call!.argv).toEqual(expect.arrayContaining(["--mode", "accept-edits", "--model", "gemini-4-hydrogen-high"]));
     expect(call!.argv).not.toContain("--dangerously-skip-permissions");
     expect(call!.argv).not.toContain("--effort");
-    expect(CLI_COMMAND_CATALOG.antigravity.buildStructuredArgs({ model: "gemini-pro-orchestrator", effort: "low" })).toEqual(
-      expect.arrayContaining(["--mode", "plan", "--effort", "low"]),
-    );
+    // Planning turns are not coding tasks: refused before anything is started.
+    await expect(runCliTurn(request("antigravity", {}, { mode: "structured" }))).rejects.toThrow("only be used for coding whole tasks");
   });
 
   it("fails an empty answer, a bad model and a spent quota with their own class", async () => {
@@ -353,12 +363,20 @@ describe("Antigravity CLI", () => {
       brief: "Build the thing",
       writeScope: ["inside.txt"],
       connection: { model: "gpt-6.2-sol" },
+      mcp: { url: "http://127.0.0.1:9/mcp", bearerToken: "t" },
     } as unknown as ForeignRuntimeDispatchInput;
     await expect(dispatchForeignRuntimeAttempt(input)).rejects.toThrow("off until you turn it on");
     await onPath(
       async () => {
-        await dispatchForeignRuntimeAttempt({ ...input, antigravityOptIn: true });
-        await dispatchForeignRuntimeAttempt({ ...input, antigravityOptIn: true, brief: "Fix what failed" });
+        let conversation: { id: string; model: string } | null = null;
+        const run = (followUp: string) =>
+          dispatchForeignRuntimeAttempt({
+            ...input,
+            antigravityOptIn: true,
+            antigravity: { conversation, followUp, onConversation: (made) => (conversation = made) },
+          });
+        await run("");
+        await run("Fix what failed");
       },
       { ...standIn("antigravity", FIRST), STAND_IN_WRITE: "inside.txt", STAND_IN_LOG: log },
     );

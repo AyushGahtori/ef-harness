@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_MAX_WORKERS, ANTIGRAVITY_NOTICE } from "./cli-antigravity-policy.js";
 import { batchCommandArgs } from "@ef-harness/governor";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -396,7 +397,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       docsUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
     },
     promptDelivery: "stdin",
-    supportsResume: true,
+    // `-p --resume` compacts the history before the turn, which loses file contents and breaks the cache.
+    supportsResume: false,
     streamFormat: "text",
     buildStructuredArgs({ model, effort, compatFallback, resumeId, newConversationId, usageFilePath }) {
       const args = ["-s", ...copilotSessionArgs(compatFallback, resumeId, newConversationId, usageFilePath)];
@@ -587,12 +589,9 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     billingLabel: "Google AI Plan Quota (Opt-In)",
     authMode: "opt_in_cli",
     requiresOptIn: true,
-    policyNotice:
-      "Off until you turn it on. EF Harness runs your own unmodified Antigravity CLI (`agy`) and never reads its sign-in or signs in to Google itself. Google's FAQ permits running the CLI headless, also from another tool, but not using it as a raw model proxy for another agent loop or sharing your entitlements. Older Google forum replies were stricter. Google may restrict automated use and could limit or suspend your account: turning this on is at your own risk.",
+    policyNotice: ANTIGRAVITY_NOTICE,
     binaries: ["agy"],
     versionArgs: ["--version"],
-    // Shows the quota without using any, and fails when not signed in.
-    authStatusArgs: ["usage", "--output-format", "json"],
     loginCommand: {
       bin: "agy",
       args: [],
@@ -601,7 +600,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     defaultModel: "gemini-4-hydrogen-high",
     models: ANTIGRAVITY_MODELS,
     supportedEfforts: ["off", "low", "medium", "high", "max"],
-    defaultMaxConcurrency: 1,
+    defaultMaxConcurrency: ANTIGRAVITY_MAX_WORKERS,
     install: {
       // Google's install command is not confirmed here, so the terminal only says where to get it: nothing is run.
       windows: "Write-Host 'Install Antigravity CLI from antigravity.google, then click Refresh Probes.'",
@@ -917,12 +916,12 @@ export async function probeSubscriptionCli(
   let signedIn = options.brokerHasAuth === true;
   let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
 
-  if (authRes && id === "antigravity") {
-    const out = `${authRes.stdout}\n${authRes.stderr}`;
-    signedIn = authRes.exitCode === 0 && !/"status"\s*:\s*"ERROR"|not (?:signed|logged) in|sign in required|unauthenticated/i.test(out);
+  if (id === "antigravity") {
+    // The model list, not `agy usage`: EF does not poll the quota.
+    signedIn = listModelsRes !== null && listModelsRes.exitCode === 0 && parseAntigravityModelsOutput(listModelsRes.stdout).length > 0;
     authDetail = signedIn
-      ? "Signed in: `agy usage` shows your quota."
-      : "Installed, but `agy usage` did not answer as signed in. Click Open Login Terminal.";
+      ? "Signed in: `agy models` lists your models."
+      : "Installed, but `agy models` listed nothing. Click Open Login Terminal and sign in.";
   } else if (authRes) {
     if (id === "claude-code" && authRes.exitCode === 0) noteClaudeAuthStatus(authRes.stdout);
     const out = `${authRes.stdout}\n${authRes.stderr}`.trim();

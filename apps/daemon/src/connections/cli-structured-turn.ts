@@ -19,6 +19,7 @@ import {
   type CliFailureClass,
   type CliOutputRingBuffer,
 } from "./cli-output-log.js";
+import { ANTIGRAVITY_MAX_WORKERS, ANTIGRAVITY_PLANNING_REFUSAL } from "./cli-antigravity-policy.js";
 
 /**
  * Runs a headless structured turn (Discovery, Research, Architecture, Feature Planning, Task Authoring,
@@ -75,6 +76,10 @@ export interface CliTurnRequest {
   /** Optional override for unit tests with fake CLI executables. */
   readonly binaryOverride?: string | undefined;
   readonly outputLog?: CliOutputRingBuffer | undefined;
+  /** The CLI's conversation id, as soon as it says it: a crash can then be continued. */
+  readonly onConversation?: ((conversationId: string) => void) | undefined;
+  /** A tool the CLI started by itself (Antigravity). */
+  readonly onToolStep?: ((step: { readonly name: string; readonly parameters: Record<string, unknown> }) => void) | undefined;
   readonly onProgressDelta?: (delta: {
     readonly textDelta: string;
     readonly outputDelta?: string;
@@ -125,6 +130,8 @@ export class CliTurnError extends Error {
   billedCostUsd = 0;
   /** The conversation that was to be resumed no longer exists. */
   conversationGone = false;
+  /** The conversation the failed turn ran in, when the CLI said. */
+  conversationId: string | undefined;
 
   constructor(input: {
     readonly message: string;
@@ -229,7 +236,15 @@ export function classifyCliFailure(input: {
 
   // Antigravity's own words. Scoped to it: other CLIs' transcripts may say the same of the work.
   if (/^agy\b/.test(input.loginCmd) && !input.timedOut && !input.interactiveHang) {
-    if (/resource_exhausted|out of quota|quota (?:is )?(?:exceeded|exhausted|reached)|exhausted your [^\n]{0,40}quota/.test(lower)) {
+    // Google refusing the account is never retried.
+    if (/\b403\b|permission[_ ]denied|terms of service|account[^\n]{0,40}(?:suspended|disabled|banned)|violat/.test(lower)) {
+      return {
+        failureClass: "account_refused",
+        hint: `Google refused this request for your account. EF has stopped using ${input.cliDisplayName}. Check your account with Google, or choose another AI for Workers.`,
+        retryAfterMs: null,
+      };
+    }
+    if (/resource_exhausted|out of quota|quota (?:is )?(?:exceeded|exhausted|reached)|exhausted your [^\n]{0,40}quota|\b429\b|rate limit|too many requests/.test(lower)) {
       return {
         failureClass: "quota_exhausted",
         hint: `${input.cliDisplayName} hit its plan allowance limit. Switch to another connection in EF Center → Connections or wait for reset.`,
@@ -371,7 +386,9 @@ function parseAntigravityEvent(obj: Record<string, unknown>): ParsedLine | null 
       ...(answering ? { textDelta: step.text_delta as string } : {}),
       // A step reports its own usage, so a turn is the sum of its steps.
       ...(step.usage ? { stepUsage: { key: String(step.step_index ?? ""), usage: antigravityUsage(step.usage) } } : {}),
-      ...(typeof step.tool_name === "string" && step.state === "ACTIVE" ? { thinkingDelta: `Using ${step.tool_name}\n` } : {}),
+      ...(typeof step.tool_name === "string" && step.state === "ACTIVE"
+        ? { thinkingDelta: `Using ${step.tool_name}\n`, toolStep: { name: step.tool_name, parameters: asObject(asObject(step.tool_info).parameters) } }
+        : {}),
     };
   }
   // The `result` event, or the same envelope on its own. Its usage is the whole conversation's.
@@ -393,6 +410,7 @@ interface ParsedLine {
   readonly conversationUsage?: CliTurnUsage;
   /** The CLI reported success and said nothing. */
   readonly emptyAnswer?: boolean;
+  readonly toolStep?: { readonly name: string; readonly parameters: Record<string, unknown> };
   readonly textDelta?: string;
   readonly thinkingDelta?: string;
   readonly finalResult?: string;
@@ -788,6 +806,7 @@ async function executeSingleAttempt(
         if (settled) return;
         settled = true;
         error.listCostUsd = listCostUsd;
+        error.conversationId = conversationId;
         cleanupTimers();
         killProcessTree(child.pid);
         log.finishRun(runId, {
@@ -909,7 +928,11 @@ async function executeSingleAttempt(
             cachedInputTokens: Math.max(usage.cachedInputTokens, parsed.usage.cachedInputTokens ?? 0),
           };
         }
-        if (parsed.conversationId !== undefined) conversationId = parsed.conversationId;
+        if (parsed.conversationId !== undefined && parsed.conversationId !== conversationId) {
+          conversationId = parsed.conversationId;
+          request.onConversation?.(conversationId);
+        }
+        if (parsed.toolStep) request.onToolStep?.(parsed.toolStep);
         if (parsed.stepUsage) stepUsage.set(parsed.stepUsage.key, parsed.stepUsage.usage);
         if (parsed.conversationUsage) conversationUsage = parsed.conversationUsage;
         if (parsed.emptyAnswer) emptyAnswer = true;
@@ -1037,7 +1060,8 @@ async function executeSingleAttempt(
           const classified = classifyCliFailure({
             exitCode,
             // The CLI's own words when it gave them: the transcript may quote "401" or "rate limit" from the work itself.
-            stdout: said ?? rawStdout,
+            // Antigravity's steps quote the work itself, so only what is not a step speaks for it.
+            stdout: said ?? (request.cliId === "antigravity" ? rawStdout.split("\n").filter((line) => !line.includes('"step_update"')).join("\n") : rawStdout),
             stderr: rawStderr,
             timedOut,
             interactiveHang,
@@ -1202,6 +1226,15 @@ function remember(request: CliTurnRequest, result: CliTurnResult): void {
  */
 export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult> {
   const spec = CLI_COMMAND_CATALOG[request.cliId];
+  // The one door every CLI turn goes through: see `cli-antigravity-policy.ts`.
+  if (request.cliId === "antigravity" && request.mode !== "worker") {
+    throw new CliTurnError({
+      message: ANTIGRAVITY_PLANNING_REFUSAL,
+      failureClass: "account_refused",
+      hint: ANTIGRAVITY_PLANNING_REFUSAL,
+      runId: `cli-antigravity-refused-${Date.now().toString(36)}`,
+    });
+  }
   const effectivePath = await buildRefreshedEnvPath();
   const resolvedBinary =
     request.binaryOverride ?? (await resolveCliBinary(spec.binaries, effectivePath));
@@ -1218,7 +1251,9 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
 
   const release = await acquireCliSlot(
     request.cliId,
-    request.maxConcurrency ?? spec.defaultMaxConcurrency,
+    request.cliId === "antigravity"
+      ? Math.min(ANTIGRAVITY_MAX_WORKERS, request.maxConcurrency ?? spec.defaultMaxConcurrency)
+      : (request.maxConcurrency ?? spec.defaultMaxConcurrency),
     request.signal,
   );
 

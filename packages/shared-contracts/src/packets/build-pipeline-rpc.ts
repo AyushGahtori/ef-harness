@@ -198,7 +198,7 @@ export type RuntimeSessionSummary = z.infer<typeof RuntimeSessionSummarySchema>;
 export const RuntimeSnapshotSectionSchema = z
   .object({
     // Every runtime the backend can pick. Reporting a foreign tool as "worker-loop" told people EF was coding itself.
-    activeRuntime: z.enum(["opencode", "codex", "copilot", "cursor", "claude-code", "gemini", "worker-loop", "none"]),
+    activeRuntime: z.enum(["opencode", "codex", "copilot", "cursor", "claude-code", "gemini", "antigravity", "worker-loop", "none"]),
     fallbackActive: z.boolean(),
     fallbackNotice: noteSchema.nullable(),
     binaryPath: pathSchema.nullable(),

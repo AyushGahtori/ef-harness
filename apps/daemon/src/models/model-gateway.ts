@@ -1,4 +1,5 @@
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import { ANTIGRAVITY_NEEDS_PLANNER, ANTIGRAVITY_PLANNING_REFUSAL } from "../connections/cli-antigravity-policy.js";
 import { runStopSignal } from "../pipeline/run-stop.js";
 import crypto from "node:crypto";
 import type { TelemetryDb } from "@ef-harness/db";
@@ -1362,6 +1363,10 @@ export class ModelGateway {
       const configuredRoute = this.resolveConfiguredRouteForRole(role);
       const allowPaidFallback = readConnectionRouting(this.connectionsCtx?.broker).allowPaidFallback === true;
 
+      // Antigravity takes whole coding tasks only (never a single step), so no role is answered by it, and no paid key stands in.
+      if (configuredRoute?.kind === "cli" && configuredRoute.id === "antigravity") {
+        throw new ModelGatewayError(role === "worker" ? ANTIGRAVITY_PLANNING_REFUSAL : ANTIGRAVITY_NEEDS_PLANNER, "unsupported_provider");
+      }
       if (configuredRoute && configuredRoute.kind === "cli" && isSubscriptionCliId(configuredRoute.id)) {
         try {
           return await this.completeRoleTurnViaCli(role, rawInput, input, configuredRoute, promptVersion, turnAbort.signal);

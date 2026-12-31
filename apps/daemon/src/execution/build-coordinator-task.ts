@@ -1,5 +1,9 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
+import { antigravityBuild, antigravityChosenForWorkers, antigravityFollowUp, readAntigravityConversation, refuseAntigravity, saveAntigravityConversation } from "./antigravity-build.js";
+import { CliTurnError } from "../connections/cli-structured-turn.js";
+import { readConnectionRouting } from "../connections/routing-settings.js";
+import type { ForeignRuntimeKey } from "./foreign-runtime-registry.js";
 import { testFileOf } from "@ef-harness/planner";
 import { repoProfile } from "@ef-harness/brownfield";
 import { decideRetryRecovery } from "./retry-recovery.js";
@@ -190,7 +194,8 @@ export async function runSingleTask(
   }
   const baseCommitSha = base.sha;
   const branchName = `harness/t/${task.taskId}/${attemptId}`;
-  const slotName = `wt-${task.taskId}-${attemptId}`;
+  // Antigravity's conversation names its files by path, so its tries of one task use one folder.
+  const slotName = probe.activeRuntime === "antigravity" ? `wt-${task.taskId}-agy` : `wt-${task.taskId}-${attemptId}`;
 
   await governor.admitThinking(task.taskId);
   const slotToken: portabilityBroker.SlotToken | null = self.opts.multiProjectBroker
@@ -404,13 +409,36 @@ export async function runSingleTask(
       bearerToken: mcpLease.bearerToken,
     };
 
-    // A local or subscription model is reached by EF's own worker only.
-    if (probe.activeRuntime !== "worker-loop" && target.kind !== "local" && target.kind !== "subscription") {
+    // A local or subscription model is reached by EF's own worker only. Antigravity is the other way round: it is
+    // never one step of EF's worker, so it takes the whole task itself.
+    const antigravity = target.kind === "subscription" && target.id === "antigravity";
+    if (antigravity || (probe.activeRuntime !== "worker-loop" && probe.activeRuntime !== "antigravity" && target.kind !== "local" && target.kind !== "subscription")) {
+      const foreignRuntime: ForeignRuntimeKey = antigravity ? "antigravity" : (probe.activeRuntime as ForeignRuntimeKey);
+      const stopped = antigravity ? antigravityBuild(self).refused : null;
+      if (stopped !== null) {
+        return holdForModel(self, runtime, task.taskId, { reason: "antigravity_stopped", scope: "build", message: stopped });
+      }
       if (probe.activeRuntime === "opencode") {
         fs.mkdirSync(configDir, { recursive: true });
       }
-      const dispatched = await dispatchForeignRuntimeAttempt({
-        runtime: probe.activeRuntime,
+      let dispatched: Awaited<ReturnType<typeof dispatchForeignRuntimeAttempt>>;
+      try {
+        dispatched = await dispatchForeignRuntimeAttempt({
+        runtime: foreignRuntime,
+        ...(antigravity
+          ? {
+              antigravityOptIn: antigravityChosenForWorkers(self),
+              antigravity: {
+                conversation: readAntigravityConversation(runtime, task.taskId),
+                followUp: antigravityFollowUp(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId)),
+                maxConcurrency: self.opts.getBroker() ? readConnectionRouting(self.opts.getBroker()!).connectionDefaults["cli:antigravity"]?.maxConcurrency : undefined,
+                signal: AbortSignal.any([self.stopSignal(), antigravityBuild(self).abort.signal]),
+                onConversation: (conversation: { readonly id: string; readonly model: string }) => saveAntigravityConversation(runtime, task.taskId, conversation),
+                onToolStep: (model: string, name: string, args: Record<string, unknown>) =>
+                  self.opts.onToolCall?.({ taskId: task.taskId, model, name, args }),
+              },
+            }
+          : {}),
         attemptId,
         taskId: task.taskId,
         worktreePath,
@@ -426,7 +454,7 @@ export async function runSingleTask(
         ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
         packageInstallAllowed: runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed",
         onBilled: (spend) =>
-          recordReportedSpend(runtime, { featureId: task.featureId, taskId: task.taskId, tool: String(probe.activeRuntime), model: connection.model, at: self.now() }, spend),
+          recordReportedSpend(runtime, { featureId: task.featureId, taskId: task.taskId, tool: foreignRuntime, model: connection.model, at: self.now() }, spend),
         onOpenCodeAdapter: (created) => {
           adapterRef.current = created;
           self.activeAdapters.add(created);
@@ -453,7 +481,27 @@ export async function runSingleTask(
           });
           self.recordOpenCodeSessionId(runtime.stateDb, attemptId, sid, mode);
         },
-      });
+        });
+      } catch (error) {
+        if (!antigravity) throw error;
+        if (self.stopped || self.paused) {
+          return { taskId: task.taskId, outcome: "held" };
+        }
+        const said = error instanceof Error ? error.message : String(error);
+        const kind = error instanceof CliTurnError ? error.failureClass : null;
+        // Google's quota or refusal ends it for this build: no retry, and the owner is told why.
+        if (kind === "quota_exhausted" || kind === "account_refused" || kind === "auth_required" || kind === "binary_not_found") {
+          refuseAntigravity(self, `EF stopped using Antigravity for this build. ${said}`);
+        }
+        const refused = antigravityBuild(self).refused;
+        if (refused !== null) {
+          return holdForModel(self, runtime, task.taskId, { reason: "antigravity_stopped", scope: "build", message: refused });
+        }
+        self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", said);
+        self.retryFeedback.set(task.taskId, said);
+        self.emit([{ type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "worker_error", detail: said } }]);
+        return { taskId: task.taskId, outcome: tried <= 1 ? "retry" : "failed" };
+      }
       sessionId = dispatched.sessionId;
 
       if (adapterRef.current !== null && sessionId !== null) {
@@ -490,7 +538,7 @@ export async function runSingleTask(
             brief: compiledBrief,
             writeScope: task.writeScope,
             baseCommitSha,
-            runtimeMode: probe.activeRuntime,
+            runtimeMode: foreignRuntime,
             sessionId,
             ...(inspected.childEnv !== undefined ? { childEnv: inspected.childEnv } : {}),
           });
@@ -504,7 +552,7 @@ export async function runSingleTask(
           brief: compiledBrief,
           writeScope: task.writeScope,
           baseCommitSha,
-          runtimeMode: probe.activeRuntime,
+          runtimeMode: foreignRuntime,
           sessionId,
         });
       }
@@ -1000,6 +1048,7 @@ export async function runSingleTask(
       },
     ]);
     keepBranch = true;
+    if (probe.activeRuntime === "antigravity") saveAntigravityConversation(runtime, task.taskId, null);
     self.retryFeedback.delete(task.taskId);
     self.failureMemory.delete(task.taskId);
     self.attemptBranches.retain(task.featureId, branchName);

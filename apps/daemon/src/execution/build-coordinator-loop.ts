@@ -1,5 +1,6 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
+import { resetAntigravityBuild } from "./antigravity-build.js";
 import { builtAppState } from "@ef-harness/shared-contracts";
 import { META_APP_STATE } from "../bootstrap/snapshot-sections.js";
 import { readBuildCrew } from "./build-crew.js";
@@ -89,6 +90,7 @@ async function runClaimedBuild(
   runtime: ActiveProjectRuntime,
   options: BuildRunOptions,
 ): Promise<BuildRunResult> {
+  resetAntigravityBuild(self);
   const probe = await self.probeRuntime(options.binaryPath, runtime, {
     ...(options.preferredRuntime !== undefined
       ? { preferredRuntime: options.preferredRuntime }

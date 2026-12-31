@@ -346,12 +346,28 @@ export async function runGitHubCopilotTurn(
   const model = input.model && input.model !== "default" ? input.model : "claude-sonnet-5.6";
   const mappedEffort = mapCopilotReasoningEffort(input.effort);
 
-  const sendRequest = async (includeEffort: boolean): Promise<Response> => {
+  // Copilot bills by token. These are the cache fields its own clients send, each only to the family that knows it.
+  const family = /^claude-/.test(model) ? "claude" : /^(?:gpt-|o\d|codex)/.test(model) ? "openai" : null;
+  const cacheKey = family === "openai" && input.cacheKey ? `${promptCacheKeyOf(input.cacheKey)}:${model}` : undefined;
+  const marked = new Set<number>();
+  if (family === "claude") {
+    // The instructions, the end of what a later call repeats, and the end of this request.
+    marked.add(input.messages.map((m) => m.role).lastIndexOf("system"));
+    marked.add((input.stableMessageCount ?? 0) - 1);
+    marked.add(input.messages.length - 1);
+  }
+
+  const sendRequest = async (includeEffort: boolean, includeCache: boolean): Promise<Response> => {
     const body: Record<string, unknown> = {
       model,
-      messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: input.messages.map((m, index) => ({
+        role: m.role,
+        content: m.content,
+        ...(includeCache && marked.has(index) ? { copilot_cache_control: { type: "ephemeral" } } : {}),
+      })),
       stream: false,
     };
+    if (includeCache && cacheKey !== undefined) body.prompt_cache_key = cacheKey;
     if (includeEffort && mappedEffort) {
       body.reasoning_effort = mappedEffort;
     }
@@ -371,12 +387,16 @@ export async function runGitHubCopilotTurn(
     });
   };
 
-  let res = await sendRequest(Boolean(mappedEffort));
-  // If the selected Copilot model does not accept `reasoning_effort`, retry cleanly without it.
-  if (res.status === 400 && mappedEffort) {
+  let includeEffort = Boolean(mappedEffort);
+  let includeCache = cacheKey !== undefined || marked.size > 0;
+  let res = await sendRequest(includeEffort, includeCache);
+  // A field the server does not accept is left out and the request sent again, once for each.
+  while (res.status === 400 && (includeEffort || includeCache)) {
     const errBody = await res.text().catch(() => "");
-    if (/reasoning_effort|unsupported_parameter|unknown/i.test(errBody)) {
-      res = await sendRequest(false);
+    if (includeCache && /prompt_cache_key|copilot_cache_control/i.test(errBody)) {
+      includeCache = false;
+    } else if (includeEffort && /reasoning_effort|unsupported_parameter|unknown/i.test(errBody)) {
+      includeEffort = false;
     } else {
       throw new NativeOAuthTurnError(
         `GitHub Copilot rejected model "${model}" (HTTP 400): ${errBody.slice(0, 220)}`,
@@ -384,6 +404,7 @@ export async function runGitHubCopilotTurn(
         `Choose a different model on the GitHub Copilot card (for example claude-sonnet-5.6 or gpt-6.2-sol).`,
       );
     }
+    res = await sendRequest(includeEffort, includeCache);
   }
 
   if (res.status === 401 || res.status === 403) {
