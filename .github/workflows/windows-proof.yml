@@ -92,6 +92,10 @@ jobs:
           git init -q ../ef-harness-app
           git -C ../ef-harness-app fetch -q --depth 1 https://github.com/anomalyco/opencode 891bb1ba27226896e237752663fa4d9e5067ed1d
           git -C ../ef-harness-app checkout -q FETCH_HEAD
+      # A release is built from the patched copy, and one release test verifies that copy as a whole.
+      - name: Apply EF's patches to the upstream copy
+        if: matrix.shard == 'release'
+        run: node scripts/opencode-fork/apply-patches.mjs --target ../ef-harness-app
       # The plugin's release tests run in the stock OpenCode. The hash is the one spikes/opencode-fusion/REPORT.md records.
       - name: Fetch the stock OpenCode v2.4.5
         if: matrix.shard == 'release'
