@@ -419,6 +419,15 @@ async function doInCenter(what: string, script: string): Promise<void> {
 const press = (label: string): string =>
   `(() => { const button = [...document.querySelectorAll("button, a, [role=tab]")].find((item) => item.textContent.trim() === ${JSON.stringify(label)} && !item.disabled); if (!button) return "no button ${label}"; button.click(); return "ok"; })()`;
 
+/** The Project limit field of the Models & Budget page. The card of a waiting build can show another one. */
+const LIMIT = `document.querySelector('[data-panel="models"] [data-budget="budget.setCap"]')`;
+const typeLimit = (dollars: number): string =>
+  `(() => { const field = ${LIMIT}; if (!field) return "no Project limit box: " + document.body.innerText.slice(0, 600); const input = field.querySelector("input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "${String(dollars)}"); input.dispatchEvent(new Event("input", { bubbles: true })); return "ok"; })()`;
+const PRESS_SAVE = `(() => { const save = [...(${LIMIT}?.querySelectorAll("button") ?? [])].find((item) => item.textContent.trim() === "Save"); if (!save || save.disabled) return save ? "Save is off" : "no Save button"; save.click(); return "ok"; })()`;
+/** The limit is the first figure beside the name; the spend after it must not be taken for it. */
+const limitShown = (dollars: number): string =>
+  `(() => { const facts = ${LIMIT}?.querySelector(".ef-budget-facts"); return facts?.querySelector("span")?.textContent === "$${dollars.toFixed(2)}" ? "ok" : "shown: " + (facts?.textContent ?? "no field"); })()`;
+
 /** Types a Project limit on the Models & Budget page and saves it, as a person does; a raise is confirmed. */
 async function setProjectLimit(dollars: number): Promise<void> {
   // With the side panel closed, the parked notice has the button that opens it.
@@ -434,15 +443,12 @@ async function setProjectLimit(dollars: number): Promise<void> {
     await doInCenter("open System", press("System"));
     await doInCenter("open Models & Budget", press("Models & Budget"));
   }
-  await doInCenter(
-    "type the limit",
-    `(() => { const label = [...document.querySelectorAll("label")].find((item) => item.textContent.includes("Project limit")); if (!label) return "no Project limit box: " + document.body.innerText.slice(0, 600); const input = label.querySelector("input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "${String(dollars)}"); input.dispatchEvent(new Event("input", { bubbles: true })); label.parentElement.querySelector("button").setAttribute("data-smoke", "save"); return "ok"; })()`,
-  );
+  await doInCenter("type the limit", typeLimit(dollars));
   await pause(500);
-  await doInCenter("press Save", `(() => { document.querySelector('[data-smoke="save"]').click(); return "ok"; })()`);
+  await doInCenter("press Save", PRESS_SAVE);
   await pause(1_000);
   await inCenter(press("Raise it"));
-  await doInCenter("see the new limit", `document.body.innerText.includes("Project limit: $${dollars.toFixed(2)}") ? "ok" : document.body.innerText.slice(0, 600)`);
+  await doInCenter("see the new limit", limitShown(dollars));
 }
 
 /** Sends a slash command from the composer. */
