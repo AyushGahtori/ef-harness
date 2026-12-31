@@ -29,41 +29,29 @@ Windows runs on GitHub: `windows-start` passed on `51d52194`, `windows-walk` pas
 
 ### 1. Get `windows-proof` green
 
-Failures of run 52963539816. Job logs: `gh api repos/AyushGahtori/ef-harness/actions/jobs/<id>/logs`.
+Full run 53018194721 on `0816e004`: 15 of 19 jobs passed, among them `desktop-smoke` (step 9), `speed`, `sandbox-guard`,
+`installer` and `whole-path`. The four that failed had three causes, all fixed since:
 
-- **EPERM when a test deletes its temporary folder.** Files are still open. `openHarnessDatabases`
-  (`apps/daemon/src/bootstrap/databases.ts`) also opens `readers`, which these tests never close:
-  `tests/execution/antigravity-build`, `tests/pipeline/plan-checks-connected`, `tests/execution/dependency-grant`,
-  `tests/execution/spec-critic-landing` (all `apps/daemon`, `.system.test.ts`). `plan-checks-connected` also leaves
-  `steering-focus.sqlite` and `job-objects.sqlite` open (`src/canvas/session.ts`). After a build the project's
-  `telemetry.db` was open; `de934f31` fixed the final audit, but `src/execution/antigravity-job.ts` creates a check
-  sandbox and seems never to close it. To prove a fix on Linux, list `/proc/self/fd` links into the folder just before
-  the deletion: there must be none.
-- **Desktop check, step 9** (`tests/system/fused-app.smoke.system.test.ts`, `setProjectLimit`): it looks for a label
-  with "Project limit". The new field is `[data-budget="budget.setCap"]` (`dashboard/BudgetField.tsx`). Steps 10–12
-  wait for it.
-- **30 s time limits**: `spec-critic-landing` and `old-plan-setup.system.test.ts`. Find where the time goes first.
-- **`tests/replay/swipematch-replay.system.test.ts`**: plan score 7.857 against 8, also on Linux and older than this
-  branch's work. Find the lost item. Do not lower the 8.
-- **Speed**: see 2.
-- Fixed in `de934f31` but not yet run on Windows: `event-coverage`, `direct-deletes`, `launch-words`,
-  `m4-worker-loop-adapters-pacing`.
-- Known and unrelated: `compile-cache.system.test.ts` fails on Node's wording on Linux.
+- **EPERM when a test deletes its folder.** Real leaks are closed (`fe79489f`). The rest was Node 24, which ignores
+  `maxRetries` of `rmSync`: the test kit now makes it work (`honourRemoveRetries`, `packages/test-kit/src/temp.ts`).
+- **`guard-retry`** left a database open; **`combination-repository`** wrote each table in its own transaction.
+- **`spec-critic-landing` over 30 s.** The first build went from 29.6 s to 17.2 s, alone on the machine: fewer git
+  starts, the sandbox questions and the folder helper start beside the build, no PowerShell for an answer that cannot
+  matter. The limit is unchanged.
 
-Then start a new full run on this branch and fix what it finds. It is also the first full run of the low guard, which
-the experiment did not try with the product's protection of `node_modules`.
+Next: read full run 53026064296 on `44d7aa9b` and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
+when that file changes.
 
-### 2. Faster start
+Release tests under `apps/daemon/tests/bug-gate` are in no Windows group. Two had failed since `51d52194` without anyone
+seeing it (the stand-in model misread the append-only prompt; fixed). Run them before a release.
 
-The shipped backend starts in 899 ms (median) on GitHub's Windows machine. The budget is 800 ms: do not raise it.
-Unfinished, untested work is in `f1e857f3`, taken out by `96aba0eb`. To go on: `git revert --no-commit 96aba0eb`.
+Known and unrelated: `compile-cache.system.test.ts` fails on Node's wording on Linux.
 
-- Print a figure per phase in `slo-shipped-backend-start.release.test.ts`.
-- The boot record and the start-time query must begin before the rest of the bundle loads.
-- `listening` must not wait for the start-time query (WMI, about 760 ms on a PC). Keep every lock rule: a second backend
-  is still refused.
-- `slo-startup-ipc` and `perf-scale-certification` time a PowerShell lock (1.4–1.7 s). Find out whether the shipped
-  backend uses it at all, and what the tests should measure.
+### 2. Faster start: done
+
+625 ms (median of 7) on GitHub's Windows machine, budget 800 ms. TypeScript and axe-core load when first used
+(`apps/daemon/scripts/lazy-packages.mjs`). `slo-startup-ipc` and `perf-scale-certification` now time the shipped backend:
+it does not contain the pipe server and PowerShell lock they timed before.
 
 ### 3. Prove Antigravity
 
@@ -79,17 +67,16 @@ cumulative.
 
 - On the user's PC, after asking: `node scripts/dev/agy-live-check.mjs --planning`. It failed once on the doubled
   answer, which `dba1744c` fixes; the repeat never ran. The coding check without the option passed.
-- In the cloud: one continuous run with the stand-in as the only connection, from description to completed build. Until
-  now planning and building passed separately.
-- Start a new conversation without an error when a saved one cannot be continued after a restart, and remove EF's own
-  `ef-agy-answer-*` folders on exit.
+- Done in the cloud, on Linux and Windows: one continuous run with the stand-in as the only connection, from idea to
+  finished app (`apps/daemon/tests/bug-gate/antigravity-only.system.test.ts`). The answers are scripted, so it proves
+  EF's side only. A lost conversation starts again in full, and EF's `ef-agy-answer-*` folders are removed.
 - Limits today: text only, no pictures; no new packages during a merge.
 - Last: one full build in the real app with only Antigravity connected.
 
 Code: `apps/daemon/src/connections/cli-antigravity-policy.ts` (warning, stop rules), `cli-command-catalog.ts`,
 `cli-structured-turn.ts`, `apps/daemon/src/execution/antigravity-{build,job}.ts`.
 
-### 4. Cute ocean theme (approved idea, not started)
+### 4. Cute ocean theme (approved idea, pictures of two screens shown, waiting for the owner's answer)
 
 The Reef is the style guide: pixel art, round creatures with helmets, soft glows, coral, bubbles, one sign and colour
 per state. See `docs/plans/REEF-SWARM-SPEC.md`, `docs/plans/owner/EF_BRAND_PLAN.md` (Inko and the Deep Sea theme) and
