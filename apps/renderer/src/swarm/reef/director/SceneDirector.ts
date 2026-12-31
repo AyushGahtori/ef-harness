@@ -26,7 +26,7 @@ import {
 } from "../fx/bubbleLayout.js";
 import { BoundedPool } from "../fx/pool.js";
 import { POP_MS } from "../render/motion.js";
-import { BENCHES, BOTTLE_MOUTH, DOCK_SLOTS, PAD, firstFreeBench, pickDock, standbySlot, type Point } from "../layout/slots.js";
+import { DEFAULT_LAYOUT, firstFreeBench, pickDock, type Point, type StageLayout } from "../layout/slots.js";
 import {
   bobOffsetPx,
   orbArcPath,
@@ -75,8 +75,6 @@ export const POOL_CAPS = { ambientBubbles: 30, glyphs: 12, confetti: 40, sparkle
 /** Plankton flecks drift up through the water: a new one every PLANKTON_EVERY_MS, each living PLANKTON_TTL_MS. */
 const PLANKTON_EVERY_MS = 700;
 const PLANKTON_TTL_MS = 6_000;
-/** Glyphs rise from just above the bottle's base. */
-const GLYPH_SPAWN_Y = 90;
 
 export interface BubbleRequest {
   readonly id: string;
@@ -153,6 +151,9 @@ export interface WorkerSnapshot {
   readonly dimmed: boolean;
   readonly sleepingZ: boolean;
   readonly waitingOn: string | null;
+  /** The store's status and current verb, for the desk's sign. Absent in hand-made snapshots. */
+  readonly status?: TruthWorker["status"];
+  readonly verb?: ActionVerb | null;
   readonly handoffBeatId: HandoffBeatId | null;
   readonly handoffProgress: number;
   readonly poofCount: number;
@@ -263,9 +264,50 @@ export class SceneDirector {
   private fillFrom = 0;
   private fillStartMs = 0;
   private nextId = 1;
+  private layout: StageLayout;
 
-  constructor(options: { readonly random?: RandomSource } = {}) {
+  constructor(options: { readonly random?: RandomSource; readonly layout?: StageLayout } = {}) {
     this.rng = options.random ?? createRng(1);
+    this.layout = options.layout ?? DEFAULT_LAYOUT;
+  }
+
+  /** The stage changed shape: every worker sits down at its desk's new place, and trips in flight are dropped. */
+  setLayout(layout: StageLayout): void {
+    if (layout === this.layout) return;
+    this.layout = layout;
+    this.clearTransientFx();
+    for (const [id, actor] of [...this.actors.entries()]) {
+      if (actor.phase === "despawning" || actor.phase === "gone") {
+        this.actors.delete(id);
+        continue;
+      }
+      if (actor.phase === "standby") continue;
+      actor.queue.length = 0;
+      actor.dirtySinceMs = null;
+      actor.path = null;
+      actor.dockSlot = null;
+      actor.handoffStartMs = null;
+      actor.reverseStartMs = null;
+      if (actor.benchIndex === null) continue;
+      const seat = this.seatOf(actor.benchIndex);
+      actor.x = actor.targetX = seat.x;
+      actor.y = actor.targetY = seat.y;
+      actor.phase = phaseForTruth(actor.truth.status);
+    }
+    this.promoteStandby(this.nowMs);
+  }
+
+  private bench(index: number): StageLayout["benches"][number] {
+    return this.layout.benches[index]!;
+  }
+
+  private seatOf(index: number): Point {
+    return this.bench(index).seat;
+  }
+
+  /** Where a queued worker waits: the bottom-left corner. It is not drawn; the coordinator's label counts it. */
+  private door(): Point {
+    return { x: 8, y: this.layout.height - 18 };
   }
 
   setHoveredWorker(workerId: string | null): void {
@@ -352,12 +394,12 @@ export class SceneDirector {
     }
     if (nowMs - this.lastAmbientMs >= 450) {
       this.lastAmbientMs = nowMs;
-      this.spawnParticle(this.ambientBubbles, "bubble", Math.round(24 + this.rng() * 432), 264, "o", "muted", nowMs, 4_000, "evictOldest");
+      this.spawnParticle(this.ambientBubbles, "bubble", Math.round(24 + this.rng() * (this.layout.width - 48)), this.layout.height - 6, "o", "muted", nowMs, 4_000, "evictOldest");
     }
     if (nowMs - this.lastPlanktonMs >= PLANKTON_EVERY_MS) {
       this.lastPlanktonMs = nowMs;
-      const x = Math.round(16 + this.rng() * 448);
-      const y = Math.round(40 + this.rng() * 200);
+      const x = Math.round(16 + this.rng() * (this.layout.width - 32));
+      const y = Math.round(this.layout.height * (0.15 + this.rng() * 0.75));
       this.spawnParticle(this.plankton, "plankton", x, y, "", "muted", nowMs, PLANKTON_TTL_MS, "evictOldest");
     }
 
@@ -375,6 +417,36 @@ export class SceneDirector {
         this.actors.delete(id);
         this.promoteStandby(nowMs);
       }
+    }
+    this.seatBusyStandby(nowMs);
+  }
+
+  /**
+   * A run can have more workers than desks, and finished ones keep theirs until they are removed. A queued worker
+   * with work in hand takes the desk of a finished one, so the desks always show what is happening now.
+   */
+  private seatBusyStandby(nowMs: number): void {
+    const busy = (s: TruthWorker["status"]): boolean => s === "working" || s === "waiting" || s === "error";
+    for (const waiting of this.actors.values()) {
+      if (waiting.phase !== "standby" || !busy(waiting.truth.status)) continue;
+      const rested = [...this.actors.values()].find(
+        (a) => a.benchIndex !== null && (a.phase === "done" || a.phase === "sleeping") && (a.truth.status === "done" || a.truth.status === "sleeping"),
+      );
+      if (rested === undefined) return;
+      const bench = rested.benchIndex!;
+      const seat = this.seatOf(bench);
+      rested.benchIndex = null;
+      rested.phase = "standby";
+      rested.standbyIndex = waiting.standbyIndex;
+      rested.bubble = null;
+      rested.queue.length = 0;
+      waiting.standbyIndex = null;
+      waiting.benchIndex = bench;
+      waiting.phase = phaseForTruth(waiting.truth.status);
+      waiting.phaseStartMs = nowMs;
+      waiting.x = waiting.targetX = seat.x;
+      waiting.y = waiting.targetY = seat.y;
+      if (waiting.truth.actionVerb !== null) waiting.bubble = this.makeActionBubble(waiting.truth.id, waiting.truth.actionVerb, waiting.truth.actionObject ?? "");
     }
   }
 
@@ -419,6 +491,8 @@ export class SceneDirector {
         dimmed: actor.phase === "idle" || actor.phase === "sleeping",
         sleepingZ: actor.phase === "sleeping",
         waitingOn: actor.truth.waitingOn,
+        status: actor.truth.status,
+        verb: actor.truth.actionVerb,
         handoffBeatId,
         handoffProgress,
         poofCount: actor.poofCount,
@@ -470,12 +544,12 @@ export class SceneDirector {
       const bench = firstFreeBench(taken);
       if (bench !== null) {
         taken.add(bench);
-        const actor = this.makeActor(w, phaseForTruth(w.status), bench, null, BENCHES[bench]!.seat, nowMs);
+        const actor = this.makeActor(w, phaseForTruth(w.status), bench, null, this.seatOf(bench), nowMs);
         if (w.status === "error") actor.bubble = errorBubble(w.id);
         else if (w.actionVerb !== null) actor.bubble = this.makeActionBubble(w.id, w.actionVerb, w.actionObject ?? "");
         this.actors.set(w.id, actor);
       } else {
-        this.actors.set(w.id, this.makeActor(w, "standby", null, standby, standbySlot(standby), nowMs));
+        this.actors.set(w.id, this.makeActor(w, "standby", null, standby, this.door(), nowMs));
         standby += 1;
       }
     }
@@ -507,13 +581,13 @@ export class SceneDirector {
         const bench = firstFreeBench(taken);
         if (bench !== null) {
           taken.add(bench);
-          const b = BENCHES[bench]!;
+          const b = this.bench(bench);
           const phase = burst ? phaseForTruth(w.status) : nextPhase("gone", { type: "spawn", inRoom: true });
           const actor = this.makeActor(w, phase, bench, null, burst ? b.seat : { x: b.seat.x, y: -16 }, nowMs);
-          if (!burst) this.startPath(actor, routeFromPipe(b.side, b.seat), b.seat, nowMs, 0);
+          if (!burst) this.startPath(actor, routeFromPipe(b.side, b.seat, this.layout), b.seat, nowMs, 0);
           this.actors.set(w.id, actor);
         } else {
-          this.actors.set(w.id, this.makeActor(w, "standby", null, standbyCount, standbySlot(standbyCount), nowMs));
+          this.actors.set(w.id, this.makeActor(w, "standby", null, standbyCount, this.door(), nowMs));
           standbyCount += 1;
         }
         continue;
@@ -556,8 +630,8 @@ export class SceneDirector {
     actor.phase = nextPhase(actor.phase, { type: "removed" });
     actor.phaseStartMs = nowMs;
     if (actor.phase === "despawning" && actor.benchIndex !== null) {
-      const b = BENCHES[actor.benchIndex]!;
-      this.startPath(actor, routeToPipe(b.side, b.seat), { x: b.seat.x, y: -16 }, nowMs, WAVE_EXIT_MS);
+      const b = this.bench(actor.benchIndex);
+      this.startPath(actor, routeToPipe(b.side, b.seat, this.layout), { x: b.seat.x, y: -16 }, nowMs, WAVE_EXIT_MS);
     }
   }
 
@@ -601,7 +675,7 @@ export class SceneDirector {
     else if (cue.kind === "budget") this.spawnGlyph(GLYPH_BUDGET, nowMs);
     else if (cue.kind === "phaseDone") {
       this.spawnGlyph(GLYPH_PROGRESS, nowMs);
-      this.spawnBurst(this.confetti, "confetti", BOTTLE_MOUTH.x, 90, 12, "event", nowMs, 1_600);
+      this.spawnBurst(this.confetti, "confetti", this.layout.head.x, this.layout.head.y, 12, "event", nowMs, 1_600);
     } else if (cue.kind === "waiting") this.spawnGlyph(GLYPH_DEPENDENCY, nowMs);
     else if (cue.kind === "question") this.spawnGlyph(GLYPH_QUESTION, nowMs);
     else if (cue.kind === "taskFailed") {
@@ -627,7 +701,7 @@ export class SceneDirector {
       actor.dirtySinceMs ??= nowMs;
       return;
     }
-    const bench = BENCHES[actor.benchIndex]!;
+    const bench = this.bench(actor.benchIndex);
     const dock = pickDock(bench.side, this.takenDocks());
     if (dock === null) {
       actor.queue.push(work);
@@ -635,8 +709,8 @@ export class SceneDirector {
       return;
     }
     actor.dockSlot = dock;
-    const dockPt = DOCK_SLOTS[dock]!;
-    this.startPath(actor, routeBenchToDock(bench.seat, bench.side, bench.row, dockPt), dockPt, nowMs, 0);
+    const dockPt = this.layout.docks[dock]!;
+    this.startPath(actor, routeBenchToDock(bench.seat, bench.side, bench.row, dockPt, this.layout), dockPt, nowMs, 0);
     actor.phase = nextPhase(actor.phase, { type: work.kind === "report" ? "report" : "requested" });
     actor.phaseStartMs = nowMs;
     actor.handoffDelivered = work.kind === "handoff";
@@ -704,7 +778,7 @@ export class SceneDirector {
     const id = beat.beat.id;
 
     if (id === "orbArc") {
-      const arc = orbArcPath(BOTTLE_MOUTH, PAD);
+      const arc = orbArcPath(this.layout.bottleMouth, this.layout.pad);
       const orb = pointAtDistance(arc, beat.progress * arc.lengthPx);
       this.setEnvelope(actor, { x: Math.round(orb.x), y: Math.round(orb.y), stage: "orb" }, nowMs, 100);
     }
@@ -712,8 +786,8 @@ export class SceneDirector {
     actor.lastBeatFired = id;
 
     if (id === "padFold") {
-      this.setEnvelope(actor, { x: PAD.x, y: PAD.y, stage: "fold" }, nowMs, 220);
-      this.spawnBurst(this.sparkles, "sparkle", PAD.x, PAD.y, 6, "event", nowMs, 450);
+      this.setEnvelope(actor, { x: this.layout.pad.x, y: this.layout.pad.y, stage: "fold" }, nowMs, 220);
+      this.spawnBurst(this.sparkles, "sparkle", this.layout.pad.x, this.layout.pad.y, 6, "event", nowMs, 450);
     } else if (id === "envelopeSnap") {
       this.setEnvelope(actor, { x: Math.round(actor.x), y: Math.round(actor.y) - 20, stage: "carry" }, nowMs, HANDOFF_TOTAL_MS);
       actor.bubble = gotItBubble(actor.truth.id, nowMs);
@@ -739,7 +813,7 @@ export class SceneDirector {
     }
     const beat = activeBeat(REVERSE_BEATS, elapsed);
     if (beat?.beat.id === "arcIn" && actor.reverseFrom !== null) {
-      const arc = orbArcPath(actor.reverseFrom, BOTTLE_MOUTH);
+      const arc = orbArcPath(actor.reverseFrom, this.layout.bottleMouth);
       const pt = pointAtDistance(arc, beat.progress * arc.lengthPx);
       this.setEnvelope(actor, { x: Math.round(pt.x), y: Math.round(pt.y), stage: "return" }, nowMs, 100);
     }
@@ -785,9 +859,9 @@ export class SceneDirector {
     if (actor.benchIndex === null) return;
     const dockIdx = actor.dockSlot;
     actor.dockSlot = null;
-    const bench = BENCHES[actor.benchIndex]!;
-    const from = dockIdx !== null ? DOCK_SLOTS[dockIdx]! : { x: actor.x, y: actor.y };
-    this.startPath(actor, reversePath(routeBenchToDock(bench.seat, bench.side, bench.row, from)), bench.seat, nowMs, 0);
+    const bench = this.bench(actor.benchIndex);
+    const from = dockIdx !== null ? this.layout.docks[dockIdx]! : { x: actor.x, y: actor.y };
+    this.startPath(actor, reversePath(routeBenchToDock(bench.seat, bench.side, bench.row, from, this.layout)), bench.seat, nowMs, 0);
   }
 
   private poofToTruth(actor: WorkerActor, nowMs: number): void {
@@ -803,7 +877,7 @@ export class SceneDirector {
     actor.poofCount += 1;
     this.spawnBurst(this.inks, "ink", actor.x, actor.y, 1, "muted", nowMs, 600);
     if (actor.benchIndex !== null) {
-      const seat = BENCHES[actor.benchIndex]!.seat;
+      const seat = this.seatOf(actor.benchIndex);
       actor.x = seat.x;
       actor.y = seat.y;
       actor.targetX = seat.x;
@@ -839,12 +913,14 @@ export class SceneDirector {
       const bench = firstFreeBench(taken);
       if (bench === null) break;
       taken.add(bench);
-      const b = BENCHES[bench]!;
+      const b = this.bench(bench);
       actor.benchIndex = bench;
       actor.standbyIndex = null;
       actor.phase = nextPhase("standby", { type: "promote" });
       actor.phaseStartMs = nowMs;
-      this.startPath(actor, routeFromDoor(standbySlot(0), b.side, b.seat), b.seat, nowMs, 0);
+      actor.x = this.door().x;
+      actor.y = this.door().y;
+      this.startPath(actor, routeFromDoor(this.door(), b.side, b.seat, this.layout), b.seat, nowMs, 0);
     }
   }
 
@@ -925,7 +1001,7 @@ export class SceneDirector {
   }
 
   private spawnGlyph(spec: GlyphSpec, nowMs: number): void {
-    this.spawnParticle(this.glyphs, "glyph", BOTTLE_MOUTH.x + Math.round((this.rng() - 0.5) * 16), GLYPH_SPAWN_Y, spec.ch, spec.tone, nowMs, 2_200, "reject");
+    this.spawnParticle(this.glyphs, "glyph", this.layout.bottleMouth.x + Math.round((this.rng() - 0.5) * 8), this.layout.bottleMouth.y - 2, spec.ch, spec.tone, nowMs, 2_200, "reject");
   }
 
   private spawnBurst(pool: BoundedPool<PooledParticle>, kind: PooledParticle["kind"], x: number, y: number, count: number, tone: string, nowMs: number, ttlMs: number): void {

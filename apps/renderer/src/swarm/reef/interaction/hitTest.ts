@@ -3,7 +3,7 @@
  * then asks this module what is under it. Workers are checked first (they draw on top), then the Head, then the bottle.
  */
 import type { SceneSnapshot } from "../director/SceneDirector.js";
-import { BENCHES, BOTTLE_SPRITE, HEAD_SPRITE, pointInRect, type Point } from "../layout/slots.js";
+import { DEFAULT_LAYOUT, pointInRect, type Point, type StageLayout } from "../layout/slots.js";
 
 /** Worker sprites are 32x32 and centred on the worker's (x, y). */
 export const WORKER_SPRITE_PX = 32;
@@ -18,7 +18,7 @@ export type ReefHit =
   | { readonly kind: "bottle" }
   | { readonly kind: "empty" };
 
-export function hitTest(snapshot: SceneSnapshot, point: Point): ReefHit {
+export function hitTest(snapshot: SceneSnapshot, point: Point, layout: StageLayout = DEFAULT_LAYOUT): ReefHit {
   const half = WORKER_SPRITE_PX / 2;
   for (let i = snapshot.workers.length - 1; i >= 0; i -= 1) {
     const worker = snapshot.workers[i];
@@ -26,10 +26,10 @@ export function hitTest(snapshot: SceneSnapshot, point: Point): ReefHit {
     const rect = { x: worker.x - half, y: worker.y - half, w: WORKER_SPRITE_PX, h: WORKER_SPRITE_PX };
     if (pointInRect(point, rect)) return { kind: "worker", id: worker.id };
   }
-  if (pointInRect(point, HEAD_SPRITE)) return { kind: "head" };
-  if (pointInRect(point, BOTTLE_SPRITE)) return { kind: "bottle" };
-  for (let i = 0; i < BENCHES.length; i += 1) {
-    const bench = BENCHES[i];
+  if (pointInRect(point, layout.headRect)) return { kind: "head" };
+  if (pointInRect(point, layout.bottle)) return { kind: "bottle" };
+  for (let i = 0; i < layout.benches.length; i += 1) {
+    const bench = layout.benches[i];
     if (bench === undefined) continue;
     const rect = { x: bench.seat.x - 20, y: bench.seat.y - 16, w: BENCH_SPRITE_PX.w, h: BENCH_SPRITE_PX.h };
     if (!pointInRect(point, rect)) continue;

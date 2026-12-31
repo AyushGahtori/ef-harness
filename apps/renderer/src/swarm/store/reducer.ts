@@ -1,3 +1,4 @@
+import { cleanHandle, looksLikeId } from "./words.js";
 import {
   SWARM_EVENT_TYPES,
   SWARM_PHASES,
@@ -264,7 +265,8 @@ function spawnWorker(model: SwarmModel, info: Extract<SwarmEvent, { t: "worker.s
         ...model.workers,
         [info.id]: {
           ...existing,
-          handle: info.handle,
+          // An id-like handle keeps the name it was given at the first spawn.
+          handle: looksLikeId(info.handle.replace(/^@+/, "")) ? existing.handle : info.handle.replace(/^@+/, ""),
           hueSlot: info.hueSlot,
           role: info.role,
           model: info.model,
@@ -276,7 +278,7 @@ function spawnWorker(model: SwarmModel, info: Extract<SwarmEvent, { t: "worker.s
   // A respawn after removal starts a fresh record in the same roster position.
   const record: WorkerRecord = {
     id: info.id,
-    handle: info.handle,
+    handle: cleanHandle(model, info.handle, info.role),
     hueSlot: info.hueSlot,
     role: info.role,
     model: info.model,

@@ -160,17 +160,18 @@ describe.concurrent("graph and replay in Chromium", () => {
     expect(errors).toEqual([]);
   }, 60_000);
 
-  it("play, pause, speed, the scrubber's arrow keys and Go live drive the replay, and the header reads Paused while replaying", async ({ expect, onTestFinished }) => {
+  it("play, pause, speed, the scrubber's arrow keys and Go live drive the replay, and the header says whether the replay runs or is paused", async ({ expect, onTestFinished }) => {
     const errors: string[] = [];
     const page = await openPanel(ctx, js, errors, { onTestFinished });
     expect(await replayState(page)).toBeNull();
 
     await page.locator('[aria-label="Play replay"]').click();
     expect(await replayState(page)).toMatchObject({ playing: true });
-    expect(await page.innerText("body")).toContain("Paused");
+    expect(await page.innerText("body")).toContain("Replaying");
 
     await page.locator('[aria-label="Pause replay"]').click();
     expect(await replayState(page)).toMatchObject({ playing: false });
+    expect(await page.innerText("body")).toContain("Paused replay");
 
     await page.locator('[aria-label="Playback speed"] button', { hasText: "4×" }).click();
     expect(await page.evaluate(() => (window as unknown as SwarmWindow).__swarm.getState().ui.replaySpeed)).toBe(4);
@@ -183,6 +184,7 @@ describe.concurrent("graph and replay in Chromium", () => {
     await page.locator("button", { hasText: "Go live" }).click();
     expect(await replayState(page)).toBeNull();
     expect(await page.innerText("body")).not.toContain("Paused");
+    expect(await page.innerText("body")).not.toContain("Replaying");
     expect(errors).toEqual([]);
   }, 60_000);
 });

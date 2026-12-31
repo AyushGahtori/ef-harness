@@ -82,8 +82,7 @@ describe.concurrent("ReefCanvas mount and unmount (Chromium)", () => {
     await page.addScriptTag({ content: script });
     await page.waitForSelector('.reef-root[data-reef-status="ready"] canvas');
 
-    // Mounted: one canvas inside the stage. The stage is 480 x 270 and fits the host at a whole-number scale (scale.ts):
-    // a 960 x 540 host gives 2x, which is exactly the host.
+    // Mounted: one canvas inside the stage, covering the whole host: the logical stage takes the host's shape (scale.ts).
     const canvasSize = async (): Promise<{ width: number; height: number }> =>
       page.evaluate(() => {
         const canvas = document.querySelector(".reef-root canvas")?.getBoundingClientRect();
@@ -92,27 +91,16 @@ describe.concurrent("ReefCanvas mount and unmount (Chromium)", () => {
     expect(await page.locator(".reef-root canvas").count()).toBe(1);
     expect(await canvasSize()).toEqual({ width: 960, height: 540 });
 
-    // The stage resizes with its panel: each host size gives its whole-number scale (smaller at 1x, larger at 3x).
-    await page.setViewportSize({ width: 720, height: 480 });
-    await page.waitForFunction(
-      () => {
-        const canvas = document.querySelector(".reef-root canvas")?.getBoundingClientRect();
-        return Math.round(canvas?.width ?? 0) === 480;
-      },
-      undefined,
-      { timeout: 5_000 },
-    );
-    expect(await canvasSize()).toEqual({ width: 480, height: 270 });
-    await page.setViewportSize({ width: 1440, height: 810 });
-    await page.waitForFunction(
-      () => {
-        const canvas = document.querySelector(".reef-root canvas")?.getBoundingClientRect();
-        return Math.round(canvas?.width ?? 0) === 1440;
-      },
-      undefined,
-      { timeout: 5_000 },
-    );
-    expect(await canvasSize()).toEqual({ width: 1440, height: 810 });
+    // The stage resizes with its panel and keeps filling it, smaller and larger.
+    for (const size of [{ width: 720, height: 480 }, { width: 1440, height: 810 }]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(
+        (width: number) => Math.round(document.querySelector(".reef-root canvas")?.getBoundingClientRect().width ?? 0) === width,
+        size.width,
+        { timeout: 5_000 },
+      );
+      expect(await canvasSize()).toEqual(size);
+    }
 
     // Running: the ticker requests frames.
     const running = await frames(page);

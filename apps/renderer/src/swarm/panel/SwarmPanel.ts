@@ -47,6 +47,11 @@ export function connectionView(connection: ConnectionState): { tone: "green" | "
   }
 }
 
+/** The pill during a replay: it says whether the past is playing or held still, and never claims to be live. */
+export function replayView(playing: boolean): { tone: "grey"; word: string } {
+  return { tone: "grey", word: playing ? "Replaying" : "Paused replay" };
+}
+
 /**
  * The next tab index for a key, or null when the key is not a tab key. Arrow keys wrap, Home and End jump.
  * This is the ARIA tabs keyboard pattern: only the active tab sits in the tab order.
@@ -77,8 +82,8 @@ export interface SwarmPanelProps {
 
 export function SwarmPanel(props: SwarmPanelProps) {
   const { model, ui, actions } = props;
-  // While replaying, the pill reads "Paused" in grey (spec §4): the view shows the past, not the live run.
-  const pill = ui.replay !== null ? { tone: "grey" as const, word: "Paused" } : connectionView(ui.connection);
+  // While replaying, the pill says so in grey: the view shows the past, not the live run.
+  const pill = ui.replay !== null ? replayView(ui.replay.playing) : connectionView(ui.connection);
   const title = ui.projectTitle ?? (ui.projectId === null ? "No project open" : "Project");
   const totals = taskTotals(model);
   return h(
@@ -107,9 +112,8 @@ export function SwarmPanel(props: SwarmPanelProps) {
               "◧",
             ),
       ),
-      h("p", { className: "swarm-muted swarm-summary" }, `${String(totals.done)} of ${String(totals.total)} started tasks done`),
+      h("p", { className: "swarm-muted swarm-summary" }, totals.total === 0 ? "No tasks started yet" : `${String(totals.done)} of ${String(totals.total)} started tasks done`),
     ),
-    h(Timeline, { ui, actions }),
     h(Tabs, { model, active: ui.activeTab, onSelect: actions.setTab }),
     ...PANEL_TABS.map((tab) =>
       h(
@@ -126,6 +130,8 @@ export function SwarmPanel(props: SwarmPanelProps) {
         tab === ui.activeTab ? renderTab(tab, props) : null,
       ),
     ),
+    // The scrubber sits at the foot, so what is happening now comes first.
+    h(Timeline, { ui, actions }),
   );
 }
 

@@ -3,11 +3,6 @@ import { REPLAY_SPEEDS, type SwarmUi } from "../../store/swarmStore.js";
 import { formatClock } from "../format.js";
 import type { PanelActions } from "../types.js";
 
-const TEXT_1 = "var(--text-1, #ececef)";
-const TEXT_2 = "var(--text-2, #9a9aa2)";
-const BORDER = "var(--border, #26262a)";
-const SURFACE = "var(--surface, #141416)";
-
 /**
  * The words above the scrubber. Live when the view follows the run. Otherwise the replay position, and how many live
  * events are held back until "Go live".
@@ -46,20 +41,20 @@ export function Timeline(props: TimelineProps) {
 
   return h(
     "section",
-    { "aria-label": "Replay", className: "swarm-replay", style: sectionStyle() },
-    h("p", { style: statusStyle() }, timelineStatus(ui)),
+    { "aria-label": "Replay", className: "swarm-replay" },
+    h("p", { className: "swarm-replay-status" }, timelineStatus(ui)),
     // Always present, so the polite region is announced when a load starts and ends.
-    h("p", { role: "status", "aria-live": "polite", style: statusStyle() }, timelineLoading(ui)),
+    h("p", { role: "status", "aria-live": "polite", className: "swarm-replay-status" }, timelineLoading(ui)),
     h(
       "div",
-      { style: rowStyle() },
+      { className: "swarm-replay-row" },
       h(
         "button",
         {
           type: "button",
           disabled: !enabled,
           "aria-label": playing ? "Pause replay" : "Play replay",
-          style: buttonStyle(playing),
+          className: "swarm-btn swarm-btn-play",
           onClick: () => {
             if (playing) replay?.pause();
             else replay?.play();
@@ -76,14 +71,15 @@ export function Timeline(props: TimelineProps) {
         disabled: !enabled,
         "aria-label": "Replay position",
         "aria-valuetext": `Event ${String(position)} of ${String(ui.liveSeq)}`,
-        style: { flex: "1 1 120px", minWidth: "80px", ["--range-pct" as string]: `${fillPct.toFixed(2)}%` } as CSSProperties,
+        className: "swarm-scrubber",
+        style: { ["--range-pct" as string]: `${fillPct.toFixed(2)}%` } as CSSProperties,
         onChange: (event: { readonly currentTarget: { readonly value: string } }) => {
           replay?.seek(Number(event.currentTarget.value));
         },
       }),
       h(
         "div",
-        { role: "group", "aria-label": "Playback speed", style: { display: "flex", gap: "4px" } },
+        { role: "group", "aria-label": "Playback speed", className: "swarm-speeds" },
         ...REPLAY_SPEEDS.map((speed) =>
           h(
             "button",
@@ -92,7 +88,7 @@ export function Timeline(props: TimelineProps) {
               type: "button",
               disabled: !enabled,
               "aria-pressed": ui.replaySpeed === speed ? "true" : "false",
-              style: buttonStyle(ui.replaySpeed === speed),
+              className: "swarm-btn swarm-speed",
               onClick: () => {
                 replay?.setSpeed(speed);
               },
@@ -106,7 +102,7 @@ export function Timeline(props: TimelineProps) {
         {
           type: "button",
           disabled: !replaying || replay === undefined,
-          style: buttonStyle(false),
+          className: "swarm-btn swarm-btn-live",
           onClick: () => {
             replay?.goLive();
           },
@@ -115,28 +111,4 @@ export function Timeline(props: TimelineProps) {
       ),
     ),
   );
-}
-
-function sectionStyle(): CSSProperties {
-  return { display: "flex", flexDirection: "column", gap: "6px", padding: "8px 0", borderBottom: `1px solid ${BORDER}` };
-}
-
-function statusStyle(): CSSProperties {
-  return { color: TEXT_2, fontSize: "12px", margin: 0 };
-}
-
-function rowStyle(): CSSProperties {
-  return { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
-}
-
-function buttonStyle(active: boolean): CSSProperties {
-  return {
-    padding: "4px 8px",
-    borderRadius: "999px",
-    border: `1px solid ${active ? TEXT_1 : BORDER}`,
-    background: active ? SURFACE : "transparent",
-    color: TEXT_1,
-    fontSize: "12px",
-    cursor: "pointer",
-  };
 }

@@ -4,20 +4,24 @@
  * objects is constant once built: a long run cannot grow the scene graph. Worker and bubble views are created when a
  * worker appears and destroyed when it leaves.
  *
+ * The canvas draws the art only. All words are normal text in a DOM overlay (overlay/labelLayer.ts).
+ *
  * Pixi is used here only for display objects and textures. The module imports pixi.js, so it is exercised under Node
  * (the texture and sprite classes work headless); the GPU-bound canvas is in ReefCanvas.ts and is tested as skipped.
  */
-import { Container, Graphics, NineSliceSprite, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { ATLAS } from "../atlas/catalog.js";
-import { BUBBLE_SLICE, CONFETTI_COLORS, ENVELOPE_FOLD_STAGES, ICON_SIZE, MAX_PAPER_SHEETS, PAD_FRAMES, SCREEN_FRAMES, WATER_HEIGHT, WATER_WAVE_FRAMES } from "../atlas/props.js";
+import { CONFETTI_COLORS, DESK_FRONT_PX, DESK_PX, ENVELOPE_FOLD_STAGES, KELP_H, MAX_PAPER_SHEETS, PAD_FRAMES, SCREEN_FRAMES, WATER_HEIGHT, WATER_WAVE_FRAMES, type SignName } from "../atlas/props.js";
+import { sceneryRaster } from "../atlas/scenery.js";
+import { rasterToTexture } from "../atlas/textures.js";
 import { POSE_FRAMES, ROLE_ACCESSORY_KEYS, type WorkerPose } from "../atlas/octling.js";
-import { BENCHES, BOTTLE_SPRITE, HEAD_CENTER, HEAD_SPRITE, PAD, STANDBY_VISIBLE, TABLE, standbySlot } from "../layout/slots.js";
-import type { ParticleSnapshot, SceneBubble, SceneSnapshot, WorkerSnapshot } from "../director/SceneDirector.js";
+import { DEFAULT_LAYOUT, MAX_ROOM_WORKERS, type StageLayout } from "../layout/slots.js";
+import { deskStateFor, type DeskState } from "../overlay/deskState.js";
+import type { ParticleSnapshot, SceneSnapshot, WorkerSnapshot } from "../director/SceneDirector.js";
 import { POOL_CAPS } from "../director/SceneDirector.js";
 import { createRng, type RandomSource } from "../director/random.js";
-import { LINE_HEIGHT } from "../atlas/font.js";
-import { BUBBLE_PAD_X, BUBBLE_PAD_Y, type BubbleRect } from "../fx/bubbleLayout.js";
 import { C, HUE_SLOTS, hueRamp, paletteRgb } from "../palette.js";
+
 import type { Mood } from "../../mood/moodEngine.js";
 import type { RenderTextures } from "./renderTextures.js";
 import { BlinkClock, arcIntervalMs, breathFrame, popScale, teleportFade } from "./motion.js";
@@ -27,11 +31,9 @@ export const FACE_FADE_MS = 120;
 export const ARC_LENGTH_MS = 260;
 /** Fixed seed for the blink schedule when the caller does not inject one. Tests inject their own. */
 const BLINK_SEED = 0x5eed;
-/** A mini-card has at most four lines (see miniCardLines in the director). */
-const CARD_MAX_LINES = 4;
 /** Sweat drop position, relative to the worker's top-left (spec §3.5). */
-const SWEAT_X = 23;
-const SWEAT_Y = 5;
+const SWEAT_X = 25;
+const SWEAT_Y = 6;
 const PARTICLE_TONE: Readonly<Record<string, number>> = { event: C.foam, muted: C.water, alert: C.red };
 const SWIM_FRAME_MS = 120;
 const POSE_FRAME_MS = 260;
@@ -42,6 +44,8 @@ const WOBBLE_PX = 2;
 /** Done bounce: two hops over the first BOUNCE_MS of the done phase, before the octling sleeps. */
 export const BOUNCE_MS = 600;
 const BOUNCE_PX = 4;
+/** Empty desks fade back so the busy ones stand out. */
+export const EMPTY_DESK_ALPHA = 0.28;
 
 export interface SceneRenderOptions {
   readonly nowMs: number;
@@ -58,14 +62,11 @@ interface WorkerView {
   readonly sweat: Sprite;
 }
 
-interface BubbleView {
-  readonly root: Container;
-  readonly frame: NineSliceSprite;
-  readonly tail: Sprite;
-  readonly icon: Sprite;
-  /** One sprite per line: a normal bubble uses texts[0], a mini-card uses up to CARD_MAX_LINES. */
-  readonly texts: Sprite[];
-  readonly textKeys: string[];
+interface DeskView {
+  readonly glow: Sprite;
+  readonly back: Sprite;
+  readonly front: Sprite;
+  readonly sign: Sprite;
 }
 
 /**
@@ -118,27 +119,34 @@ export function headFace(snap: SceneSnapshot): { readonly mood: Mood; readonly b
   return { mood: snap.head.mood, blink: false };
 }
 
-function hueHex(hueSlot: number): number {
-  const [r, g, b] = paletteRgb(hueRamp(hueSlot % HUE_SLOTS).base);
+/** A palette entry as a Graphics colour: art is authored in palette indices, which Graphics does not read. */
+function paletteHex(index: number): number {
+  const [r, g, b] = paletteRgb(index);
   return (r << 16) | (g << 8) | b;
+}
+
+function hueHex(hueSlot: number): number {
+  return paletteHex(hueRamp(hueSlot % HUE_SLOTS).base);
 }
 
 export class SceneRenderer {
   readonly root = new Container();
   private readonly layers = {
     scenery: new Container(),
+    desks: new Container(),
+    links: new Container(),
     bottle: new Container(),
     head: new Container(),
     table: new Container(),
-    benches: new Container(),
     workers: new Container(),
-    bubbles: new Container(),
+    fronts: new Container(),
     particles: new Container(),
     overlay: new Container(),
   };
   private readonly kelp: Sprite[] = [];
-  private readonly backdrop = new Sprite();
-  private readonly godRays = new Sprite();
+  private readonly scenery = new Sprite();
+  private sceneryKey = "";
+  private layout: StageLayout = DEFAULT_LAYOUT;
   private readonly bottleBack = new Sprite();
   private readonly water = new Sprite();
   private readonly bottleFront = new Sprite();
@@ -151,9 +159,8 @@ export class SceneRenderer {
   private readonly pad = new Sprite();
   private readonly paper = new Sprite();
   private readonly bell = new Sprite();
-  private readonly benches: Sprite[] = [];
+  private readonly desks: DeskView[] = [];
   private readonly workerViews = new Map<string, WorkerView>();
-  private readonly bubbleViews = new Map<string, BubbleView>();
   private readonly glyphs: SpritePool;
   private readonly confetti: SpritePool;
   private readonly sparkles: SpritePool;
@@ -161,12 +168,12 @@ export class SceneRenderer {
   private readonly ambient: SpritePool;
   private readonly envelopes: SpritePool;
   private readonly particlePools: readonly SpritePool[];
-  private readonly standby: Sprite[] = [];
-  private readonly standbyCount = new Sprite();
   private readonly disconnect = new Sprite();
   private readonly ring = new Graphics();
   private readonly dashes = new Graphics();
+  private readonly links = new Graphics();
   private overlayKey = "";
+  private linkKey = "";
   private lastMood: Mood | null = null;
   private faceChangedAtMs = -Infinity;
   private previousMood: Mood | null = null;
@@ -178,43 +185,41 @@ export class SceneRenderer {
 
   constructor(private readonly textures: RenderTextures, random: RandomSource = createRng(BLINK_SEED)) {
     this.blink = new BlinkClock(random);
-    const { scenery, bottle, head, table, benches, workers, bubbles, particles, overlay } = this.layers;
-    for (const layer of [scenery, bottle, head, table, benches, workers, bubbles, particles, overlay]) this.root.addChild(layer);
+    for (const layer of Object.values(this.layers)) this.root.addChild(layer);
+    const { scenery, desks, bottle, head, table, links, fronts, particles, overlay } = this.layers;
+    const { atlas } = textures;
 
-    this.backdrop.texture = textures.atlas.get(ATLAS.backdrop());
-    this.godRays.texture = textures.atlas.get(ATLAS.godRays());
-    scenery.addChild(this.backdrop, this.godRays);
-    for (let layer = 0; layer < 3; layer += 1) {
-      const sprite = new Sprite(textures.atlas.get(ATLAS.kelp(layer, 0)));
+    scenery.addChild(this.scenery);
+    for (let layer = 0; layer < 4; layer += 1) {
+      const sprite = new Sprite(atlas.get(ATLAS.kelp(layer % 3, 0)));
+      sprite.alpha = 0.45;
       this.kelp.push(sprite);
       scenery.addChild(sprite);
     }
 
-    this.bottleBack.texture = textures.atlas.get(ATLAS.bottleBack());
-    this.bottleBack.position.set(BOTTLE_SPRITE.x, BOTTLE_SPRITE.y);
-    this.glow.visible = true;
+    this.bottleBack.texture = atlas.get(ATLAS.bottleBack());
+    this.glow.alpha = 0.5;
     this.arc.visible = false;
     bottle.addChild(this.glow, this.bottleBack, this.water, this.arc, this.bottleFront);
-    this.bottleFront.texture = textures.atlas.get(ATLAS.bottleFront());
-    this.bottleFront.position.set(BOTTLE_SPRITE.x, BOTTLE_SPRITE.y);
+    this.bottleFront.texture = atlas.get(ATLAS.bottleFront());
 
-    this.headBody.texture = textures.atlas.get(ATLAS.head());
-    this.headBody.position.set(HEAD_SPRITE.x, HEAD_SPRITE.y);
-    this.faceNow.position.set(HEAD_SPRITE.x, HEAD_SPRITE.y);
-    this.faceBefore.position.set(HEAD_SPRITE.x, HEAD_SPRITE.y);
+    this.headBody.texture = atlas.get(ATLAS.head());
     this.faceBefore.visible = false;
     head.addChild(this.headBody, this.faceBefore, this.faceNow);
 
-    this.table.texture = textures.atlas.get(ATLAS.table());
-    this.table.position.set(TABLE.x, TABLE.y);
+    this.table.texture = atlas.get(ATLAS.table());
     table.addChild(this.table, this.paper, this.bell, this.pad);
     this.paper.visible = false;
+    links.addChild(this.links, this.dashes);
 
-    for (let i = 0; i < BENCHES.length; i += 1) {
-      const sprite = new Sprite();
-      sprite.visible = false;
-      this.benches.push(sprite);
-      benches.addChild(sprite);
+    for (let i = 0; i < MAX_ROOM_WORKERS; i += 1) {
+      const view: DeskView = { glow: new Sprite(), back: new Sprite(), front: new Sprite(atlas.get(ATLAS.deskFront())), sign: new Sprite() };
+      view.glow.alpha = 0.3;
+      view.glow.visible = false;
+      view.sign.visible = false;
+      this.desks.push(view);
+      desks.addChild(view.glow, view.back);
+      fronts.addChild(view.front, view.sign);
     }
 
     this.glyphs = new SpritePool(particles, POOL_CAPS.glyphs);
@@ -226,17 +231,51 @@ export class SceneRenderer {
     this.envelopes = new SpritePool(particles, POOL_CAPS.envelopes);
     this.particlePools = [this.glyphs, this.confetti, this.sparkles, this.inks, this.ambient, this.plankton, this.envelopes];
 
-    for (let i = 0; i < STANDBY_VISIBLE; i += 1) {
-      const sprite = new Sprite(textures.atlas.get(ATLAS.orb()));
-      sprite.visible = false;
-      this.standby.push(sprite);
-      particles.addChild(sprite);
-    }
-    this.standbyCount.visible = false;
-    particles.addChild(this.standbyCount);
     this.disconnect.visible = false;
-    overlay.addChild(this.disconnect, this.ring, this.dashes);
-    this.pad.visible = true;
+    overlay.addChild(this.disconnect, this.ring);
+    this.place();
+  }
+
+  /** The stage changed shape: move the fixed furniture and redraw the floor at the new size. */
+  setLayout(layout: StageLayout): void {
+    this.layout = layout;
+    this.overlayKey = "";
+    this.linkKey = "";
+    this.ring.clear();
+    this.dashes.clear();
+    this.links.clear();
+    this.place();
+  }
+
+  private place(): void {
+    const { layout } = this;
+    const key = `${String(layout.width)}x${String(layout.height)}`;
+    if (key !== this.sceneryKey) {
+      const old = this.scenery.texture;
+      this.scenery.texture = rasterToTexture(sceneryRaster(layout.width, layout.height), `scenery:${key}`);
+      if (this.sceneryKey !== "") old.destroy(true);
+      this.sceneryKey = key;
+    }
+    this.headBody.position.set(layout.headRect.x, layout.headRect.y);
+    this.faceNow.position.set(layout.headRect.x, layout.headRect.y);
+    this.faceBefore.position.set(layout.headRect.x, layout.headRect.y);
+    this.bottleBack.position.set(layout.bottle.x, layout.bottle.y);
+    this.bottleFront.position.set(layout.bottle.x, layout.bottle.y);
+    this.table.position.set(layout.table.x, layout.table.y);
+    this.desks.forEach((view, index) => {
+      const bench = layout.benches[index];
+      if (bench === undefined) return;
+      // Right-hand desks are mirrored, so every monitor stands on the side toward the coordinator.
+      const flip = bench.side === "right" ? -1 : 1;
+      const x = bench.seat.x - DESK_PX.seatX * flip;
+      const y = bench.seat.y - DESK_PX.seatY;
+      view.back.scale.x = flip;
+      view.front.scale.x = flip;
+      view.back.position.set(x, y);
+      view.front.position.set(x, y + DESK_FRONT_PX.top);
+      view.sign.position.set(flip === 1 ? x + 37 : x - 50, y - 3);
+      view.glow.position.set(bench.seat.x - 26, bench.seat.y - 20);
+    });
   }
 
   /** Every display object under the root, for leak checks in tests. Bounded: pools are fixed, views are capped by workers. */
@@ -264,19 +303,17 @@ export class SceneRenderer {
     this.updateBottle(snap, opts);
     this.updateHead(snap, opts);
     this.updateTable(snap, opts);
-    this.updateBenches(snap, opts);
+    this.updateDesks(snap, opts);
     this.updateWorkers(snap, opts);
-    this.updateBubbles(snap);
     this.updateParticles(snap, opts);
-    this.updateStandby(snap);
+    this.updateLinks(snap);
     this.updateOverlay(snap, opts);
   }
 
   destroy(): void {
     for (const view of this.workerViews.values()) view.root.destroy({ children: true });
-    for (const view of this.bubbleViews.values()) view.root.destroy({ children: true });
     this.workerViews.clear();
-    this.bubbleViews.clear();
+    this.scenery.texture.destroy(true);
     this.root.destroy({ children: true });
   }
 
@@ -290,28 +327,31 @@ export class SceneRenderer {
   }
 
   private updateScenery(nowMs: number, reducedMotion: boolean): void {
-    const frame = reducedMotion ? 0 : Math.floor(nowMs / 250) % 4;
-    this.kelp.forEach((sprite, layer) => {
-      sprite.texture = this.textures.atlas.get(ATLAS.kelp(layer, frame));
-      sprite.position.set(16 + layer * 200, 270 - sprite.texture.height);
+    // Slow sway: one step every 600 ms.
+    const frame = reducedMotion ? 0 : Math.floor(nowMs / 600) % 4;
+    const { width, height } = this.layout;
+    const xs = [-6, 10, width - 30, width - 16];
+    this.kelp.forEach((sprite, i) => {
+      sprite.texture = this.textures.atlas.get(ATLAS.kelp(i % 3, frame));
+      sprite.position.set(xs[i] ?? 0, height - KELP_H + (i % 2) * 14);
     });
-    this.lastNowMs = nowMs;
   }
 
   private updateBottle(snap: SceneSnapshot, opts: SceneRenderOptions): void {
     const { atlas } = this.textures;
+    const { bottle } = this.layout;
     this.glow.texture = atlas.get(ATLAS.glow(snap.bottle.glow));
-    this.glow.position.set(BOTTLE_SPRITE.x + 24 - Math.floor(this.glow.texture.width / 2), BOTTLE_SPRITE.y + 40 - Math.floor(this.glow.texture.height / 2));
+    this.glow.position.set(bottle.x + Math.floor((bottle.w - this.glow.texture.width) / 2), bottle.y + Math.floor((bottle.h - this.glow.texture.height) / 2));
 
-    const wave = Math.floor(opts.nowMs / 150) % WATER_WAVE_FRAMES;
+    const wave = Math.floor(opts.nowMs / 250) % WATER_WAVE_FRAMES;
     const level = Math.round(snap.bottle.fill * WATER_HEIGHT);
     const crop = this.textures.bottomCrop(`water|${String(wave)}`, atlas.get(ATLAS.water(wave)), level);
     this.water.visible = crop !== null;
     if (crop !== null) {
       this.water.texture = crop;
-      this.water.position.set(BOTTLE_SPRITE.x + 9, BOTTLE_SPRITE.y + BOTTLE_SPRITE.h - 6 - level);
+      this.water.position.set(bottle.x + 2, bottle.y + bottle.h - 3 - level);
     }
-    this.bottleFront.position.set(BOTTLE_SPRITE.x, BOTTLE_SPRITE.y + snap.bottle.dipPx);
+    this.bottleFront.position.set(bottle.x, bottle.y + snap.bottle.dipPx);
 
     // The arc rate follows the token load (spec §3.4). No load means no arc.
     const period = arcIntervalMs(snap.bottle.arcLoad);
@@ -320,7 +360,7 @@ export class SceneRenderer {
     if (arcOn) {
       const arcFrame = opts.reducedMotion ? 0 : Math.floor(opts.nowMs / 90) % 3;
       this.arc.texture = atlas.get(ATLAS.arc(arcFrame, snap.bottle.glow));
-      this.arc.position.set(BOTTLE_SPRITE.x + 36, BOTTLE_SPRITE.y - 6);
+      this.arc.position.set(bottle.x + 4, bottle.y + 8);
     }
   }
 
@@ -347,38 +387,72 @@ export class SceneRenderer {
 
   private updateTable(snap: SceneSnapshot, opts: SceneRenderOptions): void {
     const { atlas } = this.textures;
-    this.pad.texture = atlas.get(ATLAS.pad(Math.floor(opts.nowMs / 200) % PAD_FRAMES));
-    this.pad.position.set(PAD.x - Math.floor(this.pad.texture.width / 2), PAD.y - Math.floor(this.pad.texture.height / 2));
+    const { table, pad } = this.layout;
+    this.pad.texture = atlas.get(ATLAS.pad(Math.floor(opts.nowMs / 400) % PAD_FRAMES));
+    this.pad.position.set(pad.x - Math.floor(this.pad.texture.width / 2), pad.y - Math.floor(this.pad.texture.height / 2));
 
     const sheets = Math.min(MAX_PAPER_SHEETS, snap.bottle.openTasks);
     const paperTex = atlas.get(ATLAS.paper());
-    const crop = this.textures.bottomCrop("paper", paperTex, Math.round((sheets / MAX_PAPER_SHEETS) * paperTex.height));
+    const crop = this.textures.bottomCrop("paper", paperTex, sheets === 0 ? 0 : sheets + 1);
     this.paper.visible = crop !== null;
     if (crop !== null) {
       this.paper.texture = crop;
-      this.paper.position.set(TABLE.x + 24, TABLE.y + 6 - crop.height);
+      this.paper.position.set(table.x + 12, table.y + 7 - crop.height);
     }
 
     this.bell.texture = atlas.get(ATLAS.bell(snap.bottle.questionsPending > 0));
-    this.bell.position.set(TABLE.x + 186, TABLE.y - 6);
+    this.bell.position.set(table.x + table.w - 20, table.y - 2);
   }
 
-  private updateBenches(snap: SceneSnapshot, opts: SceneRenderOptions): void {
+  private updateDesks(snap: SceneSnapshot, opts: SceneRenderOptions): void {
+    const { atlas } = this.textures;
     const frame = opts.reducedMotion ? 0 : Math.floor(opts.nowMs / SCREEN_FRAME_MS) % SCREEN_FRAMES;
     const occupant = new Map<number, WorkerSnapshot>();
     for (const worker of snap.workers) {
       if (worker.benchIndex !== null && worker.phase !== "standby" && worker.phase !== "gone") occupant.set(worker.benchIndex, worker);
     }
-    BENCHES.forEach((bench, index) => {
-      const sprite = this.benches[index];
-      if (sprite === undefined) return;
+    this.desks.forEach((view, index) => {
       const worker = occupant.get(index);
-      const hue = worker?.hueSlot ?? index % HUE_SLOTS;
-      const screen = worker?.screen ?? "off";
-      sprite.texture = this.textures.atlas.get(ATLAS.bench(hue, screen, frame));
-      sprite.position.set(bench.seat.x - 20, bench.seat.y - 16);
-      sprite.visible = true;
+      const state: DeskState =
+        worker === undefined ? "empty" : deskStateFor({ status: worker.status ?? worker.phase, verb: worker.verb ?? null, waitingOn: worker.waitingOn });
+      const lit = state === "working" || state === "checking";
+      const screen = lit ? (worker?.screen === "off" || worker?.screen === undefined ? (state === "checking" ? "testTube" : "gear") : worker.screen) : "off";
+      view.back.texture = atlas.get(ATLAS.bench(worker?.hueSlot ?? index % HUE_SLOTS, screen, frame));
+      view.back.alpha = worker === undefined ? EMPTY_DESK_ALPHA : 1;
+      view.front.alpha = worker === undefined ? EMPTY_DESK_ALPHA : 1;
+      const spot = state === "working" || state === "checking" || state === "waiting" || state === "done" ? state : state === "blocked" || state === "failed" ? "blocked" : null;
+      view.glow.visible = spot !== null;
+      if (spot !== null) view.glow.texture = atlas.get(ATLAS.deskGlow(spot));
+      const sign: SignName | null = state === "waiting" || state === "blocked" || state === "failed" || state === "done" || state === "checking" ? state : null;
+      view.sign.visible = sign !== null;
+      if (sign !== null) view.sign.texture = atlas.get(ATLAS.sign(sign));
     });
+  }
+
+  /** A dotted line from the table to a desk while knowledge or finished work is on its way, so a hand-off is easy to follow. */
+  private updateLinks(snap: SceneSnapshot): void {
+    const lines: { x: number; y: number; done: boolean }[] = [];
+    for (const worker of snap.workers) {
+      if (worker.benchIndex === null) continue;
+      const phase = worker.phase;
+      if (phase !== "swimToTable" && phase !== "requesting" && phase !== "receiving" && phase !== "swimToBench" && phase !== "reporting") continue;
+      const seat = this.layout.benches[worker.benchIndex]?.seat;
+      if (seat === undefined) continue;
+      const finished = phase === "reporting" || snap.envelopes.some((e) => e.workerId === worker.id && e.stage === "return");
+      lines.push({ x: seat.x, y: seat.y, done: finished });
+    }
+    const key = lines.map((l) => `${String(l.x)},${String(l.y)},${l.done ? "d" : "c"}`).join(";");
+    if (key === this.linkKey) return;
+    this.linkKey = key;
+    this.links.clear();
+    const { pad } = this.layout;
+    for (const line of lines) {
+      const length = Math.hypot(line.x - pad.x, line.y - pad.y);
+      for (let d = 6; d < length - 8; d += 6) {
+        const t = d / length;
+        this.links.rect(Math.round(pad.x + (line.x - pad.x) * t) - 1, Math.round(pad.y + (line.y - pad.y) * t) - 1, 2, 2).fill(paletteHex(line.done ? C.green : C.gold));
+      }
+    }
   }
 
   private updateWorkers(snap: SceneSnapshot, opts: SceneRenderOptions): void {
@@ -449,103 +523,20 @@ export class SceneRenderer {
     return view;
   }
 
-  private updateBubbles(snap: SceneSnapshot): void {
-    const requests = new Map<string, SceneBubble>(snap.bubbleRequests.map((r) => [r.id, r]));
-    const seen = new Set<string>();
-    for (const rect of snap.bubbles) {
-      const request = requests.get(rect.id);
-      if (request === undefined) continue;
-      seen.add(rect.id);
-      const view = this.bubbleViews.get(rect.id) ?? this.createBubbleView(rect.id);
-      this.drawBubble(view, rect, request);
-    }
-    for (const [id, view] of [...this.bubbleViews.entries()]) {
-      if (seen.has(id)) continue;
-      view.root.destroy({ children: true });
-      this.bubbleViews.delete(id);
-    }
-  }
-
-  private createBubbleView(id: string): BubbleView {
-    const root = new Container();
-    const frame = new NineSliceSprite({
-      texture: this.textures.atlas.get(ATLAS.bubble("cream")),
-      leftWidth: BUBBLE_SLICE,
-      rightWidth: BUBBLE_SLICE,
-      topHeight: BUBBLE_SLICE,
-      bottomHeight: BUBBLE_SLICE,
-      width: 20,
-      height: 12,
-    });
-    const tail = new Sprite(this.textures.atlas.get(ATLAS.tail("cream")));
-    const icon = new Sprite();
-    icon.visible = false;
-    const texts: Sprite[] = [];
-    for (let i = 0; i < CARD_MAX_LINES; i += 1) {
-      const line = new Sprite();
-      line.visible = false;
-      texts.push(line);
-    }
-    root.addChild(frame, tail, icon, ...texts);
-    this.layers.bubbles.addChild(root);
-    const view: BubbleView = { root, frame, tail, icon, texts, textKeys: texts.map(() => "") };
-    this.bubbleViews.set(id, view);
-    return view;
-  }
-
-  private drawBubble(view: BubbleView, rect: BubbleRect, request: SceneBubble): void {
-    const { atlas } = this.textures;
-    const variant = request.alert ? "alert" : "cream";
-    view.frame.texture = atlas.get(ATLAS.bubble(variant));
-    view.frame.width = rect.w;
-    view.frame.height = rect.h;
-    view.frame.position.set(0, 0);
-    view.tail.texture = atlas.get(ATLAS.tail(variant));
-    view.tail.position.set(rect.tailX - rect.x - 3, rect.h - 1);
-
-    // A collapsed dot reads "...". A hovered worker's mini-card has its own lines and no icon. A normal bubble has
-    // its icon and one line of text.
-    const lines = rect.collapsed ? ["..."] : (request.card ?? [request.text]);
-    const iconKey = rect.collapsed || request.card !== null ? null : request.icon;
-    const iconSlot = iconKey !== null ? ICON_SIZE + 2 : 0;
-    lines.forEach((line, i) => {
-      const sprite = view.texts[i];
-      if (sprite === undefined) return;
-      if (view.textKeys[i] !== line) {
-        sprite.texture = this.textures.label(line);
-        view.textKeys[i] = line;
-      }
-      sprite.position.set(BUBBLE_PAD_X + (i === 0 ? iconSlot : 0), BUBBLE_PAD_Y + i * LINE_HEIGHT);
-      sprite.visible = true;
-    });
-    view.texts.forEach((sprite, i) => {
-      if (i >= lines.length) sprite.visible = false;
-    });
-
-    if (iconKey !== null) {
-      view.icon.texture = atlas.get(ATLAS.icon(iconKey));
-      view.icon.position.set(BUBBLE_PAD_X, BUBBLE_PAD_Y - 1);
-      view.icon.visible = true;
-    } else {
-      view.icon.visible = false;
-    }
-
-    // The hand-off pop scales about the bubble's centre (spec §3.7 beat 1). Outside the pop the scale is 1.
-    const scale = request.popAgeMs === null ? 1 : popScale(request.popAgeMs);
-    view.root.scale.set(scale);
-    view.root.position.set(rect.x + rect.w / 2 - (scale * rect.w) / 2, rect.y + rect.h / 2 - (scale * rect.h) / 2);
-  }
-
   private updateParticles(snap: SceneSnapshot, opts: SceneRenderOptions): void {
     const { atlas } = this.textures;
     this.drawPool(this.glyphs, snap.glyphs, (p) => this.textures.label(p.text, PARTICLE_TONE[p.tone] ?? C.foam), false);
     this.drawPool(this.confetti, snap.confetti, (_p, i) => atlas.get(ATLAS.confetti(CONFETTI_COLORS[i % CONFETTI_COLORS.length] ?? C.gold)), opts.reducedMotion);
     this.drawPool(this.sparkles, snap.sparkles, (p) => atlas.get(ATLAS.sparkle(Math.min(2, Math.floor(p.progress * 3)))), opts.reducedMotion);
     this.drawPool(this.inks, snap.inks, (p) => atlas.get(ATLAS.ink(Math.min(4, Math.floor(p.progress * 5)))), false);
-    this.drawPool(this.ambient, snap.ambientBubbles, () => atlas.get(ATLAS.orb()), false);
+    this.drawPool(this.ambient, snap.ambientBubbles, () => atlas.get(ATLAS.plankton(0)), false);
     this.drawPlankton(snap.plankton, opts);
+    // Decoration stays faint so it never competes with the desks.
     this.ambient.sprites.forEach((sprite) => {
-      if (sprite.visible) sprite.alpha *= 0.5;
+      if (sprite.visible) sprite.alpha *= 0.3;
+    });
+    this.glyphs.sprites.forEach((sprite, i) => {
+      if (sprite.visible && snap.glyphs[i]?.tone === "muted") sprite.alpha *= 0.4;
     });
 
     this.envelopes.reserve(snap.envelopes.length);
@@ -555,8 +546,12 @@ export class SceneRenderer {
         sprite.visible = false;
         return;
       }
-      sprite.texture = env.stage === "orb" || env.stage === "return" ? atlas.get(ATLAS.orb()) : atlas.get(ATLAS.envFold(Math.min(ENVELOPE_FOLD_STAGES - 1, 3)));
-      sprite.position.set(env.x - Math.floor(sprite.texture.width / 2), env.y - Math.floor(sprite.texture.height / 2));
+      sprite.texture = env.stage === "orb" || env.stage === "return" ? atlas.get(ATLAS.orb()) : atlas.get(ATLAS.envFold(env.stage === "carry" ? 1 : ENVELOPE_FOLD_STAGES - 1));
+      // A carried envelope rides above its worker all the way back to the desk.
+      const carrier = env.stage === "carry" ? snap.workers.find((w) => w.id === env.workerId) : undefined;
+      const x = carrier?.x ?? env.x;
+      const y = carrier === undefined ? env.y : carrier.y - 18;
+      sprite.position.set(x - Math.floor(sprite.texture.width / 2), y - Math.floor(sprite.texture.height / 2));
       sprite.visible = true;
     });
   }
@@ -574,7 +569,7 @@ export class SceneRenderer {
       const rise = opts.reducedMotion ? 0 : Math.round(fleck.progress * 10);
       sprite.texture = this.textures.atlas.get(ATLAS.plankton(fleck.id % 2 === 0 ? 0 : 1));
       sprite.position.set(Math.round(fleck.x) + drift, Math.round(fleck.y) - rise);
-      sprite.alpha = Math.max(0.15, 1 - fleck.progress * 0.8) * 0.6;
+      sprite.alpha = Math.max(0.15, 1 - fleck.progress * 0.8) * 0.35;
       sprite.visible = true;
     });
   }
@@ -599,28 +594,11 @@ export class SceneRenderer {
     });
   }
 
-  private updateStandby(snap: SceneSnapshot): void {
-    const shown = Math.min(snap.standbyCount, STANDBY_VISIBLE);
-    this.standby.forEach((sprite, i) => {
-      sprite.visible = i < shown;
-      if (!sprite.visible) return;
-      const slot = standbySlot(i);
-      sprite.position.set(slot.x, slot.y);
-      sprite.alpha = 0.7;
-    });
-    const extra = snap.standbyCount - shown;
-    this.standbyCount.visible = extra > 0;
-    if (extra > 0) {
-      this.standbyCount.texture = this.textures.label(`+${String(extra)}`);
-      this.standbyCount.position.set(standbySlot(STANDBY_VISIBLE).x, standbySlot(0).y - 8);
-    }
-  }
-
   private updateOverlay(snap: SceneSnapshot, opts: SceneRenderOptions): void {
     this.disconnect.visible = snap.connection !== "live";
     if (this.disconnect.visible) {
       this.disconnect.texture = this.textures.label("...");
-      this.disconnect.position.set(Math.round(HEAD_CENTER.x) - 4, HEAD_SPRITE.y - 8);
+      this.disconnect.position.set(this.layout.head.x - 4, Math.max(0, this.layout.headRect.y - 6));
     }
 
     const rings: { x: number; y: number; color: number }[] = [];
@@ -638,7 +616,7 @@ export class SceneRenderer {
       if (worker.waitingOn === null || worker.phase === "standby" || worker.phase === "gone") continue;
       const from = { x: worker.x, y: worker.y - 16 };
       if (worker.waitingOn === "user") {
-        segments.push({ from, to: { x: HEAD_CENTER.x, y: HEAD_CENTER.y } });
+        segments.push({ from, to: { x: this.layout.head.x, y: this.layout.head.y } });
         continue;
       }
       const other = snap.workers.find((w) => w.id === worker.waitingOn);
@@ -660,7 +638,7 @@ export class SceneRenderer {
     const steps = Math.floor(length / 4);
     for (let i = 0; i < steps; i += 2) {
       const t = i / Math.max(1, steps);
-      this.dashes.rect(Math.round(from.x + (to.x - from.x) * t), Math.round(from.y + (to.y - from.y) * t), 2, 2).fill(C.gold);
+      this.dashes.rect(Math.round(from.x + (to.x - from.x) * t), Math.round(from.y + (to.y - from.y) * t), 2, 2).fill(paletteHex(C.gold));
     }
   }
 }

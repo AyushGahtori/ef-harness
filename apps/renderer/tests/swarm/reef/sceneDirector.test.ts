@@ -89,15 +89,17 @@ describe("SceneDirector: burst coalescing and the 3000 ms lag bound", () => {
   });
 
   it("does not poof a dock trip that is still swimming (a trip longer than 3 s is not lag)", () => {
-    const s1 = applyEvents(liveState(), 1, [spawn("w-1", 0, T0), { t: "worker.status", at: T0 + 1, id: "w-1", status: "idle" }]);
+    // Nine earlier workers take the desks nearer the table, so the tenth sits in a far corner with a long swim.
+    const events = Array.from({ length: 10 }, (_, i) => spawn(`w-${String(i)}`, i, T0));
+    const s1 = applyEvents(liveState(), 1, [...events, { t: "worker.status", at: T0 + 1, id: "w-9", status: "idle" }]);
     const director = new SceneDirector({ random: createRng(8) });
     director.apply(deriveFrameInput(null, s1), T0 + 1);
+    const last = () => director.snapshot().workers.find((w) => w.id === "w-9");
 
-    director.requestContext("w-1", "auth schema", T0 + 100);
-    advance(director, T0 + 100, 2_500, 100);
-    const mid = director.snapshot().workers[0];
-    expect(mid?.phase).toBe("swimToTable");
-    expect(mid?.poofCount).toBe(0);
+    director.requestContext("w-9", "auth schema", T0 + 100);
+    advance(director, T0 + 100, MAX_SCENE_LAG_MS + 100, 100);
+    expect(last()?.phase).toBe("swimToTable");
+    expect(last()?.poofCount).toBe(0);
     expect(director.snapshot().lagMs).toBe(0);
   });
 });

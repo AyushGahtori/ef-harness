@@ -1,4 +1,5 @@
 import { createElement as h, useState } from "react";
+import { partyLabel } from "../../store/words.js";
 import { SWARM_PHASES } from "@ef-harness/shared-contracts/swarm-events.js";
 import type { BoardEntry, SwarmModel, WorkerRecord } from "../../store/model.js";
 import {
@@ -56,7 +57,7 @@ export function BoardTab(props: PanelProps) {
         id: "swarm-board-member",
         label: "Member",
         value: filter.member,
-        options: [{ value: "all", label: "All members" }, ...handles.map((handle) => ({ value: handle, label: `@${handle}` }))],
+        options: [{ value: "all", label: "All members" }, ...handles.map((handle) => ({ value: handle, label: partyLabel(model, handle) }))],
         onChange: (value) => {
           update({ member: value });
         },
@@ -115,7 +116,7 @@ function FilterSelect(props: {
 
 function senderOf(model: SwarmModel, handle: string): { worker: WorkerRecord | null; coordinator: boolean } {
   if (handle === COORDINATOR_HANDLE) return { worker: null, coordinator: true };
-  const worker = liveWorkers(model).find((candidate) => candidate.handle === handle) ?? null;
+  const worker = liveWorkers(model).find((candidate) => candidate.handle === handle || candidate.id === handle) ?? null;
   return { worker, coordinator: false };
 }
 
@@ -125,7 +126,7 @@ function BoardPost(props: { readonly entry: BoardEntry; readonly model: SwarmMod
   const { entry, model } = props;
   const sender = senderOf(model, entry.from);
   const bodyId = domId("swarm-post-body", `${String(entry.envelopeSeq)}-${String(entry.seq)}`);
-  const to = entry.to.length === 0 ? "everyone" : entry.to.map((handle) => `@${handle}`).join(", ");
+  const to = entry.to.length === 0 ? "everyone" : entry.to.map((handle) => partyLabel(model, handle)).join(", ");
   return h(
     "li",
     { className: "swarm-post", "data-kind": entry.kind },
@@ -138,7 +139,7 @@ function BoardPost(props: { readonly entry: BoardEntry; readonly model: SwarmMod
       h(
         "div",
         { className: "swarm-post-route" },
-        h(Clamp, { text: `@${entry.from} → ${to}`, lines: 1, tag: "p", className: "swarm-handle" }),
+        h(Clamp, { text: `${partyLabel(model, entry.from)} → ${to}`, lines: 1, tag: "p", className: "swarm-handle" }),
         h("span", { className: "swarm-kind" }, KIND_LABEL[entry.kind]),
       ),
       h("span", { className: "swarm-muted swarm-post-meta", title: new Date(entry.at).toISOString() }, `#${String(entry.seq)} · ${formatClock(entry.at)}`),

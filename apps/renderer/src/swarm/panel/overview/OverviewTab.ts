@@ -16,6 +16,7 @@ import {
   WORKER_STATUS_WORD,
   type TaskTotals,
 } from "../../store/selectors.js";
+import { readableText } from "../../store/words.js";
 import { MOOD_WORD, type Mood } from "../../mood/moodEngine.js";
 import { Avatar } from "../common/Avatar.js";
 import { Clamp } from "../common/Clamp.js";
@@ -24,7 +25,7 @@ import { GoalCard, PipelineStrip, RunningCard, ScopeNotice, TasksDoneCard, Threa
 import { domId, type PanelProps } from "../types.js";
 
 /**
- * The Overview: Goal, Pipeline, Running, Tasks done, Threads, The team, in that order (spec §4.1). Selecting a
+ * The Overview: what is running now, then Pipeline, Goal, Tasks done, Threads and The team. Selecting a
  * worker filters every list that can be filtered to that worker.
  */
 export function OverviewTab(props: PanelProps) {
@@ -41,7 +42,7 @@ export function OverviewTab(props: PanelProps) {
       return {
         key: `${String(entry.seq)}-${entry.taskId}`,
         title: worker === null ? entry.taskId : titleOf(worker),
-        summary: entry.summary,
+        summary: readableText(entry.summary) ?? "Finished its task",
         worker,
         handle: worker?.handle ?? entry.workerId,
       };
@@ -50,9 +51,9 @@ export function OverviewTab(props: PanelProps) {
     "div",
     { className: "swarm-stack", "data-tab-content": "overview" },
     selected === null ? null : h(ScopeNotice, { handle: selected.handle, onShowAll: () => actions.select(null) }),
-    h(GoalCard, { goal: model.goal }),
-    h(PipelineStrip, { pipeline: pipelineView(model) }),
     h(RunningCard, { rows: runningRows(model, scope), scopeHandle: selected?.handle ?? null }),
+    h(PipelineStrip, { pipeline: pipelineView(model) }),
+    h(GoalCard, { goal: model.goal }),
     h(TasksDoneCard, { totals, rows: doneRows }),
     h(ThreadsList, { rows: threadRows(model, scope), titleOf, openCount: totals.openThreads }),
     h(TeamCard, { model, selectedId: scope, onSelect: actions.select, mood: ui.mood.mood }),

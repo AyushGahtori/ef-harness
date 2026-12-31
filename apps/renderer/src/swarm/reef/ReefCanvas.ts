@@ -1,6 +1,7 @@
 /**
  * The Reef stage as a React component (spec §3, §8, §12). It mounts one Pixi v8 Application into its host element,
- * draws the 480 x 270 logical stage at the largest integer scale that fits (letterboxed), and wires the scene director,
+ * fills the host with a pixel stage of the host's own shape (layout/scale.ts), writes the words over it as normal DOM
+ * text (overlay/), and wires the scene director,
  * the renderer, the store, visibility, reduced motion, optional sound, and pointer interaction together.
  *
  * Written with createElement (the renderer tsconfig only includes .ts). The stage element is aria-hidden; the
@@ -15,7 +16,10 @@ import { useSwarmState } from "../store/swarmStore.js";
 import { SceneDirector } from "./director/SceneDirector.js";
 import { deriveFrameInput, type FrameInput } from "./director/truth.js";
 import { hitTest } from "./interaction/hitTest.js";
-import { computeStageFit, STAGE_HEIGHT, STAGE_WIDTH } from "./layout/scale.js";
+import { computeStageFit, STAGE_HEIGHT, STAGE_WIDTH, type StageFit } from "./layout/scale.js";
+import { MAX_ROOM_WORKERS } from "./layout/slots.js";
+import { buildStageLabels } from "./overlay/labelModel.js";
+import { LabelLayer } from "./overlay/labelLayer.js";
 import { isFastMotion } from "./render/frameCap.js";
 import { FrameScheduler } from "./render/frameScheduler.js";
 import { RenderTextures } from "./render/renderTextures.js";
@@ -23,9 +27,7 @@ import { SceneRenderer } from "./render/sceneRenderer.js";
 import { FrameMeter } from "./runtime/frameMeter.js";
 import { REDUCED_MOTION_QUERY, resolveReducedMotion } from "./runtime/reducedMotion.js";
 import { ReefSound, type SoundCue } from "./runtime/sound.js";
-
-/** The stage backdrop colour behind the letterbox and under the scene (spec §3.1, #0a1424). */
-const STAGE_BACKGROUND = 0x0a1424;
+import "./reef.css";
 
 export interface ReefCanvasProps {
   readonly store: SwarmStore;
@@ -94,7 +96,10 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
     const sound = new ReefSound(propsRef.current.soundEnabled ?? false);
     let renderer: SceneRenderer | null = null;
     let prevState: SwarmState | null = null;
-    let scale = 1;
+    let fit: StageFit | null = null;
+    let labels: LabelLayer | null = null;
+    let labelState: SwarmState | null = null;
+    let labelKey = "";
     let hovered: string | null = null;
     let timerId: ReturnType<typeof setInterval> | null = null;
     let ownsSystemTicker = false;
@@ -117,6 +122,15 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
         selectedId: store.getState().ui.selectedWorkerId,
       });
       app.render();
+      // The words change only when the store does or a worker starts another leg, so most frames build nothing.
+      const state = store.getState();
+      let key = String(snap.standbyCount);
+      for (const worker of snap.workers) key += `|${worker.id}:${worker.phase}:${String(worker.benchIndex)}`;
+      if (state !== labelState || key !== labelKey) {
+        labelState = state;
+        labelKey = key;
+        labels?.update(buildStageLabels(state, snap, MAX_ROOM_WORKERS));
+      }
       return isFastMotion(snap);
     };
 
@@ -164,13 +178,18 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
     const fitToHost = (): void => {
       if (disposed || !app.renderer) return;
       const rect = host.getBoundingClientRect();
-      const fit = computeStageFit(Math.floor(rect.width), Math.floor(rect.height));
-      scale = fit.scale;
-      app.renderer.resize(fit.width, fit.height);
+      if (rect.width < 1 || rect.height < 1) return;
+      const next = computeStageFit(rect.width, rect.height, window.devicePixelRatio || 1);
+      if (fit !== null && fit.width === next.width && fit.height === next.height && fit.scale === next.scale) return;
+      fit = next;
+      // One backing pixel per logical pixel; the browser scales it up by a whole number of device pixels.
+      app.renderer.resize(next.width, next.height);
+      app.canvas.style.width = `${String(next.cssWidth)}px`;
+      app.canvas.style.height = `${String(next.cssHeight)}px`;
+      director.setLayout(next.layout);
+      renderer?.setLayout(next.layout);
+      labels?.setStage(next, rect.height);
       scheduler.wake();
-      app.canvas.style.width = `${String(fit.width)}px`;
-      app.canvas.style.height = `${String(fit.height)}px`;
-      if (renderer !== null) renderer.root.scale.set(scale);
     };
 
     const onTick = (): void => {
@@ -189,16 +208,29 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
     };
 
     const stagePoint = (event: MouseEvent): { x: number; y: number } | null => {
+      if (fit === null) return null;
       const rect = app.canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
-      return { x: Math.floor((event.clientX - rect.left) / scale), y: Math.floor((event.clientY - rect.top) / scale) };
+      return { x: Math.floor((event.clientX - rect.left) / fit.scale), y: Math.floor((event.clientY - rect.top) / fit.scale) };
+    };
+
+    /** The worker whose label is under the pointer, or null. */
+    const labelledWorker = (event: MouseEvent): string | null => {
+      const target = event.target instanceof Element ? event.target.closest("[data-worker]") : null;
+      return target?.getAttribute("data-worker") ?? null;
+    };
+
+    const hitAt = (event: MouseEvent): ReturnType<typeof hitTest> | null => {
+      const point = stagePoint(event);
+      if (point === null || renderer === null || fit === null) return null;
+      const labelled = labelledWorker(event);
+      return labelled !== null ? { kind: "worker", id: labelled } : hitTest(director.snapshot(), point, fit.layout);
     };
 
     const onPointerMove = (event: MouseEvent): void => {
-      const point = stagePoint(event);
-      if (point === null || renderer === null) return;
-      const hit = hitTest(director.snapshot(), point);
-      // A worker, or the worker seated at the bench under the pointer, is the hovered worker.
+      const hit = hitAt(event);
+      if (hit === null) return;
+      // A worker, or the worker seated at the desk under the pointer, is the hovered worker.
       const next = hit.kind === "worker" ? hit.id : hit.kind === "bench" ? hit.workerId : null;
       if (next !== hovered) {
         scheduler.wake();
@@ -216,24 +248,23 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
     };
 
     const onClick = (event: MouseEvent): void => {
-      const point = stagePoint(event);
-      if (point === null || renderer === null) return;
-      const hit = hitTest(director.snapshot(), point);
+      const hit = hitAt(event);
+      if (hit === null) return;
       if (hit.kind === "worker") store.dispatch({ type: "select", workerId: hit.id });
       else if (hit.kind === "head") propsRef.current.onOpenCoordinator?.();
       else if (hit.kind === "bottle") propsRef.current.onOpenContext?.();
     };
 
     const onDoubleClick = (event: MouseEvent): void => {
-      const point = stagePoint(event);
-      if (point === null || renderer === null) return;
-      if (hitTest(director.snapshot(), point).kind === "empty") store.dispatch({ type: "select", workerId: null });
+      if (hitAt(event)?.kind === "empty") store.dispatch({ type: "select", workerId: null });
     };
 
     const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => fitToHost()) : null;
     resizeObserver?.observe(host);
     mq?.addEventListener("change", onMediaChange);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    // A zoom or a move to another screen changes the device pixel ratio without resizing the host.
+    if (typeof window !== "undefined") window.addEventListener("resize", fitToHost);
     host.addEventListener("pointermove", onPointerMove);
     host.addEventListener("pointerleave", onPointerLeave);
     host.addEventListener("click", onClick);
@@ -246,7 +277,8 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
       .init({
         width: STAGE_WIDTH,
         height: STAGE_HEIGHT,
-        background: STAGE_BACKGROUND,
+        // Transparent: the water behind the scene is the stage element's CSS background (reef.css).
+        backgroundAlpha: 0,
         antialias: false,
         resolution: 1,
         autoDensity: false,
@@ -259,6 +291,11 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
         }
         host.appendChild(app.canvas);
         app.canvas.style.imageRendering = "pixelated";
+        app.canvas.style.position = "absolute";
+        app.canvas.style.left = "0";
+        app.canvas.style.top = "0";
+        labels = new LabelLayer(MAX_ROOM_WORKERS);
+        host.appendChild(labels.element);
         renderer = new SceneRenderer(textures);
         app.stage.addChild(renderer.root);
         // Pixi would render every tick. The scheduler draws instead, so Pixi's own render is taken off the ticker.
@@ -282,6 +319,8 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
       resizeObserver?.disconnect();
       mq?.removeEventListener("change", onMediaChange);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof window !== "undefined") window.removeEventListener("resize", fitToHost);
+      labels?.element.remove();
       host.removeEventListener("pointermove", onPointerMove);
       host.removeEventListener("pointerleave", onPointerLeave);
       host.removeEventListener("click", onClick);
@@ -305,15 +344,8 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
       ref: hostRef,
       className: "reef-stage",
       "aria-hidden": "true",
-      style: {
-        width: "100%",
-        height: "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "#0a1424",
-        overflow: "hidden",
-      },
+      // Absolute, so the canvas never props the host open when the window shrinks.
+      style: { position: "absolute", inset: 0, overflow: "hidden" },
     }),
     status === "failed"
       ? h("p", { role: "alert", style: { position: "absolute", top: "12px", left: "12px", right: "12px", margin: 0, color: "#dbe7f5" } }, "The reef cannot be drawn on this computer. The panel beside it and the Office view show the same work.")

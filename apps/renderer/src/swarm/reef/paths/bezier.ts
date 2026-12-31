@@ -8,10 +8,10 @@
  *   - far-row benches go out through a same-side waypoint (x stays outside the Head x-band) and then along y >= 184.
  * The tests sample every bench-to-dock pair to confirm the guarantee.
  */
-import { BENCHES, DOCK_SLOTS, PIPES, WAYPOINTS, type Point, type Side, type Row } from "../layout/slots.js";
+import { BENCHES, DEFAULT_LAYOUT, DOCK_SLOTS, type Point, type Side, type Row, type StageLayout } from "../layout/slots.js";
 
-/** Walking speed in logical px per second (spec §3.5, ~60 px/s). */
-export const SWIM_SPEED_PX_PER_S = 60;
+/** Swimming speed in logical px per second (spec §3.5 says about 60; slower here, so a hand-off is easy to follow). */
+export const SWIM_SPEED_PX_PER_S = 45;
 /** Arc-length samples per segment. Enough for smooth speed at 60 fps. */
 export const ARC_SAMPLES = 16;
 /** Vertical bob amplitude in logical px. */
@@ -134,15 +134,16 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /** Keeps a control x on the side's own half of the stage so routes never cross the Head band. */
-function sideClampX(x: number, side: Side): number {
-  return side === "left" ? Math.min(150, x) : Math.max(330, x);
+function sideClampX(x: number, side: Side, layout: StageLayout): number {
+  const zone = layout.headZone;
+  return side === "left" ? Math.min(zone.x - 2, x) : Math.max(zone.x + zone.w + 2, x);
 }
 
 /**
- * Route from a bench seat to a dock slot. Near-row seats are already below the Head zone, so one cubic is enough.
- * Far-row seats go out through the same-side waypoint first, so the curve never crosses the Head.
+ * Route from a desk seat to a dock at the table. Near-row seats are below the table, so one cubic is enough. Far-row
+ * seats go out past the same-side end of the table first, so the curve never crosses the Head.
  */
-export function routeBenchToDock(seat: Point, side: Side, row: Row, dock: Point): RoutedPath {
+export function routeBenchToDock(seat: Point, side: Side, row: Row, dock: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
   if (row === "near") {
     const y = Math.max(seat.y, dock.y);
     return buildPath([
@@ -154,13 +155,16 @@ export function routeBenchToDock(seat: Point, side: Side, row: Row, dock: Point)
       },
     ]);
   }
-  const waypoint = WAYPOINTS[side];
+  const waypoint = layout.waypoints[side];
   const low = Math.max(waypoint.y, dock.y);
+  // A desk straight above the table (tall stage) swims sideways first, then down.
+  const zone = layout.headZone;
+  const above = seat.x > zone.x - 2 && seat.x < zone.x + zone.w + 2;
   return buildPath([
     {
       p0: seat,
-      p1: { x: sideClampX(lerp(seat.x, waypoint.x, 1 / 3), side), y: lerp(seat.y, waypoint.y, 1 / 3) },
-      p2: { x: sideClampX(lerp(seat.x, waypoint.x, 2 / 3), side), y: lerp(seat.y, waypoint.y, 2 / 3) },
+      p1: above ? { x: waypoint.x, y: seat.y } : { x: sideClampX(lerp(seat.x, waypoint.x, 1 / 3), side, layout), y: lerp(seat.y, waypoint.y, 1 / 3) },
+      p2: above ? { x: waypoint.x, y: seat.y } : { x: sideClampX(lerp(seat.x, waypoint.x, 2 / 3), side, layout), y: lerp(seat.y, waypoint.y, 2 / 3) },
       p3: waypoint,
     },
     {
@@ -172,32 +176,32 @@ export function routeBenchToDock(seat: Point, side: Side, row: Row, dock: Point)
   ]);
 }
 
-/** Route from a stage pipe (off-screen top) to a bench seat, for arrivals. Controls stay on the side's half. */
-export function routeFromPipe(side: Side, seat: Point): RoutedPath {
-  const pipe = PIPES[side];
+/** Route from a stage pipe (off-screen top) to a desk seat, for arrivals. */
+export function routeFromPipe(side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
+  const pipe = layout.pipes[side];
   const dy = seat.y - pipe.y;
-  const p1 = { x: sideClampX(pipe.x, side), y: pipe.y + dy / 3 };
-  const p2 = { x: sideClampX(seat.x, side), y: pipe.y + (2 * dy) / 3 };
-  return buildPath([{ p0: pipe, p1, p2, p3: seat }]);
+  const outer = seat.y > layout.head.y - 4;
+  const x = (value: number): number => (outer ? sideClampX(value, side, layout) : value);
+  return buildPath([{ p0: pipe, p1: { x: x(pipe.x), y: pipe.y + dy / 3 }, p2: { x: x(seat.x), y: pipe.y + (2 * dy) / 3 }, p3: seat }]);
 }
 
-/** Route from a bench seat back up out of the pipe, for despawns. */
-export function routeToPipe(side: Side, seat: Point): RoutedPath {
-  return reversePath(routeFromPipe(side, seat));
+/** Route from a desk seat back up out of the pipe, for despawns. */
+export function routeToPipe(side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
+  return reversePath(routeFromPipe(side, seat, layout));
 }
 
-/** Route from the standby door to a bench seat, for promotions out of the queue. */
-export function routeFromDoor(door: Point, side: Side, seat: Point): RoutedPath {
-  if (side === "right" && seat.y < WAYPOINTS.right.y) {
-    // Far-row right seats sit above the Head band, so the door route goes along the bottom through the waypoint.
-    const wp = WAYPOINTS.right;
+/** Route from the standby door (bottom left) to a desk seat, for promotions out of the queue. */
+export function routeFromDoor(door: Point, side: Side, seat: Point, layout: StageLayout = DEFAULT_LAYOUT): RoutedPath {
+  const wp = layout.waypoints[side];
+  if (side === "right" && seat.y < wp.y) {
+    // Upper right seats sit above the Head band, so the door route goes along the bottom through the waypoint.
     const floor = Math.max(door.y, wp.y);
     return buildPath([
       { p0: door, p1: { x: lerp(door.x, wp.x, 1 / 3), y: floor }, p2: { x: lerp(door.x, wp.x, 2 / 3), y: floor }, p3: wp },
       {
         p0: wp,
-        p1: { x: sideClampX(wp.x, side), y: lerp(wp.y, seat.y, 1 / 3) },
-        p2: { x: sideClampX(seat.x, side), y: lerp(wp.y, seat.y, 2 / 3) },
+        p1: { x: sideClampX(wp.x, side, layout), y: lerp(wp.y, seat.y, 1 / 3) },
+        p2: { x: sideClampX(seat.x, side, layout), y: lerp(wp.y, seat.y, 2 / 3) },
         p3: seat,
       },
     ]);
@@ -206,8 +210,8 @@ export function routeFromDoor(door: Point, side: Side, seat: Point): RoutedPath 
   return buildPath([
     {
       p0: door,
-      p1: { x: sideClampX(lerp(door.x, seat.x, 1 / 3), side), y: low },
-      p2: { x: sideClampX(lerp(door.x, seat.x, 2 / 3), side), y: lerp(door.y, seat.y, 2 / 3) },
+      p1: { x: sideClampX(lerp(door.x, seat.x, 1 / 3), side, layout), y: low },
+      p2: { x: sideClampX(lerp(door.x, seat.x, 2 / 3), side, layout), y: lerp(door.y, seat.y, 2 / 3) },
       p3: seat,
     },
   ]);
@@ -225,13 +229,13 @@ export function reversePath(path: RoutedPath): RoutedPath {
   return buildPath(reversed);
 }
 
-/** Orb arc for beat 3 of the hand-off: from the bottle mouth, high over the Head, down onto the pad. */
+/** Orb arc for beat 3 of the hand-off: a high hop between the bottle and the table. */
 export function orbArcPath(from: Point, pad: Point): RoutedPath {
   return buildPath([
     {
       p0: from,
-      p1: { x: 322, y: 0 },
-      p2: { x: 322, y: 150 },
+      p1: { x: from.x + 14, y: from.y - 26 },
+      p2: { x: pad.x + 26, y: pad.y - 36 },
       p3: pad,
     },
   ]);

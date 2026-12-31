@@ -1,0 +1,261 @@
+/* The words on the Reef stage (overlay/labelLayer.ts). The scene is dark in both host themes. Text is never under 12px. */
+
+/* Water: deeper toward the floor, with soft shafts of light from the upper left. Static, so it costs nothing to draw. */
+.reef-stage {
+  background:
+    linear-gradient(104deg, transparent 12%, rgba(150, 225, 255, 0.07) 19%, transparent 27%),
+    linear-gradient(104deg, transparent 37%, rgba(150, 225, 255, 0.045) 46%, transparent 53%),
+    linear-gradient(101deg, transparent 62%, rgba(150, 225, 255, 0.06) 68%, transparent 77%),
+    radial-gradient(120% 70% at 30% -10%, rgba(94, 200, 230, 0.22), transparent 70%),
+    linear-gradient(180deg, #164766 0%, #0f2f4a 45%, #0a1b2e 100%);
+}
+
+.reef-labels {
+  color: #eef7fa;
+  font: 12px/15px Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  user-select: none;
+}
+
+.reef-desk,
+.reef-coordinator {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The box hugs its words; the desk's rectangle is the most room it may take. */
+.reef-desk {
+  --state: #9fb8c6;
+  justify-content: flex-start;
+  pointer-events: none;
+}
+
+.reef-desk[data-place="above"] {
+  justify-content: flex-end;
+}
+
+.reef-desk[data-worker] {
+  cursor: pointer;
+}
+
+.reef-desk > * {
+  padding: 0 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: none;
+  background: #07141f;
+}
+
+/* One solid card: at fractional device pixel ratios the lines would otherwise show seams between them. */
+.reef-desk > * + * {
+  margin-top: -1px;
+}
+
+.reef-desk[data-worker] > * {
+  pointer-events: auto;
+}
+
+.reef-desk-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 2px !important;
+  border-top: 2px solid var(--state);
+  border-radius: 7px 7px 0 0;
+}
+
+.reef-shape {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: var(--state);
+}
+
+.reef-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.reef-word {
+  flex: none;
+  color: var(--state);
+  font-weight: 700;
+}
+
+.reef-task {
+  color: #eef7fa;
+}
+
+.reef-desk > .reef-now {
+  padding-bottom: 3px;
+  border-radius: 0 0 7px 7px;
+  color: #a9c6d6;
+}
+
+.reef-desk[data-state="working"] { --state: #3fe0cc; }
+.reef-desk[data-state="checking"] { --state: #c0a8ff; }
+.reef-desk[data-state="waiting"] { --state: #ffd23f; }
+.reef-desk[data-state="blocked"] { --state: #ff9a5c; }
+.reef-desk[data-state="failed"] { --state: #ff7b86; }
+.reef-desk[data-state="done"] { --state: #8ede79; }
+
+.reef-desk[data-state="waiting"] > * { background: #342806; }
+.reef-desk[data-state="failed"] > *,
+.reef-desk[data-state="blocked"] > * { background: #30101a; }
+
+.reef-desk[data-selected="true"] > * {
+  box-shadow: -1px 0 0 #eef7fa, 1px 0 0 #eef7fa;
+}
+
+/* An empty desk says so in one faint word. */
+.reef-desk[data-state="empty"] {
+  align-items: center;
+}
+
+.reef-desk[data-state="empty"] > * { display: none; }
+
+.reef-desk[data-state="empty"] > .reef-desk-head {
+  display: flex;
+  border: 0;
+  background: none;
+  color: #86a3b4;
+}
+
+.reef-desk[data-state="empty"] .reef-name,
+.reef-desk[data-state="empty"] .reef-shape { display: none; }
+
+.reef-desk[data-state="empty"] .reef-word {
+  color: #86a3b4;
+  font-weight: 500;
+}
+
+/* More room: the task title may take two lines. */
+.reef-labels[data-density="roomy"] .reef-task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.reef-labels[data-density="compact"] .reef-task,
+.reef-labels[data-density="mini"] .reef-task,
+.reef-labels[data-density="mini"] .reef-now {
+  display: none;
+}
+
+.reef-labels[data-density="mini"] .reef-desk > .reef-desk-head {
+  padding-bottom: 2px;
+  border-radius: 7px;
+}
+
+.reef-coordinator {
+  align-items: center;
+  justify-content: flex-start;
+  text-align: center;
+  pointer-events: none;
+}
+
+.reef-coordinator > * {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reef-phase {
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(5, 17, 30, 0.9);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.reef-bar {
+  width: min(220px, 90%);
+  height: 6px;
+  margin: 3px 0 2px;
+  border-radius: 3px;
+  background: rgba(5, 17, 30, 0.85);
+}
+
+.reef-bar[hidden] { display: none; }
+
+.reef-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: #3fe0cc;
+}
+
+.reef-progress,
+.reef-note {
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(5, 17, 30, 0.82);
+  color: #d3e7ef;
+}
+
+.reef-note:empty { display: none; }
+
+.reef-note[data-alert="true"] {
+  background: rgba(52, 40, 6, 0.95);
+  color: #ffd23f;
+  font-weight: 700;
+}
+
+.reef-labels[data-density="compact"] .reef-bar,
+.reef-labels[data-density="mini"] .reef-bar,
+.reef-labels[data-density="mini"] .reef-progress { display: none; }
+
+.reef-labels[data-narrow="true"] .reef-desk > * {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+.reef-labels[data-narrow="true"] .reef-desk-head {
+  gap: 3px;
+}
+
+.reef-labels[data-narrow="true"] .reef-name {
+  font-size: 12px;
+}
+
+.reef-labels[data-large="true"] {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.reef-labels[data-large="true"] .reef-name,
+.reef-labels[data-large="true"] .reef-phase,
+.reef-labels[data-large="true"] .reef-banner {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.reef-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  padding: 6px 14px;
+  border: 1px solid rgba(94, 234, 212, 0.45);
+  border-radius: 999px;
+  background: rgba(5, 17, 30, 0.95);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reef-banner[hidden] { display: none; }

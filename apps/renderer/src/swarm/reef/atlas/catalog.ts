@@ -22,8 +22,9 @@ import {
   SCREEN_FRAMES,
   SPARKLE_FRAMES,
   WATER_WAVE_FRAMES,
+  GLOW_SPOTS,
+  SIGN_NAMES,
   arcFrame,
-  backdrop,
   bellFrame,
   benchFrame,
   bubbleFrame,
@@ -31,10 +32,11 @@ import {
   bottleBack,
   bottleFront,
   confettiChip,
+  deskFront,
+  deskGlow,
   envelopeFold,
   envelopeOpen,
   glowRing,
-  godRays,
   glyphSprite,
   iconFrame,
   inkPuffFrame,
@@ -44,12 +46,15 @@ import {
   paperStack,
   sparkleFrame,
   planktonFrame,
+  signFrame,
   sweatDrop,
   tableBody,
   waterFrame,
   type BubbleVariant,
+  type GlowSpot,
   type IconKey,
   type ScreenState,
+  type SignName,
 } from "./props.js";
 import type { Raster } from "./raster.js";
 
@@ -74,8 +79,9 @@ const GLOW_COLOR: Readonly<Record<GlowName, number>> = {
 };
 
 export const ATLAS = {
-  backdrop: (): string => "backdrop",
-  godRays: (): string => "godRays",
+  deskFront: (): string => "desk|front",
+  sign: (name: SignName): string => `desk|sign|${name}`,
+  deskGlow: (spot: GlowSpot): string => `desk|glow|${spot}`,
   kelp: (layer: number, frame: number): string => `kelp|${String(layer)}|${String(frame)}`,
   head: (breath: 0 | 1 = 0): string => (breath === 0 ? "head|body" : "head|body|1"),
   plankton: (variant: 0 | 1): string => `plankton|${String(variant)}`,
@@ -122,10 +128,12 @@ export function rasterFor(key: string): Raster {
   const parts = key.split("|");
   const name = parts[0];
   switch (name) {
-    case "backdrop":
-      return backdrop();
-    case "godRays":
-      return godRays();
+    case "desk": {
+      if (parts[1] === "front") return deskFront();
+      if (parts[1] === "sign" && SIGN_NAMES.includes(parts[2] as SignName)) return signFrame(parts[2] as SignName);
+      if (parts[1] === "glow" && GLOW_SPOTS.includes(parts[2] as GlowSpot)) return deskGlow(parts[2] as GlowSpot);
+      throw new AtlasError(`unknown desk key "${key}"`);
+    }
     case "kelp":
       return kelpFrame(parseInt10(parts[1] ?? "", key), parseInt10(parts[2] ?? "", key));
     case "head":
@@ -214,7 +222,7 @@ function variantOf(value: string, key: string): BubbleVariant {
  * that the catalogue has no gaps (for example a missing accessory or a bench frame).
  */
 export function atlasManifest(): string[] {
-  const keys: string[] = [ATLAS.backdrop(), ATLAS.godRays(), ATLAS.head(0), ATLAS.head(1), ATLAS.plankton(0), ATLAS.plankton(1), ATLAS.bottleBack(), ATLAS.bottleFront(), ATLAS.table(), ATLAS.paper(), ATLAS.orb()];
+  const keys: string[] = [ATLAS.deskFront(), ...SIGN_NAMES.map(ATLAS.sign), ...GLOW_SPOTS.map(ATLAS.deskGlow), ATLAS.head(0), ATLAS.head(1), ATLAS.plankton(0), ATLAS.plankton(1), ATLAS.bottleBack(), ATLAS.bottleFront(), ATLAS.table(), ATLAS.paper(), ATLAS.orb()];
   for (let layer = 0; layer < KELP_LAYERS; layer += 1) {
     for (let frame = 0; frame < KELP_FRAMES; frame += 1) keys.push(ATLAS.kelp(layer, frame));
   }

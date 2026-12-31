@@ -7,6 +7,7 @@ import {
   type WorkerRole,
   type WorkerStatus,
 } from "@ef-harness/shared-contracts/swarm-events.js";
+import { briefTitle, readableObject } from "./words.js";
 import type { BoardEntry, ActionRecord, ContextRequest, SwarmModel, TaskCompletion, TaskFailure, WorkerRecord } from "./model.js";
 
 /** Visible words. Status is always a dot plus a word, never colour alone (spec §1, §5). */
@@ -129,7 +130,12 @@ export function workerById(model: SwarmModel, id: string | null): WorkerRecord |
 }
 
 export function actionText(action: ActionRecord | null): string | null {
-  return action === null ? null : `${action.verb} ${action.object}`;
+  if (action === null) return null;
+  const object = readableObject(action.object);
+  if (action.verb === "Test" && (object === null || object === "harness check")) return "Run tests";
+  if (action.verb === "Run" && object === "candidate") return "Submit its work";
+  if (object !== null) return `${action.verb} ${object}`;
+  return action.verb === "Think" ? "Thinking" : action.verb;
 }
 
 export function threadTitle(model: SwarmModel, threadId: string | null): string | null {
@@ -137,9 +143,9 @@ export function threadTitle(model: SwarmModel, threadId: string | null): string 
   return model.threads[threadId]?.title ?? null;
 }
 
-/** Bold title for a worker row: its thread's title, else its role. */
+/** Bold title for a worker row: the task it was briefed with, else its thread's title, else its role. */
 export function workerTaskTitle(model: SwarmModel, worker: WorkerRecord): string {
-  return threadTitle(model, worker.threadId) ?? ROLE_LABEL[worker.role];
+  return briefTitle(model, worker.id) ?? threadTitle(model, worker.threadId) ?? ROLE_LABEL[worker.role];
 }
 
 export interface RunningRow {

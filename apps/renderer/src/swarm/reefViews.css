@@ -50,6 +50,27 @@
   outline-offset: 2px;
 }
 
+/* The shell draws every tablist and tab for a light page (shell.css); these name the class twice to keep the dark look. */
+[role="tablist"].reef-switcher.reef-switcher {
+  gap: 5px;
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(43, 179, 163, 0.16);
+}
+
+[role="tablist"].reef-switcher.reef-switcher button.reef-switcher-tab {
+  padding: 5px 13px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+
+[role="tablist"].reef-switcher.reef-switcher button.reef-switcher-tab[aria-selected="true"] {
+  border-color: rgba(45, 212, 191, 0.52);
+}
+
+[data-theme="light"] [role="tablist"].reef-switcher.reef-switcher {
+  border-bottom-color: #d9d9de;
+}
+
 /* Reduced motion: the switcher changes state at once, with no fade. */
 @media (prefers-reduced-motion: reduce) {
   .reef-switcher-tab {

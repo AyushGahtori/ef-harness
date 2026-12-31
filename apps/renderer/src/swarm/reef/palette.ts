@@ -32,18 +32,18 @@ export const PALETTE_HEX: readonly string[] = [
   "#ffc39a", // 18 peach base
   "#d4875e", // 19 peach shadow
   // Deep sea, bubble, and accent colours.
-  "#05080f", // 20 outline ink
+  "#06121f", // 20 outline ink
   "#1b1b22", // 21 text ink
   "#f4f1ea", // 22 bubble cream
   "#e8f1f5", // 23 foam highlight
-  "#0a1424", // 24 background top
-  "#0f2238", // 25 background bottom
-  "#2e7d6b", // 26 kelp
-  "#3f7a9c", // 27 water / god-rays / Head body
+  "#0b1c2e", // 24 background top
+  "#143250", // 25 background bottom
+  "#236b66", // 26 kelp
+  "#3f86ad", // 27 water / bottle / Head body
   "#ffd23f", // 28 gold glow (celebration)
   "#ff4d4d", // 29 red (angry, errors)
   "#7cc36b", // 30 green (done tick)
-  "#d9a77f", // 31 driftwood (table top)
+  "#c2946c", // 31 driftwood (table and desk tops)
 ];
 
 if (PALETTE_HEX.length !== PALETTE_SIZE) {

@@ -22,100 +22,100 @@ export const POSE_FRAMES: Readonly<Record<WorkerPose, number>> = {
   wave: 4,
 };
 
-/** Tentacle root x positions along the dome's lower rim. Four strands keep the silhouette readable at 32 px. */
-const STRAND_X: readonly number[] = [10, 14, 18, 22];
-const STRAND_Y = 19;
-const STRAND_LEN = 10;
+/** Tentacle root x positions along the dome's lower rim. Four short strands keep the silhouette readable. */
+const STRAND_X: readonly number[] = [8, 13, 18, 22];
+const STRAND_Y = 20;
+const STRAND_LEN = 8;
 
-function strand(r: Raster, rootX: number, phase: number, amp: number, color: number, lift = 0): void {
+/** A tapering tentacle: three pixels thick at the root, two at the tip, with a lit left edge. */
+function strand(r: Raster, rootX: number, phase: number, amp: number, base: number, shade: number, lift = 0): void {
   for (let i = 0; i < STRAND_LEN; i += 1) {
-    const sway = Math.round(amp * Math.sin(i * 0.7 + phase));
+    const sway = Math.round(amp * Math.sin(i * 0.7 + phase) * (i / STRAND_LEN));
     const drift = Math.round((lift * i) / STRAND_LEN);
-    r.set(rootX + sway + drift, STRAND_Y + i, color);
-    if (i > 3) r.set(rootX + sway + drift + 1, STRAND_Y + i, color);
+    const x = rootX + sway + drift;
+    const w = i < 4 ? 3 : 2;
+    r.fillRect(x, STRAND_Y + i, w, 1, shade);
+    r.set(x, STRAND_Y + i, base);
   }
+}
+
+/** A big eye: white with an ink pupil, so the face reads at a small size. */
+function openEye(r: Raster, x: number): void {
+  r.fillRect(x, 11, 4, 5, C.foam);
+  r.fillRect(x + 1, 12, 3, 4, C.ink);
+  r.set(x + 1, 12, C.foam);
 }
 
 function eyesFor(r: Raster, pose: WorkerPose, frame: number): void {
   if (pose === "sleep") {
-    r.hline(10, 13, 12 + (frame % 2), C.ink);
-    r.hline(18, 21, 12 + (frame % 2), C.ink);
+    r.hline(9, 13, 14 + (frame % 2), C.ink);
+    r.hline(18, 22, 14 + (frame % 2), C.ink);
     return;
   }
   if (pose === "happy") {
-    r.line(10, 13, 11, 11, C.ink);
-    r.line(11, 11, 12, 13, C.ink);
-    r.line(18, 13, 19, 11, C.ink);
-    r.line(19, 11, 20, 13, C.ink);
+    for (const x of [9, 18]) {
+      r.line(x, 14, x + 2, 12, C.ink);
+      r.line(x + 2, 12, x + 4, 14, C.ink);
+    }
     return;
   }
   if (pose === "error") {
-    r.set(10, 11, C.ink);
-    r.set(12, 11, C.ink);
-    r.set(11, 12, C.ink);
-    r.set(10, 13, C.ink);
-    r.set(12, 13, C.ink);
-    r.set(18, 11, C.ink);
-    r.set(20, 11, C.ink);
-    r.set(19, 12, C.ink);
-    r.set(18, 13, C.ink);
-    r.set(20, 13, C.ink);
+    for (const x of [9, 19]) {
+      r.line(x, 11, x + 3, 14, C.ink);
+      r.line(x + 3, 11, x, 14, C.ink);
+    }
     return;
   }
-  r.fillRect(11, 12, 2, 2, C.ink);
-  r.fillRect(19, 12, 2, 2, C.ink);
+  openEye(r, 9);
+  openEye(r, 19);
 }
 
-/** A 32 x 32 Octling body for one hue, pose, and frame. Pure and deterministic. */
+/** A 32 x 32 Octling body for one hue, pose, and frame, lit from the top left. Pure and deterministic. */
 export function octlingBody(hueSlot: number, pose: WorkerPose, frame: number): Raster {
   const ramp = hueRamp(hueSlot);
   const f = Number.isInteger(frame) && frame >= 0 ? frame : 0;
   const r = new Raster(OCTLING_PX, OCTLING_PX);
-  r.fillEllipse(16, 14, 10, 9, ramp.shade);
-  r.fillEllipse(16, 13, 9, 8, ramp.base);
-  r.set(11, 8, C.foam);
-  r.set(12, 7, C.foam);
-  r.set(12, 8, C.foam);
 
   const phase = (f * Math.PI) / 2;
   STRAND_X.forEach((rootX, index) => {
     switch (pose) {
       case "idle":
-        strand(r, rootX, phase + index, 0.8, ramp.shade);
+        strand(r, rootX, phase + index, 1.2, ramp.base, ramp.shade);
         break;
       case "swim":
-        strand(r, rootX, (f * Math.PI) / 3 + index * 0.9, 1.6, ramp.shade);
+        strand(r, rootX, (f * Math.PI) / 3 + index * 0.9, 2.4, ramp.base, ramp.shade);
         break;
       case "work":
         // One strand lifts per frame, like tapping a keyboard.
-        strand(r, rootX, index, 0.5, ramp.shade, index === f % STRAND_X.length ? -4 : 0);
+        strand(r, rootX, index, 0.8, ramp.base, ramp.shade, index === f % STRAND_X.length ? -4 : 0);
         break;
       case "happy":
-        strand(r, rootX, index * 0.6, 0.6, ramp.shade, index === 0 ? -3 : index === 3 ? 3 : 0);
+        strand(r, rootX, index * 0.6, 1, ramp.base, ramp.shade, index === 0 ? -3 : index === 3 ? 3 : 0);
         break;
       case "error":
-        strand(r, rootX, f * 2 + index, 2, ramp.shade);
+        strand(r, rootX, f * 2 + index, 2.5, ramp.base, ramp.shade);
         break;
       case "sleep":
-        strand(r, rootX, 0, 0, ramp.shade);
+        strand(r, rootX, 0, 0, ramp.base, ramp.shade);
         break;
       case "wave":
-        strand(r, rootX, index, 0.5, ramp.shade, index === 3 ? 4 + f : 0);
+        strand(r, rootX, index, 0.8, ramp.base, ramp.shade, index === 3 ? 4 + f : 0);
         break;
     }
   });
 
+  r.fillEllipse(16, 13.5, 11, 10.5, ramp.shade);
+  r.fillEllipse(15, 12.5, 10, 9.5, ramp.base);
+  r.fillRect(9, 6, 3, 2, C.foam);
+  r.set(8, 8, C.foam);
+
   eyesFor(r, pose, f);
   if (pose === "happy") {
-    r.hline(14, 17, 17, C.ink);
-    r.set(13, 16, C.ink);
-    r.set(18, 16, C.ink);
+    r.fillRect(14, 17, 4, 2, C.ink);
   } else if (pose === "error") {
-    r.hline(13, 19, 16 + (f % 2), C.ink);
-  } else if (pose === "sleep") {
-    r.hline(15, 16, 16, C.ink);
+    r.hline(13, 18, 18 + (f % 2), C.ink);
   } else {
-    r.hline(15, 16, 16, C.ink);
+    r.hline(15, 16, 18, C.ink);
   }
   return r.outlined(C.outline);
 }
