@@ -1,0 +1,84 @@
+// Which programs a slow test starts, and how long each takes. Use: node scripts/ci/spawn-times.mjs <test file> [...]
+// It runs vitest with this same file loaded first in every process: there it times the children and writes a line for each.
+import childProcess, { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const self = fileURLToPath(import.meta.url);
+const log = process.env.EF_SPAWN_LOG;
+
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === self) report(process.argv.slice(2));
+else if (log) record();
+
+function record() {
+  const name = (file, args) => {
+    const words = Array.isArray(args) ? args.map(String) : [];
+    const base = path.basename(String(file)).replace(/\.(exe|cmd)$/i, "");
+    // git's options before its command say nothing here.
+    const shown = base === "git" ? words.filter((word, at) => !(word === "-c" || word === "-C" || words[at - 1] === "-c" || words[at - 1] === "-C")).slice(0, 2) : words.slice(0, 3);
+    return `${base} ${shown.join(" ")}`.replace(/\s+/g, " ").slice(0, 110);
+  };
+  const write = (from, what, how) => fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, from, to: Date.now(), what, how })}\n`);
+  for (const fn of ["spawnSync", "execFileSync", "execSync"]) {
+    const real = childProcess[fn];
+    childProcess[fn] = (file, args, ...rest) => {
+      const from = Date.now();
+      try {
+        return real(file, args, ...rest);
+      } finally {
+        write(from, name(file, args), "waits");
+      }
+    };
+  }
+  const spawn = childProcess.ChildProcess.prototype.spawn;
+  childProcess.ChildProcess.prototype.spawn = function (options) {
+    const from = Date.now();
+    this.once("exit", () => write(from, name(options.file, options.args?.slice(1)), "beside"));
+    return spawn.call(this, options);
+  };
+  syncBuiltinESMExports();
+}
+
+function report(files) {
+  const root = path.resolve(path.dirname(self), "..", "..");
+  const require = createRequire(path.join(root, "package.json"));
+  const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
+  for (const file of files) {
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ef-spawns-")), "log.jsonl");
+    const env = { ...process.env, EF_SPAWN_LOG: out, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(self).href}`.trim() };
+    const run = spawnSync(process.execPath, [vitest, "run", file], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 28 });
+    console.log(`\n===== ${file}`);
+    console.log((run.stdout ?? "").split("\n").filter((line) => /[✓×]|AssertionError|timed out/.test(line)).slice(0, 12).join("\n"));
+    const all = fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    // The test's own process: the one with the most children.
+    const count = new Map();
+    for (const row of all) count.set(row.pid, (count.get(row.pid) ?? 0) + 1);
+    const pid = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const rows = all.filter((row) => row.pid === pid).sort((a, b) => a.from - b.from);
+    if (rows.length === 0) continue;
+    let covered = 0;
+    let end = rows[0].from;
+    const gaps = [];
+    for (const row of rows) {
+      if (row.from > end) gaps.push({ ms: row.from - end, before: row.what, at: end - rows[0].from });
+      covered += Math.max(0, row.to - Math.max(end, row.from));
+      end = Math.max(end, row.to);
+    }
+    console.log(`${rows.length} programs in ${end - rows[0].from} ms; at least one running for ${covered} ms`);
+    const kinds = new Map();
+    for (const row of rows) {
+      const key = row.what.split(" ").slice(0, 2).join(" ");
+      const kind = kinds.get(key) ?? { n: 0, ms: 0, max: 0 };
+      kinds.set(key, { n: kind.n + 1, ms: kind.ms + row.to - row.from, max: Math.max(kind.max, row.to - row.from) });
+    }
+    console.log("by program (times of programs running side by side add up):");
+    for (const [key, kind] of [...kinds].sort((a, b) => b[1].ms - a[1].ms).slice(0, 25)) console.log(`  ${String(kind.ms).padStart(6)} ms  ${String(kind.n).padStart(4)} x  longest ${String(kind.max).padStart(5)}  ${key}`);
+    console.log("the longest single ones:");
+    for (const row of [...rows].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 15)) console.log(`  ${String(row.to - row.from).padStart(6)} ms at ${String(row.from - rows[0].from).padStart(6)}  ${row.how}  ${row.what}`);
+    console.log("the longest stretches with no program running, and what came next:");
+    for (const gap of gaps.sort((a, b) => b.ms - a.ms).slice(0, 12)) console.log(`  ${String(gap.ms).padStart(6)} ms at ${String(gap.at).padStart(6)}  then ${gap.before}`);
+  }
+}
