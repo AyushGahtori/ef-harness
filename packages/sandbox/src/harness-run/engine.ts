@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createProcessRunner } from "../tier-c-d-selector/command-runner.js";
+import { createProcessRunner, type CommandRunner } from "../tier-c-d-selector/command-runner.js";
 import { sealedTempPathOf, type IsolationResolver as IsolationTierSelector } from "../worktree-isolation/selector.js";
 import type { CommandSpec, SandboxLaunchSpec, SandboxTierProvider } from "../tier-c-d-selector/types.js";
 import { LocalArtifactManager } from "./artifacts.js";
@@ -63,6 +63,8 @@ export interface HarnessRunEngineDeps {
    * code with their own rights. It is set here and nowhere else: no request, project file or model can turn it on.
    */
   readonly unguardedFallback?: boolean;
+  /** Starts a command that runs on the host. A test passes its own. */
+  readonly hostRunner?: CommandRunner;
 }
 
 function commandTextOf(command: string | readonly string[]): string {
@@ -109,6 +111,7 @@ export class HarnessRunEngine {
   private readonly pool: WarmExecutionPool | null;
   private readonly isolation: IsolationTierSelector | null;
   private readonly unguardedFallback: boolean;
+  private readonly hostRunner: CommandRunner;
   /**
    * Commands the strict guard stopped, per attempt and folder. They start in the low guard from then on. The value is
    * the line that showed the low guard stopped them too, or null.
@@ -121,6 +124,7 @@ export class HarnessRunEngine {
     this.selector = deps.selector ?? this.pool ?? new WarmExecutionPool();
     this.isolation = deps.isolation ?? null;
     this.unguardedFallback = deps.unguardedFallback === true;
+    this.hostRunner = deps.hostRunner ?? createProcessRunner();
     this.artifacts =
       deps.artifacts ??
       new LocalArtifactManager(
@@ -335,7 +339,7 @@ export class HarnessRunEngine {
             const env = buildScrubbedEnv(process.env, path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId)));
             env.NoDefaultCurrentDirectoryInExePath = "1";
             const direct = ownTool ?? unit.argv;
-            const output = await createProcessRunner().run(
+            const output = await this.hostRunner.run(
               unit.useShell ? commandSpec.executable : (direct[0] ?? text),
               unit.useShell ? commandSpec.args : direct.slice(1),
               { cwd, env, timeoutMs, ...signalPart },
@@ -350,7 +354,7 @@ export class HarnessRunEngine {
             // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
             const env = buildScrubbedEnv(process.env, attemptTemp);
             env.NoDefaultCurrentDirectoryInExePath = "1";
-            const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
+            const output = await this.hostRunner.run(commandSpec.executable, commandSpec.args, {
               cwd,
               env,
               timeoutMs,

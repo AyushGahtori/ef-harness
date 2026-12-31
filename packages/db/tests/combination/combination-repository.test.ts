@@ -40,7 +40,8 @@ function openMigratedDbs(dir: string): Promise<{
   const globalPath = path.join(dir, "global.db");
   const stateInit = createNodeSqliteBackend({ location: statePath });
   try {
-    stateInit.exec(fs.readFileSync(canonicalAssetAbsolute("stateSql"), "utf8"));
+    // One transaction: on its own, each of the tables is a write that waits for the disk.
+    stateInit.exec(`BEGIN;\n${fs.readFileSync(canonicalAssetAbsolute("stateSql"), "utf8")}\nCOMMIT;`);
     stateInit.exec("PRAGMA user_version = 1");
     stateInit
       .prepare(
@@ -53,7 +54,7 @@ function openMigratedDbs(dir: string): Promise<{
 
   const globalInit = createNodeSqliteBackend({ location: globalPath });
   try {
-    globalInit.exec(fs.readFileSync(canonicalAssetAbsolute("globalSql"), "utf8"));
+    globalInit.exec(`BEGIN;\n${fs.readFileSync(canonicalAssetAbsolute("globalSql"), "utf8")}\nCOMMIT;`);
     globalInit.exec("PRAGMA user_version = 1");
     globalInit
       .prepare(

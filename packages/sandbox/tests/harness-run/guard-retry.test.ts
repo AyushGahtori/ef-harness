@@ -2,7 +2,7 @@
 import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { LocalArtifactManager } from "../../src/harness-run/artifacts.js";
 import { MemoryDenialLogger } from "../../src/harness-run/denial-log.js";
 import { HarnessRunEngine } from "../../src/harness-run/engine.js";
@@ -10,17 +10,9 @@ import { InMemoryLocalTracer, TelemetryDb } from "../../src/harness-run/telemetr
 import type { CommandResult, SandboxTierProvider } from "../../src/tier-c-d-selector/types.js";
 import type { IsolationResolver } from "../../src/worktree-isolation/selector.js";
 
-// What runs when a command leaves the guard. A fast test starts no process.
-vi.mock("../../src/tier-c-d-selector/command-runner.js", () => ({
-  createProcessRunner: () => ({ run: async () => ({ code: 0, stdout: "on the host\n", stderr: "", timedOut: false, notFound: false }) }),
-}));
-
-const roots: string[] = [];
-const engines: HarnessRunEngine[] = [];
-
-afterAll(() => {
-  for (const engine of engines.splice(0)) engine.close();
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+const open: { close(): void }[] = [];
+afterEach(() => {
+  for (const one of open.splice(0)) one.close();
 });
 
 const PASS: CommandResult = { exitCode: 0, stdout: "ok\n", stderr: "" };
@@ -30,7 +22,6 @@ const FAULT: CommandResult = { exitCode: 1, stdout: "", stderr: "AssertionError:
 /** An engine over a stand-in guard that answers per mode and notes every start as "C" or "low". */
 function fixture(answers: { readonly C: CommandResult; readonly low: CommandResult }, unguardedFallback: boolean) {
   const root = tempDir("efh-guard-retry");
-  roots.push(root);
   const worktree = path.join(root, "wt");
   fs.mkdirSync(worktree);
   fs.writeFileSync(path.join(worktree, "x.js"), "console.log('on the host');\n");
@@ -47,15 +38,18 @@ function fixture(answers: { readonly C: CommandResult; readonly low: CommandResu
   const isolation: IsolationResolver = {
     resolve: async () => ({ kind: "run", tier: "worktree", mode: "stripped", redBannerWarning: false, executed: false, explanation: "stand-in", guard: "C", provider }),
   };
+  const telemetry = new TelemetryDb(path.join(root, "telemetry.db"));
   const engine = new HarnessRunEngine({
     isolation,
     artifacts: new LocalArtifactManager(path.join(root, "artifacts")),
     tracer: new InMemoryLocalTracer(),
     denialLog: new MemoryDenialLogger(),
-    telemetry: new TelemetryDb(path.join(root, "telemetry.db")),
+    telemetry,
     unguardedFallback,
+    // A fast test starts no process.
+    hostRunner: { run: async () => ({ code: 0, stdout: "on the host\n", stderr: "", timedOut: false, notFound: false }) },
   });
-  engines.push(engine);
+  open.push(engine, telemetry);
   // A worker running a file of its own may not leave the guard; anyone else with the person's yes may.
   const run = (priority?: "worker") =>
     engine.executeSandboxedCommand({ attemptId: "a1", worktreePath: worktree, command: ["node", "x.js"], ...(priority ? { priority } : {}) });

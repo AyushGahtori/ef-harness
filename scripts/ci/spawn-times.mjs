@@ -51,8 +51,8 @@ function report(files) {
     const env = { ...process.env, EF_SPAWN_LOG: out, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(self).href}`.trim() };
     const run = spawnSync(process.execPath, [vitest, "run", file], { cwd: root, env, encoding: "utf8", maxBuffer: 1 << 28 });
     console.log(`\n===== ${file}`);
-    console.log((run.stdout ?? "").split("\n").filter((line) => /[✓×]|AssertionError|timed out/.test(line)).slice(0, 12).join("\n"));
-    const all = fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    console.log(`${run.stdout ?? ""}\n${run.stderr ?? ""}`.split("\n").filter((line) => /[✓×]|^\s*\w*Error:|timed out/.test(line)).slice(0, 24).join("\n"));
+    const all = (fs.existsSync(out) ? fs.readFileSync(out, "utf8") : "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     // The test's own process: the one with the most children.
     const count = new Map();
     for (const row of all) count.set(row.pid, (count.get(row.pid) ?? 0) + 1);

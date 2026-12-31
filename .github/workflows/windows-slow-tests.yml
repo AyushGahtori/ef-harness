@@ -43,4 +43,4 @@ jobs:
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Time the slow tests, one at a time
-        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/spec-critic-landing.system.test.ts apps/daemon/tests/execution/old-plan-setup.system.test.ts
+        run: node scripts/ci/spawn-times.mjs apps/daemon/tests/execution/antigravity-build.system.test.ts packages/sandbox/tests/harness-run/guard-retry.test.ts packages/db/tests/combination/combination-repository.test.ts apps/daemon/tests/execution/spec-critic-landing.system.test.ts apps/daemon/tests/execution/old-plan-setup.system.test.ts

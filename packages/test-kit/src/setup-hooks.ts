@@ -5,7 +5,7 @@
 //    file in the same worker never fails this one. Worker reuse (isolate: false) keeps those sockets alive on purpose.
 import { afterAll, afterEach, expect, vi } from "vitest";
 import { closeOpenProjectStateDbs } from "../../db/src/state-db/project-state-db.js";
-import { cleanupTempDirs } from "./temp.js";
+import { cleanupTempDirs, honourRemoveRetries } from "./temp.js";
 
 export interface TestKitHookOptions {
   /** Fail the file when it leaves a server, socket, pipe or timer running. Off for the system tier, which keeps shared resources. */
@@ -62,6 +62,7 @@ export function registerTestKitHooks(options: TestKitHookOptions): void {
   const file = expect.getState().testPath ?? "unknown file";
   if (registeredFiles.has(file)) return;
   registeredFiles.add(file);
+  honourRemoveRetries();
   // A daemon an earlier file left open in this worker still holds its project database. Close it before this file runs,
   // so the file can open the same project id (state.db singleton) and remove its temp folder on Windows.
   closeOpenProjectStateDbs();
