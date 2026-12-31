@@ -344,6 +344,7 @@ export class SingleAppShell {
       centerTab: this.centerTab,
       tabScratch: this.tabScratch,
       connection: this.connection,
+      ...(daemon.link ? { link: daemon.link } : {}),
       run: daemon.run,
       spendOpen: this.spendOpen,
       spendPrimary: spendPrimary(daemon.spend),

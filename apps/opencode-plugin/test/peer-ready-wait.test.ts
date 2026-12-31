@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit";
-import { PEER_READY_WAIT_MS, STALE_READY_WAIT_MS, readyFilePresent, waitForPeerDaemon } from "../src/server/harnessd/launch.js";
+import { BOOT_SILENCE_MS, PEER_READY_WAIT_MS, STALE_READY_WAIT_MS, bootProgressing, readyFilePresent, waitForPeerDaemon } from "../src/server/harnessd/launch.js";
 import { daemonStarting } from "../src/server/harnessd/spawn-guard.js";
 
 describe("peer ready wait", () => {
@@ -94,5 +94,43 @@ describe("peer ready wait", () => {
       probe: async () => null,
     });
     expect(peer).toBeNull();
+  });
+
+  /** A daemon that answers at `readyAt`, or never. */
+  const slow = async (readyAt: number, progressing: (now: number) => boolean, held = true) => {
+    let now = 0;
+    const peer = await waitForPeerDaemon({
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      readyFile: () => held,
+      starting: () => true,
+      pipeOpen: async () => held,
+      probe: async () => (now >= readyAt ? { daemonVersion: "1", pid: 9 } : null),
+      progressing: () => progressing(now),
+      boundMs: 90_000,
+    });
+    return { peer, ms: now };
+  };
+
+  it("keeps waiting past 20 s for a start that keeps reporting", async () => {
+    expect(await slow(23_500, () => true)).toEqual({ peer: { daemonVersion: "1", pid: 9 }, ms: 23_600 });
+  });
+
+  it("fails a start that went silent, and one still moving at the boot bound", async () => {
+    await expect(slow(Number.POSITIVE_INFINITY, () => false)).rejects.toThrow("within 20s");
+    await expect(slow(Number.POSITIVE_INFINITY, (now) => now < 40_000)).rejects.toThrow("within 40s");
+    await expect(slow(Number.POSITIVE_INFINITY, () => true)).rejects.toThrow("within 90s");
+    await expect(slow(Number.POSITIVE_INFINITY, () => true, false)).rejects.toThrow("still starting after 90s");
+  });
+
+  it("reads progress from the start record: fresh and alive only", () => {
+    const profile = tempDir("ef-boot");
+    expect(bootProgressing(profile, 1_000, () => true)).toBe(false);
+    fs.writeFileSync(path.join(profile, "harnessd-boot.json"), JSON.stringify({ pid: 4321, phase: "open_databases", at: 1_000 }));
+    expect(bootProgressing(profile, 2_000, () => true)).toBe(true);
+    expect(bootProgressing(profile, 2_000, () => false)).toBe(false);
+    expect(bootProgressing(profile, 1_000 + BOOT_SILENCE_MS, () => true)).toBe(false);
   });
 });

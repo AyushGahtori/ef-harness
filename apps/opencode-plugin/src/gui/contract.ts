@@ -24,10 +24,14 @@ export const EfEmbeds = Ipc.define({
     release: { input: EmbedRequestSchema },
     /** The app's theme or light/dark mode changed: every embed of the calling window repaints in its colours. */
     theme: { input: Schema.Struct({ mode: Schema.Literals(["light", "dark"]), colors: Schema.Record(Schema.String, Schema.String) }) },
+    /** Where the backend start stands, for the embeds' status pill. Empty `step` and `reason` mean none. */
+    backend: { input: Schema.Struct({ state: Schema.String, step: Schema.String, reason: Schema.String }) },
   },
   events: {
     /** The All projects panel asked to open a project (`window.efHost.openProject`). */
     openProject: Schema.String,
+    /** An embed's Try again button (`window.efHost.retryBackend`). */
+    retryBackend: Schema.String,
     /**
      * A Canvas node or Preview element was pointed at in an embed of this project. `target` is unvalidated here: the
      * window checks it with `parseSelectTarget` (`src/chat-target.ts`), and the main part has already checked it once.

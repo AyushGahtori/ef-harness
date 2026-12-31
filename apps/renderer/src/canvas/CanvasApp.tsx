@@ -1318,7 +1318,7 @@ function CanvasAppInner(props: CanvasAppProps) {
                   boxShadow: "0 10px 28px rgba(0, 0, 0, 0.45)",
                   backdropFilter: "blur(8px)",
                   color: "#f1f5f9",
-                  fontSize: 12.5,
+                  fontSize: 14,
                 }}
               >
                 <span
@@ -1336,7 +1336,7 @@ function CanvasAppInner(props: CanvasAppProps) {
                     {props.liveProgress.stage.toUpperCase()} · {props.liveProgress.headline}
                   </div>
                   {props.liveProgress.detail || props.liveProgress.model ? (
-                    <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2, overflowWrap: "anywhere", maxHeight: "6em", overflowY: "auto" }}>
+                    <div style={{ fontSize: 13, color: "#94a3b8", marginTop: 2, overflowWrap: "anywhere", maxHeight: "6em", overflowY: "auto" }}>
                       {[
                         props.liveProgress.detail,
                         props.liveProgress.model ? `Model: ${props.liveProgress.model}` : "",
@@ -1351,7 +1351,7 @@ function CanvasAppInner(props: CanvasAppProps) {
                   <button
                     type="button"
                     className="ef-inspector-btn primary"
-                    style={{ flexShrink: 0, padding: "4px 10px", fontSize: 11.5 }}
+                    style={{ flexShrink: 0, padding: "4px 10px", fontSize: 12 }}
                     onClick={() => props.onRetryPlan?.()}
                   >
                     ↻ Retry
@@ -1548,7 +1548,7 @@ function CanvasAppInner(props: CanvasAppProps) {
             {/* Multi-select floating action bar (Ctrl-click) */}
             {selectedIds.length > 1 ? (
               <div className="ef-multiselect-bar" role="toolbar" aria-label="Multi-node actions" data-testid="canvas-multiselect-bar">
-                <span style={{ fontSize: 12, fontWeight: 600 }}>{selectedIds.length} selected</span>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{selectedIds.length} selected</span>
                 <button
                   type="button"
                   className="ef-inspector-btn primary"
@@ -1625,7 +1625,7 @@ function CanvasAppInner(props: CanvasAppProps) {
                     ? "Remove / Defer Node"
                     : "Correct Node"}
             </h3>
-            <p style={{ margin: 0, fontSize: 12.5, color: "var(--ef-muted)" }}>
+            <p style={{ margin: 0, fontSize: 14, color: "var(--ef-muted)" }}>
               Targets:{" "}
               {mutationModal.nodeIds
                 .map((id) => {
@@ -1634,7 +1634,7 @@ function CanvasAppInner(props: CanvasAppProps) {
                 })
                 .join(", ")}
             </p>
-            <p style={{ margin: 0, fontSize: 12.5, color: "var(--ef-muted)" }}>
+            <p style={{ margin: 0, fontSize: 14, color: "var(--ef-muted)" }}>
               {mutationModal.affectedIds.length > 0
                 ? `${String(mutationModal.affectedIds.length)} connected node${mutationModal.affectedIds.length === 1 ? "" : "s"} will be reviewed for ripple effects.`
                 : "No downstream nodes are linked to this change."}

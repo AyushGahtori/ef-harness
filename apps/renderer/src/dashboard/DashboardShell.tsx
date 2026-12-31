@@ -1,6 +1,6 @@
 import { runStatus } from "../shell/run-status.js";
 import { StatusPill } from "./StatusPill.js";
-import { ConnectionStrip } from "./ConnectionStrip.js";
+import { ConnectionStrip, Placeholder, useConnectionProblem } from "./ConnectionStrip.js";
 import { NewerDataBanner, ReadOnlyBanner } from "./RecoveryControls.js";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
@@ -109,7 +109,11 @@ export function DashboardShell(props: DashboardProps) {
   const isPipelineRunning =
     (view.work ? view.work.planning : view.liveActivity?.isRunning === true || view.plan?.status === "running") ||
     view.discoveryActivity?.active === true;
-  const status = runStatus(view);
+  const refreshState = useCallback(() => onCommand("state:refresh"), [onCommand]);
+  const problem = useConnectionProblem(view.link, refreshState);
+  const status = problem ? ({ key: "offline", label: "Not connected", tone: "red" } as const) : runStatus(view);
+  // Before the first answer there is nothing to show. The Reef draws its own waiting state.
+  const firstWait = view.link?.offline === true && view.link.lastUpdateAtMs === null && activeTab !== "swarm";
   const openedDesign = useOpenDesignOnce({
     projectId: view.projectInfo?.projectId ?? "",
     hasDesign: (parsedArch?.nodes.length ?? 0) > 0,
@@ -167,7 +171,6 @@ export function DashboardShell(props: DashboardProps) {
     [onDispatchCanvasRpc],
   );
   const handleSwitchBoard = useCallback(() => onSelectTab("board"), [onSelectTab]);
-  const handleSwitchReef = useCallback(() => onSelectTab("swarm"), [onSelectTab]);
   const handleOpenPreview = useCallback(() => onSelectTab("preview"), [onSelectTab]);
   const handleSwitchCanvas = useCallback(() => onSelectTab("canvas"), [onSelectTab]);
 
@@ -183,7 +186,7 @@ export function DashboardShell(props: DashboardProps) {
         onOpenProject={openProject}
       />
 
-      <ConnectionStrip link={view.link} />
+      <ConnectionStrip problem={problem} />
       <ReadOnlyBanner view={view} onCommand={onCommand} />
       <NewerDataBanner view={view} onCommand={onCommand} />
       <div className="ef-sr-only" role="status" aria-live="polite">
@@ -192,10 +195,12 @@ export function DashboardShell(props: DashboardProps) {
 
       {/* Active Surface Body */}
       <div className="ef-dash-body">
-        {activeTab === "now" ? (
+        {firstWait ? (
+          <Placeholder />
+        ) : activeTab === "now" ? (
           <NowPanel onOpenTask={setOpenTaskId} view={view} activity={activity} onCommand={onCommand} onSelectTab={onSelectTab} />
         ) : null}
-        {activeTab === "canvas" ? (
+        {firstWait ? null : activeTab === "canvas" ? (
           <div className="ef-dash-canvas-host">
             <MemoCanvasApp
               projectName={projectName}
@@ -214,7 +219,7 @@ export function DashboardShell(props: DashboardProps) {
             />
           </div>
         ) : activeTab === "office" ? (
-          <OfficePanel view={view} onOpenTask={setOpenTaskId} activity={activity} onSwitchToBoard={handleSwitchBoard} onSwitchToReef={handleSwitchReef} onCommand={onCommand} />
+          <OfficePanel view={view} onOpenTask={setOpenTaskId} activity={activity} onSwitchToBoard={handleSwitchBoard} onCommand={onCommand} />
         ) : activeTab === "spec-plan" ? (
           <SpecPlanPanel view={view} onCommand={onCommand} onOpenCanvas={handleSwitchCanvas} onSelectTab={onSelectTab} />
         ) : activeTab === "board" ? (

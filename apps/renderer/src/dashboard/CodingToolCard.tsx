@@ -8,7 +8,7 @@ export function CodingToolCard({ view }: { readonly view: DaemonView }) {
   return (
     <>
               <div className="ef-card">
-                <div className="ef-section-kicker">RUNTIME PROBE RECEIPT</div>
+                <div className="ef-section-kicker">CODING TOOL CHECK</div>
                 <h3 className="ef-section-title">Coding Engine Environment</h3>
                 {probe ? (
                   <table className="ef-table">
@@ -40,13 +40,13 @@ export function CodingToolCard({ view }: { readonly view: DaemonView }) {
                       {runtime?.binaryPath ? (
                         <tr>
                           <td style={{ color: "var(--efd-text-muted)" }}>Binary Path</td>
-                          <td style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{runtime.binaryPath}</td>
+                          <td style={{ fontFamily: "var(--efd-mono)", fontSize: 13 }}>{runtime.binaryPath}</td>
                         </tr>
                       ) : null}
                     </tbody>
                   </table>
                 ) : (
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
+                  <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: 0 }}>
                     Not checked yet. Press <strong>Check coding tool</strong> under Health check.
                   </p>
                 )}
@@ -55,7 +55,7 @@ export function CodingToolCard({ view }: { readonly view: DaemonView }) {
               <div className="ef-card">
                 <div className="ef-section-kicker">CODING SESSIONS RUNNING NOW ({sessions.length})</div>
                 {sessions.length === 0 ? (
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: "6px 0 0" }}>
+                  <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: "6px 0 0" }}>
                     No active coding worker sessions running right now.
                   </p>
                 ) : (
@@ -70,8 +70,8 @@ export function CodingToolCard({ view }: { readonly view: DaemonView }) {
                         marginTop: 8,
                       }}
                     >
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{s.taskId} · {s.status}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{s.taskId} · {s.status}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
                         {s.sessionId} · {s.mode} · pid {s.pid}
                       </div>
                     </div>

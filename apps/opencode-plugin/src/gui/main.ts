@@ -83,6 +83,8 @@ export async function main(ctx: MainContext): Promise<void> {
   // The Preview embeds, by their WebContents id: a pick from a Preview guest goes to the embed that hosts the guest.
   const previewOwners = new Map<number, PreviewOwner>();
   let counter = 0;
+  // Each window's last backend report, so an embed made later knows the step at once.
+  const windowBackends = new Map<number, { state: string; step: string; reason: string }>();
   // Each window's last theme colours, so an embed made later starts in them (R18).
   const windowColors = new Map<number, Readonly<Record<string, string>>>();
 
@@ -116,6 +118,8 @@ export async function main(ctx: MainContext): Promise<void> {
       bridge.start();
       contents.postMessage(EMBED_CHANNELS.port, null, [channel.port2]);
       contents.send(EMBED_CHANNELS.theme, theme, colors);
+      const backend = windowBackends.get(windowId);
+      if (backend) contents.send(EMBED_CHANNELS.backend, backend);
     };
     // A reload (or a renderer crash and reload) gets a fresh port and a fresh harnessd session.
     contents.on("did-finish-load", attachPort);
@@ -125,6 +129,7 @@ export async function main(ctx: MainContext): Promise<void> {
       if (typeof projectId !== "string" || !PROJECT_ID.test(projectId)) return;
       provider.emit("openProject", projectId, windowId);
     });
+    contents.ipc.on(EMBED_CHANNELS.retryBackend, () => provider.emit("retryBackend", "", windowId));
     // Canvas and Preview pointing (P1.3): a message the page could not have made well is dropped here, not forwarded.
     contents.ipc.on(EMBED_CHANNELS.selectTarget, (_event, raw: unknown) => {
       const message = readSelectMessage(raw);
@@ -156,6 +161,9 @@ export async function main(ctx: MainContext): Promise<void> {
         colors = nextColors ?? colors;
         if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next, colors);
       },
+      setBackend(next) {
+        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.backend, next);
+      },
       dispose() {
         bridge?.stop();
         bridge = null;
@@ -178,6 +186,10 @@ export async function main(ctx: MainContext): Promise<void> {
       windowColors.set(caller.window, next.colors);
       for (const handle of registry.forWindow(caller.window)) handle.setTheme(next.mode, next.colors);
     },
+    backend: (next, caller) => {
+      windowBackends.set(caller.window, next);
+      for (const handle of registry.forWindow(caller.window)) handle.setBackend?.(next);
+    },
   });
 
   // Preview picks (P1.3): one listener for every Preview guest; a pick is routed by the guest's host embed.
@@ -189,6 +201,7 @@ export async function main(ctx: MainContext): Promise<void> {
   ctx.windows.on("close", (window) => {
     registry.releaseWindow(window.id);
     windowColors.delete(window.id);
+    windowBackends.delete(window.id);
   });
   ctx.onCleanup(() => {
     electron.ipcMain.removeListener(PREVIEW_PICK_CHANNEL, onPreviewPick);

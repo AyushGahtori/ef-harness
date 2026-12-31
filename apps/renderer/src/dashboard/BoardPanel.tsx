@@ -41,6 +41,9 @@ function Steps({ card }: { readonly card: BoardTaskCard }) {
   );
 }
 
+/** "0/—" says nothing about the limit, so only the number in use is shown. */
+const knownCount = (text: string): string => text.replace(/\/—$/, "");
+
 export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask }: BoardPanelProps) {
   const [filter, setFilter] = useState<"all" | "active" | "attention" | "held">("all");
 
@@ -68,7 +71,7 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
             Active ({activeCount})
           </button>
           <button type="button" className={`ef-seg-btn ${filter === "attention" ? "active" : ""}`} onClick={() => setFilter("attention")}>
-            Needs Attention ({attentionCount})
+            Needs you ({attentionCount})
           </button>
           <button type="button" className={`ef-seg-btn ${filter === "held" ? "active" : ""}`} onClick={() => setFilter("held")}>
             On hold
@@ -76,9 +79,9 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <span className="ef-pill-badge">Workers: {boardMeta.workers ?? "—"}</span>
-          {boardMeta.runSlots ? <span className="ef-pill-badge">Run Slots: {boardMeta.runSlots}</span> : null}
-          <span className={`ef-pill-badge ${doneCount > 0 ? "emerald" : ""}`}>Done: {boardMeta.cards.length > 0 ? `${doneCount}/${boardMeta.cards.length}` : "—"}</span>
+          {boardMeta.workers ? <span className="ef-pill-badge">Workers: {knownCount(boardMeta.workers)}</span> : null}
+          {boardMeta.runSlots ? <span className="ef-pill-badge">Running: {knownCount(boardMeta.runSlots)}</span> : null}
+          <span className={`ef-pill-badge ${doneCount > 0 ? "emerald" : ""}`}>Done: {doneCount}/{boardMeta.cards.length}</span>
         </div>
       </div>
 
@@ -89,12 +92,12 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
           {LANES.map((lane) => {
             const laneCards = filteredCards.filter((c) => c.lane === lane.id);
             return (
-              <div key={lane.id} className="ef-kanban-lane">
+              <div key={lane.id} className={`ef-kanban-lane${laneCards.length === 0 && filteredCards.length > 0 ? " empty" : ""}`}>
                 <div className="ef-kanban-lane-head">
                   <span style={{ color: "var(--efd-text)" }}>{laneLabel(lane.id)}</span>
                   <span
                     style={{
-                      fontSize: 12,
+                      fontSize: 13,
                       padding: "1px 7px",
                       borderRadius: 999,
                       background: `color-mix(in srgb, ${lane.badgeColor} 14%, transparent)`,
@@ -106,9 +109,7 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
                   </span>
                 </div>
                 {laneCards.length === 0 ? (
-                  <div style={{ fontSize: 12, color: "var(--efd-text-dim)", padding: "12px 4px", textAlign: "center" }}>
-                    No tasks
-                  </div>
+                  filteredCards.length > 0 ? null : <div className="ef-muted-line" style={{ textAlign: "center" }}>No tasks</div>
                 ) : (
                   laneCards.map((card) => (
                     <button
@@ -117,16 +118,16 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
                       className={`ef-task-card ${lane.tone}`}
                       onClick={() => onOpenTask(card.id)}
                     >
-                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--efd-text)", lineHeight: 1.35 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: "var(--efd-text)", lineHeight: 1.35 }}>
                         {card.title}
                       </div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 4 }}>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 4 }}>
                         {card.level} · {card.feature}
                       </div>
                       {card.writeScope.length > 0 ? (
                         <div
                           style={{
-                            fontSize: 12,
+                            fontSize: 13,
                             color: "var(--efd-text-dim)",
                             marginTop: 5,
                             fontFamily: "var(--efd-mono)",
@@ -142,7 +143,7 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
                       {card.reasons[0] ? <div className="ef-task-reason">{card.reasons[0]}</div> : null}
                       <Steps card={card} />
                       {card.costLabel ? (
-                        <div style={{ fontSize: 12, color: "var(--efd-emerald)", marginTop: 5 }}>{card.costLabel}</div>
+                        <div style={{ fontSize: 13, color: "var(--efd-emerald)", marginTop: 5 }}>{card.costLabel}</div>
                       ) : null}
                     </button>
                   ))

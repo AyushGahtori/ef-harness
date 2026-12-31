@@ -85,7 +85,7 @@ export const XrayPanel = memo(function XrayPanel({ view, activity, onCommand, on
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {scanning ? (
             <>
-              <span role="status" style={{ fontSize: 12.5 }}>{scanStep ?? "Scanning your code…"}</span>
+              <span role="status" style={{ fontSize: 14 }}>{scanStep ?? "Scanning your code…"}</span>
               <ActionButton view={view} command="xray:cancel" onCommand={onCommand}>Cancel scan</ActionButton>
             </>
           ) : hasCode ? (
@@ -137,7 +137,7 @@ export const XrayPanel = memo(function XrayPanel({ view, activity, onCommand, on
               {!snapshot ? (
                 <div className="ef-muted-line">Not scanned yet, so there is nothing to report about this part.</div>
               ) : selectedArea.anomalies.length === 0 ? (
-                <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 12.5, color: "var(--efd-emerald)" }}>
+                <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 14, color: "var(--efd-emerald)" }}>
                   0 anomalies recorded for {selectedArea.name}. Disposition: {selectedArea.disposition}.
                 </div>
               ) : (
@@ -145,8 +145,8 @@ export const XrayPanel = memo(function XrayPanel({ view, activity, onCommand, on
                   {selectedArea.anomalies.map((an, idx) => (
                     <div key={idx} className={`ef-card ${an.severity === "high" ? "glow-rose" : "glow-amber"}`} style={{ padding: 11 }}>
                       <span className={`ef-pill-badge ${an.severity === "high" ? "rose" : "amber"}`}>{an.severity.toUpperCase()}</span>
-                      <div style={{ marginTop: 6, fontSize: 12.5 }}>{an.message}</div>
-                      {an.path ? <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>{an.path}</div> : null}
+                      <div style={{ marginTop: 6, fontSize: 14 }}>{an.message}</div>
+                      {an.path ? <div style={{ fontSize: 13, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>{an.path}</div> : null}
                     </div>
                   ))}
                 </div>
@@ -186,7 +186,7 @@ export const XrayPanel = memo(function XrayPanel({ view, activity, onCommand, on
                     <td>
                       <button type="button" className="ef-task-link" style={{ fontWeight: 600 }} onClick={() => setSelectedAreaId(area.id)}>{area.name}</button>
                       {area.keyFiles.length > 0 ? (
-                        <div style={{ fontSize: 12, color: "var(--efd-text-dim)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>
+                        <div style={{ fontSize: 13, color: "var(--efd-text-dim)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>
                           {area.keyFiles.slice(0, 2).join(", ")}
                         </div>
                       ) : null}

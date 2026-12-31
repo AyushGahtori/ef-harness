@@ -128,6 +128,7 @@ interface CatalogPayload {
   readonly oauthFlows: readonly OAuthFlowState[];
   readonly cliLogs: readonly CliRunLogEntry[];
   readonly geminiOptIn: boolean;
+  readonly antigravityOptIn?: boolean;
   readonly platform: string;
   /** Tool checks still running behind this answer. */
   readonly checking?: readonly string[];
@@ -217,7 +218,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       } else {
         setNotice({
           kind: "error",
-          text: "Connections backend returned an unexpected response. Try clicking Refresh Probes.",
+          text: "Connections backend returned an unexpected response. Press Check again.",
         });
       }
     } catch (err) {
@@ -384,11 +385,11 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
 
   const handleRefreshProbes = async () => {
     setProbing(true);
-    setNotice({ kind: "info", text: "Refreshing Windows PATH registry & probing installed CLIs…" });
+    setNotice({ kind: "info", text: "Looking for installed tools…" });
     try {
       await callRpc("connections.cliProbe", {});
       await loadCatalog(true);
-      setNotice({ kind: "ok", text: "Refreshed all CLI probes & local model endpoints." });
+      setNotice({ kind: "ok", text: "Checked your tools and local models again." });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -501,7 +502,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       if (res?.launched) {
         setNotice({
           kind: "ok",
-          text: `Opened installer terminal (${res.commandText ?? cliId}). When it finishes, click Refresh Probes.`,
+          text: `Opened installer terminal (${res.commandText ?? cliId}). When it finishes, press Check again.`,
         });
       } else {
         setNotice({ kind: "error", text: res?.error || "Could not launch terminal; copy the command manually." });
@@ -647,8 +648,22 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
     return applyChange("connections.remove", { id }, "Connection removed. Its saved key is deleted.");
   };
 
-  const handleGeminiOptIn = (enabled: boolean) =>
-    applyChange("connections.setGeminiOptIn", { enabled }, enabled ? "Gemini CLI allowed." : "Gemini CLI turned off.");
+  // One call for both switches: with no cliId it is the Gemini one.
+  const handleCliOptIn = (cli: { readonly id: string; readonly displayName: string }, enabled: boolean) =>
+    applyChange(
+      "connections.setGeminiOptIn",
+      cli.id === "antigravity" ? { cliId: "antigravity", enabled } : { enabled },
+      enabled ? `${cli.displayName} allowed.` : `${cli.displayName} turned off.`,
+    );
+
+  const showWay = (way: "key" | "signin" | "tools") => {
+    if (way !== "key") setSubTab("subs");
+    setTimeout(() => {
+      const target = document.getElementById(`ef-way-${way}`);
+      target?.scrollIntoView({ block: "start" });
+      if (way === "key") target?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
+    }, 0);
+  };
 
   const handlePaidFallback = async (allowPaidFallback: boolean) => {
     try {
@@ -667,15 +682,33 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
 
   const activeKey = routing.activeBackend ? `${routing.activeBackend.kind}:${routing.activeBackend.id}` : null;
   const readyCount = allTargets.filter((t) => t.ready).length;
-  const connected = allTargets.find((t) => t.ready)?.label ?? null;
+  // Name the one EF really uses, when one is chosen.
+  const connected = (allTargets.find((t) => t.key === activeKey && t.ready) ?? allTargets.find((t) => t.ready))?.label ?? null;
   const chosenCompany = catalog?.apiProviders.find((p) => p.id === keyProvider) ?? null;
   const runningCliCount = mergedLogs.filter((r) => r.status === "running").length;
 
   return (
     <fieldset className="ef-dash-panel ef-plain-fieldset" data-panel="connections" disabled={view.link?.offline === true}>
-      <div className="ef-card glow-cyan" data-connect-first="true" style={{ marginBottom: 14, padding: "14px 16px" }}>
+      <div className="ef-ways">
+        {(
+          [
+            ["key", "API key", "Paste a key from an AI company. You pay that company for what you use.", "Paste a key"],
+            ["signin", "Subscription sign-in", "Sign in with a plan you already pay for, such as ChatGPT or GitHub Copilot.", "Sign in"],
+            ["tools", "Command-line tool", "Use an AI tool on this computer, such as Codex, Claude Code or Cursor.", "Set up a tool"],
+          ] as const
+        ).map(([way, title, text, action]) => (
+          <div key={way} className="ef-card ef-way" data-way={way}>
+            <h3>{title}</h3>
+            <p>{text}</p>
+            <button type="button" className="ef-btn" onClick={() => showWay(way)}>
+              {action}
+            </button>
+          </div>
+        ))}
+      </div>
+      <div id="ef-way-key" className="ef-card glow-cyan" data-connect-first="true" style={{ marginBottom: 14, padding: "14px 16px" }}>
         <h2 className="ef-section-title" style={{ fontSize: 17 }}>Connect your AI</h2>
-        <p style={{ fontSize: 13, margin: "0 0 10px" }}>
+        <p style={{ fontSize: 14, margin: "0 0 10px" }}>
           {connected
             ? `You are connected (${connected}). Nothing else is needed. You can add another key here.`
             : "EF needs an AI service to plan and build your app. The simplest way: make a key on the website of an AI company and paste it here. You pay that company for what you use."}
@@ -724,7 +757,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           </label>
         </div>
         {chosenCompany?.consoleUrl ? (
-          <p style={{ fontSize: 12, color: "var(--efd-text-muted)", margin: "8px 0 0" }}>No key yet? Make one at {chosenCompany.consoleUrl.replace(/^https:\/\//, "")}</p>
+          <p style={{ fontSize: 13, color: "var(--efd-text-muted)", margin: "8px 0 0" }}>No key yet? Make one at {chosenCompany.consoleUrl.replace(/^https:\/\//, "")}</p>
         ) : null}
       </div>
 
@@ -734,10 +767,10 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           className={`ef-card ${notice.kind === "error" ? "glow-amber" : notice.kind === "ok" ? "glow-emerald" : "glow-cyan"}`}
           style={{ marginBottom: 12, padding: "9px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
         >
-          <span style={{ fontSize: 12.5, color: notice.kind === "error" ? "var(--efd-rose)" : notice.kind === "ok" ? "var(--efd-emerald)" : "var(--efd-cyan)" }}>
+          <span style={{ fontSize: 14, color: notice.kind === "error" ? "var(--efd-rose)" : notice.kind === "ok" ? "var(--efd-emerald)" : "var(--efd-cyan)" }}>
             {notice.text}
           </span>
-          <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setNotice(null)}>
+          <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 13 }} onClick={() => setNotice(null)}>
             Dismiss
           </button>
         </div>
@@ -756,28 +789,28 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
         </div>
       ) : null}
 
-      <details className="ef-plan-details" data-other-ways="true">
-        <summary>Other ways to connect</summary>
+      <section data-other-ways="true">
+        <h2 className="ef-section-title" style={{ margin: "4px 0 10px" }}>Other ways to connect</h2>
       {/* Top Active Switcher & Seamless Toggle Strip */}
       <div className="ef-card glow-cyan" style={{ marginBottom: 14, padding: "12px 16px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
-            <div className="ef-section-kicker" style={{ marginBottom: 3 }}>ACTIVE AI BACKEND · EXCLUSIVE 1-CLICK SWITCH</div>
+            <div className="ef-section-kicker" style={{ marginBottom: 3 }}>The AI that EF uses</div>
             <div style={{ fontSize: 14, fontWeight: 700, color: "var(--efd-text)" }}>
               {routing.activeBackend
-                ? `${routing.activeBackend.id.toUpperCase()} (${routing.activeBackend.kind}) · ${routing.activeBackend.model || "default"} · Thinking: ${routing.activeBackend.effort}`
+                ? `${allTargets.find((t) => t.key === activeKey)?.label ?? routing.activeBackend.id} · ${routing.activeBackend.model || "default"} · Thinking: ${routing.activeBackend.effort}`
                 : catalog === null || (readyCount === 0 && stillChecking > 0)
                   ? "Checking your connections…"
                   : readyCount > 0
-                  ? "Auto (using newest connected key) — click any subscription, CLI, or API chip below to lock exclusively"
-                  : "No AI backend active yet — connect a Subscription, CLI, API Key, or Local model below"}
+                  ? "Automatic: the newest connected key. Press one below to use only that one."
+                  : "No AI yet. Connect one below."}
             </div>
-            <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>
+            <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2 }}>
               {routing.activeBackend
                 ? routing.allowPaidFallback
-                  ? "Using selected backend first (Paid Fallback is ON in Models & Thinking)."
-                  : "Strict exclusive mode: ONLY this active backend is used across planning & coding — never falls back to another subscription or API key."
-                : "Select a single subscription or API chip below so EF Harness routes exclusively through it."}
+                  ? "EF uses this one first. It may use a paid key if this one fails (see Models & Thinking)."
+                  : "EF uses only this one for planning and coding. It never switches to another by itself."
+                : "Press one below to use only that one."}
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -787,14 +820,14 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
               disabled={probing}
               onClick={() => void handleRefreshProbes()}
             >
-              {probing ? "Probing PATH…" : "↻ Refresh Probes"}
+              {probing ? "Checking…" : "↻ Check again"}
             </button>
             <button
               type="button"
               className={`ef-btn ${subTab === "console" ? "primary-cyan" : ""}`}
               onClick={() => setSubTab("console")}
             >
-              {runningCliCount > 0 ? `● Live CLI Output (${runningCliCount})` : `CLI Terminal (${mergedLogs.length})`}
+              {runningCliCount > 0 ? `● Tools running (${runningCliCount})` : `Tool log (${mergedLogs.length})`}
             </button>
           </div>
         </div>
@@ -825,7 +858,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                 >
                   <span className={`ef-dot-live ${item.ready ? (isSelected ? "cyan" : "") : "amber"}`} />
                   <span style={{ fontWeight: 600 }}>{item.label}</span>
-                  <span style={{ fontSize: 12, opacity: 0.72 }}>· {model}</span>
+                  <span style={{ fontSize: 13, opacity: 0.72 }}>· {model}</span>
                   {isSelected ? <span className="ef-conn-active-tag">ACTIVE</span> : null}
                 </button>
               );
@@ -838,16 +871,16 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       <div className="ef-sub-bar" style={{ marginBottom: 14 }}>
         <div className="ef-seg-group">
           <button type="button" className={`ef-seg-btn ${subTab === "subs" ? "active" : ""}`} onClick={() => setSubTab("subs")}>
-            Subscriptions &amp; CLIs ({catalog?.clis.length ?? 6})
+            Sign-in &amp; tools ({catalog?.clis.length ?? 6})
           </button>
           <button type="button" className={`ef-seg-btn ${subTab === "keys" ? "active" : ""}`} onClick={() => setSubTab("keys")}>
             API Keys &amp; Local ({catalog?.saved.length ?? 0})
           </button>
           <button type="button" className={`ef-seg-btn ${subTab === "routing" ? "active" : ""}`} onClick={() => setSubTab("routing")}>
-            Models &amp; Thinking ({EF_ROLES.length} roles)
+            Models &amp; Thinking
           </button>
           <button type="button" className={`ef-seg-btn ${subTab === "console" ? "active" : ""}`} onClick={() => setSubTab("console")}>
-            CLI Terminal Log ({mergedLogs.length})
+            Tool log ({mergedLogs.length})
           </button>
         </div>
         <span className={`ef-pill-badge ${readyCount > 0 ? "emerald" : "amber"}`}>
@@ -860,8 +893,8 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
       {catalog && subTab === "subs" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {/* Direct Browser Login Cards (One-Click OAuth / Device Flow) */}
-          <div>
-            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>DIRECT BROWSER LOGIN (ONE-CLICK OAUTH / DEVICE FLOW)</div>
+          <div id="ef-way-signin">
+            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>SIGN IN WITH YOUR BROWSER</div>
             <div className="ef-conn-grid-3">
               {[
                 {
@@ -871,7 +904,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   title: "ChatGPT Plus / Pro",
                   badge: "Plan Allowance · No API bill",
                   badgeTone: "cyan",
-                  desc: "Official Sign in with ChatGPT (OAuth PKCE). Uses your paid ChatGPT Plus/Pro weekly plan allowance directly in EF Harness.",
+                  desc: "Sign in with ChatGPT. EF uses the weekly allowance of your paid ChatGPT Plus or Pro plan.",
                   conn: catalog.saved.find((c) => c.enabled && c.authKind === "sign_in_with_chatgpt") ?? null,
                 },
                 {
@@ -881,7 +914,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   title: "GitHub Copilot",
                   badge: "Copilot Plan Allowance",
                   badgeTone: "cyan",
-                  desc: "Official GitHub Device OAuth flow. Uses your GitHub Copilot subscription natively without needing the CLI.",
+                  desc: "Sign in with GitHub. EF uses your GitHub Copilot subscription, with no extra tool.",
                   conn: catalog.saved.find((c) => c.enabled && c.provider === "copilot") ?? null,
                 },
                 {
@@ -891,7 +924,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   title: "OpenRouter",
                   badge: "Pay per Token · Credits",
                   badgeTone: "amber",
-                  desc: "Official PKCE flow mints a user-controlled OpenRouter key for 200+ models (Claude, GPT, Gemini, DeepSeek).",
+                  desc: "Sign in to OpenRouter. It makes a key you control, for models from many companies.",
                   conn: catalog.saved.find((c) => c.enabled && c.provider === "openrouter") ?? null,
                 },
               ].map((card) => {
@@ -914,14 +947,14 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         {connected ? <span className={`ef-dot-live ${isCardActive ? "cyan" : ""}`} /> : null}
                         <strong style={{ fontSize: 14, color: "var(--efd-text)" }}>{card.title}</strong>
                       </div>
-                      <span className={`ef-pill-badge ${connected ? "emerald" : card.badgeTone}`} style={{ fontSize: 12 }}>
+                      <span className={`ef-pill-badge ${connected ? "emerald" : card.badgeTone}`} style={{ fontSize: 13 }}>
                         {connected ? "Connected" : card.badge}
                       </span>
                     </div>
                     {connected && card.conn?.label ? (
-                      <div style={{ fontSize: 12, color: "var(--efd-emerald)", fontWeight: 600 }}>{card.conn.label}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-emerald)", fontWeight: 600 }}>{card.conn.label}</div>
                     ) : null}
-                    <div style={{ fontSize: 12, color: "var(--efd-text-muted)", lineHeight: 1.45, flex: connected ? 0 : 1 }}>{card.desc}</div>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-muted)", lineHeight: 1.45, flex: connected ? 0 : 1 }}>{card.desc}</div>
 
                     {connected && !flow ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 7, paddingTop: 4, borderTop: "1px solid var(--efd-border)" }}>
@@ -1015,7 +1048,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         </div>
 
                         {cardTestRes ? (
-                          <div style={{ fontSize: 12, color: cardTestRes.ok ? "var(--efd-emerald)" : "var(--efd-rose)", lineHeight: 1.4 }}>
+                          <div style={{ fontSize: 13, color: cardTestRes.ok ? "var(--efd-emerald)" : "var(--efd-rose)", lineHeight: 1.4 }}>
                             <strong>{cardTestRes.ok ? "✓ Verified:" : "✕ Failed:"}</strong> {cardTestRes.text}
                             {cardTestRes.hint ? <div style={{ color: "var(--efd-text)", marginTop: 2 }}>{cardTestRes.hint}</div> : null}
                           </div>
@@ -1024,21 +1057,21 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     ) : null}
 
                     {flow ? (
-                      <div className="ef-code-box" style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+                      <div className="ef-code-box" style={{ fontSize: 13, display: "flex", flexDirection: "column", gap: 6 }}>
                         <div style={{ color: "var(--efd-cyan)" }}>{flow.message}</div>
                         {flow.userCode ? (
                           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <strong style={{ fontSize: 15, letterSpacing: "0.1em", color: "var(--efd-text)" }}>{flow.userCode}</strong>
-                            <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => copyText(flow.userCode!, "device code")}>
+                            <strong style={{ fontSize: 16, letterSpacing: "0.1em", color: "var(--efd-text)" }}>{flow.userCode}</strong>
+                            <button type="button" className="ef-btn" style={{ padding: "2px 8px", fontSize: 13 }} onClick={() => copyText(flow.userCode!, "device code")}>
                               Copy Code
                             </button>
                           </div>
                         ) : null}
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <button type="button" className="ef-btn" style={{ padding: "3px 8px", fontSize: 12 }} onClick={() => copyText(flow.authUrl, "login URL")}>
+                          <button type="button" className="ef-btn" style={{ padding: "3px 8px", fontSize: 13 }} onClick={() => copyText(flow.authUrl, "login URL")}>
                             Copy Login URL
                           </button>
-                          <button type="button" className="ef-btn" style={{ padding: "3px 8px", fontSize: 12 }} onClick={() => void handleCancelOAuth(flow.flowId)}>
+                          <button type="button" className="ef-btn" style={{ padding: "3px 8px", fontSize: 13 }} onClick={() => void handleCancelOAuth(flow.flowId)}>
                             Cancel
                           </button>
                         </div>
@@ -1059,8 +1092,8 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           </div>
 
           {/* Subscription CLIs with Guided Installer + Terminal Login + Model & Thinking Selectors */}
-          <div>
-            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>SUBSCRIPTION CLIs (CURSOR · CODEX · COPILOT · GEMINI · CLAUDE CODE)</div>
+          <div id="ef-way-tools">
+            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>COMMAND-LINE TOOLS</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {catalog.clis.map((cli) => {
                 const key = `cli:${cli.id}`;
@@ -1070,6 +1103,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                 const chosenConcurrency = savedDef?.maxConcurrency ?? cli.defaultMaxConcurrency;
                 const isActive = activeKey === key;
                 const isExpanded = expandedCli === cli.id;
+                const optedIn = cli.id === "antigravity" ? catalog.antigravityOptIn === true : cli.optedIn;
                 const installCmd =
                   catalog.platform === "win32"
                     ? cli.install.windows
@@ -1089,15 +1123,15 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         <div>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <strong style={{ fontSize: 14, color: "var(--efd-text)" }}>{cli.displayName}</strong>
-                            <span className={`ef-pill-badge ${cli.billingKind === "plan_allowance" ? "cyan" : "amber"}`} style={{ fontSize: 12, padding: "2px 8px" }}>
+                            <span className={`ef-pill-badge ${cli.billingKind === "plan_allowance" ? "cyan" : "amber"}`} style={{ fontSize: 13, padding: "2px 8px" }}>
                               {cli.billingLabel}
                             </span>
                             {cli.version ? (
-                              <span style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)" }}>v{cli.version}</span>
+                              <span style={{ fontSize: 13, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)" }}>v{cli.version}</span>
                             ) : null}
                             <span
                               className={`ef-pill-badge ${cli.status === "ready" || coveredByNativeOAuth ? "emerald" : cli.status === "needs_login" || cli.status === "check_failed" ? "amber" : cli.status === "checking" ? "" : "rose"}`}
-                              style={{ fontSize: 12, padding: "2px 8px" }}
+                              style={{ fontSize: 13, padding: "2px 8px" }}
                             >
                               {cli.status === "checking"
                                 ? "Checking…"
@@ -1108,7 +1142,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                 : cli.status === "ready"
                                 ? "Ready"
                                 : coveredByNativeOAuth
-                                  ? "Native OAuth Active · CLI Optional"
+                                  ? "Signed in · Tool not needed"
                                   : cli.status === "needs_login"
                                     ? "Needs sign-in"
                                     : cli.status === "opt_in_required"
@@ -1116,13 +1150,13 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                       : "Not Installed"}
                             </span>
                           </div>
-                          <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
+                          <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 3 }}>
                             {coveredByNativeOAuth
                               ? "Your GitHub Copilot subscription is already connected natively above — no CLI installation needed."
                               : cli.authDetail}
                             {cli.probedAt && Date.now() - cli.probedAt > 60_000 ? ` · checked ${String(Math.floor((Date.now() - cli.probedAt) / 60_000))} min ago` : ""}
                           </div>
-                          {cli.buildNote ? <div style={{ fontSize: 12, color: "var(--efd-amber)", marginTop: 3 }}>{cli.buildNote}</div> : null}
+                          {cli.buildNote ? <div style={{ fontSize: 13, color: "var(--efd-amber)", marginTop: 3 }}>{cli.buildNote}</div> : null}
                         </div>
                       </div>
 
@@ -1156,17 +1190,17 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     {isExpanded ? (
                       <div className="ef-conn-cli-body">
                         {cli.policyNotice ? (
-                          <div className="ef-code-box" style={{ borderColor: "rgba(251,191,36,0.35)", color: "var(--efd-amber)", fontSize: 12 }}>
-                            <strong>Policy Notice:</strong> {cli.policyNotice}
+                          <div className="ef-code-box" style={{ borderColor: "rgba(251,191,36,0.35)", color: "var(--efd-amber)", fontSize: 13 }}>
+                            <strong>Please read:</strong> {cli.policyNotice}
                             {cli.requiresOptIn ? (
                               <div style={{ marginTop: 8 }}>
                                 <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", color: "var(--efd-text)" }}>
                                   <input
                                     type="checkbox"
-                                    checked={cli.optedIn}
-                                    onChange={(e) => void handleGeminiOptIn(e.target.checked)}
+                                    checked={optedIn}
+                                    onChange={(e) => void handleCliOptIn(cli, e.target.checked)}
                                   />
-                                  <span>I understand and opt in to driving my own unmodified Gemini CLI</span>
+                                  <span>I understand and opt in to driving my own unmodified {cli.displayName}</span>
                                 </label>
                               </div>
                             ) : null}
@@ -1263,7 +1297,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         {/* Step-by-Step Guided Installer & Terminal Login */}
                         <div className="ef-conn-steps-box">
                           <div className="ef-section-kicker" style={{ marginBottom: 6 }}>STEP-BY-STEP CLI SETUP</div>
-                          <ol style={{ margin: "0 0 10px 18px", padding: 0, fontSize: 12, color: "var(--efd-text)", lineHeight: 1.55 }}>
+                          <ol style={{ margin: "0 0 10px 18px", padding: 0, fontSize: 13, color: "var(--efd-text)", lineHeight: 1.55 }}>
                             {cli.install.steps.map((step, i) => (
                               <li key={i}>{step}</li>
                             ))}
@@ -1271,13 +1305,13 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
 
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
                             <code className="ef-conn-cmd-pill">{installCmd}</code>
-                            <button type="button" className="ef-btn" style={{ padding: "4px 9px", fontSize: 12 }} onClick={() => copyText(installCmd, "install command")}>
+                            <button type="button" className="ef-btn" style={{ padding: "4px 9px", fontSize: 13 }} onClick={() => copyText(installCmd, "install command")}>
                               Copy Install
                             </button>
                             <button
                               type="button"
                               className="ef-btn"
-                              style={{ padding: "4px 9px", fontSize: 12 }}
+                              style={{ padding: "4px 9px", fontSize: 13 }}
                               onClick={() => void handleLaunchInstall(cli.id)}
                             >
                               ▶ Run Install in Terminal
@@ -1299,14 +1333,14 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                               disabled={!cli.installed || testingCli === cli.id || (cli.requiresOptIn && !cli.optedIn)}
                               onClick={() => void handleTestCli(cli)}
                             >
-                              {testingCli === cli.id ? "Testing JSON Turn…" : "✓ Verify & Test 1-Line Turn"}
+                              {testingCli === cli.id ? "Testing…" : "Test it"}
                             </button>
                             <button
                               type="button"
                               className="ef-btn"
                               onClick={() => void handleRefreshProbes()}
                             >
-                              ↻ Re-check PATH
+                              ↻ Check again
                             </button>
                           </div>
 
@@ -1317,7 +1351,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                                 marginTop: 8,
                                 borderColor: testRes.ok ? "rgba(52,211,153,0.4)" : "rgba(244,63,94,0.4)",
                                 color: testRes.ok ? "var(--efd-emerald)" : "var(--efd-rose)",
-                                fontSize: 12,
+                                fontSize: 13,
                               }}
                             >
                               <div>{testRes.text}</div>
@@ -1332,11 +1366,12 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
               })}
 
               {/* Honest Policy Info Card for Google Antigravity */}
+              {catalog.clis.some((cli) => cli.id === "antigravity") ? null : (
               <div className="ef-card" style={{ borderColor: "var(--efd-border-strong)", opacity: 0.92 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                   <div>
-                    <strong style={{ fontSize: 13.5, color: "var(--efd-text)" }}>Google Antigravity (Consumer Subscription)</strong>
-                    <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
+                    <strong style={{ fontSize: 14, color: "var(--efd-text)" }}>Google Antigravity (Consumer Subscription)</strong>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 3 }}>
                       Google prohibits third-party tools from proxying Antigravity consumer OAuth quotas and suspends accounts that do. To keep your Google account safe, use a <strong>Google Gemini API Key</strong> (AI Studio / Vertex) or your own opt-in unmodified <strong>Gemini CLI</strong> above.
                     </div>
                   </div>
@@ -1345,6 +1380,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   </button>
                 </div>
               </div>
+              )}
             </div>
           </div>
         </div>
@@ -1355,9 +1391,9 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {/* Saved Connections Table */}
           <div className="ef-card">
-            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>SAVED API KEYS &amp; OAUTH ACCOUNTS ({catalog.saved.length})</div>
+            <div className="ef-section-kicker" style={{ marginBottom: 8 }}>SAVED KEYS AND ACCOUNTS ({catalog.saved.length})</div>
             {catalog.saved.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: "var(--efd-text-muted)", padding: "8px 0" }}>
+              <div style={{ fontSize: 14, color: "var(--efd-text-muted)", padding: "8px 0" }}>
                 No saved keys or sign-ins yet.
               </div>
             ) : (
@@ -1390,12 +1426,12 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <span className={`ef-dot-live ${conn.enabled ? "" : "amber"}`} />
-                          <strong style={{ fontSize: 13.5, color: "var(--efd-text)" }}>{conn.label || conn.provider.toUpperCase()}</strong>
-                          <span className={`ef-pill-badge ${isOAuth ? "cyan" : "amber"}`} style={{ fontSize: 12 }}>
+                          <strong style={{ fontSize: 14, color: "var(--efd-text)" }}>{conn.label || conn.provider.toUpperCase()}</strong>
+                          <span className={`ef-pill-badge ${isOAuth ? "cyan" : "amber"}`} style={{ fontSize: 13 }}>
                             {isOAuth ? "Plan Allowance" : "Pay per Token"}
                           </span>
                         </div>
-                        <div style={{ fontSize: 12, color: "var(--efd-text-dim)", marginTop: 2 }}>
+                        <div style={{ fontSize: 13, color: "var(--efd-text-dim)", marginTop: 2 }}>
                           Provider: {conn.provider} · Auth: {conn.authKind}
                         </div>
                       </div>
@@ -1451,7 +1487,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                         </button>
                         {confirmRemoveId === conn.id ? (
                           <span role="group" aria-label="Confirm removal" style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                            <span style={{ fontSize: 12 }}>Delete this saved key? This cannot be undone.</span>
+                            <span style={{ fontSize: 13 }}>Delete this saved key? This cannot be undone.</span>
                             <button type="button" className="ef-btn" style={{ color: "var(--efd-rose)" }} onClick={() => void handleRemoveSaved(conn.id)}>
                               Yes, remove
                             </button>
@@ -1476,7 +1512,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           <div className="ef-card">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
               <span className="ef-section-kicker">LOCAL MODELS (OLLAMA · LM STUDIO · FREE ON THIS COMPUTER)</span>
-              <button type="button" className="ef-btn" style={{ padding: "3px 9px", fontSize: 12 }} onClick={() => void handleRefreshProbes()}>
+              <button type="button" className="ef-btn" style={{ padding: "3px 9px", fontSize: 13 }} onClick={() => void handleRefreshProbes()}>
                 ↻ Re-scan Localhost
               </button>
             </div>
@@ -1484,12 +1520,12 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
               {catalog.localModels.map((loc) => (
                 <div key={loc.id} style={{ padding: "10px 12px", borderRadius: 9, background: "var(--efd-bg-inset)", border: "1px solid var(--efd-border)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <strong style={{ fontSize: 13 }}>{loc.displayName}</strong>
-                    <span className={`ef-pill-badge ${loc.reachable ? "emerald" : ""}`} style={{ fontSize: 12 }}>
+                    <strong style={{ fontSize: 14 }}>{loc.displayName}</strong>
+                    <span className={`ef-pill-badge ${loc.reachable ? "emerald" : ""}`} style={{ fontSize: 13 }}>
                       {loc.reachable ? `${loc.models.length} models detected` : "Not running"}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--efd-text-dim)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>{loc.baseUrl}</div>
+                  <div style={{ fontSize: 13, color: "var(--efd-text-dim)", fontFamily: "var(--efd-mono)", marginTop: 3 }}>{loc.baseUrl}</div>
                   {loc.reachable && loc.models.length > 0 ? (
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
                       {loc.models.slice(0, 6).map((m) => (
@@ -1497,7 +1533,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                           key={m}
                           type="button"
                           className="ef-btn"
-                          style={{ padding: "3px 8px", fontSize: 12 }}
+                          style={{ padding: "3px 8px", fontSize: 13 }}
                           onClick={() => void handleSetActiveBackend({ kind: "local", id: loc.id, model: m, effort: "low" })}
                         >
                           Use {m}
@@ -1518,11 +1554,11 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
             <div>
               <div className="ef-section-kicker">PER-STAGE MODEL &amp; THINKING ROUTING MATRIX</div>
-              <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>
+              <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2 }}>
                 Mix subscriptions, CLIs, API keys, and thinking levels freely (e.g. Architect on Cursor/Codex High, Workers on DeepSeek Low).
               </div>
             </div>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--efd-text)", cursor: "pointer" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--efd-text)", cursor: "pointer" }}>
               <input
                 type="checkbox"
                 checked={routing.allowPaidFallback}
@@ -1557,8 +1593,8 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: "var(--efd-text)" }}>{role.label}</div>
-                    <div style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>{role.hint}</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "var(--efd-text)" }}>{role.label}</div>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-dim)" }}>{role.hint}</div>
                   </div>
 
                   <ThemeSelect
@@ -1633,7 +1669,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
               <div>
                 <div className="ef-section-kicker">LIVE CLI TERMINAL OUTPUT (SECRET-REDACTED)</div>
-                <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
+                <div style={{ fontSize: 13, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
                   {selectedLog ? `$ ${selectedLog.commandDisplay}` : "No CLI commands fired yet."}
                 </div>
               </div>
@@ -1645,7 +1681,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   <button
                     type="button"
                     className="ef-btn"
-                    style={{ padding: "3px 8px", fontSize: 12 }}
+                    style={{ padding: "3px 8px", fontSize: 13 }}
                     onClick={() => copyText(selectedLog.outputLines.join("\n"), "CLI output")}
                   >
                     Copy Output
@@ -1655,7 +1691,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
             </div>
 
             {selectedLog?.failureHint ? (
-              <div className="ef-code-box" style={{ marginBottom: 10, borderColor: "rgba(251,191,36,0.4)", color: "var(--efd-amber)", fontSize: 12 }}>
+              <div className="ef-code-box" style={{ marginBottom: 10, borderColor: "rgba(251,191,36,0.4)", color: "var(--efd-amber)", fontSize: 13 }}>
                 <strong>[{selectedLog.failureClass ?? "error"}]</strong> {selectedLog.failureHint}
               </div>
             ) : null}
@@ -1667,7 +1703,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                   : selectedLog.status === "running"
                     ? "Waiting for CLI output… (heartbeats stream every 5s)"
                     : "(No terminal output recorded)"
-                : "Run 'Verify & Test 1-Line Turn' on any CLI or start planning/coding with a CLI backend to inspect live redacted terminal output here."}
+                : "Press Test it on any tool or start a plan or build with a command-line tool. Its output shows here, with secrets hidden."}
             </pre>
           </div>
 
@@ -1675,7 +1711,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
             <div className="ef-section-kicker" style={{ marginBottom: 8 }}>RECENT CLI RUNS ({mergedLogs.length})</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, overflowY: "auto", maxHeight: 460 }}>
               {mergedLogs.length === 0 ? (
-                <div style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>No runs yet.</div>
+                <div style={{ fontSize: 13, color: "var(--efd-text-dim)" }}>No runs yet.</div>
               ) : (
                 mergedLogs.map((run) => (
                   <button
@@ -1685,17 +1721,17 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
                     onClick={() => setSelectedRunId(run.runId)}
                   >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                      <strong style={{ fontSize: 12, color: "var(--efd-text)" }}>{run.cliId} · {run.stage}</strong>
+                      <strong style={{ fontSize: 13, color: "var(--efd-text)" }}>{run.cliId} · {run.stage}</strong>
                       <span
                         style={{
-                          fontSize: 12,
+                          fontSize: 13,
                           color: run.status === "completed" ? "var(--efd-emerald)" : run.status === "running" ? "var(--efd-cyan)" : "var(--efd-rose)",
                         }}
                       >
                         {run.status}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2 }}>
                       {run.model} · thinking: {run.effort} · {formatDuration(run.elapsedMs)}
                     </div>
                   </button>
@@ -1705,7 +1741,7 @@ export const ConnectionsPanel = memo(function ConnectionsPanel({
           </aside>
         </div>
       ) : null}
-      </details>
+      </section>
     </fieldset>
   );
 }, sameViewExcept(HEARTBEAT_KEYS));

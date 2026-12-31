@@ -112,7 +112,14 @@ ipcRenderer.on("ef-theme", (_event, theme, colors) => {
   if (theme !== "light" && theme !== "dark") return;
   window.postMessage(colors ? { type: "ef-theme", theme, colors } : { type: "ef-theme", theme }, "*");
 });
+ipcRenderer.on("ef-backend", (_event, backend) => {
+  if (!backend || typeof backend.state !== "string") return;
+  window.postMessage({ type: "ef-backend", state: backend.state, step: backend.step, reason: backend.reason }, "*");
+});
 contextBridge.exposeInMainWorld("efHost", {
+  retryBackend() {
+    ipcRenderer.send("ef-retry-backend");
+  },
   openProject(projectId) {
     if (typeof projectId !== "string" || projectId.length === 0 || projectId.length > 128) return;
     ipcRenderer.send("ef-open-project", projectId);
@@ -125,5 +132,7 @@ export const EMBED_CHANNELS = {
   port: "ef-port",
   theme: "ef-theme",
   openProject: "ef-open-project",
+  backend: "ef-backend",
+  retryBackend: "ef-retry-backend",
   selectTarget: "ef-select-target",
 } as const;

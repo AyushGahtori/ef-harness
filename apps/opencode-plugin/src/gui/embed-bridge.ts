@@ -114,6 +114,7 @@ export class EmbedPipeBridge {
   private hadSession = false;
   private stopped = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retries = 0;
   private readonly splitter = new FrameSplitter();
   private readonly outgoing: Uint8Array[] = [];
 
@@ -206,6 +207,7 @@ export class EmbedPipeBridge {
         this.authed = true;
         this.hadSession = true;
         for (const pending of this.outgoing.splice(0)) socket.write(pending);
+        this.retries = 0;
         this.post({ type: "status", status: "connected" });
         continue;
       }
@@ -223,7 +225,10 @@ export class EmbedPipeBridge {
 
   private retry(): void {
     if (this.stopped) return;
-    this.retryTimer = setTimeout(() => this.connect(), this.options.retryMs ?? 500);
+    // Short first pauses: the pipe is usually a moment away. A successful connect starts them again.
+    const delay = this.options.retryMs ?? [100, 200][this.retries] ?? 500;
+    this.retries += 1;
+    this.retryTimer = setTimeout(() => this.connect(), delay);
   }
 }
 

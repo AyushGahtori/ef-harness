@@ -45,6 +45,7 @@ import {
   ROLE_LABELS,
   type BannerItem,
   type PlanningRepairBlock,
+  worstBackend,
 } from "./view-model.js";
 
 // The sidebar.project slot is added by the EF OpenCode fork (kit patch F14, packages/plugin/src/gui/builtin.ts). The
@@ -667,6 +668,9 @@ export function setup(ctx: Context): void {
       .catch((error: unknown) => ctx.toast.show({ title: "Accept with warnings was not applied", description: errorText(error), variant: "error" }));
   };
   const panelKey = (panel: PanelId): string => `${ctx.id}:${panel}`;
+  /** Whether EF Center is open for this session: its own status pill and banner then speak for the backend. */
+  const centerOpen = (session: ReturnType<typeof current> | undefined): boolean =>
+    session !== undefined && ctx.layout.state(panelKey("center"), session) !== "closed";
   const [retrying, setRetrying] = createSignal(false);
   // The saved plans this window has shown in a chat (B8): the banner then reads "Plan shown in chat" for that session.
   const [shownPlans, setShownPlans] = createSignal<Readonly<Record<string, true>>>({});
@@ -779,7 +783,7 @@ export function setup(ctx: Context): void {
       const repair = () => repairByFolder()[directory()];
       return (
         <div data-ef-header style={{ display: "flex", "flex-direction": "column", gap: "2px", "min-width": "0" }}>
-          <HeaderStatus line={() => view().text} kind={() => view().kind} busy={() => view().busy === true} compact={() => input.compact} />
+          <HeaderStatus line={() => view().text} kind={() => view().kind} busy={() => view().busy === true} compact={() => input.compact || (view().kind === "starting" && centerOpen(input.session))} />
           <Show when={input.compact ? undefined : repair()}>
             {(block) => <PlanningRepairStrip view={block()} onAction={(actionId) => repairAction(directory(), actionId)} />}
           </Show>
@@ -912,7 +916,9 @@ export function setup(ctx: Context): void {
     at: "window.bottom",
     render: () => (
       <>
-        <BannerStrip items={bannerItems} retrying={retrying} onAction={onBannerAction} />
+        {/* Not drawn: the walk script reads it to know when the backend start is over. */}
+        <span hidden data-ef-backend-state={worstBackend(statuses.all().map((value) => value.backend))?.state ?? ""} />
+        <BannerStrip items={() => (centerOpen(current()) ? bannerItems().filter((item) => item.id !== "backend") : bannerItems())} retrying={retrying} onAction={onBannerAction} />
         <PermissionCardStrip cards={permissionCards} onAnswer={answerCard} />
       </>
     ),
@@ -1246,6 +1252,12 @@ export function setup(ctx: Context): void {
     ctx.main(EfEmbeds).on("openProject", (projectId) => {
       void openProject(ctx, projectId);
     });
+    ctx.main(EfEmbeds).on("retryBackend", () => {
+      const directory = current()?.directory;
+      void rpc(ctx)
+        .retryDaemon({}, directory ? at(directory) : undefined)
+        .catch(() => undefined);
+    });
     // A Canvas node or Preview element was pointed at (P1.3). With no folder for its project (not connected), nothing shows.
     ctx.main(EfEmbeds).on("selectTarget", (event) => {
       applySelectEvent(chatTarget, directoryForProject, event);
@@ -1281,6 +1293,21 @@ export function setup(ctx: Context): void {
       },
     ),
   );
+
+  // The embeds' status pill says which step the backend start is on, and why it failed.
+  if (ctx.desktop) {
+    createEffect(
+      on(
+        () => {
+          const backend = worstBackend(statuses.all().map((value) => value.backend));
+          return backend ? JSON.stringify({ state: backend.state, step: backend.step ?? "", reason: backend.reason ?? "" }) : "";
+        },
+        (report) => {
+          if (report) void ctx.main(EfEmbeds).backend(JSON.parse(report) as { state: string; step: string; reason: string }).catch(() => undefined);
+        },
+      ),
+    );
+  }
 
   // The app's colours (R18): open embeds repaint without a reload, on a theme change as well as light and dark.
   if (ctx.desktop) {

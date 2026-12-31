@@ -14,17 +14,21 @@ export interface StatusAsk<T> {
   readonly maxAttempts?: number;
 }
 
-export const STATUS_RETRY_MAX_ATTEMPTS = 60;
+export const STATUS_RETRY_MAX_ATTEMPTS = 62;
 
-/** The pause before the next ask: 1 s, 2 s, ... up to 5 s. */
+const RETRY_STEPS_MS = [250, 500, 1_000, 2_000];
+
+/** The pause before the next ask: 250 ms, 500 ms, 1 s, 2 s, then 5 s. */
 export function statusRetryDelayMs(attempt: number): number {
-  return Math.min(1_000 * (attempt + 1), 5_000);
+  return RETRY_STEPS_MS[attempt] ?? 5_000;
 }
 
 /** An ask with no answer after this long counts as failed, so one lost call does not end the asking. */
 export const STATUS_ASK_MS = 20_000;
-/** The pause before asking again while the backend is not connected, or too busy to answer in full. */
+/** The pause before asking again while the backend is too busy to answer in full, or has no AI connected. */
 export const STATUS_FOLLOW_MS = 3_000;
+/** The same while the backend is starting or not yet connected: the screen should not wait after it is ready. */
+export const STATUS_OPENING_MS = 400;
 
 export interface FollowedStatus {
   readonly connected: boolean;
@@ -48,10 +52,11 @@ export function createStatusFollow(refresh: (directory: string) => void, schedul
   return (directory: string, status: FollowedStatus): void => {
     if (statusSettled(status) || pending.has(directory)) return;
     pending.add(directory);
+    const opening = status.backend.state === "starting" || !status.connected;
     schedule(() => {
       pending.delete(directory);
       refresh(directory);
-    }, STATUS_FOLLOW_MS);
+    }, opening ? STATUS_OPENING_MS : STATUS_FOLLOW_MS);
   };
 }
 

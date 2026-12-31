@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
-import { hostColorsCss, isOwnPortMessage, parseEmbedParams, readThemeMessage } from "./app/embed.js";
+import { hostColorsCss, isOwnPortMessage, parseEmbedParams, readBackendMessage, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
+import type { BackendReport } from "./shell/link-state.js";
 import "./app/shell.css";
 import "./canvas/canvas.css";
 import "./dashboard/dashboard.css";
@@ -46,6 +47,9 @@ function ProductHost() {
     if (host === null) return undefined;
     let shell: { setSystemTheme(theme: "light" | "dark"): void } | null = null;
     let repaint: () => void = () => undefined;
+    let noteBackend: ((report: BackendReport) => void) | null = null;
+    // The report can come before the port does.
+    let early: BackendReport | null = null;
     const onMessage = (event: MessageEvent): void => {
       const theme = readThemeMessage(event.data);
       if (theme !== null) {
@@ -53,6 +57,12 @@ function ProductHost() {
         if (css !== null) applyHostColors(css);
         shell?.setSystemTheme(theme);
         repaint();
+        return;
+      }
+      const report = event.source === window ? readBackendMessage(event.data) : null;
+      if (report !== null) {
+        early = report;
+        noteBackend?.(report);
         return;
       }
       if (!isOwnPortMessage(event, window)) return;
@@ -67,6 +77,8 @@ function ProductHost() {
         { embed, host: embedHost() },
       );
       shell = mounted.shell;
+      noteBackend = (next) => mounted.shell.daemon.store.setBackendReport(next);
+      if (early !== null) noteBackend(early);
       repaint = () => {
         paintHolder.run();
       };

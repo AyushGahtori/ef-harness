@@ -1,6 +1,7 @@
 import { PLAN_ONLY_TEXT, runStatus } from "../shell/run-status.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
+import { BudgetField, dollars as money } from "./BudgetField.js";
 import { planChecks } from "./plan-checks.js";
 import { PlanControls, PlanWarnings } from "./PlanControls.js";
 import { EarlierVersions, PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
@@ -52,13 +53,10 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
   // Without a compiled plan the counts are unknown, not zero.
   const compiled = preview?.available === true || tasks.length > 0;
   const peakWorkers = preview?.peakWorkers ?? null;
-  const estimatedCost = preview?.plannedCostLabel ?? "—";
   const wallClock = preview?.wallClockLabel ?? "—";
   // "~45 min with 3 parallel workers vs …" is a sentence: the figure goes on top, the rest below it in small type.
   const [timeFigure, ...timeRest] = wallClock.split(" with ");
   const timeNote = timeRest.length > 0 ? `with ${timeRest.join(" with ")}` : "Start to finish";
-  // A reason in words instead of a figure gets the whole row, or it stacks one word per line in a narrow window.
-  const timeIsSentence = (timeFigure ?? "").length > 18;
   const paperworkCap = preview?.paperworkCapPercent !== null && preview?.paperworkCapPercent !== undefined
     ? `${String(preview.paperworkCapPercent)}%`
     : "—";
@@ -87,9 +85,29 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
     if (needsForecast) onCommand("plan:forecast");
   }, [needsForecast, onCommand]);
 
+  // A figure that is not known gets no tile.
+  const kpis = [
+    { value: compiled ? String(taskCount) : null, label: "Tasks", sub: "Pieces of work" },
+    { value: peakWorkers === null ? null : String(peakWorkers), label: "Workers at once", sub: "At most" },
+    { value: preview?.plannedCostLabel ?? null, label: "Planned cost", sub: "Model forecast" },
+    { value: costRange, label: "Build cost", sub: "Estimate" },
+    { value: preview?.wallClockLabel ? (timeFigure ?? null) : null, label: "Estimated time", sub: timeNote },
+    { value: paperworkCap === "—" ? null : paperworkCap, label: "Planning share of the cost", sub: "At most" },
+    { value: compiled ? String(features.length) : null, label: "Features", sub: "In this plan" },
+  ].filter((kpi): kpi is { value: string; label: string; sub: string } => kpi.value !== null);
+
   const shown = preview?.available ? preview : undefined;
   const budget = view.budget && view.budget.projectId === view.projectInfo?.projectId ? view.budget : null;
-  const money = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
+  const budgetProject = view.projectInfo?.projectId ?? "";
+  const offline = view.link?.offline === true;
+  useEffect(() => {
+    if (budgetProject && !offline) onCommand("budget:refresh");
+  }, [budgetProject, offline, onCommand]);
+  // With a plan on screen the cost line above already says what is spent and what the limit is.
+  const limitField = (facts: boolean) =>
+    budget ? (
+      <BudgetField view={view} onCommand={onCommand} label="Spending limit" method="budget.setCap" current={budget.capMicroUsd || null} spent={budget.spentMicroUsd} facts={facts} />
+    ) : null;
   const costLine = [
     `Spent so far ${budget ? money(budget.spentMicroUsd) : "not known yet"}`,
     `The build about ${costRange ?? preview?.plannedCostLabel?.replace(/^~/, "") ?? "not known yet"}`,
@@ -124,7 +142,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
             }`}
             style={{ marginBottom: 14, padding: "11px 15px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
           >
-            <div style={{ fontSize: 13 }}>
+            <div style={{ fontSize: 14 }}>
               {planRejected ? (
                 <strong style={{ color: "var(--efd-rose)" }}>Planning stopped at {plan.stage}.</strong>
               ) : planRunning ? (
@@ -146,7 +164,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 </>
               ) : (
                 <>
-                  <strong>Awaiting plan preview:</strong> Finish discovery in chat to compile the plan for "{projectTitle}".
+                  <strong>No plan yet.</strong> Answer the questions in the chat and the plan for "{projectTitle}" appears here.
                 </>
               )}
             </div>
@@ -162,24 +180,26 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
           ) : null}
 
           {shown ? (
-            <p className="ef-card" data-plan-cost="true" style={{ marginBottom: 14, padding: "11px 15px", fontSize: 13, whiteSpace: "pre-wrap" }}>
-              {costLine}
-            </p>
+            <div className="ef-card ef-plan-cost" data-plan-cost="true">
+              <p>{costLine}</p>
+              {limitField(false)}
+            </div>
           ) : null}
 
           {shown ? <ReviewNotes notes={shown.reviewNotes ?? []} /> : null}
 
           <PlanWarnings view={view} onCommand={onCommand} />
 
-          <div className="ef-card" style={{ marginBottom: 14 }}>
+          <div className="ef-card ef-start-card">
+            {shown ? null : limitField(true)}
             {checks.state === "problems" ? (
-              <p data-plan-checks="problems" style={{ color: "var(--efd-amber)", fontSize: 12.5 }}>
+              <p data-plan-checks="problems" style={{ color: "var(--efd-amber)", fontSize: 14 }}>
                 The build is blocked: a check of the plan found problems.
               </p>
             ) : null}
             {needsSandboxOptIn ? (
               <div className="ef-card glow-amber" style={{ padding: "10px 12px", marginBottom: 12 }}>
-                <div style={{ fontSize: 12, color: "var(--efd-amber)", marginBottom: 8 }}>
+                <div style={{ fontSize: 13, color: "var(--efd-amber)", marginBottom: 8 }}>
                   This computer has no safe separate space for the build. To start, allow the build to run directly on this computer. The programs it runs can then use your internet connection.
                 </div>
                 <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} className="ef-btn amber">
@@ -192,8 +212,9 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
               onCommand={onCommand}
               disabled={approved || needsSandboxOptIn || !preview?.available}
               label={approved ? "✓ Plan approved" : "▶ Start build"}
-              style={{ width: "100%", padding: "11px 16px", fontSize: 13.5 }}
+              style={{ padding: "10px 22px", fontSize: 14 }}
             />
+            {!approved && !preview?.available ? <p className="ef-muted-line">You can start the build once the plan is ready.</p> : null}
           </div>
 
           <details className="ef-plan-details" data-plan-details="true">
@@ -201,44 +222,15 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
           <div className="ef-grid-2">
             <div className="ef-card">
               <div className="ef-plan-kpis">
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{compiled ? taskCount : "—"}</div>
-                  <div className="ef-kpi-label">Tasks</div>
-                  <div className="ef-kpi-sub">Compiled work units</div>
-                </div>
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{peakWorkers === null ? "—" : peakWorkers}</div>
-                  <div className="ef-kpi-label">Peak Workers</div>
-                  <div className="ef-kpi-sub">Max concurrency</div>
-                </div>
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val" style={{ fontSize: estimatedCost.length > 8 ? 15 : 22 }}>{estimatedCost}</div>
-                  <div className="ef-kpi-label">Planned Cost</div>
-                  <div className="ef-kpi-sub">Model forecast</div>
-                </div>
-                {costRange !== null ? (
-                  <div className="ef-kpi-card" data-build-cost="true">
-                    <div className="ef-kpi-val" style={{ fontSize: 15 }}>{costRange}</div>
-                    <div className="ef-kpi-label">Build cost</div>
-                    <div className="ef-kpi-sub">Estimate</div>
+                {kpis.map((kpi) => (
+                  <div key={kpi.label} className={`ef-kpi-card${kpi.value.length > 18 ? " wide" : ""}`} {...(kpi.label === "Build cost" ? { "data-build-cost": "true" } : {})}>
+                    <div className={`ef-kpi-val${kpi.value.length > 8 ? " long" : ""}`}>{kpi.value}</div>
+                    <div className="ef-kpi-label">{kpi.label}</div>
+                    <div className="ef-kpi-sub">{kpi.sub}</div>
                   </div>
-                ) : null}
-                <div className="ef-kpi-card" style={timeIsSentence ? { gridColumn: "1 / -1" } : undefined}>
-                  <div className="ef-kpi-val" style={timeIsSentence ? { fontSize: 14, lineHeight: 1.4 } : undefined}>{timeFigure}</div>
-                  <div className="ef-kpi-label">Estimated time</div>
-                  <div className="ef-kpi-sub">{timeNote}</div>
-                </div>
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{paperworkCap}</div>
-                  <div className="ef-kpi-label">Planning share of the cost</div>
-                  <div className="ef-kpi-sub">At most</div>
-                </div>
-                <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{compiled ? features.length : "—"}</div>
-                  <div className="ef-kpi-label">Features</div>
-                  <div className="ef-kpi-sub">Feature modules</div>
-                </div>
+                ))}
               </div>
+              {kpis.length === 0 ? <p className="ef-muted-line">Task count, cost and time appear here once the plan is ready.</p> : null}
 
               {Object.keys(crewCounts).length > 0 ? (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
@@ -255,7 +247,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
               <div className="ef-section-kicker">Crew Presets</div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 14 }}>
                 {[
-                  { id: "Fastest", sub: "Max parallelism" },
+                  { id: "Fastest", sub: "Most workers at once" },
                   { id: "Balanced", sub: "Recommended" },
                   { id: "Cheapest", sub: "Lowest spend" },
                 ].map((preset) => {
@@ -264,13 +256,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                     <button
                       key={preset.id}
                       type="button"
-                      className={`ef-card ${active ? "glow-indigo" : ""}`}
-                      style={{ textAlign: "left", padding: "9px 11px", cursor: "pointer" }}
+                      className={`ef-card ef-preset ${active ? "glow-indigo" : ""}`}
+                      aria-pressed={active}
                       disabled={view.link?.offline === true}
                       onClick={() => onCommand(`plan-preset:${preset.id}`)}
                     >
-                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--efd-text)" }}>{preset.id}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>{preset.sub}</div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: "var(--efd-text)" }}>{preset.id}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2 }}>{preset.sub}</div>
                     </button>
                   );
                 })}
@@ -281,10 +273,10 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 data-plan-checks={checks.state}
                 style={{ padding: "11px 13px", marginBottom: 14 }}
               >
-                <div style={{ fontWeight: 600, fontSize: 12.5, color: checks.state === "problems" ? "var(--efd-amber)" : checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)" }}>
+                <div style={{ fontWeight: 600, fontSize: 14, color: checks.state === "problems" ? "var(--efd-amber)" : checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)" }}>
                   Plan checks: {checks.label}
                 </div>
-                <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
+                <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 3 }}>
                   {checks.state === "passed"
                     ? "Every requirement has a task and a check."
                     : checks.state === "problems"
@@ -293,26 +285,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 </div>
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginTop: 10,
-                  padding: "9px 11px",
-                  borderRadius: 9,
-                  background: "var(--efd-bg-inset)",
-                  border: "1px solid var(--efd-border)",
-                  fontSize: 12,
-                  color: "var(--efd-text)",
-                }}
-              >
+              <div className="ef-card ef-isolation">
                 <span>
-                  🛡 Build isolation: <strong title={`Sandbox tier: ${view.sandboxStatus?.tier ?? "unknown"}`}>{view.sandboxStatus?.tier ?? "Not checked yet"}</strong>
+                  Build isolation: <strong title={`Sandbox tier: ${view.sandboxStatus?.tier ?? "unknown"}`}>{view.sandboxStatus?.tier ?? "not checked yet"}</strong>
                   {view.sandboxStatus?.unsandboxedOptIn ? " (running on this computer without isolation is allowed)" : ""}
                 </span>
                 {view.sandboxStatus?.tier === "none" && !view.sandboxStatus.unsandboxedOptIn ? (
-                  <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} style={{ padding: "3px 9px", fontSize: 12 }}>
+                  <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} style={{ padding: "3px 9px", fontSize: 13 }}>
                     Enable
                   </ActionButton>
                 ) : null}
@@ -326,7 +305,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
 
               <div style={{ display: "flex", flexDirection: "column", gap: 7, marginBottom: 16 }}>
                 {features.length === 0 ? (
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>No features compiled yet.</p>
+                  <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: 0 }}>No features yet.</p>
                 ) : (
                   features.map((feat) => (
                     <div
@@ -343,8 +322,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--efd-text)" }}>{feat.title}</div>
-                        <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: "var(--efd-text)" }}>{feat.title}</div>
+                        <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {feat.summary}
                         </div>
                       </div>
@@ -356,7 +335,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
 
               {tasks.length === 0 ? (
                 <div data-no-plan="true" style={{ marginBottom: 12 }}>
-                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: "0 0 8px" }}>
+                  <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: "0 0 8px" }}>
                     {architectureParts > 0
                       ? `No plan yet. The architecture has ${String(architectureParts)} part${architectureParts === 1 ? "" : "s"}.`
                       : "No plan yet."}
@@ -368,10 +347,10 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   ) : null}
                 </div>
               ) : null}
-              <div className="ef-section-kicker">First Tasks Sequence{compiled ? ` (${String(tasks.length)} total)` : ""}</div>
-              <div className="ef-code-box" style={{ marginTop: 6, maxHeight: 190, overflowY: "auto" }}>
+              <div className="ef-section-kicker">First tasks{compiled ? ` (${String(tasks.length)} total)` : ""}</div>
+              <div className={tasks.length === 0 ? "ef-muted-line" : "ef-code-box"} style={{ marginTop: 6, maxHeight: 190, overflowY: "auto" }}>
                 {tasks.length === 0
-                  ? "No compiled tasks yet."
+                  ? "No tasks yet."
                   : tasks.slice(0, 12).map((t, idx) => {
                       const scope = t.writeScope.length > 0 ? t.writeScope.join(", ") : "scoped files";
                       return (
@@ -390,7 +369,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   <div className="ef-section-kicker">Exported Plan Artifacts ({exportedFiles.length})</div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 4 }}>
                     {exportedFiles.slice(0, 8).map((file) => (
-                      <span key={file} className="ef-pill-badge ef-pill-path" style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
+                      <span key={file} className="ef-pill-badge ef-pill-path" style={{ fontFamily: "var(--efd-mono)", fontSize: 13 }}>
                         {file}
                       </span>
                     ))}
@@ -413,26 +392,26 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
             <h3 className="ef-section-title">Requirements &amp; Check Diagnostics</h3>
             {planRejected ? (
               <div className="ef-card glow-rose" style={{ marginBottom: 12, padding: 12 }}>
-                <div style={{ fontWeight: 600, color: "var(--efd-rose)", fontSize: 12.5 }}>Planning Failure ({plan.stage})</div>
-                <div style={{ fontSize: 12, color: "var(--efd-rose)", marginTop: 4 }}>{plan.error ?? "Unknown planning failure"}</div>
+                <div style={{ fontWeight: 600, color: "var(--efd-rose)", fontSize: 14 }}>Planning Failure ({plan.stage})</div>
+                <div style={{ fontSize: 13, color: "var(--efd-rose)", marginTop: 4 }}>{plan.error ?? "Unknown planning failure"}</div>
               </div>
             ) : null}
             {checks.state === "problems" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
                 {traceabilityPassed === false ? (
-                  <div className="ef-card glow-amber" style={{ padding: 10, fontSize: 12, color: "var(--efd-text)" }}>
+                  <div className="ef-card glow-amber" style={{ padding: 10, fontSize: 13, color: "var(--efd-text)" }}>
                     A requirement has no task or no check.
                   </div>
                 ) : null}
                 {invalidChecks.map((gap) => (
                   <div key={gap.checkId} className="ef-card glow-amber" style={{ padding: 10 }}>
-                    <strong style={{ fontSize: 12.5, color: "var(--efd-amber)" }}>{gap.checkId}</strong>
-                    <div style={{ fontSize: 12, color: "var(--efd-text)", marginTop: 3 }}>{gap.reason}</div>
+                    <strong style={{ fontSize: 14, color: "var(--efd-amber)" }}>{gap.checkId}</strong>
+                    <div style={{ fontSize: 13, color: "var(--efd-text)", marginTop: 3 }}>{gap.reason}</div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className={`ef-card ${checks.state === "passed" ? "glow-emerald" : ""}`} style={{ padding: 12, fontSize: 12.5, color: checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)", marginBottom: 12 }}>
+              <div className={`ef-card ${checks.state === "passed" ? "glow-emerald" : ""}`} style={{ padding: 12, fontSize: 14, color: checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)", marginBottom: 12 }}>
                 Plan checks: {checks.label}
               </div>
             )}
@@ -450,7 +429,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
             <div className="ef-section-kicker">UNSETTLED QUESTIONS ({openQuestions.length})</div>
             <h3 className="ef-section-title">Open Decisions</h3>
             {openQuestions.length === 0 ? (
-              <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 12.5, color: "var(--efd-emerald)" }}>
+              <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 14, color: "var(--efd-emerald)" }}>
                 No unsettled questions blocking this plan.
               </div>
             ) : (
@@ -466,7 +445,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                       borderRadius: 8,
                       background: "var(--efd-bg-inset)",
                       border: "1px solid rgba(251,191,36,0.28)",
-                      fontSize: 12.5,
+                      fontSize: 14,
                     }}
                   >
                     <span>{q.title || q.id}</span>

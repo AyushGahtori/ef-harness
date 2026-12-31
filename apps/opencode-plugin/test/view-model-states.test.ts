@@ -206,10 +206,8 @@ describe("where each banner renders (P0.3.3 placement)", () => {
     expect(layout.session).toEqual([]);
   });
 
-  it("shows the retrying state at window level too, and picks the worst folder when several report one", () => {
-    expect(layoutBanners({ backends: [READY, RETRYING], session: undefined, now: at(12, 0) }).window[0]?.title).toBe(
-      "Starting EF Harness",
-    );
+  it("shows nothing at window level while retrying, and picks the worst folder when several report one", () => {
+    expect(layoutBanners({ backends: [READY, RETRYING], session: undefined, now: at(12, 0) }).window).toEqual([]);
     expect(layoutBanners({ backends: [RETRYING, FAILED, READY], session: undefined, now: at(12, 0) }).window[0]?.title).toBe(
       "EF could not start its backend",
     );

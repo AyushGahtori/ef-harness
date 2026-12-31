@@ -174,7 +174,7 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
       />
 
       <div className="ef-dash-header-right">
-        <button
+        {group?.id === "build" ? null : <button
           type="button"
           className={`ef-reef-shortcut ${isReefActive ? "active" : ""} ${isWorking ? "is-working" : ""}`}
           aria-pressed={isReefActive}
@@ -183,7 +183,7 @@ export function DashboardNav({ view, activeTab, projects, status, badges, onSele
         >
           <OctopusBadge size={16} variant="octopus" color={isReefActive ? "#5eead4" : "#2bb3a3"} seed="reef-cta" />
           <span>Reef</span>
-        </button>
+        </button>}
         <StatusPill status={status} />
       </div>
 

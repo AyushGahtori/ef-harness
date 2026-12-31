@@ -84,7 +84,7 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
         <div className="ef-card">
           <h3 className="ef-section-title">12-Point Audit Radar</h3>
           {radar.length === 0 ? (
-            <div style={{ padding: "24px 8px", textAlign: "center", color: "var(--efd-text-muted)", fontSize: 12.5 }}>
+            <div style={{ padding: "24px 8px", textAlign: "center", color: "var(--efd-text-muted)", fontSize: 14 }}>
               No combination audit run yet for <strong>{projectTitle}</strong>. Start a Combination Audit after features land to score all 12 launch dimensions.
             </div>
           ) : (
@@ -101,11 +101,11 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
                   <polygon points={polygonPoints} fill="rgba(34, 211, 238, 0.18)" stroke="var(--efd-cyan)" strokeWidth="2" />
                 ) : null}
               </svg>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
                 {radar.map((pt, i) => (
                   <div key={pt.dimensionId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span style={{ color: "var(--efd-text)" }}>{i + 1}. {pt.label}</span>
-                    <span className={`ef-pill-badge ${pt.status === "pass" ? "emerald" : pt.status === "warn" ? "amber" : pt.status === "fail" ? "rose" : ""}`} style={{ padding: "1px 8px", fontSize: 12 }}>
+                    <span className={`ef-pill-badge ${pt.status === "pass" ? "emerald" : pt.status === "warn" ? "amber" : pt.status === "fail" ? "rose" : ""}`} style={{ padding: "1px 8px", fontSize: 13 }}>
                       {pt.status === "unchecked" ? "Not checked" : `${String(pt.score)}%`}
                     </span>
                   </div>
@@ -130,7 +130,7 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
             </div>
           ) : null}
           {chunks.length === 0 ? (
-            <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
+            <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: 0 }}>
               No audit fix chunks queued yet. When a combination audit identifies seam issues, fix chunks appear here with dependency ordering and token savings.
             </p>
           ) : (
@@ -140,10 +140,10 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
                 return (
                   <div key={chunk.id} className={`ef-card ${glow}`} style={{ padding: "10px 12px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <strong style={{ fontSize: 12.5 }}>{chunk.id}: {chunk.title}</strong>
+                      <strong style={{ fontSize: 14 }}>{chunk.id}: {chunk.title}</strong>
                       <span className="ef-pill-badge">{chunk.status}</span>
                     </div>
-                    <div style={{ display: "flex", gap: 14, marginTop: 5, fontSize: 12, color: "var(--efd-text-muted)" }}>
+                    <div style={{ display: "flex", gap: 14, marginTop: 5, fontSize: 13, color: "var(--efd-text-muted)" }}>
                       <span>Deps: {chunk.dependsOn.join(", ") || "None"}</span>
                       <span>Saved: {chunk.tier0TokensSaved.toLocaleString()} tok</span>
                     </div>
@@ -163,18 +163,18 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
           {certView && cert ? (
             <div className="ef-card glow-emerald" style={{ textAlign: "center", padding: "20px 14px" }}>
               <div style={{ fontSize: 28 }}>🏅</div>
-              <div style={{ fontWeight: 700, fontSize: 15, marginTop: 6 }}>CERTIFICATE OF LAUNCH</div>
-              <div style={{ color: "var(--efd-emerald)", fontSize: 13, marginTop: 4 }}>{projectTitle}</div>
-              <div style={{ fontSize: 12, fontFamily: "var(--efd-mono)", color: "var(--efd-text-muted)", marginTop: 10 }}>
+              <div style={{ fontWeight: 700, fontSize: 16, marginTop: 6 }}>CERTIFICATE OF LAUNCH</div>
+              <div style={{ color: "var(--efd-emerald)", fontSize: 14, marginTop: 4 }}>{projectTitle}</div>
+              <div style={{ fontSize: 13, fontFamily: "var(--efd-mono)", color: "var(--efd-text-muted)", marginTop: 10 }}>
                 ID: {cert.certificateId}<br />
                 Chunks: {cert.completedChunks}/{cert.totalChunks} · Blockers: {cert.unresolvedBlockers}<br />
                 SHA256: {cert.digestSha256.slice(0, 16)}…
               </div>
             </div>
           ) : certView ? (
-            <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>No launch certificate yet.</p>
+            <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: 0 }}>No launch certificate yet.</p>
           ) : findings.length === 0 ? (
-            <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
+            <p style={{ fontSize: 14, color: "var(--efd-text-muted)", margin: 0 }}>
               {cert
                 ? "All findings resolved. Click View Certificate above."
                 : "No seam findings reported yet. Findings appear here during launch-readiness audit."}
@@ -185,11 +185,11 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
                 <span className={`ef-pill-badge ${f.severity === "blocker" || f.severity === "high" ? "rose" : "amber"}`}>
                   {f.severity.toUpperCase()}
                 </span>
-                <div style={{ fontWeight: 600, fontSize: 12.5, marginTop: 5 }}>{f.title}</div>
-                <div style={{ fontSize: 12, fontFamily: "var(--efd-mono)", color: "var(--efd-text-muted)", marginTop: 2 }}>
+                <div style={{ fontWeight: 600, fontSize: 14, marginTop: 5 }}>{f.title}</div>
+                <div style={{ fontSize: 13, fontFamily: "var(--efd-mono)", color: "var(--efd-text-muted)", marginTop: 2 }}>
                   {f.filePath}{f.line !== null ? `:${String(f.line)}` : ""}
                 </div>
-                <div style={{ fontSize: 12, color: "var(--efd-text)", marginTop: 4 }}>{f.detail}</div>
+                <div style={{ fontSize: 13, color: "var(--efd-text)", marginTop: 4 }}>{f.detail}</div>
                 {f.resolved ? (
                   <div className="ef-muted-line">✓ Marked as solved</div>
                 ) : (

@@ -172,8 +172,12 @@ async function connect() {
   await app.frameWindow(main);
 }
 
-/** Waits until EF's own backend is up: the app says "Starting EF Harness" while it is not. */
-const efReady = () => until_("EF to finish starting", 180_000, async () => !/Starting EF Harness/.test(await screen()));
+/** Waits until EF's own backend is up: the window carries the backend's state on a hidden mark while it is not. */
+const efReady = () =>
+  until_("EF to finish starting", 180_000, async () => {
+    const marks = await Promise.all(pages().map((page) => page.locator('[data-ef-backend-state="starting"], [data-ef-backend-state="retrying"], [data-ef-backend-state="idle"]').count().catch(() => 0)));
+    return marks.every((count) => count === 0);
+  });
 
 const STEPS = [
   {

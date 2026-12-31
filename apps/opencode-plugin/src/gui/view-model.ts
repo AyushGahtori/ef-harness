@@ -244,7 +244,7 @@ const LAUNCH_HINT: Readonly<Record<LaunchFailureCode, string>> = {
 /**
  * The red startup banner: only for a real failure, the `failed` state (automatic retries exhausted, or a hard error such as
  * a missing Node.js). It names the reason and offers Retry. While the backend is starting or retrying, there is no red
- * banner: see `launchingBanner`.
+ * banner: the EF Center status pill says which step it is on.
  */
 export function backendBanner(backend: BackendState): BannerItem | undefined {
   if (backend.state !== "failed") return undefined;
@@ -256,12 +256,6 @@ export function backendBanner(backend: BackendState): BannerItem | undefined {
     detail: `${backend.reason ?? "Unknown reason."} ${LAUNCH_HINT[code]}`,
     action: "retry",
   };
-}
-
-/** The calm window-level state while the backend starts or retries: one info line with a spinner, no button, no counter. */
-export function launchingBanner(backend: BackendState): BannerItem | undefined {
-  if (backend.state !== "starting" && backend.state !== "retrying" && backend.state !== "idle") return undefined;
-  return { id: "backend", tone: "info", title: STARTING_TEXT.replace(/…$/, ""), detail: backend.step ?? "", action: "none", busy: true };
 }
 
 /** How bad a backend state is, for picking the one banner to show when several folders report one. */
@@ -295,7 +289,9 @@ export function layoutBanners(input: {
   readonly now: number;
 }): BannerLayout {
   const backend = worstBackend(input.backends);
-  const window = backend ? [backendBanner(backend) ?? launchingBanner(backend)].filter((item): item is BannerItem => item !== undefined) : [];
+  // A start that is still going shows as the status pill only; this strip is for a start that failed.
+  const failed = backend ? backendBanner(backend) : undefined;
+  const window = failed ? [failed] : [];
   const session: BannerItem[] = [];
   if (input.session?.gate) session.push(gateBanner());
   const budget = input.session?.budget ? budgetBanner(input.session.budget) : undefined;

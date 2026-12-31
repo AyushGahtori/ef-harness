@@ -62,10 +62,10 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
                   style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "11px 13px", marginTop: 8, marginBottom: 14 }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>
                       {!auth ? "Sign-in not checked yet" : auth.signedIn ? (auth.provider ?? "Connected provider") : "No provider signed in"}
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--efd-text-muted)" }}>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-muted)" }}>
                       {auth?.signedIn ? "Key provided by EF Harness" : "Add or check a connection under System, Connections"}
                     </div>
                   </div>
@@ -77,22 +77,22 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
                 <div className="ef-section-kicker">Operations Blueprint</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 6 }}>
                   <div className="ef-kpi-card" style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Workspace</span>
-                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 13 }}>Workspace</span>
+                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 13 }}>
                       {view.projectInfo?.workspaceDir || view.project.name}
                     </span>
                   </div>
                   <div className="ef-kpi-card" data-git-state={git === null ? "unknown" : git.repo ? "repo" : "none"} style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Git</span>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 13 }}>Git</span>
                     {git === null ? (
-                      <span style={{ fontSize: 12 }}>Not checked yet</span>
+                      <span style={{ fontSize: 13 }}>Not checked yet</span>
                     ) : !git.repo ? (
-                      <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13 }}>
                         No git repository
                         <ActionButton view={view} command="setup-git" onCommand={onCommand}>Set up git</ActionButton>
                       </span>
                     ) : (
-                      <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12, textAlign: "right", overflowWrap: "anywhere" }}>
+                      <span style={{ fontFamily: "var(--efd-mono)", fontSize: 13, textAlign: "right", overflowWrap: "anywhere" }}>
                         {git.branch ?? "No branch yet"}
                         {git.changedFiles === null ? "" : git.changedFiles === 0 ? " · no changes" : ` · ${String(git.changedFiles)} changed`}
                         <br />
@@ -101,8 +101,8 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
                     )}
                   </div>
                   <div className="ef-kpi-card" style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Preview URL</span>
-                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{view.previewUrl ?? "Not running"}</span>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 13 }}>Preview URL</span>
+                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 13 }}>{view.previewUrl ?? "Not running"}</span>
                   </div>
                 </div>
               </div>
@@ -113,7 +113,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
             <div className="ef-section-kicker">AI TEAM ROLES &amp; MODEL CONFIGURATION</div>
             <h3 className="ef-section-title">Configured Roles</h3>
             {!models?.configured ? (
-              <p role="status" style={{ fontSize: 12.5, color: "var(--efd-text-muted)" }}>No AI connection yet. Add one under System, Connections.</p>
+              <p role="status" style={{ fontSize: 14, color: "var(--efd-text-muted)" }}>No AI connection yet. Add one under System, Connections.</p>
             ) : null}
             <table className="ef-table">
               <thead>
@@ -127,7 +127,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
                   <tr key={r.role}>
                     <td>
                       <div style={{ fontWeight: 600, color: "var(--efd-text)" }}>{r.label}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>{r.does}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-dim)" }}>{r.does}</div>
                     </td>
                     <td><span className="ef-pill-badge indigo" data-role-model={r.role}>{modelFor(r.role)}</span></td>
                   </tr>
@@ -138,7 +138,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand, onOpenApp = 
 
           <div className="ef-card">
             <div className="ef-section-kicker">SPEND TELEMETRY ({view.project.name})</div>
-            <p data-spend-line="true" style={{ fontSize: 13.5, margin: "8px 0 0", fontVariantNumeric: "tabular-nums" }}>
+            <p data-spend-line="true" style={{ fontSize: 14, margin: "8px 0 0", fontVariantNumeric: "tabular-nums" }}>
               {models
                 ? `${money(models.spentMicroUsd)} spent · ${money(models.reservedMicroUsd)} reserved · ${models.capMicroUsd > 0 ? `${money(models.capMicroUsd)} limit` : "no limit set"}`
                 : "Spend: —"}

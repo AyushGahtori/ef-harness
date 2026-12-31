@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askStatusUntilAnswered, statusRetryDelayMs } from "../src/gui/status-retry.js";
+import { askStatusUntilAnswered, statusRetryDelayMs, STATUS_RETRY_MAX_ATTEMPTS } from "../src/gui/status-retry.js";
 
 // B8: the window's status ask. A failure (the folder's plugin instance is not up yet, or the RPC is unavailable) boots the
 // folder once and asks again, bounded. Fake timers are replaced by a manual scheduler the test drives.
@@ -66,7 +66,9 @@ describe("GUI status ask (B8)", () => {
     expect(h.puts).toEqual([]);
   });
 
-  it("paces the retries: 1 s, 2 s, then 5 s at most", () => {
-    expect([0, 1, 2, 3, 4, 9].map(statusRetryDelayMs)).toEqual([1_000, 2_000, 3_000, 4_000, 5_000, 5_000]);
+  it("paces the retries: 250 ms, 500 ms, 1 s, 2 s, then 5 s, for at least as long as 60 asks a second apart did", () => {
+    expect([0, 1, 2, 3, 4, 9].map(statusRetryDelayMs)).toEqual([250, 500, 1_000, 2_000, 5_000, 5_000]);
+    const total = Array.from({ length: STATUS_RETRY_MAX_ATTEMPTS }, (_, attempt) => statusRetryDelayMs(attempt)).reduce((sum, ms) => sum + ms, 0);
+    expect(total).toBeGreaterThanOrEqual(290_000);
   });
 });

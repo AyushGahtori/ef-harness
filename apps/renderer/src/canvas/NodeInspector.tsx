@@ -116,7 +116,7 @@ export function NodeInspector({
         <div style={{ minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span className="ef-card-kind-chip">[{spec.chipLabel}]</span>
-            <span style={{ fontSize: 11.5, color: "var(--ef-muted)" }}>{nodeSubtitle(node)}</span>
+            <span style={{ fontSize: 12, color: "var(--ef-muted)" }}>{nodeSubtitle(node)}</span>
             {node.taskBadge ? (
               <span
                 className="ef-card-badge"
@@ -404,7 +404,7 @@ export function NodeInspector({
             <h3 className="ef-inspector-section-title">Related Decisions</h3>
             {openDecisions.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 11, color: "var(--ef-amber)", fontWeight: 600 }}>Open</span>
+                <span style={{ fontSize: 12, color: "var(--ef-amber)", fontWeight: 600 }}>Open</span>
                 <div className="ef-inspector-chips">
                   {openDecisions.map((n) => (
                     <button
@@ -423,7 +423,7 @@ export function NodeInspector({
             ) : null}
             {resolvedDecisions.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 11, color: "var(--ef-teal)", fontWeight: 600 }}>Resolved</span>
+                <span style={{ fontSize: 12, color: "var(--ef-teal)", fontWeight: 600 }}>Resolved</span>
                 <div className="ef-inspector-chips">
                   {resolvedDecisions.map((n) => (
                     <button

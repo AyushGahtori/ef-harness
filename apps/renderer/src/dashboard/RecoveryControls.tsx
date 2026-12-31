@@ -77,6 +77,16 @@ export function StopPlanningButton({ view, onCommand }: Props) {
   );
 }
 
+/** The saved plan's internal state, in words a person can use. */
+const PLAN_STATES: Readonly<Record<string, string>> = {
+  "plan reopen discovery": "questions reopened",
+  "plan running": "planning under way",
+  "plan rejected": "planning had failed",
+  "plan idle": "no plan yet",
+};
+export const versionText = (description: string): string =>
+  description.replace(/plan (reopen discovery|running|rejected|idle)/, (state) => PLAN_STATES[state] ?? state);
+
 /** Saved copies of the project's records, newest first, each with a confirmed restore. */
 export function EarlierVersions({ view, onCommand }: Props) {
   const projectId = view.projectInfo?.projectId ?? "";
@@ -91,13 +101,13 @@ export function EarlierVersions({ view, onCommand }: Props) {
       <h3 className="ef-section-title">Earlier versions</h3>
       {versions.length === 0 ? <div className="ef-muted-line">No saved copy yet. EF saves one before a build or a new plan.</div> : null}
       {versions.map((version) => (
-        <div className="ef-setting" key={version.id}>
-          <span>{version.description}</span>
+        <div className="ef-version" key={version.id}>
+          <span>{versionText(version.description)}</span>
           <ConfirmButton
             view={view}
             command={control("backups.restore", { id: version.id })}
             onCommand={onCommand}
-            question={`Go back to "${version.description}"? EF's plan and history become what they were then${version.hasPlanFiles ? ", and the plan files are written over" : ""}. Your code is not changed. The present state is saved first.`}
+            question={`Go back to "${versionText(version.description)}"? EF's plan and history become what they were then${version.hasPlanFiles ? ", and the plan files are written over" : ""}. Your code is not changed. The present state is saved first.`}
             confirmLabel="Restore"
           >
             Restore

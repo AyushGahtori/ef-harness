@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { renderDevResumePill } from "./dev-resume-controls.js";
 import { focusedOutline, h, tone } from "./dom.js";
+import { connectingText } from "./link-state.js";
 import { governorColors } from "./theme.js";
 import { PHASES, type ShellViewModel } from "./types.js";
 
@@ -227,7 +228,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
       ? h(
           "div",
           { id: "reconnecting-banner", role: "status", "aria-live": "polite" },
-          "Reconnecting to the EF backend...",
+          model.link?.offline ? connectingText(model.link) : "Reconnecting",
         )
       : null,
     model.stopConfirmOpen

@@ -71,10 +71,10 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
       <div className="ef-sub-bar">
         <div>
           <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "var(--efd-text)" }}>
-            All Projects · {rows.length} Registered
+            All projects ({rows.length})
           </h2>
-          <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
-            {rows.filter((r) => r.building).length} Active Builds · {needsAttention} Needs Attention · Spent (open projects):{" "}
+          <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 3 }}>
+            {rows.filter((r) => r.building).length} building · {needsAttention} need you · Spent (open projects):{" "}
             {money(totalSpent)} · {totalWorkers} Active Workers
           </div>
         </div>
@@ -85,7 +85,7 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
               Table View
             </button>
             <button type="button" className={`ef-seg-btn ${subView === "timeline" ? "active" : ""}`} onClick={() => setSubView("timeline")}>
-              Phase Timeline Matrix
+              Timeline view
             </button>
           </div>
           <button type="button" className="ef-btn" onClick={() => onCommand("projects:refresh")}>
@@ -132,8 +132,8 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
                     }
                   >
                     <td data-label="Project">
-                      <div style={{ fontWeight: 600, fontSize: 13, color: "var(--efd-text)" }}>{proj.title}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", overflowWrap: "anywhere" }}>
+                      <div style={{ fontWeight: 600, fontSize: 14, color: "var(--efd-text)" }}>{proj.title}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", overflowWrap: "anywhere" }}>
                         {proj.workspaceDir || proj.projectId}
                       </div>
                     </td>
@@ -158,7 +158,7 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
                       )}
                     </td>
                     <td data-label="Spent" style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{money(proj.spentMicroUsd)}</td>
-                    <td data-label="Last activity" style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>{relativeTime(proj.lastActivityMs)}</td>
+                    <td data-label="Last activity" style={{ color: "var(--efd-text-muted)", fontSize: 13 }}>{relativeTime(proj.lastActivityMs)}</td>
                     <td data-label="Actions">
                       <div style={{ display: "flex", gap: 6 }}>
                         <button type="button" className={`ef-btn ${isCurrent ? "primary-cyan" : ""}`} aria-current={isCurrent ? "true" : undefined} onClick={() => open(proj.projectId)}>
@@ -197,7 +197,7 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
                   <tr key={proj.projectId}>
                     <td data-label="Project">
                       <div style={{ fontWeight: 600, color: "var(--efd-text)" }}>{proj.title}</div>
-                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)" }}>{projectStatus(proj).label}</div>
+                      <div style={{ fontSize: 13, color: "var(--efd-text-muted)" }}>{projectStatus(proj).label}</div>
                     </td>
                     {STAGES.map(([key, label]) => {
                       const passed = proj.done.includes(key);

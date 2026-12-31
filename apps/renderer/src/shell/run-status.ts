@@ -1,3 +1,4 @@
+import { connectingText } from "./link-state.js";
 import type { DaemonView } from "./types.js";
 
 export type StatusTone = "grey" | "amber" | "red" | "blue" | "green";
@@ -18,6 +19,8 @@ export interface RunStatus {
     | "not-started";
   readonly label: string;
   readonly tone: StatusTone;
+  /** Still trying: the pill shows a spinner. */
+  readonly busy?: boolean;
 }
 
 /** What a project the owner asked to only plan says once the plan is finished, and what its start button says. */
@@ -54,7 +57,11 @@ function activeWork(view: DaemonView): RunStatus | null {
  * (`sections.work`), never from the name of the last event.
  */
 export function runStatus(view: DaemonView): RunStatus {
-  if (view.link?.offline) return { key: "offline", label: "Reconnecting", tone: "grey" };
+  if (view.link?.offline) {
+    return view.link.backend?.state === "failed"
+      ? { key: "offline", label: "Not connected", tone: "red" }
+      : { key: "offline", label: connectingText(view.link), tone: "grey", busy: true };
+  }
 
   const running = activeWork(view);
   const waiting = needsYouCount(view);

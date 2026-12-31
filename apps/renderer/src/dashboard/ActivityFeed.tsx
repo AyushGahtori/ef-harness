@@ -65,7 +65,7 @@ export function ActivityFeed({ store, onOpenTask, offline, names = NO_NAMES }: {
         </div>
       </div>
       {rows.length === 0 ? (
-        <p className="ef-muted ef-feed-empty">{offline ? "Activity shows once the EF backend answers." : filter === "All" ? "No activity recorded for this project yet." : `Nothing under ${filter} yet.`}</p>
+        <p className="ef-muted ef-feed-empty">{offline ? "Activity shows here once EF is connected." : filter === "All" ? "No activity recorded for this project yet." : `Nothing under ${filter} yet.`}</p>
       ) : (
         <ul className="ef-feed-list">
           {rows.slice(0, limit).map((row) => (

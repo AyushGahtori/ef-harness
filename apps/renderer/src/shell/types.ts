@@ -484,6 +484,7 @@ export interface ShellViewModel {
   centerTab: CenterTabId;
   tabScratch: Readonly<Record<CenterTabId, string>>;
   connection: ConnectionState;
+  link?: import("./link-state.js").LinkState;
   run: RunMode;
   spendOpen: boolean;
   spendPrimary: string;

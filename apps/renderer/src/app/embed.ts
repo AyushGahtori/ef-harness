@@ -1,3 +1,4 @@
+import type { BackendReport } from "../shell/link-state.js";
 import { isCenterTabId, type CenterTabId, type ResolvedThemeName } from "../shell/types.js";
 
 /**
@@ -50,6 +51,15 @@ export function readThemeMessage(data: unknown): ResolvedThemeName | null {
   const record = data as { type?: unknown; theme?: unknown };
   if (record.type !== "ef-theme") return null;
   return record.theme === "dark" || record.theme === "light" ? record.theme : null;
+}
+
+/** The plugin's report of where the backend start stands, posted by its preload. */
+export function readBackendMessage(data: unknown): BackendReport | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as { type?: unknown; state?: unknown; step?: unknown; reason?: unknown };
+  if (record.type !== "ef-backend" || typeof record.state !== "string") return null;
+  const text = (value: unknown): string => (typeof value === "string" ? value.slice(0, 500) : "");
+  return { state: record.state, step: text(record.step), reason: text(record.reason) };
 }
 
 /** Each app colour, and the variables the Reef panel and the Canvas know it by. */

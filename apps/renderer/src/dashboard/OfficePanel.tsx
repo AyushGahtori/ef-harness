@@ -15,7 +15,6 @@ interface OfficePanelProps {
   readonly activity: ActivityStore;
   readonly onOpenTask: (taskId: string) => void;
   readonly onSwitchToBoard: () => void;
-  readonly onSwitchToReef?: () => void;
   readonly onCommand: (command: DashboardCommand) => void;
 }
 
@@ -63,7 +62,7 @@ function OctopusIcon({ color, seed }: { readonly color: string; readonly seed: s
   );
 }
 
-export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchToBoard, onSwitchToReef, onCommand, onOpenTask }: OfficePanelProps) {
+export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchToBoard, onCommand, onOpenTask }: OfficePanelProps) {
   const items = useSyncExternalStore(activity.subscribe, activity.snapshot, activity.snapshot);
   const names = useMemo(() => new Map(boardModel(view).cards.map((card) => [card.id, card.title])), [view]);
   const timeline = useMemo(() => officeSteps(items, names), [items, names]);
@@ -133,10 +132,10 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{ fontSize: 16, color: "var(--efd-indigo)" }}>✦</span>
           <div>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--efd-text)" }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "var(--efd-text)" }}>
               {timeline.length === 0 ? "No activity recorded for this project yet." : `${String(agents.length)} on the floor`}
             </div>
-            <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>
+            <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 2 }}>
               {visibleSteps.length} recorded {visibleSteps.length === 1 ? "step" : "steps"} ({completedCount} done) · {verifyingCount} verifying · {waitingCount} waiting on you
             </div>
           </div>
@@ -149,14 +148,6 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
       {/* Controls Row */}
       <div className="ef-sub-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <div className="ef-seg-group">
-            {onSwitchToReef ? (
-              <button type="button" className="ef-seg-btn" onClick={onSwitchToReef}>Octopus Reef</button>
-            ) : null}
-            <button type="button" className="ef-seg-btn active" aria-pressed="true">Office View</button>
-            <button type="button" className="ef-seg-btn" onClick={onSwitchToBoard}>Board View</button>
-          </div>
-
           <ThemeSelect
             aria-label="Filter office rooms"
             size="sm"
@@ -175,92 +166,94 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
       </div>
 
       {/* Smooth Play / Pause / Step / Scrub Replay Bar */}
-      <div className="ef-replay-bar" data-testid="office-replay-bar">
-        <button
-          type="button"
-          className={`ef-btn ${playing ? "amber" : "primary-cyan"}`}
-          onClick={() => {
-            if (!playing) {
-              setFollowLive(false);
-              if (cursor >= timeline.length - 1) setCursor(0);
-            }
-            setPlaying((p) => !p);
-          }}
-          style={{ minWidth: 88 }}
-        >
-          {playing ? "⏸ Pause" : "▶ Replay"}
-        </button>
-        <button
-          type="button"
-          className="ef-btn"
-          aria-label="Previous step"
-          onClick={() => {
-            setPlaying(false);
-            setFollowLive(false);
-            setCursor((c) => Math.max(0, c - 1));
-          }}
-        >
-          ⏮
-        </button>
-        <button
-          type="button"
-          className="ef-btn"
-          aria-label="Next step"
-          onClick={() => {
-            setPlaying(false);
-            const latest = Math.max(0, timeline.length - 1);
-            setCursor((c) => {
-              const next = Math.min(latest, c + 1);
-              if (next >= latest) setFollowLive(true);
-              return next;
-            });
-          }}
-        >
-          ⏭
-        </button>
-        <input
-          type="range"
-          className="ef-replay-slider"
-          aria-label="Timeline replay scrubber"
-          min={0}
-          max={Math.max(0, timeline.length - 1)}
-          value={cursor}
-          style={{
-            "--range-pct": `${timeline.length > 1 ? Math.round((cursor / (timeline.length - 1)) * 100) : 100}%`,
-          } as CSSProperties}
-          onChange={(e) => {
-            setPlaying(false);
-            const next = Number(e.target.value);
-            setCursor(next);
-            setFollowLive(next >= Math.max(0, timeline.length - 1));
-          }}
-        />
-        <button
-          type="button"
-          className="ef-btn"
-          onClick={() => setSpeedMs((s) => (s === 1100 ? 550 : s === 550 ? 280 : 1100))}
-          title="Replay speed"
-        >
-          {speedMs === 1100 ? "1x" : speedMs === 550 ? "2x" : "4x"}
-        </button>
-        {!followLive || playing ? (
+      {timeline.length === 0 ? null : (
+        <div className="ef-replay-bar" data-testid="office-replay-bar">
           <button
             type="button"
-            className="ef-btn primary-emerald"
+            className={`ef-btn ${playing ? "amber" : "primary-cyan"}`}
+            onClick={() => {
+              if (!playing) {
+                setFollowLive(false);
+                if (cursor >= timeline.length - 1) setCursor(0);
+              }
+              setPlaying((p) => !p);
+            }}
+            style={{ minWidth: 88 }}
+          >
+            {playing ? "⏸ Pause" : "▶ Replay"}
+          </button>
+          <button
+            type="button"
+            className="ef-btn"
+            aria-label="Previous step"
             onClick={() => {
               setPlaying(false);
-              setFollowLive(true);
-              setCursor(Math.max(0, timeline.length - 1));
+              setFollowLive(false);
+              setCursor((c) => Math.max(0, c - 1));
             }}
-            title="Jump to latest live step"
           >
-            ● Live
+            ⏮
           </button>
-        ) : null}
-        <span className="ef-pill-badge indigo" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {timeline.length === 0 ? "" : followLive && !playing ? "Live · " : "Replay · "}Step {timeline.length === 0 ? 0 : cursor + 1}/{timeline.length}
-        </span>
-      </div>
+          <button
+            type="button"
+            className="ef-btn"
+            aria-label="Next step"
+            onClick={() => {
+              setPlaying(false);
+              const latest = Math.max(0, timeline.length - 1);
+              setCursor((c) => {
+                const next = Math.min(latest, c + 1);
+                if (next >= latest) setFollowLive(true);
+                return next;
+              });
+            }}
+          >
+            ⏭
+          </button>
+          <input
+            type="range"
+            className="ef-replay-slider"
+            aria-label="Timeline replay scrubber"
+            min={0}
+            max={Math.max(0, timeline.length - 1)}
+            value={cursor}
+            style={{
+              "--range-pct": `${timeline.length > 1 ? Math.round((cursor / (timeline.length - 1)) * 100) : 100}%`,
+            } as CSSProperties}
+            onChange={(e) => {
+              setPlaying(false);
+              const next = Number(e.target.value);
+              setCursor(next);
+              setFollowLive(next >= Math.max(0, timeline.length - 1));
+            }}
+          />
+          <button
+            type="button"
+            className="ef-btn"
+            onClick={() => setSpeedMs((s) => (s === 1100 ? 550 : s === 550 ? 280 : 1100))}
+            title="Replay speed"
+          >
+            {speedMs === 1100 ? "1x" : speedMs === 550 ? "2x" : "4x"}
+          </button>
+          {!followLive || playing ? (
+            <button
+              type="button"
+              className="ef-btn primary-emerald"
+              onClick={() => {
+                setPlaying(false);
+                setFollowLive(true);
+                setCursor(Math.max(0, timeline.length - 1));
+              }}
+              title="Jump to latest live step"
+            >
+              ● Live
+            </button>
+          ) : null}
+          <span className="ef-pill-badge indigo" style={{ fontVariantNumeric: "tabular-nums" }}>
+            {timeline.length === 0 ? "" : followLive && !playing ? "Live · " : "Replay · "}Step {timeline.length === 0 ? 0 : cursor + 1}/{timeline.length}
+          </span>
+        </div>
+      )}
 
       {/* Main Split: Zero-Overlap Multi-Room Floor Plan + Right Worker Inspector */}
       <div className="ef-split-with-drawer">
@@ -279,14 +272,14 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
                     <span className="ef-office-room-dot" style={{ background: room.accent }} />
                     {room.title}
                   </span>
-                  <span style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>
+                  <span style={{ fontSize: 13, color: "var(--efd-text-dim)" }}>
                     {roomAgents.length > 0 ? `${String(roomAgents.length)} on-site` : room.subtitle}
                   </span>
                 </div>
 
                 <div className="ef-office-room-agents">
                   {roomAgents.length === 0 ? (
-                    <div style={{ fontSize: 12, color: "var(--efd-text-dim)", padding: "14px 4px", textAlign: "center", opacity: 0.72 }}>
+                    <div style={{ fontSize: 13, color: "var(--efd-text-dim)", padding: "14px 4px", textAlign: "center", opacity: 0.72 }}>
                       No one here yet
                     </div>
                   ) : (
@@ -333,16 +326,16 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
               <div style={{ display: "flex", alignItems: "center", gap: 11, marginTop: 8, marginBottom: 14 }}>
                 <OctopusIcon color={accentOf(selectedAgent.room)} seed={selectedAgent.agentId} />
                 <div>
-                  <div style={{ fontSize: 14.5, fontWeight: 700 }}>{selectedAgent.agentName}</div>
-                  {selectedAgent.model ? <div style={{ fontSize: 12, color: "var(--efd-cyan)" }}>{selectedAgent.model}</div> : null}
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{selectedAgent.agentName}</div>
+                  {selectedAgent.model ? <div style={{ fontSize: 13, color: "var(--efd-cyan)" }}>{selectedAgent.model}</div> : null}
                 </div>
               </div>
 
-              <div className="ef-code-box" style={{ marginBottom: 12, fontSize: 12 }}>
+              <div className="ef-code-box" style={{ marginBottom: 12, fontSize: 13 }}>
                 {selectedAgent.action}
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, marginBottom: 14 }}>
                 {selectedAgent.target ? <div>About: <strong>{selectedAgent.target}</strong></div> : null}
                 <div>When: <strong>{new Date(selectedAgent.at).toLocaleTimeString([], { hour12: false })}</strong></div>
                 {selectedAgent.durationMs !== null ? <div>Took: <strong>{formatElapsed(selectedAgent.durationMs)}</strong></div> : null}
@@ -360,7 +353,7 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
               </div>
             </>
           ) : (
-            <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)" }}>No activity recorded for this project yet.</p>
+            <p style={{ fontSize: 14, color: "var(--efd-text-muted)" }}>No activity recorded for this project yet.</p>
           )}
         </aside>
       </div>

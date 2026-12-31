@@ -222,17 +222,34 @@ export interface PeerWaitDeps {
   readonly starting: () => boolean;
   readonly pipeOpen: () => Promise<boolean>;
   readonly probe: () => Promise<DaemonProbe | null>;
+  /** True while a live daemon's start record is still being rewritten (see bootProgressing). */
+  readonly progressing?: () => boolean;
+  /** The longest wait for a daemon that keeps reporting; config.bootTimeoutMs. */
+  readonly boundMs?: number;
+}
+
+/** True when harnessd-boot.json names a live process that wrote it within BOOT_SILENCE_MS: a start that is moving. */
+export function bootProgressing(profileDir: string, now: number = Date.now(), alive: (pid: number) => boolean = processAlive): boolean {
+  try {
+    const boot = JSON.parse(fs.readFileSync(path.join(profileDir, "harnessd-boot.json"), "utf8")) as { pid?: unknown; at?: unknown };
+    return typeof boot.pid === "number" && typeof boot.at === "number" && now - boot.at < BOOT_SILENCE_MS && alive(boot.pid);
+  } catch {
+    return false;
+  }
 }
 
 /**
  * The daemon someone else is starting, or null when the caller should start one. With nobody starting one there is nothing
  * to wait for. A pipe that is taken but never answers this profile ends in an error: a second daemon could not take it.
+ * A daemon that keeps reporting its start is waited for past PEER_READY_WAIT_MS, up to `boundMs`.
  */
 export async function waitForPeerDaemon(deps: PeerWaitDeps): Promise<DaemonProbe | null> {
   const began = deps.now();
-  const deadline = began + PEER_READY_WAIT_MS;
+  const patience = began + PEER_READY_WAIT_MS;
+  const bound = began + Math.max(PEER_READY_WAIT_MS, deps.boundMs ?? PEER_READY_WAIT_MS);
+  const moving = (): boolean => deps.progressing?.() === true;
   let held = false;
-  while (deps.now() < deadline) {
+  while (deps.now() < patience || (deps.now() < bound && moving())) {
     const ready = deps.readyFile();
     if (ready && (await deps.pipeOpen())) {
       held = true;
@@ -243,11 +260,13 @@ export async function waitForPeerDaemon(deps: PeerWaitDeps): Promise<DaemonProbe
       held = false;
       if (!deps.starting() && (!ready || deps.now() - began >= STALE_READY_WAIT_MS)) return null;
     }
-    const remaining = deadline - deps.now();
+    const remaining = bound - deps.now();
     if (remaining <= 0) break;
     await deps.sleep(Math.min(200, remaining));
   }
-  if (held) throw new Error("harnessd holds its pipe but did not answer within 20s; no second daemon was started");
+  const waited = String(Math.round((deps.now() - began) / 1000));
+  if (held) throw new Error(`harnessd holds its pipe but did not answer within ${waited}s; no second daemon was started`);
+  if (moving()) throw new Error(`harnessd was still starting after ${waited}s; no second daemon was started`);
   return null;
 }
 
@@ -313,6 +332,8 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
       starting: () => daemonStarting(config.profileDir, { maxAgeMs: bootGraceMs(config.bootTimeoutMs) }),
       pipeOpen: () => pipeAccepts(config.pipePath),
       probe: () => probeDaemon(config),
+      progressing: () => bootProgressing(config.profileDir),
+      boundMs: config.bootTimeoutMs,
     });
     if (peer) {
       log("launch.reused", { pid: peer.pid, version: peer.daemonVersion, waited: true });

@@ -63,7 +63,9 @@ const STAGE_SENTENCE: Readonly<Record<string, string>> = {
 /** Always a sentence, never an event name. */
 export function headline(view: DaemonView, status: RunStatus = runStatus(view)): string {
   if (status.key === "offline") {
-    return view.link?.lastUpdateAtMs == null ? "Not connected to the EF backend yet. Nothing is known about your project." : "Lost the connection to the EF backend. Trying again.";
+    if (view.link?.lastUpdateAtMs == null) return "Not connected to the EF backend yet. Nothing is known about your project.";
+    // A lost connection keeps what was last known on screen; the status pill says it is reconnecting.
+    return headline({ ...view, link: { offline: false, lastUpdateAtMs: view.link.lastUpdateAtMs } });
   }
   if (view.link?.problem) return `EF could not read this project. ${view.link.problem}`;
   if (view.projectInfo?.folderMissing) {

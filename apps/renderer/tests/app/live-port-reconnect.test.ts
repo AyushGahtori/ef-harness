@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { LivePreloadPort, type FramePort } from "../../src/app/live-port.js";
 import { createDaemonSnapshot } from "../../src/shell/daemon-store.js";
-import { reconnectText } from "../../src/shell/link-state.js";
+import { connectingText, connectionFailure, CONNECT_DEADLINE_MS } from "../../src/shell/link-state.js";
 import type { ShellPortMessage } from "../../src/shell/ports.js";
 import { createConnectedShell } from "../../src/shell/shell.js";
 
@@ -105,8 +105,17 @@ describe("shell reconnect", () => {
   });
 
   it("says how old the screen is", () => {
-    expect(reconnectText(1_000, 13_000)).toBe("Reconnecting… last update 12 seconds ago");
-    expect(reconnectText(0, 180_000)).toBe("Reconnecting… last update 3 minutes ago");
-    expect(reconnectText(null, 5)).toBe("Not connected to the EF backend yet. Trying again…");
+    // A first connection says the step the backend is on; only a lost one says "Reconnecting".
+    expect(connectingText({ offline: true, lastUpdateAtMs: 1_000 })).toBe("Reconnecting");
+    expect(connectingText({ offline: true, lastUpdateAtMs: null })).toBe("Connecting…");
+    expect(connectingText({ offline: true, lastUpdateAtMs: null, backend: { state: "starting", step: "Opening database…" } })).toBe("Opening database…");
+    // The failure words appear only when the backend failed or the deadline passed.
+    expect(connectionFailure({ offline: true, lastUpdateAtMs: null }, CONNECT_DEADLINE_MS - 1)).toBeNull();
+    expect(connectionFailure({ offline: true, lastUpdateAtMs: null }, CONNECT_DEADLINE_MS)?.title).toBe("EF could not start.");
+    expect(connectionFailure({ offline: true, lastUpdateAtMs: 1, backend: { state: "failed", reason: "port busy" } }, 0)).toEqual({ title: "The connection to EF was lost.", detail: "port busy" });
+    expect(connectionFailure({ offline: false, lastUpdateAtMs: 1 }, CONNECT_DEADLINE_MS)).toBeNull();
+    // A first start the plugin still calls starting is never a failure, however long; ready-but-unread says so.
+    expect(connectionFailure({ offline: true, lastUpdateAtMs: null, backend: { state: "starting" } }, CONNECT_DEADLINE_MS)).toBeNull();
+    expect(connectingText({ offline: true, lastUpdateAtMs: null, backend: { state: "ready" } })).toBe("Loading your project…");
   });
 });

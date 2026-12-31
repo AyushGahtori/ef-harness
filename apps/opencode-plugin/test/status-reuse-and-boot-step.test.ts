@@ -55,8 +55,8 @@ describe("start-up step on screen", () => {
     try {
       fs.writeFileSync(path.join(profile, "harnessd-boot.json"), JSON.stringify({ pid: 1, phase: "open_databases", at: 100_000 }));
       const state = withBootStep(starting, profile, 101_000);
-      expect(state.step).toBe("Opening databases…");
-      expect(headerView({ live: { backend: state, connected: false } as unknown as EfStatus, restored: undefined }).text).toBe("Opening databases…");
+      expect(state.step).toBe("Opening database…");
+      expect(headerView({ live: { backend: state, connected: false } as unknown as EfStatus, restored: undefined }).text).toBe("Opening database…");
       expect(withBootStep(starting, profile, 200_000).step).toBeUndefined();
       expect(headerView({ live: { backend: starting, connected: false } as unknown as EfStatus, restored: undefined }).text).toBe(STARTING_TEXT);
     } finally {

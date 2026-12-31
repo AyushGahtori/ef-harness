@@ -331,19 +331,19 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
       {(view.assumptions?.length ?? 0) > 0 ? (
         <section className="ef-card" data-assumptions-card="true">
           <details>
-            <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
+            <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 14 }}>
               Worker assumptions ({view.assumptions?.length ?? 0})
             </summary>
             <ul style={{ listStyle: "none", padding: 0, margin: "10px 0 0", display: "grid", gap: 8 }}>
               {(view.assumptions ?? []).slice(0, 12).map((item) => (
                 <li key={item.id} className="ef-kpi-card" style={{ padding: "8px 10px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                    <strong style={{ fontSize: 12.5 }}>{item.topic}</strong>
+                    <strong style={{ fontSize: 14 }}>{item.topic}</strong>
                     <span className={`ef-pill-badge ${item.impact === "high" ? "amber" : item.impact === "medium" ? "indigo" : "emerald"}`}>
                       {item.impact} · {item.status}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 4 }}>{item.assumption}</div>
+                  <div style={{ fontSize: 13, color: "var(--efd-text-muted)", marginTop: 4 }}>{item.assumption}</div>
                 </li>
               ))}
             </ul>

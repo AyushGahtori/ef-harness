@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
-import { ConfirmButton } from "./ConfirmButton.js";
+import { BudgetField } from "./BudgetField.js";
 import { ThemeSelect } from "./ThemeSelect.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
@@ -11,6 +11,13 @@ interface ModelsPanelProps {
   readonly onCommand: (command: DashboardCommand) => void;
 }
 
+const STAGE_LABELS: Readonly<Record<string, string>> = {
+  spec_expansion: "Writing the spec",
+  research: "Research",
+  architecture: "Architecture",
+  planning: "Planning the tasks",
+};
+
 const ROLE_LABELS: Readonly<Record<string, string>> = {
   discoveryPrimary: "Discovery and questions",
   discoveryStrongerReviewer: "Second reviewer",
@@ -20,47 +27,6 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
   worker: "Coding workers",
   narrativeWriter: "Summaries",
 };
-
-const dollars = (microUsd: number | null | undefined): string =>
-  typeof microUsd === "number" ? `$${(microUsd / 1_000_000).toFixed(2)}` : "—";
-
-interface LimitProps extends ModelsPanelProps {
-  readonly label: string;
-  readonly current: number | null | undefined;
-  readonly method: "budget.setCap" | "budget.setDailyCap";
-}
-
-/** One spend limit: what it is now, a new amount, and a question first when the new amount allows more spending. */
-function Limit({ view, onCommand, label, current, method }: LimitProps) {
-  const [text, setText] = useState("");
-  const amount = Number(text);
-  const valid = text.trim().length > 0 && Number.isFinite(amount) && amount > 0 && amount <= 1_000_000;
-  const capMicroUsd = valid ? Math.round(amount * 1_000_000) : 0;
-  const command = control(method, { capMicroUsd });
-  return (
-    <div className="ef-setting">
-      <label>
-        <span>{label}: {current === undefined ? "—" : current === null ? "none set" : dollars(current)}</span>
-        <input className="ef-input" type="number" min="1" step="1" inputMode="decimal" placeholder="New amount in dollars" value={text} onChange={(event) => setText(event.target.value)} />
-      </label>
-      {current != null && capMicroUsd > current ? (
-        <ConfirmButton
-          view={view}
-          command={command}
-          onCommand={onCommand}
-          question={`Raise the ${label.toLowerCase()} from ${dollars(current)} to ${dollars(capMicroUsd)}? EF may then spend up to ${dollars(capMicroUsd)} on AI calls.`}
-          confirmLabel="Raise it"
-        >
-          Save
-        </ConfirmButton>
-      ) : (
-        <ActionButton view={view} command={command} onCommand={onCommand} disabled={!valid} title={valid ? "" : "Type an amount above zero"}>
-          Save
-        </ActionButton>
-      )}
-    </div>
-  );
-}
 
 export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: ModelsPanelProps) {
   const projectId = view.projectInfo?.projectId ?? "";
@@ -91,14 +57,10 @@ export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: Models
       <div className="ef-card">
         <h3 className="ef-section-title">Spending</h3>
         {projectId ? null : <p className="ef-muted-line">Open a project to see its spending and set limits.</p>}
-        <p className="ef-muted-line">
-          This project: {budget ? `${dollars(budget.spentMicroUsd)} spent` : "—"}
-          {budget?.dailySpentMicroUsd != null ? ` · all projects today: ${dollars(budget.dailySpentMicroUsd)}` : ""}
-        </p>
         {projectId ? (
           <>
-            <Limit view={view} onCommand={onCommand} label="Project limit" current={budget ? budget.capMicroUsd || null : undefined} method="budget.setCap" />
-            <Limit view={view} onCommand={onCommand} label="Daily limit" current={budget ? (budget.dailyCapMicroUsd ?? null) : undefined} method="budget.setDailyCap" />
+            <BudgetField view={view} onCommand={onCommand} label="Project limit" method="budget.setCap" current={budget ? budget.capMicroUsd || null : undefined} spent={budget?.spentMicroUsd} />
+            <BudgetField view={view} onCommand={onCommand} label="Daily limit" method="budget.setDailyCap" current={budget ? (budget.dailyCapMicroUsd ?? null) : undefined} spent={budget?.dailySpentMicroUsd} />
           </>
         ) : null}
       </div>
@@ -142,7 +104,7 @@ export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: Models
         {stages.map((entry) => (
           <div className="ef-setting" key={entry.stage}>
             <label>
-              <span>{entry.stage.replace(/_/g, " ")}</span>
+              <span>{STAGE_LABELS[entry.stage] ?? entry.stage.replace(/_/g, " ")}</span>
               <ThemeSelect
                 value={entry.effort}
                 disabled={offline}

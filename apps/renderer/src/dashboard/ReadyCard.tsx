@@ -38,8 +38,8 @@ export function ReadyCard({ view, onCommand, onOpenApp }: ReadyCardProps) {
   const [title, text] = TITLES[state];
   return (
     <section className={`ef-card ${state === "ready" ? "glow-emerald" : "glow-amber"}`} data-ready-card={state} style={{ marginBottom: 14, padding: "14px 16px" }}>
-      <h2 className="ef-section-title" style={{ fontSize: 19 }}>{title}</h2>
-      <p style={{ fontSize: 13, margin: "0 0 10px" }}>{text}</p>
+      <h2 className="ef-section-title" style={{ fontSize: 21 }}>{title}</h2>
+      <p style={{ fontSize: 14, margin: "0 0 10px" }}>{text}</p>
       <div className="ef-row">
         <ActionButton
           view={view}

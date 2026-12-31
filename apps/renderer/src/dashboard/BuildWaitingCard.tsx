@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
+import { parseDollars } from "./BudgetField.js";
 import { formatMicroUsd } from "./board-cards.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
@@ -69,8 +70,10 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
 
   const preview = replyOf(view, "build.leaveOutTask");
   const wanted = preview && preview.applied === false ? (preview.leftOut as readonly Task[]) : [];
-  const amount = Number(dollars);
-  const raise = Number.isFinite(amount) && amount * 1_000_000 > (cap?.spentMicroUsd ?? 0);
+  // The same rules as the budget box: any amount, a plain message for anything that is not one.
+  const { microUsd, error } = parseDollars(dollars);
+  const tooLow = cap !== null && microUsd !== null && microUsd <= cap.spentMicroUsd;
+  const raise = microUsd !== null && !tooLow;
 
   return (
     <section className="ef-card ef-needs">
@@ -87,11 +90,11 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
           <div className="ef-setting">
             <label>
               <span>New cap in dollars</span>
-              <input className="ef-input" type="number" min="0" step="1" value={dollars} onChange={(event) => setDollars(event.target.value)} />
+              <input className="ef-input" type="text" inputMode="decimal" autoComplete="off" aria-invalid={error !== null || tooLow} value={dollars} onChange={(event) => setDollars(event.target.value)} />
             </label>
             <ActionButton
               view={view}
-              command={control("budget.raiseAndResume", { capMicroUsd: Math.round(amount * 1_000_000) })}
+              command={control("budget.raiseAndResume", { capMicroUsd: microUsd ?? 0 })}
               onCommand={onCommand}
               className="ef-btn primary"
               disabled={!raise}
@@ -99,6 +102,8 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
               Raise the cap and resume
             </ActionButton>
           </div>
+          {error ? <p className="ef-budget-note error" role="alert">{error}</p> : null}
+          {tooLow ? <p className="ef-budget-note warn" role="status">Type more than the {formatMicroUsd(cap.spentMicroUsd)} already spent.</p> : null}
         </div>
       ) : null}
       {stuck.map((task) => (

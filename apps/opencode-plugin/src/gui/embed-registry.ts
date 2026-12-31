@@ -6,6 +6,7 @@ export interface EmbedHandle {
   readonly id: string;
   dispose(): void;
   setTheme(theme: "light" | "dark", colors?: Readonly<Record<string, string>>): void;
+  setBackend?(backend: { state: string; step: string; reason: string }): void;
 }
 
 export interface EmbedKey {

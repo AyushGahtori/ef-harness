@@ -234,7 +234,7 @@ export const DiagramThumbNode = memo(function DiagramThumbNode({ data }: NodePro
       </div>
       <div className="ef-diagram-thumb-preview" aria-hidden="true">
         <IconDiagram size={20} />
-        <span style={{ fontSize: "11px", fontWeight: 600 }}>Open interactive map</span>
+        <span style={{ fontSize: "12px", fontWeight: 600 }}>Open interactive map</span>
       </div>
     </div>
   );

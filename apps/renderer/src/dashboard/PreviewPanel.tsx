@@ -130,7 +130,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-rose)" }} />
               <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-amber)" }} />
               <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-emerald)" }} />
-              <span style={{ fontSize: 12, color: "var(--efd-text-muted)", marginLeft: 8, fontFamily: "var(--efd-mono)" }}>
+              <span style={{ fontSize: 13, color: "var(--efd-text-muted)", marginLeft: 8, fontFamily: "var(--efd-mono)" }}>
                 {previewUrl ?? (planOnly ? "No app yet" : "No preview URL published yet")}
               </span>
             </div>
@@ -147,10 +147,10 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
             ) : (
               <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", gap: 10 }}>
                 <div style={{ fontSize: 28, color: "var(--efd-cyan)" }}>▣</div>
-                <div style={{ fontSize: 15.5, fontWeight: 600, color: "var(--efd-text)" }}>
+                <div style={{ fontSize: 16, fontWeight: 600, color: "var(--efd-text)" }}>
                   {planOnly ? PLAN_ONLY_TEXT : `No running preview server yet for ${view.projectInfo?.title ?? view.project.name}`}
                 </div>
-                <p style={{ maxWidth: 440, fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0, lineHeight: 1.5 }}>
+                <p style={{ maxWidth: 440, fontSize: 14, color: "var(--efd-text-muted)", margin: 0, lineHeight: 1.5 }}>
                   {built ? "Press Start preview to try your app." : planOnly ? "There is no app to preview until you build it." : "Press Start preview once there is an app to run."}
                 </p>
                 {planOnly ? null : <p className="ef-muted-line" role="status">Preview server: {serverState ?? "not started from here"}</p>}
@@ -170,7 +170,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
           {pointToFix ? (
             <aside className="ef-drawer" aria-label="Point to Fix Inspector">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <span style={{ color: "var(--efd-cyan)", fontWeight: 700, fontSize: 12 }}>⌖ POINT TO FIX ACTIVE</span>
+                <span style={{ color: "var(--efd-cyan)", fontWeight: 700, fontSize: 13 }}>⌖ POINT TO FIX ACTIVE</span>
                 <button type="button" className="ef-btn" style={{ padding: "2px 8px" }} onClick={() => setPointToFix(false)}>
                   ✕
                 </button>
@@ -180,7 +180,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
                 type="text"
                 value={selector}
                 onChange={(e) => setSelector(e.target.value)}
-                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "7px 10px", fontSize: 12, fontFamily: "var(--efd-mono)", marginBottom: 10 }}
+                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "7px 10px", fontSize: 13, fontFamily: "var(--efd-mono)", marginBottom: 10 }}
               />
               <div className="ef-section-kicker">Fix Instruction</div>
               <textarea
@@ -188,12 +188,12 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
                 placeholder="Describe what to change on this element…"
                 value={bugNote}
                 onChange={(e) => setBugNote(e.target.value)}
-                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "8px 10px", fontSize: 12.5, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
+                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "8px 10px", fontSize: 14, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
               />
               <button type="button" className="ef-btn primary-indigo" style={{ width: "100%" }} onClick={submitFix}>
                 Send Fix Request to EF Harness
               </button>
-              {sentNotice ? <div style={{ marginTop: 8, fontSize: 12, color: "var(--efd-emerald)" }}>{sentNotice}</div> : null}
+              {sentNotice ? <div style={{ marginTop: 8, fontSize: 13, color: "var(--efd-emerald)" }}>{sentNotice}</div> : null}
             </aside>
           ) : null}
         </div>

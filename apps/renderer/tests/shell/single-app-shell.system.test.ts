@@ -305,7 +305,7 @@ describe("daemon stream", () => {
       },
     });
     expect(shell.viewModel().connection).toBe("reconnecting");
-    expect(shell.renderHtml()).toContain("Reconnecting to the EF backend...");
+    expect(shell.renderHtml()).toMatch(/id="reconnecting-banner"[^>]*>Reconnecting</);
     expect(shell.viewModel().workers.some((worker) => worker.id === "ghost")).toBe(false);
     expect(client.sent.some((message) => "method" in message && message.method === "snapshot.get")).toBe(true);
     expect(buttonTag(shell.renderHtml(), "Stop")).toContain("disabled");
@@ -325,7 +325,7 @@ describe("daemon stream", () => {
     expect(model.connection).toBe("live");
     expect(model.composerDraft).toBe("still typing");
     expect(model.workers.map((worker) => worker.id)).toEqual(["kept"]);
-    expect(shell.renderHtml()).not.toContain("Reconnecting to the EF backend...");
+    expect(shell.renderHtml()).not.toContain("reconnecting-banner");
     expect(buttonTag(shell.renderHtml(), "Stop")).not.toContain("disabled");
     shell.dispose();
   });
@@ -334,7 +334,7 @@ describe("daemon stream", () => {
     const { shell, client } = runningShell();
     shell.setComposerDraft("draft survives");
     client.close();
-    expect(shell.renderHtml()).toContain("Reconnecting to the EF backend...");
+    expect(shell.renderHtml()).toMatch(/id="reconnecting-banner"[^>]*>Connecting…</);
     expect(buttonTag(shell.renderHtml(), "Pause")).toContain("disabled");
     client.deliver({
       jsonrpc: "2.0",

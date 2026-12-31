@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BackendState, EfStatus } from "../src/rpc.js";
-import { backendBanner, headerView, launchingBanner, layoutBanners, STARTING_TEXT } from "../src/gui/view-model.js";
+import { backendBanner, headerView, layoutBanners, STARTING_TEXT } from "../src/gui/view-model.js";
 
 /** While the backend starts, the window shows one calm state: no attempt counter, no red banner, no "Trying" wording. */
 
@@ -76,35 +76,12 @@ describe("banner: the red banner only after a real failure", () => {
   });
 });
 
-describe("launching banner: one calm window line with a spinner and no button", () => {
-  it("is shown while starting, idle or retrying", () => {
-    for (const state of [STARTING, backend({ state: "idle" }), RETRYING]) {
-      const line = launchingBanner(state);
-      expect(line).toEqual({ id: "backend", tone: "info", title: "Starting EF Harness", detail: "", action: "none", busy: true });
-      expect(`${line?.title} ${line?.detail}`).not.toMatch(COUNTER);
-    }
-  });
-
-  it("is not shown once ready or failed", () => {
-    expect(launchingBanner(READY)).toBeUndefined();
-    expect(launchingBanner(FAILED)).toBeUndefined();
-  });
-});
-
-describe("layout: the whole launch is one line, then at most one red banner", () => {
+describe("layout: a launch in progress has no window line, then at most one red banner", () => {
   const now = 0;
 
-  it("a launch in progress shows only the calm line at window level", () => {
-    const layout = layoutBanners({ backends: [STARTING], session: undefined, now });
-    expect(layout.window).toHaveLength(1);
-    expect(layout.window[0]).toMatchObject({ tone: "info", action: "none", busy: true });
-  });
-
-  it("a retry sequence stays calm at every step", () => {
+  it("a launch in progress shows no window line at any step: the status pill says it", () => {
     for (const state of [STARTING, RETRYING, backend({ state: "retrying", attempt: 3, nextRetryAt: 9 }), backend({ state: "retrying", attempt: 4 })]) {
-      const [item] = layoutBanners({ backends: [state], session: undefined, now }).window;
-      expect(item?.tone).toBe("info");
-      expect(`${item?.title} ${item?.detail}`).not.toMatch(COUNTER);
+      expect(layoutBanners({ backends: [state], session: undefined, now }).window).toEqual([]);
     }
   });
 
@@ -113,8 +90,8 @@ describe("layout: the whole launch is one line, then at most one red banner", ()
     expect(item).toMatchObject({ tone: "danger", action: "retry" });
   });
 
-  it("a healthy folder next to a starting one still shows the calm line; a failed folder wins over it", () => {
-    expect(layoutBanners({ backends: [READY, STARTING], session: undefined, now }).window[0]?.tone).toBe("info");
+  it("a failed folder wins over a starting one", () => {
+    expect(layoutBanners({ backends: [READY, STARTING], session: undefined, now }).window).toEqual([]);
     expect(layoutBanners({ backends: [STARTING, FAILED], session: undefined, now }).window[0]?.tone).toBe("danger");
   });
 

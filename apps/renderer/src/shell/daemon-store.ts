@@ -1,5 +1,5 @@
 import { WorkSnapshotSectionSchema, type WorkSnapshotSection } from "@ef-harness/shared-contracts/packets/work.js";
-import type { LinkState } from "./link-state.js";
+import type { BackendReport, LinkState } from "./link-state.js";
 import {
   ChosenForYouEntrySchema,
   DiscoveryQuestionCardSchema,
@@ -567,8 +567,14 @@ export class DaemonStore {
   }
 
   setLink(link: LinkState): void {
-    this.viewState = { ...this.viewState, link };
+    const backend = this.viewState.link?.backend;
+    this.viewState = { ...this.viewState, link: { ...(backend ? { backend } : {}), ...link } };
     this.emit();
+  }
+
+  /** The plugin's report of the backend start. It changes what the status says only while there is no connection. */
+  setBackendReport(backend: BackendReport): void {
+    this.setLink({ offline: false, lastUpdateAtMs: null, ...this.viewState.link, backend });
   }
 
   setActions(actions: ActionStates): void {
