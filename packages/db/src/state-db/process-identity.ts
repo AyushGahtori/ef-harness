@@ -30,6 +30,53 @@ let startTimeReaderForTests: StartTimeReader | undefined;
  */
 export function setProcessStartTimeReaderForTests(reader: StartTimeReader | undefined): void {
   startTimeReaderForTests = reader;
+  ownStartTimeQuery = undefined;
+}
+
+/** This process's own start-time query, shared by every caller on this thread. A query that got no answer is not kept. */
+let ownStartTimeQuery: Promise<string | null> | undefined;
+
+/**
+ * This process's own OS start time, asked once and without blocking. Null when the OS cannot answer; the next call asks
+ * again, and currentProcessIdentity keeps its synchronous query and `local:` fallback.
+ */
+export function resolveOwnProcessStartTime(): Promise<string | null> {
+  if (!ownStartTimeQuery) {
+    const query: Promise<string | null> = queryStartTimeAsync(process.pid)
+      .catch(() => null)
+      .then((value) => {
+        if (value === null && ownStartTimeQuery === query) ownStartTimeQuery = undefined;
+        return value;
+      });
+    ownStartTimeQuery = query;
+  }
+  return ownStartTimeQuery;
+}
+
+/** The pid and start time of one process, as one thread hands them to another. */
+export interface ProcessIdentitySeed {
+  readonly pid: number;
+  readonly processStartTime: string;
+}
+
+/**
+ * Gives this thread the identity another part of this process already asked the OS for, so it does not ask again.
+ * Refuses (returns false) another pid, an empty or unverified token, the `local:` fallback, and a value that differs
+ * from one this thread already uses: an identity never changes once it may have been written to an owner row.
+ */
+export function seedProcessIdentity(seed: ProcessIdentitySeed): boolean {
+  const { pid, processStartTime } = seed;
+  if (pid !== process.pid || typeof processStartTime !== "string" || processStartTime.trim().length === 0) return false;
+  if (isUnverifiedStartToken(processStartTime) || processStartTime.startsWith("local:")) return false;
+  if (cachedIdentity) return cachedIdentity.processStartTime === processStartTime;
+  cachedIdentity = { pid, processStartTime, hostname: os.hostname() };
+  return true;
+}
+
+/** Test seam (no production caller): forgets the cached identity and the shared query, as a new process would. */
+export function resetProcessIdentityForTests(): void {
+  cachedIdentity = undefined;
+  ownStartTimeQuery = undefined;
 }
 
 export function currentProcessIdentity(): ProcessIdentity {
@@ -49,15 +96,16 @@ export function currentProcessIdentity(): ProcessIdentity {
  */
 export function classifyOwner(previous: WriterOwner | null): OwnerClassification {
   if (!previous) return { kind: "none" };
-  const current = currentProcessIdentity();
   if (!Number.isInteger(previous.pid) || previous.pid <= 0) {
     return { kind: "dead", reason: "pid_dead" };
   }
+  // A pid that no longer exists is dead whatever its start time was, so nothing is asked of the OS for it.
+  if (previous.pid !== process.pid && !pidExists(previous.pid)) {
+    return { kind: "dead", reason: "pid_dead" };
+  }
+  const current = currentProcessIdentity();
   if (previous.pid === current.pid && previous.processStartTime === current.processStartTime) {
     return { kind: "self" };
-  }
-  if (!pidExists(previous.pid)) {
-    return { kind: "dead", reason: "pid_dead" };
   }
   const observed = previous.pid === current.pid ? current.processStartTime : queryStartTime(previous.pid);
   if (observed === null) {
@@ -101,6 +149,7 @@ let windowsCommandRunnerForTests: WindowsCommandRunner | undefined;
  */
 export function setWindowsCommandRunnerForTests(runner: WindowsCommandRunner | undefined): void {
   windowsCommandRunnerForTests = runner;
+  ownStartTimeQuery = undefined;
 }
 
 /**
@@ -248,6 +297,7 @@ let windowsAsyncRunnerForTests: AsyncWindowsCommandRunner | undefined;
 /** Test seam (no production caller) for the asynchronous Windows runner. Pass undefined to restore the real runner. */
 export function setAsyncWindowsCommandRunnerForTests(runner: AsyncWindowsCommandRunner | undefined): void {
   windowsAsyncRunnerForTests = runner;
+  ownStartTimeQuery = undefined;
 }
 
 /**

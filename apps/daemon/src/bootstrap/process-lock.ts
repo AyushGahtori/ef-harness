@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isUnverifiedStartToken, queryStartTime, queryStartTimeAsync } from "@ef-harness/db";
+import { isUnverifiedStartToken, queryStartTime, resolveOwnProcessStartTime } from "@ef-harness/db";
 
 export interface DaemonLockRecord {
   readonly pid: number;
@@ -60,7 +60,7 @@ export function writeDaemonLock(file: string): void {
 export async function resolveDaemonLockStartTime(file: string): Promise<void> {
   const pending = readDaemonLock(file);
   if (!pending || pending.pid !== process.pid || !isUnverifiedStartToken(pending.processStartTime)) return;
-  const exact = await queryStartTimeAsync(process.pid);
+  const exact = await resolveOwnProcessStartTime();
   if (exact === null) return;
   const current = readDaemonLock(file);
   if (!current || current.pid !== process.pid) return;

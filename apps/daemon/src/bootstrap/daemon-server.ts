@@ -15,7 +15,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { bindKnowledgeGraph, resolveOwnProcessStartTime, resolveProjectPaths, seedProcessIdentity, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
@@ -152,7 +152,7 @@ import {
   type TierAvailabilityProbe,
 } from "@ef-harness/sandbox";
 import type { HealedM1 } from "./startup-probe-job.js";
-import { runStartupProbeJob, startupOpenCodeCommandRunner, startupSandboxProbe } from "./startup-probe-runner.js";
+import { prestartStartupWorker, runStartupProbeJob, startupOpenCodeCommandRunner, startupSandboxProbe, type PrestartedWorker } from "./startup-probe-runner.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -698,6 +698,9 @@ export class HarnessDaemon {
       this.releaseOwnLock();
       throw error;
     } finally {
+      // Unused when the lock was refused or the start failed before its job was sent.
+      this.startupWorker?.dispose();
+      this.startupWorker = undefined;
       if (this.startupProgress) clearInterval(this.startupProgress);
       this.startupProgress = undefined;
       this.startupPhase = "listening";
@@ -707,6 +710,7 @@ export class HarnessDaemon {
   /** The step a starting daemon is in (for `startup.progress`). */
   private startupPhase = "idle";
   private startupProgress: ReturnType<typeof setInterval> | undefined;
+  private startupWorker: PrestartedWorker | undefined;
 
   /**
    * Set while the pipe answers but the databases are not ready: only session.hello is served, and every other call waits
@@ -735,6 +739,11 @@ export class HarnessDaemon {
     fs.mkdirSync(this.opts.profileDir, { recursive: true });
     // The first line of harnessd.jsonl for every start, so a silent hang after this point is visible.
     this.log("info", "startup.begin", { pid: process.pid, profile: this.opts.profileDir, pipe: this.opts.pipePath });
+    // The database worker takes about half a second to load: load it while the lock and the pipe are taken. It does no
+    // work until it is sent its job, below, under the lock. A new profile has no database and starts none.
+    if (fs.existsSync(stateDatabasePath(this.opts.profileDir)) || fs.existsSync(globalDatabasePath(this.opts.profileDir))) {
+      this.startupWorker = prestartStartupWorker();
+    }
     this.startupPhase = "acquire_lock";
     this.acquireLock();
     // The pipe answers hello before any database work, so a slow open or migration never looks like a dead backend.
@@ -767,8 +776,19 @@ export class HarnessDaemon {
     // Migrations of existing data run on that worker too; the open below then finds current files. A new profile has none.
     const globalPath = globalDatabasePath(this.opts.profileDir);
     const prepare = fs.existsSync(globalPath) ? { globalPath, appVersion: this.opts.daemonVersion } : undefined;
+    // Writing an owner row needs this process's start time. It was asked for when the backend began to load; when the OS
+    // could not answer, the open below asks again itself, as it always has.
+    const startTime = await resolveOwnProcessStartTime();
+    if (this.stopped) return; // A stop during the wait gave the lock back: no job may be sent.
+    const identity = startTime === null ? undefined : { pid: process.pid, processStartTime: startTime };
+    if (identity !== undefined) seedProcessIdentity(identity);
     // Without a database file there is nothing to check, so a first launch does not wait for a worker.
-    const prepared: HealedM1 = !fs.existsSync(m1Path) && prepare === undefined ? { degraded: null, logs: [] } : await runStartupProbeJob<HealedM1>({ job: "heal-m1", databasePath: m1Path, ...(prepare === undefined ? {} : { prepare }) }, { timeoutMs: 600_000 });
+    let prepared: HealedM1 = { degraded: null, logs: [] };
+    if (fs.existsSync(m1Path) || prepare !== undefined) {
+      const job = { job: "heal-m1" as const, databasePath: m1Path, ...(prepare === undefined ? {} : { prepare }), ...(identity === undefined ? {} : { identity }) };
+      const options = { timeoutMs: 600_000 };
+      prepared = await (this.startupWorker ? this.startupWorker.run<HealedM1>(job, options) : runStartupProbeJob<HealedM1>(job, options));
+    }
     for (const line of prepared.logs) this.log(line.level, line.message, line.fields);
     this.m1DegradedMessage = prepared.degraded;
     if (this.stopped) return;

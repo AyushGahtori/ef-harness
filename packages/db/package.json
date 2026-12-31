@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./state-db/process-identity.js": {
+      "types": "./dist/state-db/process-identity.d.ts",
+      "import": "./dist/state-db/process-identity.js"
     }
   },
   "main": "./dist/index.js",

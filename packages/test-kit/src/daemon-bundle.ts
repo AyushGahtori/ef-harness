@@ -175,7 +175,10 @@ async function build(root: string, outfile: string): Promise<{ inputs: string[];
             if (args.path.startsWith("node:") || isBuiltin(args.path)) return { path: args.path, external: true };
             for (const alias of aliases) {
               if (alias.find.test(args.path)) {
-                return { path: args.path.replace(alias.find, alias.replacement) };
+                const target = args.path.replace(alias.find, alias.replacement);
+                // A subpath export names the built `.js`; the source beside it is `.ts`.
+                const source = target.replace(/\.js$/, ".ts");
+                return { path: !fs.existsSync(target) && fs.existsSync(source) ? source : target };
               }
             }
             const resolved = resolveBare(args.path, args.resolveDir || root);

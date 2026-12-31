@@ -4,7 +4,8 @@ import module from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import { TelemetryDb } from "@ef-harness/db";
+import { resolveOwnProcessStartTime, TelemetryDb } from "@ef-harness/db";
+import { warmWhisperBpe } from "@ef-harness/dictation";
 import { readAlive, startAliveRecord, unexpectedEnd, writeBoot } from "../lifecycle/beacon.js";
 import { vault } from "@ef-harness/governor";
 import { useBundledTools } from "../execution/required-tools.js";
@@ -186,6 +187,8 @@ export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): 
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const profileDir = env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env);
   installHarnessdCrashHandlers(profileDir);
+  // The same query boot-line.ts began; started here for a launch it does not recognise.
+  void resolveOwnProcessStartTime();
   // The installed app carries Git, npm and pnpm in `harnessd/tools`, one folder above this bundle.
   useBundledTools(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
   const daemon = createHarnessDaemon(optionsFromEnv(env));
@@ -204,7 +207,23 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
   const recordStop = startAliveRecord(profileDir, () => daemon.currentStep());
   process.on("exit", (code) => recordStop(code === 0 ? "planned stop" : `exit code ${String(code)}: ${lastFatalReason ?? "unknown"}`));
   scheduleVaultWarmStart(profileDir);
+  scheduleDictationWarmStart(profileDir);
   startEventLoopMonitor(profileDir, { step: () => daemon.currentStep() });
+}
+
+/** How long after listening the dictation tokenizer is loaded, so the first dictation does not pay for it. */
+export const DICTATION_WARM_DELAY_MS = 3_000;
+
+/** Loads the Whisper tokenizer in the background (about 150 ms), after the start and its first requests. */
+export function scheduleDictationWarmStart(profileDir: string, warm: () => unknown = warmWhisperBpe): void {
+  setTimeout(() => {
+    try {
+      warm();
+    } catch (error) {
+      // The first dictation loads it again and reports the failure.
+      appendWarning(profileDir, "dictation_warm_failed", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    }
+  }, DICTATION_WARM_DELAY_MS).unref();
 }
 
 /** A stall longer than this (max event-loop delay within one check window) is logged as `loop.stall`. */
