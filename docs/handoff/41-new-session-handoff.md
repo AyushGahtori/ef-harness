@@ -43,7 +43,14 @@ Full run 53026064296 on `44d7aa9b`: 17 of 19 jobs passed, start 521 ms. Fixed si
 time, so an installed CLI counted as missing and Antigravity's retry got a new folder (EF now looks on the path itself);
 two tests left reader connections open; the answer folders use EF's safe delete.
 
-Next: read the full run started after that commit and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
+Full run 53029084736 on `f8f6b1df`: 18 of 19 jobs passed, start 375 ms. The one failure was `spec-critic-landing` again, 36 s
+on a machine 1.45 times slower than the one before. Since then a build no longer waits 3 s for a `gh` without Copilot, 5 s
+for a missing Claude Code (Linux, Mac) or up to 3 s for `docker info`, and starts 159 git programs, not 209: EF reads a
+branch's commit from git's files (`packages/planner/src/sequential-runner/ref-files.ts`). On an equally slow machine the
+test took 26 s, before the Docker change. More could be won in the folder remover, which starts Node and PowerShell anew
+for each of about seven folders of a build.
+
+Next: read the full run started after that and fix what it finds. `windows-slow-tests.yml` times single tests: it runs
 when that file changes.
 
 Release tests under `apps/daemon/tests/bug-gate` are in no Windows group. Two had failed since `51d52194` without anyone
@@ -53,7 +60,7 @@ Known and unrelated: `compile-cache.system.test.ts` fails on Node's wording on L
 
 ### 2. Faster start: done
 
-625 ms (median of 7) on GitHub's Windows machine, budget 800 ms. TypeScript and axe-core load when first used
+375 to 625 ms (medians of three runs) on GitHub's Windows machines, budget 800 ms. TypeScript and axe-core load when first used
 (`apps/daemon/scripts/lazy-packages.mjs`). `slo-startup-ipc` and `perf-scale-certification` now time the shipped backend:
 it does not contain the pipe server and PowerShell lock they timed before.
 
