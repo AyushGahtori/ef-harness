@@ -43,8 +43,8 @@ Full run 53026064296 on `44d7aa9b`: 17 of 19 jobs passed, start 521 ms. Fixed si
 time, so an installed CLI counted as missing and Antigravity's retry got a new folder (EF now looks on the path itself);
 two tests left reader connections open; the answer folders use EF's safe delete.
 
-Full run 53029084736 on `f8f6b1df`: 18 of 19 jobs passed, start 375 ms. The one failure was `spec-critic-landing` again, 36 s
-on a machine 1.45 times slower than the one before. Since then a build no longer waits 3 s for a `gh` without Copilot, 5 s
+Full run 53029084736 on `f8f6b1df`: 18 of 19 jobs passed, start 375 ms. The one failure was `spec-critic-landing` again, 36 s.
+Since then a build no longer waits 3 s for a `gh` without Copilot, 5 s
 for a missing Claude Code (Linux, Mac) or up to 3 s for `docker info`, and starts 159 git programs, not 209: EF reads a
 branch's commit from git's files (`packages/planner/src/sequential-runner/ref-files.ts`). On an equally slow machine the
 test took 26 s, before the Docker change. Full run 53036304908 on `f8dfac80`: 17 of 19 passed. `spec-critic-landing` failed again, on a fast machine: at the start of
@@ -53,13 +53,26 @@ now removes all finished folders of a build, instead of Node, PowerShell and a c
 test takes 10.7 s, at first 29.6 s. `speed` failed on "50 workers DB write", p99 88 ms against 50; it passed in the three
 runs before and is 5 to 9 ms here. One slow disk moment in its eight rounds is enough; the test now names the slow round.
 
-Next: read full run 53040573059 on `95cee30c` and fix what it finds.
+Full run 53040573059 on `95cee30c`: 17 of 19 passed, start 604 ms. `spec-critic-landing` is fixed: 18.8 s in its group. Three
+other tests failed, each fixed since:
+
+- `deployed-smoke`: the deploy check gave a page's script 50 ms of real time, so a busy PC failed a healthy page. Now 1 s.
+- `slo-300-entity-export`, 102 ms against 100: an export started git to ask for a path that is always the same.
+- `message-router`, 36 ms against 10: 1 to 3 ms alone, so it runs in the `one-at-a-time` group, with the same limit.
+
+**Every release test now runs on Windows** (group `release`, four parts). 134 of 166 release files were in no group. On Linux
+seven of them failed for real: `task-walk-disk` (its expectation was older than `f8fa2796`) and six that still banned the
+word Antigravity. Those now read `scripts/antigravity-rules.json`: never skip permission questions, never read its Google
+login. Two leftovers of the ban do not touch the app: `packages/providers/src/policy` (unused by the daemon) and the Gemini
+connection's own guard against starting another program.
+
+Next: read full run 53047063605 on `f4986db2`, the first with the `release` group, and fix what it finds.
 
 `windows-slow-tests.yml` times single tests: it runs
 when that file changes.
 
-Release tests under `apps/daemon/tests/bug-gate` are in no Windows group. Two had failed since `51d52194` without anyone
-seeing it (the stand-in model misread the append-only prompt; fixed). Run them before a release.
+`node scripts/replay-report.mjs` works again and fails: 22,654 tokens against a baseline of 17,001 from 6 December. Uncached
+input is 3,259 against 3,029, output is lower, the lowest task score went from 8 to 6. The owner decides on a new baseline.
 
 Known and unrelated: `compile-cache.system.test.ts` fails on Node's wording on Linux.
 

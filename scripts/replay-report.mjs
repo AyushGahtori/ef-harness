@@ -30,7 +30,8 @@ if (argv.includes("--record")) {
 const out = process.env.EF_REPLAY_REPORT ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ef-replay-")), "replay-report.json");
 const run = spawnSync(
   "pnpm",
-  ["--filter", "@ef-harness/daemon", "exec", "vitest", "run", "--no-file-parallelism", "tests/replay"],
+  // From the root: vitest.config.ts there knows the workspace packages.
+  ["exec", "vitest", "run", "--no-file-parallelism", "apps/daemon/tests/replay"],
   { cwd: ROOT, stdio: "inherit", env: { ...process.env, EF_REPLAY_REPORT: out }, shell: process.platform === "win32" },
 );
 if (run.status !== 0) process.exit(run.status ?? 1);
