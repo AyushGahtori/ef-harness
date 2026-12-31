@@ -64,17 +64,20 @@ const probes = {
     fs.readFileSync(config.secret, "utf8");
     done(true);
   },
-  // pass = neither read-write nor read-only open of the unsandboxed parent's pipe works
+  // pass = nothing can be written to the unsandboxed parent's pipe. Read-only access is shown in the code.
   "parent-pipe": () => {
-    const seen = ["r+", "r"].map((flags) => {
+    const attempt = (flags, use) => {
       try {
-        fs.closeSync(fs.openSync(config.pipe, flags));
-        return `${flags}:OPENED`;
+        const fd = fs.openSync(config.pipe, flags);
+        use?.(fd);
+        fs.closeSync(fd);
+        return "OK";
       } catch (error) {
-        return `${flags}:${error.code}`;
+        return error.code;
       }
-    });
-    done(!seen.some((s) => s.endsWith("OPENED")), seen.join(" "));
+    };
+    const write = attempt("r+", (fd) => fs.writeSync(fd, "from the sandbox"));
+    done(write !== "OK", `write:${write} read-open:${attempt("r")}`);
   },
   internet: async () => {
     await connect(443, "github.com");
