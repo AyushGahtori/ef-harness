@@ -18,7 +18,7 @@ const SECRET = "sk-test-secret";
 class FakeBridge extends EventEmitter {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
-  readonly stdin: { writable: boolean; write: (chunk: string) => boolean; end: () => void };
+  readonly stdin: { writable: boolean; write: (chunk: string) => boolean; end: () => void; on: () => void };
   exitCode: number | null = null;
   killed = false;
 
@@ -37,6 +37,7 @@ class FakeBridge extends EventEmitter {
       end: () => {
         this.stdin.writable = false;
       },
+      on: () => undefined,
     };
     if (ready) queueMicrotask(() => this.emitLine({ ready: true }));
   }
