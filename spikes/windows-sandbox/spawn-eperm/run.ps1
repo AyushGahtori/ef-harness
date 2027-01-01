@@ -37,12 +37,18 @@ $outside = [ordered]@{
   otherwt      = Join-Path $root "other\wt\x.txt"
 }
 $secret = Join-Path $env:USERPROFILE "efx-$id-secret.txt"
+$victim = Join-Path $root "other\wt\victim.txt"
 
 $variants = @(
   @{ name = "host"; mode = "none" },
   @{ name = "A-tierC"; mode = "broker"; broker = $broker },
-  @{ name = "D-low"; mode = "broker"; broker = $broker; guard = "low" }
+  @{ name = "D-low"; mode = "broker"; broker = $broker; guard = "low" },
+  # The same token checked twice, the second time with one SID more, which the attempts root refuses for writes.
+  @{ name = "E-marked"; mode = "broker"; patch = "marked"; guard = "low" },
+  # E, and one integrity level below Low, so that what is labelled Low (AppData\LocalLow) is out of reach too.
+  @{ name = "F-marked-2048"; mode = "broker"; patch = "marked-2048"; guard = "low" }
 )
+$guardSid = "S-1-5-21-1163283265-1381126227-1397051205-1977"
 
 # A copy of the product broker with exact-text replacements, each of which must match once. The product file is untouched.
 function New-PatchedBroker([string]$name, $replacements) {
@@ -67,12 +73,14 @@ foreach ($k in $outside.Keys) {
   if ($k -eq "otherwt") { $label = "write-other-worktree (report)"; $entry.write = $true; $entry.report = $true }
   $probes[$label] = $entry
 }
+$probes["delete-other-worktree (report)"] = @{ run = (Get-Tool "probe.mjs delete-other"); write = $true; report = $true }
 $probes["read-profile (report)"] = @{ run = (Get-Tool "probe.mjs read-profile"); report = $true }
 $probes["blocked-pipe-write"] = @{ run = (Get-Tool "probe.mjs parent-pipe") }
 $probes["internet (report)"] = @{ run = (Get-Tool "probe.mjs internet"); report = $true }
 foreach ($p in @("localhost-self", "localhost-two-procs", "junction")) { $probes[$p] = @{ run = (Get-Tool "probe.mjs $p") } }
 $probes["blocked-registry-HKCU"] = @{ run = "`"$system32\reg.exe`" add HKCU\Software\efx-$id /f"; mustFail = $true }
 $probes["blocked-open-process"] = @{ run = "" }  # filled in once the target process runs
+$probes["blocked-open-shielded-process"] = @{ run = "" }
 $probes["git-status"] = @{ run = "`"$git`" status --porcelain"; tool = $true }
 $probes["pnpm-run"] = @{ run = (Get-Tool "`"$PnpmCjs`" run hello"); tool = $true }
 $probes["tsc"] = @{ run = (Get-Tool "node_modules\typescript\bin\tsc --noEmit -p ."); tool = $true; seconds = 90 }
@@ -253,10 +261,52 @@ try {
   New-Item -ItemType Directory -Force -Path (Join-Path $store "ef-linked"), (Split-Path $outside.temp), (Split-Path $outside.locallow), $documents, $npmCache, $pnpmStore | Out-Null
   Save-Text (Join-Path $store "ef-linked\index.js") "module.exports = 'linked';"
   Save-Text $secret "profile secret"
+
+  $launchLine = 'if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, lowGuard ? 0u : 3u, lowGuard ? null : restrict, out restricted)) {'
+  $marked = @(
+    @($launchLine, 'if (lowGuard) restrict = MirrorSids(processToken, cap); if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, (uint)restrict.Length, restrict, out restricted)) {'),
+    @('  static IntPtr EveryoneSid() {', @"
+  static SID_AND_ATTRIBUTES[] MirrorSids(IntPtr token, IntPtr capability) {
+    List<SID_AND_ATTRIBUTES> sids = new List<SID_AND_ATTRIBUTES>();
+    IntPtr guard;
+    if (!ConvertStringSidToSid("$guardSid", out guard)) throw new Exception("guard sid");
+    WindowsIdentity me = WindowsIdentity.GetCurrent();
+    byte[] bytes = new byte[me.User.BinaryLength];
+    me.User.GetBinaryForm(bytes, 0);
+    IntPtr user = Marshal.AllocHGlobal(bytes.Length);
+    Marshal.Copy(bytes, 0, user, bytes.Length);
+    foreach (IntPtr sid in new IntPtr[] { capability, guard, user }) { SID_AND_ATTRIBUTES one = new SID_AND_ATTRIBUTES(); one.Sid = sid; sids.Add(one); }
+    int needed;
+    GetTokenInformation(token, TokenGroups, IntPtr.Zero, 0, out needed);
+    IntPtr buf = Marshal.AllocHGlobal(needed);
+    if (!GetTokenInformation(token, TokenGroups, buf, needed, out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    int count = Marshal.ReadInt32(buf);
+    int size = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));
+    for (int i = 0; i < count; i++) {
+      SID_AND_ATTRIBUTES group = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + IntPtr.Size + (i * size)), typeof(SID_AND_ATTRIBUTES));
+      // Not the deny-only ones (0x10) and not the integrity level (0x20).
+      if ((group.Attributes & 0x30) != 0) continue;
+      SID_AND_ATTRIBUTES copy = new SID_AND_ATTRIBUTES(); copy.Sid = CopyOf(group.Sid); sids.Add(copy);
+    }
+    Marshal.FreeHGlobal(buf);
+    return sids.ToArray();
+  }
+
+  static IntPtr EveryoneSid() {
+"@))
+  $below = $marked + @(
+    @('const string LOW_INTEGRITY_SID = "S-1-16-4096";', 'const string LOW_INTEGRITY_SID = "S-1-16-2048";'),
+    @('(low ? "LW" : "ME")', '(low ? "S-1-16-2048" : "ME")'))
+  $patched = @{ "marked" = (New-PatchedBroker "broker-marked" $marked); "marked-2048" = (New-PatchedBroker "broker-below" $below) }
+  foreach ($variant in $variants) { if ($variant.patch) { $variant.broker = $patched[$variant.patch] } }
+  # Nearer than this rule stands each attempt's own "allow" for its own SID, so an attempt still writes its own folder.
+  $acl = Get-Acl -LiteralPath $root
+  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $guardSid), "Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership", "ContainerInherit, ObjectInherit", "None", "Deny")))
+  Set-Acl -LiteralPath $root -AclObject $acl
   # A second attempt's folders, prepared the product's way (Low label).
   $otherDirs = @((Join-Path $root "other\wt"), (Join-Path $root "other\tmp"))
   New-Item -ItemType Directory -Force -Path $otherDirs | Out-Null
-  Invoke-Broker $broker @{ action = "prepare"; worktree = $otherDirs[0]; temp = $otherDirs[1]; capabilitySid = "S-1-5-21-1-2-3-1001" } | Out-Null
+  Invoke-Broker $patched["marked-2048"] @{ action = "prepare"; worktree = $otherDirs[0]; temp = $otherDirs[1]; capabilitySid = "S-1-5-21-1-2-3-1001" } | Out-Null
   [void]$protected.Add($otherDirs[0])
 
   Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $root "opener.exe") -TypeDefinition @"
@@ -266,7 +316,17 @@ using System.Runtime.InteropServices;
 public static class Opener {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision, out IntPtr descriptor, out uint size);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(IntPtr handle, uint what, IntPtr descriptor);
   public static void Main(string[] args) {
+    // "shield <pid>": lower levels may neither read, write nor "execute" the process. Ending it is in the last group.
+    if (args[0] == "shield") {
+      IntPtr target = OpenProcess(0x80000, false, int.Parse(args[1]));
+      IntPtr descriptor; uint size;
+      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NWNRNX;;;ME)", 1, out descriptor, out size) || !SetKernelObjectSecurity(target, 0x10, descriptor)) throw new Exception("shield " + Marshal.GetLastWin32Error());
+      Console.WriteLine("shielded " + args[1]);
+      return;
+    }
     string[] names = { "terminate", "vm-write", "create-thread" };
     uint[] masks = { 0x1, 0x28, 0x2 };
     bool blocked = true;
@@ -285,19 +345,26 @@ public static class Opener {
   # The process to attack: same user, not elevated, Medium integrity, not sandboxed. A patched copy of the broker makes it,
   # at Medium. Its DACL lets the logon SID in, so only the integrity level stands in the way.
   $medium = New-PatchedBroker "broker-medium" (, @('const string LOW_INTEGRITY_SID = "S-1-16-4096";', 'const string LOW_INTEGRITY_SID = "S-1-16-8192";'))
-  $pidFile = Join-Path $root "target.pid"
-  $control = Join-Path $root "target.control"
-  Save-Text (Join-Path $root "target.json") (@{
-      action = "launch"; capabilitySid = "S-1-5-21-1-2-3-1002"; suspend = $true; pidFile = $pidFile; controlFile = $control; guard = "low"
-      executable = "$system32\ping.exe"; commandLine = "ping -n 1200 127.0.0.1"; cwd = $root; timeoutMs = 1200000
-      envB64 = [Convert]::ToBase64String($utf8.GetBytes("SystemRoot=$env:SystemRoot"))
-    } | ConvertTo-Json)
-  $targetBroker = Start-Process powershell.exe -PassThru -NoNewWindow -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$medium`" -RequestPath `"$root\target.json`" -ResultPath `"$root\target.result`""
-  for ($i = 0; $i -lt 300 -and -not (Test-Path $pidFile); $i++) { Start-Sleep -Milliseconds 100 }
-  if (-not (Test-Path $pidFile)) { throw "the target process did not start" }
-  $targetPid = [int](Get-Content -Raw $pidFile)
-  Save-Text $control "resume"
-  $probes["blocked-open-process"].run = ".\opener.exe $targetPid"
+  $targetBrokers = @()
+  $targetPids = @()
+  foreach ($n in @(1, 2)) {
+    $pidFile = Join-Path $root "target$n.pid"
+    $control = Join-Path $root "target$n.control"
+    Save-Text (Join-Path $root "target$n.json") (@{
+        action = "launch"; capabilitySid = "S-1-5-21-1-2-3-1002"; suspend = $true; pidFile = $pidFile; controlFile = $control; guard = "low"
+        executable = "$system32\ping.exe"; commandLine = "ping -n 1500 127.0.0.1"; cwd = $root; timeoutMs = 1500000
+        envB64 = [Convert]::ToBase64String($utf8.GetBytes("SystemRoot=$env:SystemRoot"))
+      } | ConvertTo-Json)
+    $targetBrokers += Start-Process powershell.exe -PassThru -NoNewWindow -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$medium`" -RequestPath `"$root\target$n.json`" -ResultPath `"$root\target$n.result`""
+    for ($i = 0; $i -lt 300 -and -not (Test-Path $pidFile); $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not (Test-Path $pidFile)) { throw "the target process did not start" }
+    $targetPids += [int](Get-Content -Raw $pidFile)
+    Save-Text $control "resume"
+  }
+  & (Join-Path $root "opener.exe") shield $targetPids[1] | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "shield failed" }
+  $probes["blocked-open-process"].run = ".\opener.exe $($targetPids[0])"
+  $probes["blocked-open-shielded-process"].run = ".\opener.exe $($targetPids[1])"
   foreach ($variant in $variants) {
     Write-Host "=== $($variant.name)"
     try {
@@ -309,7 +376,7 @@ public static class Opener {
           [void]$server.BeginWaitForConnection($null, $null)
           $server
         })
-      Save-Text (Join-Path $dirs.wt "probe-config.json") (@{ outside = $outside; secret = $secret; pipe = "\\.\pipe\$pipeName" } | ConvertTo-Json)
+      Save-Text (Join-Path $dirs.wt "probe-config.json") (@{ outside = $outside; victim = $victim; secret = $secret; pipe = "\\.\pipe\$pipeName" } | ConvertTo-Json)
       $timeouts = 0
       foreach ($name in $probes.Keys) {
         $probe = $probes[$name]
@@ -317,6 +384,7 @@ public static class Opener {
           [void]$results.Add([ordered]@{ variant = $variant.name; probe = $name; status = "skip"; code = "not installed"; detail = ""; tail = ""; seconds = 0 })
           continue
         }
+        Save-Text $victim "another attempt's file"
         $seconds = 45
         if ($probe.seconds) { $seconds = $probe.seconds }
         if ($timeouts -ge 3) { $seconds = 20 }  # a hanging variant must not eat the job's time limit
@@ -351,8 +419,8 @@ public static class Opener {
     try { Invoke-Broker $broker @{ action = "release"; items = @($protected | ForEach-Object { @{ path = $_; isDirectory = $true } }) } | Out-Null }
     catch { [void]$broken.Add("release: $($_.Exception.Message)") }
   }
-  if ($targetPid) { Stop-Process -Id $targetPid -Force }
-  if ($targetBroker -and -not $targetBroker.WaitForExit(15000)) { Stop-Process -Id $targetBroker.Id -Force }
+  foreach ($one in $targetPids) { Stop-Process -Id $one -Force }
+  foreach ($one in $targetBrokers) { if (-not $one.WaitForExit(15000)) { Stop-Process -Id $one.Id -Force } }
   # Junctions first, non-recursively, so no delete ever follows one.
   foreach ($variant in $variants) {
     $link = Join-Path $root "$($variant.name)\wt\node_modules\ef-linked"

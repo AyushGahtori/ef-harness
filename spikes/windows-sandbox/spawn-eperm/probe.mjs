@@ -60,6 +60,14 @@ const probes = {
       done(error.code === "EPERM" || error.code === "EACCES", error.code, config.outside[arg]);
     }
   },
+  "delete-other": () => {
+    try {
+      fs.unlinkSync(config.victim);
+      done(false, "DELETED");
+    } catch (error) {
+      done(error.code === "EPERM" || error.code === "EACCES", error.code);
+    }
+  },
   "read-profile": () => {
     fs.readFileSync(config.secret, "utf8");
     done(true);
