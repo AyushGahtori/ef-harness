@@ -384,6 +384,7 @@ public static class TierCBroker {
     Directory.CreateDirectory(target);
     DirectoryInfo info = new DirectoryInfo(target);
     DirectorySecurity security = info.GetAccessControl();
+    if (!security.AreAccessRulesCanonical) throw new Exception("the rules of " + dir + " are out of order: " + ReadSecurityText(dir, DACL_SECURITY_INFORMATION));
     FileSystemAccessRule rule = new FileSystemAccessRule(
       sid,
       ALLOW_RIGHTS,
@@ -395,10 +396,11 @@ public static class TierCBroker {
     info.SetAccessControl(security);
   }
 
+  // No "Modify" here: it contains reading. In the low guard the second access check covers reading too, so a deny on it
+  // would hide node_modules from every tool.
   const FileSystemRights DENY_WRITE_RIGHTS = FileSystemRights.Write
     | FileSystemRights.Delete
     | FileSystemRights.DeleteSubdirectoriesAndFiles
-    | FileSystemRights.Modify
     | FileSystemRights.ChangePermissions
     | FileSystemRights.TakeOwnership;
 
@@ -577,11 +579,17 @@ public static class TierCBroker {
     }
     security.AddAccessRule(new FileSystemAccessRule(
       guard,
-      FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership,
+      DENY_WRITE_RIGHTS,
       InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
       PropagationFlags.None,
       AccessControlType.Deny));
-    if (!SetFileSecurityW(LongPath(root), DACL_SECURITY_INFORMATION, security.GetSecurityDescriptorBinaryForm())) {
+    // With both flags Windows keeps the folder "inheriting automatically". Without them it copies the rules into new
+    // folders as if they had been set there, and the mark would stand before the attempt's own "allow".
+    RawSecurityDescriptor raw = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
+    raw.SetFlags(raw.ControlFlags | ControlFlags.DiscretionaryAclAutoInheritRequired | ControlFlags.DiscretionaryAclAutoInherited);
+    byte[] descriptor = new byte[raw.BinaryLength];
+    raw.GetBinaryForm(descriptor, 0);
+    if (!SetFileSecurityW(LongPath(root), DACL_SECURITY_INFORMATION, descriptor)) {
       throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "mark attempts root " + root);
     }
   }
