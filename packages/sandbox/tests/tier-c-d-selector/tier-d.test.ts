@@ -1,7 +1,6 @@
 // covers: AREA-SANDBOX — enforces least privilege, scrubbed env, orphan labels, and preserved line endings
 import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnCommand } from "../../src/tier-c-d-selector/command-runner.js";

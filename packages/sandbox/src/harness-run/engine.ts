@@ -14,7 +14,7 @@ import {
   DEFAULT_PROCESS_LIMIT,
   DEFAULT_TIMEOUT_MS,
 } from "./constants.js";
-import { resolveContainedCwd, resolveInsideWorktree } from "./cwd.js";
+import { resolveContainedCwd } from "./cwd.js";
 import { MemoryDenialLogger } from "./denial-log.js";
 import { buildScrubbedEnv, markNodeModulesReadOnly } from "./env.js";
 import { CommandDeniedError, CommandLaunchError, CwdEscapeDeniedError, SandboxTierHoldError } from "./errors.js";

@@ -2,7 +2,6 @@
 import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
-import { useTestClock } from "@ef-harness/test-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AllowlistProxyServer,

@@ -100,6 +100,8 @@ AppContainer is not a primary tier. It is a capability profile for one known app
 
 **Measured 2026-12-31** (`spikes/windows-sandbox/spawn-eperm`, GitHub Windows runner). Under the write-restricted token, a piped child process fails with EPERM (esbuild, vitest, next build). AppContainer: Node cannot start (EPERM on `lstat 'C:\'`, which would need a change to the drive root's permissions). Low integrity without the write restriction: every tool tried passed, and writes outside, HKCU and the parent's pipe were blocked. Two gaps: AppData\LocalLow and other Low-labelled worktrees stay writable. The run did not mark `node_modules` read-only as the product does. The product uses this as the "low" guard, tried after the strict one stops a command.
 
+**Measured 2027-01-01** (same folder, variants E and F). The low guard's token now carries one SID that no account has, in a second access check that otherwise repeats the first. The attempts root denies writes and deletes to that SID, and each attempt's own "allow" stands nearer. Result: other attempts can no longer be written or deleted, and every tool tried still passes, `next build` included. One integrity level below Low (S-1-16-2048), which would have closed `AppData\LocalLow`, is no option: no process starts (0xC0000142). Ending a process of the same user is open to a guarded program in both guards; a label with "no execute up" on the process closes it, and EF sets it on its own processes. Still open: `AppData\LocalLow`, and ending the person's other programs.
+
 ## Window station and input injection
 
 CreateDesktop succeeded: true. SendInput isolated by that call: false.

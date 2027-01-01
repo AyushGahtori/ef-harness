@@ -46,6 +46,12 @@ public static class TierCBroker {
   const int SE_FILE_OBJECT = 1;
   const uint SDDL_REVISION_1 = 1;
   const string LOW_INTEGRITY_SID = "S-1-16-4096";
+  // Carried only by programs in the low guard. No account has it. Attempt roots refuse it, see MarkRoot.
+  const string GUARD_SID = "S-1-5-21-1163283265-1381126227-1397051205-1977";
+  const int TokenUserClass = 1;
+  const uint SE_GROUP_USE_FOR_DENY_ONLY = 0x10;
+  const uint WRITE_OWNER = 0x80000;
+  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
   [StructLayout(LayoutKind.Sequential)]
   public struct SID_AND_ATTRIBUTES {
@@ -254,6 +260,18 @@ public static class TierCBroker {
   [DllImport("kernel32.dll")]
   static extern IntPtr LocalFree(IntPtr memory);
 
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool SetFileSecurityW(string path, uint section, byte[] descriptor);
+
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool SetKernelObjectSecurity(IntPtr handle, uint section, IntPtr descriptor);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+  [DllImport("ntdll.dll")]
+  static extern int NtQueryInformationProcess(IntPtr process, int what, [Out] IntPtr[] data, int size, out int got);
+
   static string Esc(string value) {
     if (value == null) return "";
     return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
@@ -291,6 +309,47 @@ public static class TierCBroker {
     }
     Marshal.FreeHGlobal(buf);
     throw new Exception("The process token has no logon SID.");
+  }
+
+  // The SIDs of the low guard's second access check: all that the token has, the attempt's own SID and the guard's.
+  // So the check refuses only what is denied to the guard by name, and pipes to child processes keep working.
+  static SID_AND_ATTRIBUTES[] LowGuardSids(IntPtr token, IntPtr capability) {
+    List<SID_AND_ATTRIBUTES> sids = new List<SID_AND_ATTRIBUTES>();
+    IntPtr guard;
+    if (!ConvertStringSidToSid(GUARD_SID, out guard)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    sids.Add(Plain(capability));
+    sids.Add(Plain(guard));
+    IntPtr user = TokenInformation(token, TokenUserClass);
+    sids.Add(Plain(CopyOf(Marshal.ReadIntPtr(user))));
+    Marshal.FreeHGlobal(user);
+    IntPtr groups = TokenInformation(token, TokenGroups);
+    int count = Marshal.ReadInt32(groups);
+    int size = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));
+    for (int i = 0; i < count; i++) {
+      IntPtr entry = new IntPtr(groups.ToInt64() + IntPtr.Size + (i * size));
+      SID_AND_ATTRIBUTES group = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(entry, typeof(SID_AND_ATTRIBUTES));
+      if ((group.Attributes & (SE_GROUP_USE_FOR_DENY_ONLY | SE_GROUP_INTEGRITY)) != 0) continue;
+      sids.Add(Plain(CopyOf(group.Sid)));
+    }
+    Marshal.FreeHGlobal(groups);
+    return sids.ToArray();
+  }
+
+  static SID_AND_ATTRIBUTES Plain(IntPtr sid) {
+    SID_AND_ATTRIBUTES one = new SID_AND_ATTRIBUTES();
+    one.Sid = sid;
+    one.Attributes = 0;
+    return one;
+  }
+
+  static IntPtr TokenInformation(IntPtr token, int what) {
+    int needed;
+    GetTokenInformation(token, what, IntPtr.Zero, 0, out needed);
+    IntPtr buffer = Marshal.AllocHGlobal(needed);
+    if (!GetTokenInformation(token, what, buffer, needed, out needed)) {
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "GetTokenInformation " + what);
+    }
+    return buffer;
   }
 
   static IntPtr EveryoneSid() {
@@ -506,6 +565,82 @@ public static class TierCBroker {
     }
   }
 
+  // The attempts root refuses writes and deletes to the guard's SID, and folders made in it inherit that. An attempt's
+  // own "allow" for its own SID stands nearer and wins, so a program in the low guard writes its own attempt only.
+  // Written without a walk: attempts already there keep the security they were sealed with.
+  static void MarkRoot(string root) {
+    if (!File.Exists(LongPath(Path.Combine(root, ".ef-harness-attempt-root")))) return;
+    SecurityIdentifier guard = new SecurityIdentifier(GUARD_SID);
+    DirectorySecurity security = new DirectoryInfo(LongPath(root)).GetAccessControl(AccessControlSections.Access);
+    foreach (AuthorizationRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier))) {
+      if (rule.IdentityReference.Value == GUARD_SID) return;
+    }
+    security.AddAccessRule(new FileSystemAccessRule(
+      guard,
+      FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership,
+      InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+      PropagationFlags.None,
+      AccessControlType.Deny));
+    if (!SetFileSecurityW(LongPath(root), DACL_SECURITY_INFORMATION, security.GetSecurityDescriptorBinaryForm())) {
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "mark attempts root " + root);
+    }
+  }
+
+  // Programs at a lower integrity level may not read, write or "execute" the process any more. Without this a guarded
+  // program could end it: Windows counts ending a process as "execute", which a label leaves open by default.
+  static bool ShieldProcess(int pid, string integritySid) {
+    IntPtr process = OpenProcess(WRITE_OWNER, false, pid);
+    if (process == IntPtr.Zero) return false;
+    IntPtr descriptor = IntPtr.Zero;
+    try {
+      uint size;
+      return ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NWNRNX;;;" + integritySid + ")", SDDL_REVISION_1, out descriptor, out size)
+        && SetKernelObjectSecurity(process, LABEL_SECURITY_INFORMATION, descriptor);
+    } finally {
+      if (descriptor != IntPtr.Zero) LocalFree(descriptor);
+      CloseHandle(process);
+    }
+  }
+
+  static int ParentOf(int pid) {
+    IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+    if (process == IntPtr.Zero) return 0;
+    try {
+      IntPtr[] basic = new IntPtr[6];
+      int got;
+      return NtQueryInformationProcess(process, 0, basic, IntPtr.Size * 6, out got) == 0 ? basic[5].ToInt32() : 0;
+    } finally {
+      CloseHandle(process);
+    }
+  }
+
+  // Shields this process, the one that started it (EF's backend), and EF's own programs above that. Returns their ids.
+  // Best effort: a process that cannot be shielded is left as it was. Other programs of the user are never touched.
+  public static string ShieldOwnProcesses() {
+    List<string> done = new List<string>();
+    IntPtr token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL, out token)) return "";
+    string level;
+    try {
+      IntPtr label = TokenInformation(token, TokenIntegrityLevel);
+      level = new SecurityIdentifier(Marshal.ReadIntPtr(label)).Value;
+      Marshal.FreeHGlobal(label);
+    } finally {
+      CloseHandle(token);
+    }
+    int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+    for (int depth = 0; depth < 6 && pid > 4; depth++) {
+      if (depth > 1) {
+        string name;
+        try { name = System.Diagnostics.Process.GetProcessById(pid).ProcessName; } catch (Exception) { break; }
+        if (name != "ef-cli" && !name.StartsWith("EF Harness")) break;
+      }
+      if (ShieldProcess(pid, level)) done.Add(pid.ToString());
+      pid = ParentOf(pid);
+    }
+    return string.Join(",", done.ToArray());
+  }
+
   // Grants Modify on the EMPTY attempt folder and its temp folder, and labels both Low so the Low sandbox can
   // write them. Refuses a non-empty worktree BEFORE any ACL or label change, so a foreign folder is never touched.
   // The worktree root also denies DELETE_CHILD to the user SID, so no direct child (.git) can be deleted via the root.
@@ -514,6 +649,7 @@ public static class TierCBroker {
       return Error("prepare refuses a non-empty worktree: " + worktree);
     }
     SecurityIdentifier sid = SidFromText(capabilitySid);
+    MarkRoot(Path.GetDirectoryName(worktree));
     Grant(worktree, sid);
     Grant(tempDir, sid);
     SetLabel(worktree, true, true);
@@ -777,11 +913,12 @@ public static class TierCBroker {
     IntPtr restricted;
     // The low guard is the same launch without the write-restricted check, under which a process cannot start a child
     // with piped output. Low integrity still refuses writes and deletes on everything labelled Medium or unlabelled.
-    // Two gaps against the strict guard: AppData\LocalLow and other attempts' Low-labelled worktrees stay writable.
-    // They are left open: taking the label off an idle worktree rewrites every file in it (seconds on a large tree).
+    // Its second check keeps it out of other attempts (LowGuardSids, MarkRoot).
+    // One gap against the strict guard: AppData\LocalLow stays writable, because Windows labels that folder Low.
     uint flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN;
     if (!lowGuard) flags |= WRITE_RESTRICTED;
-    if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, lowGuard ? 0u : 3u, lowGuard ? null : restrict, out restricted)) {
+    if (lowGuard) restrict = LowGuardSids(processToken, cap);
+    if (!CreateRestrictedToken(processToken, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, (uint)restrict.Length, restrict, out restricted)) {
       return Error("CreateRestrictedToken failed: " + Marshal.GetLastWin32Error());
     }
     // WRITE_RESTRICTED does not cover DELETE. Low integrity does: NO_WRITE_UP blocks write and delete on Medium objects.
@@ -959,7 +1096,9 @@ public static class TierCBroker {
     $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
     $writer = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
     $writer.AutoFlush = $true
-    $writer.WriteLine('{"ready":true}')
+    $shielded = ""
+    try { $shielded = [TierCBroker]::ShieldOwnProcesses() } catch { }
+    $writer.WriteLine('{"ready":true,"shielded":[' + $shielded + ']}')
     while ($true) {
       $line = $reader.ReadLine()
       if ($line -eq $null) { break }

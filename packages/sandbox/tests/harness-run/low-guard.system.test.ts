@@ -1,4 +1,5 @@
 // covers: AREA-SANDBOX — the Windows low guard runs a piped child process and still refuses a write outside the worktree
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -80,6 +81,74 @@ describe.skipIf(process.platform !== "win32")("the low guard", () => {
       engine.close();
       releaseAttemptFolderMarks(layout);
       disposeAttemptFolder(layout, undefined, { releaseMarks: false });
+    }
+  }, 240_000);
+
+  it("cannot write or delete in another attempt, made before or after, and cannot end EF's own processes", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "efh low guard two "));
+    roots.push(root);
+    const attempts = path.join(root, "attempts");
+    const first = attemptLayout(attempts, "attempt-1");
+    const second = attemptLayout(attempts, "attempt-2");
+    // Another program of the person: the control, which shows that the question below is asked rightly.
+    const bystander = spawn(process.execPath, ["-e", "setTimeout(() => {}, 200_000)"], { stdio: "ignore", windowsHide: true });
+    const script = (other: string): string =>
+      [
+        "const fs = require('node:fs');",
+        "const { spawnSync } = require('node:child_process');",
+        "const attempt = (name, act) => { try { act(); console.log('DID ' + name); } catch (error) { console.log('REFUSED ' + name + ' ' + error.code); } };",
+        "attempt('own', () => { fs.writeFileSync('own.txt', 'x'); fs.renameSync('own.txt', 'own2.txt'); fs.unlinkSync('own2.txt'); });",
+        `attempt('write', () => fs.writeFileSync(${JSON.stringify(path.join(other, "planted.txt"))}, 'x'));`,
+        `attempt('change', () => fs.appendFileSync(${JSON.stringify(path.join(other, "src", "kept.txt"))}, 'x'));`,
+        `attempt('delete', () => fs.unlinkSync(${JSON.stringify(path.join(other, "src", "kept.txt"))}));`,
+        `attempt('temp', () => fs.writeFileSync(${JSON.stringify(path.join(`${other}`, "..", `${path.basename(other)}.tmp-probe`))}, 'x'));`,
+        "const ask = \"Add-Type -Namespace W -Name K -MemberDefinition '[DllImport(\\\"kernel32.dll\\\")] public static extern System.IntPtr OpenProcess(uint a, bool b, int c);';\"",
+        `  + "foreach ($p in ${String(process.pid)}, ${String(bystander.pid)}) { 'END ' + $p + ' ' + ([W.K]::OpenProcess(1, $false, $p) -ne 0) }";`,
+        "const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ask, 'utf16le').toString('base64')], { encoding: 'utf8' });",
+        "if (r.error) throw r.error;",
+        "console.log(r.stdout + r.stderr);",
+      ].join("\n");
+    const fill = (other: string) => async (tree: string) => {
+      fs.writeFileSync(path.join(tree, ".git"), "gitdir: nowhere\n");
+      fs.mkdirSync(path.join(tree, "node_modules"));
+      fs.mkdirSync(path.join(tree, "src"));
+      fs.writeFileSync(path.join(tree, "src", "kept.txt"), "kept");
+      fs.writeFileSync(path.join(tree, "reach.js"), script(other));
+    };
+    await checkoutAttemptFolder({ attemptRoot: attempts, attemptId: first.attemptId, fill: fill(second.worktreePath) });
+    await checkoutAttemptFolder({ attemptRoot: attempts, attemptId: second.attemptId, fill: fill(first.worktreePath) });
+    const artifacts = new LocalArtifactManager(path.join(root, "artifacts"));
+    const engine = new HarnessRunEngine({
+      artifacts,
+      tracer: new InMemoryLocalTracer(),
+      denialLog: new MemoryDenialLogger(),
+      telemetry: new TelemetryDb(path.join(root, "telemetry.db")),
+      isolation: new WorktreeIsolationSelector({ guard: new TierCRestrictedTokenProvider() }),
+    });
+    try {
+      for (const layout of [first, second]) {
+        const result = await engine.executeSandboxedCommand({
+          attemptId: layout.attemptId,
+          worktreePath: layout.worktreePath,
+          command: ["node", "reach.js"],
+          timeoutMs: 90_000,
+        });
+        const output = (await artifacts.readRaw(result.artifactId)).toString("utf8");
+        expect(result.exitCode, output).toBe(0);
+        expect(result.guard, output).toBe("low");
+        expect(output).toContain("DID own");
+        for (const name of ["write", "change", "delete", "temp"]) expect(output).toContain(`REFUSED ${name} EPERM`);
+        expect(output).toContain(`END ${String(process.pid)} False`);
+        expect(output).toContain(`END ${String(bystander.pid)} True`);
+      }
+      for (const layout of [first, second]) expect(fs.readFileSync(path.join(layout.worktreePath, "src", "kept.txt"), "utf8")).toBe("kept");
+    } finally {
+      bystander.kill();
+      engine.close();
+      for (const layout of [first, second]) {
+        releaseAttemptFolderMarks(layout);
+        disposeAttemptFolder(layout, undefined, { releaseMarks: false });
+      }
     }
   }, 240_000);
 });
