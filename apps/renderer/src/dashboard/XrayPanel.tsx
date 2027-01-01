@@ -1,3 +1,4 @@
+import { EmptyPage } from "../ocean/Ocean.js";
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { SCAN_TEXT } from "@ef-harness/shared-contracts/activity-text.js";
 import { ActionButton } from "./ActionButton.js";
@@ -177,7 +178,7 @@ export const XrayPanel = memo(function XrayPanel({ view, activity, onCommand, on
               {areas.length === 0 ? (
                 <tr>
                   <td colSpan={snapshot ? 5 : 2} style={{ textAlign: "center", color: "var(--efd-text-muted)", padding: 28 }}>
-                    {snapshot ? "The scan found no parts." : "No planned parts with files or tasks yet."}
+                    <EmptyPage compact title={snapshot ? "The scan found no parts." : "No planned parts with files or tasks yet."} />
                   </td>
                 </tr>
               ) : (

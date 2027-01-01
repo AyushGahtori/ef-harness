@@ -6,6 +6,7 @@ import { formatMicroUsd } from "./board-cards.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
+import { Creature, Sign } from "../ocean/Ocean.js";
 
 interface BuildWaitingCardProps {
   readonly view: DaemonView;
@@ -75,10 +76,18 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
   const tooLow = cap !== null && microUsd !== null && microUsd <= cap.spentMicroUsd;
   const raise = microUsd !== null && !tooLow;
 
+  // Only a cap or a stuck task asks for you. A wait for the model does not.
+  const asks = cap !== null || stuck.length > 0;
+  const gaveUp = new Set((state.failed ?? []).map((task) => task.taskId));
   return (
     <section className="ef-card ef-needs">
-      <h3>The build is waiting</h3>
-      {state.message ? <p>{state.message}</p> : null}
+      <div className="ef-with-creature">
+        <Creature mood={asks ? "waving" : "asleep"} hue={5} {...(asks ? { sign: "waiting" as const } : {})} />
+        <div>
+          <h3>The build is waiting</h3>
+          {state.message ? <p>{state.message}</p> : null}
+        </div>
+      </div>
       {retryAt !== null ? (
         <p role="timer">{retryAt > tick ? `The model accepts requests again in ${clockLeft(retryAt - tick)}.` : state.running === true ? "The wait is over. The build is carrying on." : "The wait is over. Resume the build."}</p>
       ) : null}
@@ -108,7 +117,10 @@ export function BuildWaitingCard({ view, onCommand, now }: BuildWaitingCardProps
       ) : null}
       {stuck.map((task) => (
         <div key={task.taskId} className="ef-need">
-          <p>{task.title}</p>
+          <p className="ef-signed">
+            <Sign name={gaveUp.has(task.taskId) ? "failed" : "blocked"} />
+            {task.title}
+          </p>
           {task.message ? <p className="ef-muted-line">{task.message}</p> : null}
           <div className="ef-row">
             <ActionButton

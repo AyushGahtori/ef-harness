@@ -53,6 +53,13 @@ export function readThemeMessage(data: unknown): ResolvedThemeName | null {
   return record.theme === "dark" || record.theme === "light" ? record.theme : null;
 }
 
+/** The app's Reduce motion setting, sent along with the theme. Null when the message does not say. */
+export function readStillMessage(data: unknown): boolean | null {
+  if (readThemeMessage(data) === null) return null;
+  const still = (data as { still?: unknown }).still;
+  return typeof still === "boolean" ? still : null;
+}
+
 /** The plugin's report of where the backend start stands, posted by its preload. */
 export function readBackendMessage(data: unknown): BackendReport | null {
   if (!data || typeof data !== "object") return null;

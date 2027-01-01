@@ -1,4 +1,5 @@
 import { UpdatedAgo } from "./updated-ago.js";
+import { Creature } from "../ocean/Ocean.js";
 import { ReplyGate, replyTimeoutMs } from "../shell/reply-gate.js";
 import {
   useCallback,
@@ -28,7 +29,6 @@ import type {
   SavedLayoutPosition,
   SemanticZoomLevel,
 } from "./graph/types.js";
-import { SEMANTIC_ZOOM_THRESHOLDS } from "./graph/types.js";
 import { CanvasSearchAndFilterBar } from "./graph/canvas-search-and-filter-bar.js";
 import { ElkIncrementalLayoutEngine } from "./graph/elk-incremental-layout-engine.js";
 import { spatialNeighbor, tabOrderIds } from "./graph/keyboard-navigation.js";
@@ -40,7 +40,6 @@ import {
   isDelegatedNode,
   isDiagramNode,
   isOpenDecisionNode,
-  matchesStatusChip,
   plainNodeTitle,
   type CanvasCategoryId,
 } from "./categories.js";
@@ -117,20 +116,6 @@ interface PendingMutationModal {
   readonly nodeIds: readonly string[];
   readonly affectedIds: readonly string[];
   readonly draft: string;
-}
-
-function levelFromZoom(zoom: number): SemanticZoomLevel {
-  if (zoom < SEMANTIC_ZOOM_THRESHOLDS.level1Max) return 1;
-  if (zoom < SEMANTIC_ZOOM_THRESHOLDS.level2Max) return 2;
-  if (zoom < SEMANTIC_ZOOM_THRESHOLDS.level3Max) return 3;
-  return 4;
-}
-
-function zoomForLevel(level: SemanticZoomLevel): number {
-  if (level === 1) return 0.4;
-  if (level === 2) return 0.72;
-  if (level === 3) return 1.0;
-  return 1.4;
 }
 
 function statusPillLabel(status: CanvasConnectionStatus): string {
@@ -1389,8 +1374,9 @@ function CanvasAppInner(props: CanvasAppProps) {
               </div>
             ) : allNodes.length === 0 ? (
               <div className="ef-canvas-state" data-testid="canvas-empty-state">
+                <Creature mood="asleep" size={144} />
                 <h3>No design yet</h3>
-                <p>No design yet. Answer the questions in chat and the map appears here.</p>
+                <p>Answer the questions in chat and the map appears here.</p>
               </div>
             ) : builtView.fallbackMermaid ? (
               <div className="ef-mermaid-frame" data-testid="canvas-mermaid-fallback">

@@ -1,12 +1,13 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
-import { hostColorsCss, isOwnPortMessage, parseEmbedParams, readBackendMessage, readThemeMessage } from "./app/embed.js";
+import { hostColorsCss, isOwnPortMessage, parseEmbedParams, readBackendMessage, readStillMessage, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
 import type { BackendReport } from "./shell/link-state.js";
 import "./app/shell.css";
 import "./canvas/canvas.css";
 import "./dashboard/dashboard.css";
+import "./ocean/ocean.css";
 
 function updateBridge(): ProductPageUpdate | null {
   const host = window as Window & { efHarnessUpdate?: ProductPageUpdate };
@@ -55,6 +56,8 @@ function ProductHost() {
       if (theme !== null) {
         const css = hostColorsCss(event.data);
         if (css !== null) applyHostColors(css);
+        const still = readStillMessage(event.data);
+        if (still !== null) document.documentElement.dataset.motion = still ? "reduce" : "full";
         shell?.setSystemTheme(theme);
         repaint();
         return;

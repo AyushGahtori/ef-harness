@@ -1,3 +1,4 @@
+import { Creature } from "../ocean/Ocean.js";
 import { memo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
@@ -85,6 +86,8 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
           <h3 className="ef-section-title">12-Point Audit Radar</h3>
           {radar.length === 0 ? (
             <div style={{ padding: "24px 8px", textAlign: "center", color: "var(--efd-text-muted)", fontSize: 14 }}>
+              <Creature mood="asleep" />
+              <br />
               No combination audit run yet for <strong>{projectTitle}</strong>. Start a Combination Audit after features land to score all 12 launch dimensions.
             </div>
           ) : (

@@ -21,3 +21,296 @@
     animation: none;
   }
 }
+
+/* The deep sea. Decoration only, behind the words; only transforms and opacity move. */
+:is([data-component="startup-splash"], [data-component="first-launch-splash"]) {
+  --ef-sea-top: #143250;
+  --ef-sea-bottom: #0b1c2e;
+  --ef-sea-name: #e8f1f5;
+  --ef-sea-line: #a9bdce;
+  --ef-sea-ray: rgba(106, 200, 255, 0.13);
+  --ef-sea-bubble: rgba(143, 214, 255, 0.55);
+  --ef-sea-floor: 1;
+}
+
+:root[data-color-scheme="light"] :is([data-component="startup-splash"], [data-component="first-launch-splash"]) {
+  --ef-sea-top: #eef9fc;
+  --ef-sea-bottom: #bfe2ec;
+  --ef-sea-name: #0b2a3e;
+  --ef-sea-line: #2d4a5e;
+  --ef-sea-ray: rgba(255, 255, 255, 0.75);
+  --ef-sea-bubble: rgba(40, 114, 150, 0.55);
+  --ef-sea-floor: 1;
+}
+
+/* Shallow water: the floor's dark inks turn pale, the corals keep their colours. */
+:root[data-color-scheme="light"] .ef-splash-floor path[fill="#06121f"] {
+  fill: #7fb7c7;
+}
+
+:root[data-color-scheme="light"] .ef-splash-floor path[fill="#143250"] {
+  fill: #a6d3de;
+}
+
+:root[data-color-scheme="light"] .ef-splash-floor path[fill="#236b66"] {
+  fill: #6fbfae;
+}
+
+.ef-splash-sea {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--ef-sea-top), var(--ef-sea-bottom) 75%);
+}
+
+.ef-splash-ray {
+  position: absolute;
+  top: -10%;
+  left: calc(50% - 170px);
+  width: 90px;
+  height: 85%;
+  background: linear-gradient(180deg, var(--ef-sea-ray), transparent);
+  transform: rotate(14deg);
+  filter: blur(7px);
+}
+
+.ef-splash-ray + .ef-splash-ray {
+  left: calc(50% + 70px);
+  width: 60px;
+}
+
+.ef-splash-floor {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 72px;
+  opacity: var(--ef-sea-floor);
+}
+
+.ef-splash-floor > svg {
+  display: block;
+}
+
+.ef-splash-floor > .ef-splash-left,
+.ef-splash-floor > .ef-splash-right {
+  position: absolute;
+  bottom: 0;
+}
+
+.ef-splash-left {
+  left: 0;
+}
+
+.ef-splash-right {
+  right: 0;
+}
+
+.ef-splash-kelp {
+  position: absolute;
+  bottom: 24px;
+  opacity: 0.75;
+  transform-origin: 50% 100%;
+  animation: ef-splash-sway 5s ease-in-out infinite alternate;
+}
+
+.ef-splash-kelp.ef-splash-left {
+  left: 8px;
+}
+
+.ef-splash-kelp.ef-splash-right {
+  right: 12px;
+}
+
+.ef-splash-bubble {
+  position: absolute;
+  bottom: 30%;
+  left: calc(50% - 130px);
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ef-sea-bubble);
+  border-radius: 50%;
+  opacity: 0;
+  animation: ef-splash-rise 5s linear infinite;
+}
+
+.ef-splash-bubble:nth-of-type(4) {
+  left: calc(50% + 110px);
+  width: 16px;
+  height: 16px;
+  animation-delay: 0.7s;
+}
+
+.ef-splash-bubble:nth-of-type(5) {
+  left: calc(50% + 140px);
+  width: 8px;
+  height: 8px;
+  animation-delay: 1.9s;
+}
+
+.ef-splash-bubble:nth-of-type(6) {
+  left: calc(50% - 90px);
+  width: 7px;
+  height: 7px;
+  animation-delay: 2.6s;
+}
+
+.ef-splash-bubble:nth-of-type(7) {
+  left: 16%;
+  animation-delay: 3.3s;
+}
+
+.ef-splash-bubble:nth-of-type(8) {
+  left: 82%;
+  width: 12px;
+  height: 12px;
+  animation-delay: 1.3s;
+}
+
+.ef-splash-creature {
+  position: relative;
+  width: 144px;
+  height: 152px;
+  animation: ef-splash-bob 3s ease-in-out infinite;
+}
+
+.ef-splash-creature > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.ef-splash-creature > .ef-splash-snore {
+  top: 4px;
+  left: 118px;
+}
+
+.ef-splash-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ef-sea-name);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The three lines share one place. */
+.ef-splash-lines {
+  display: grid;
+  color: var(--ef-sea-line);
+  text-align: center;
+}
+
+.ef-splash-lines > span {
+  grid-area: 1 / 1;
+}
+
+/* Asleep, then awake, then at work with its helmet on. Nothing waits for this. */
+.ef-splash-awake,
+.ef-splash-happy {
+  opacity: 0;
+}
+
+.ef-splash-creature > .ef-splash-asleep,
+.ef-splash-lines > .ef-splash-asleep {
+  animation: ef-splash-out 1ms linear 600ms forwards;
+}
+
+.ef-splash-creature > .ef-splash-snore {
+  animation: ef-splash-out 1ms linear 600ms forwards;
+}
+
+.ef-splash-creature > .ef-splash-awake,
+.ef-splash-lines > .ef-splash-awake {
+  animation:
+    ef-splash-in 1ms linear 600ms forwards,
+    ef-splash-out 1ms linear 1300ms forwards;
+}
+
+.ef-splash-creature > .ef-splash-happy,
+.ef-splash-lines > .ef-splash-happy {
+  animation: ef-splash-in 1ms linear 1300ms forwards;
+}
+
+[data-component="first-launch-splash"][data-drawing="pending"] * {
+  animation-play-state: paused !important;
+}
+
+@keyframes ef-splash-in {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ef-splash-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ef-splash-bob {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes ef-splash-sway {
+  from {
+    transform: rotate(-2deg);
+  }
+
+  to {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes ef-splash-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+
+  20%,
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-220px);
+  }
+}
+
+/* Completely still, showing the worker awake and ready: the system setting, or the app's own. */
+@media (prefers-reduced-motion: reduce) {
+  .ef-splash-sea *,
+  .ef-splash-creature,
+  .ef-splash-creature > svg,
+  .ef-splash-lines > span {
+    animation: none !important;
+  }
+
+  .ef-splash-asleep,
+  .ef-splash-creature > .ef-splash-snore,
+  .ef-splash-awake {
+    opacity: 0 !important;
+  }
+
+  .ef-splash-happy {
+    opacity: 1 !important;
+  }
+}
+
+:root[data-motion="reduce"] :is(.ef-splash-sea *, .ef-splash-creature, .ef-splash-creature > svg, .ef-splash-lines > span) {
+  animation: none !important;
+}
+
+:root[data-motion="reduce"] :is(.ef-splash-asleep, .ef-splash-creature > .ef-splash-snore, .ef-splash-awake) {
+  opacity: 0 !important;
+}
+
+:root[data-motion="reduce"] .ef-splash-happy {
+  opacity: 1 !important;
+}

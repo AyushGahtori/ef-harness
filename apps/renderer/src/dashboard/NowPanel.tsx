@@ -13,6 +13,7 @@ import { ConfirmButton } from "./ConfirmButton.js";
 import { ErrorCard } from "./ErrorCard.js";
 import { PlanNotes } from "./PlanNotes.js";
 import { StopPlanningButton } from "./RecoveryControls.js";
+import { Creature } from "../ocean/Ocean.js";
 import { nowModel, QUIET_NOTICE_MS, quietNotice, timeLeft, type StageStep } from "./now.js";
 import {
   ArrowRightIcon,
@@ -134,14 +135,29 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
           ? "is-error"
           : "";
 
+  // The hero's worker: only a state the words already say.
+  const mascot = !projectId
+    ? ({ mood: "asleep" } as const)
+    : model.status.key === "complete"
+      ? ({ mood: "happy", sign: "done" } as const)
+      : model.status.key === "failed"
+        ? ({ mood: "sad", sign: "failed" } as const)
+        : model.status.key === "needs-you" || model.permissions.length + model.questions.length > 0
+          ? ({ mood: "waving", sign: "waiting" } as const)
+          : null;
+
   return (
     <div className="ef-now">
       {/* Hero Status Banner */}
       <section className={`ef-card ef-now-head ${heroTone}`}>
         <div className="ef-now-hero-top">
-          <div className={`ef-now-mascot ${working ? "is-working" : ""}`} aria-hidden="true">
-            <OctopusBadge size={34} variant="head" color={working ? "#22d3ee" : "#2bb3a3"} seed={projectId || "ef-inko"} />
-          </div>
+          {mascot ? (
+            <Creature {...mascot} hue={0} />
+          ) : (
+            <div className={`ef-now-mascot ${working ? "is-working" : ""}`} aria-hidden="true">
+              <OctopusBadge size={34} variant="head" color={working ? "#22d3ee" : "#2bb3a3"} seed={projectId || "ef-inko"} />
+            </div>
+          )}
           <div className="ef-now-hero-copy">
             <div className="ef-now-kicker">
               <span className="ef-now-kicker-project">{model.title}</span>
@@ -355,7 +371,10 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
 
       {model.permissions.length + model.questions.length > 0 ? (
         <section className="ef-card ef-needs">
-          <h3>Needs you ({model.permissions.length + model.questions.length})</h3>
+          <div className="ef-with-creature">
+            <Creature mood="waving" hue={5} sign="waiting" />
+            <h3>Needs you ({model.permissions.length + model.questions.length})</h3>
+          </div>
           {model.permissions.map((card) => (
             <div key={card.requestId} className="ef-need">
               <p>

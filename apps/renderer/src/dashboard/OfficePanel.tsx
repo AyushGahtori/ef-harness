@@ -9,6 +9,7 @@ import type { ActivityStore } from "../shell/activity-store.js";
 import type { OfficeRoomId } from "./types.js";
 import { boardModel } from "./board-cards.js";
 import { agentsAt, officeSteps, type OfficeStep } from "./office-steps.js";
+import { EmptyPage } from "../ocean/Ocean.js";
 
 interface OfficePanelProps {
   readonly view: DaemonView;
@@ -353,7 +354,7 @@ export const OfficePanel = memo(function OfficePanel({ view, activity, onSwitchT
               </div>
             </>
           ) : (
-            <p style={{ fontSize: 14, color: "var(--efd-text-muted)" }}>No activity recorded for this project yet.</p>
+            <EmptyPage compact title="No activity recorded for this project yet." />
           )}
         </aside>
       </div>

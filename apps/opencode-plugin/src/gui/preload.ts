@@ -108,9 +108,11 @@ contextBridge.exposeInMainWorld("__efPickSend", function (pick) {
 `;
 
 export const EMBED_PRELOAD_CJS = `${EF_PORT_PRELOAD}
-ipcRenderer.on("ef-theme", (_event, theme, colors) => {
+ipcRenderer.on("ef-theme", (_event, theme, colors, still) => {
   if (theme !== "light" && theme !== "dark") return;
-  window.postMessage(colors ? { type: "ef-theme", theme, colors } : { type: "ef-theme", theme }, "*");
+  const message = colors ? { type: "ef-theme", theme, colors } : { type: "ef-theme", theme };
+  if (typeof still === "boolean") message.still = still;
+  window.postMessage(message, "*");
 });
 ipcRenderer.on("ef-backend", (_event, backend) => {
   if (!backend || typeof backend.state !== "string") return;

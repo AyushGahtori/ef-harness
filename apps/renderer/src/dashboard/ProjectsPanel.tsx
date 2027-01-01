@@ -1,3 +1,4 @@
+import { EmptyPage, Sign } from "../ocean/Ocean.js";
 import { memo, useState } from "react";
 import type { DashboardCommand } from "../shell/commands.js";
 import { projectStatus } from "../shell/run-status.js";
@@ -100,8 +101,10 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
           <button type="button" className="ef-btn" onClick={() => onCommand("projects:refresh")}>Retry</button>
         </div>
       ) : null}
-      {rows.length === 0 ? (
-        <div className="ef-card">{load === "loading" ? "Loading projects…" : load === "failed" ? "The project list could not be loaded." : "No projects yet."}</div>
+      {rows.length === 0 && load !== "loading" && load !== "failed" ? (
+        <EmptyPage title="No projects yet." line="Tell EF in the chat what you want to build." />
+      ) : rows.length === 0 ? (
+        <div className="ef-card">{load === "failed" ? "The project list could not be loaded." : "Loading projects…"}</div>
       ) : subView === "table" ? (
         <div className="ef-card" style={{ padding: 0, overflow: "auto" }}>
           <table className="ef-table">
@@ -146,7 +149,7 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows,
                     <td data-label="Needs you">
                       {proj.needsYou > 0 ? (
                         <div style={{ color: "var(--efd-amber)", fontWeight: 600 }}>
-                          {reason || `${String(proj.needsYou)} waiting`}
+                          <Sign name="waiting" /> {reason || `${String(proj.needsYou)} waiting`}
                           {proj.needsYouReasons.includes("question") || proj.needsYouReasons.includes("plan_ready") ? (
                             <button type="button" className="ef-btn" style={{ marginLeft: 8 }} onClick={() => open(proj.projectId)}>
                               {proj.needsYouReasons.includes("question") ? "Answer" : "Review"}

@@ -23,7 +23,7 @@ export const EfEmbeds = Ipc.define({
     /** Drops the calling window's embed of that panel and project (its page and its harnessd session). */
     release: { input: EmbedRequestSchema },
     /** The app's theme or light/dark mode changed: every embed of the calling window repaints in its colours. */
-    theme: { input: Schema.Struct({ mode: Schema.Literals(["light", "dark"]), colors: Schema.Record(Schema.String, Schema.String) }) },
+    theme: { input: Schema.Struct({ mode: Schema.Literals(["light", "dark"]), colors: Schema.Record(Schema.String, Schema.String), still: Schema.Boolean }) },
     /** Where the backend start stands, for the embeds' status pill. Empty `step` and `reason` mean none. */
     backend: { input: Schema.Struct({ state: Schema.String, step: Schema.String, reason: Schema.String }) },
   },

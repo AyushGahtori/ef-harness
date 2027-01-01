@@ -87,6 +87,7 @@ export async function main(ctx: MainContext): Promise<void> {
   const windowBackends = new Map<number, { state: string; step: string; reason: string }>();
   // Each window's last theme colours, so an embed made later starts in them (R18).
   const windowColors = new Map<number, Readonly<Record<string, string>>>();
+  const windowStill = new Map<number, boolean>();
 
   const createEmbed = (request: EmbedRequest, windowId: number): EmbedHandle => {
     const window = ctx.windows.get(windowId);
@@ -107,6 +108,7 @@ export async function main(ctx: MainContext): Promise<void> {
     let bridge: EmbedPipeBridge | null = null;
     let theme: "light" | "dark" = request.theme;
     let colors = windowColors.get(windowId);
+    let still = windowStill.get(windowId);
     const attachPort = (): void => {
       bridge?.stop();
       const channel = new electron.MessageChannelMain();
@@ -117,7 +119,7 @@ export async function main(ctx: MainContext): Promise<void> {
       });
       bridge.start();
       contents.postMessage(EMBED_CHANNELS.port, null, [channel.port2]);
-      contents.send(EMBED_CHANNELS.theme, theme, colors);
+      contents.send(EMBED_CHANNELS.theme, theme, colors, still);
       const backend = windowBackends.get(windowId);
       if (backend) contents.send(EMBED_CHANNELS.backend, backend);
     };
@@ -156,10 +158,11 @@ export async function main(ctx: MainContext): Promise<void> {
     log("ef-harness embed created", { panel: request.panel, count: counter });
     return {
       id: embed.id,
-      setTheme(next, nextColors) {
+      setTheme(next, nextColors, nextStill) {
         theme = next;
         colors = nextColors ?? colors;
-        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next, colors);
+        still = nextStill ?? still;
+        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next, colors, still);
       },
       setBackend(next) {
         if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.backend, next);
@@ -184,7 +187,8 @@ export async function main(ctx: MainContext): Promise<void> {
     },
     theme: (next, caller) => {
       windowColors.set(caller.window, next.colors);
-      for (const handle of registry.forWindow(caller.window)) handle.setTheme(next.mode, next.colors);
+      windowStill.set(caller.window, next.still);
+      for (const handle of registry.forWindow(caller.window)) handle.setTheme(next.mode, next.colors, next.still);
     },
     backend: (next, caller) => {
       windowBackends.set(caller.window, next);
@@ -201,6 +205,7 @@ export async function main(ctx: MainContext): Promise<void> {
   ctx.windows.on("close", (window) => {
     registry.releaseWindow(window.id);
     windowColors.delete(window.id);
+    windowStill.delete(window.id);
     windowBackends.delete(window.id);
   });
   ctx.onCleanup(() => {

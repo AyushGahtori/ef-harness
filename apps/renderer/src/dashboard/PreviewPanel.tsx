@@ -1,3 +1,4 @@
+import { Creature } from "../ocean/Ocean.js";
 import { memo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ThemeSelect } from "./ThemeSelect.js";
@@ -146,7 +147,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               />
             ) : (
               <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", gap: 10 }}>
-                <div style={{ fontSize: 28, color: "var(--efd-cyan)" }}>▣</div>
+                <Creature mood="asleep" size={108} />
                 <div style={{ fontSize: 16, fontWeight: 600, color: "var(--efd-text)" }}>
                   {planOnly ? PLAN_ONLY_TEXT : `No running preview server yet for ${view.projectInfo?.title ?? view.project.name}`}
                 </div>

@@ -10,6 +10,7 @@
     "src/**/*.ts",
     "src/canvas/**/*.tsx",
     "src/dashboard/**/*.tsx",
+    "src/ocean/**/*.tsx",
     "src/**/*.d.ts"
   ],
   "references": [

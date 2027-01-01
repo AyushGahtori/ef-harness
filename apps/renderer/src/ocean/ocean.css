@@ -1,0 +1,163 @@
+/* The ocean theme of EF Center. Decoration only: transforms and opacity move, nothing takes a click, and text keeps
+   its contrast (tests/ocean checks the scenery's colours against the text colours). */
+
+.ef-pixels { display: block; flex: none; }
+
+/* ---- the worker ---- */
+.ef-creature { position: relative; display: inline-block; flex: none; line-height: 0; }
+.ef-creature-body { display: block; animation: efOceanBob 3.6s ease-in-out infinite; }
+.ef-creature[data-mood="happy"] .ef-creature-body { animation-duration: 2.2s; }
+.ef-snore { position: absolute; left: 82%; top: 4%; animation: efOceanSnore 3.6s ease-in-out infinite; }
+.ef-snore path { fill: #6ac8ff; }
+[data-theme="light"] .ef-snore path { fill: #1f6a92; }
+.ef-creature-sign { position: absolute; right: -6%; top: 2%; }
+.ef-sign { display: inline-block; flex: none; line-height: 0; vertical-align: -2px; }
+
+/* ---- empty pages ---- */
+.ef-empty-page { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 40px 16px 32px; }
+.ef-empty-page[data-compact] { padding: 14px 8px; }
+.ef-empty-title { margin-top: 10px; font-size: 21px; font-weight: 650; color: var(--efd-text, inherit); }
+.ef-empty-page[data-compact] .ef-empty-title { margin-top: 4px; font-size: 14px; font-weight: 600; }
+.ef-empty-line { max-width: 440px; font-size: 14px; line-height: 1.5; color: var(--efd-text-muted, inherit); }
+.ef-empty-action { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+
+/* A picture beside the words of a card. */
+.ef-with-creature { display: flex; align-items: center; gap: 14px; }
+.ef-with-creature > :not(.ef-creature) { min-width: 0; flex: 1; }
+@container efd (max-width: 420px) {
+  .ef-with-creature { flex-direction: column; align-items: flex-start; }
+}
+.ef-signed { display: flex; align-items: center; gap: 7px; }
+.ef-error-card > .ef-with-creature { margin-bottom: 10px; }
+
+/* ---- the water and the floor ---- */
+.ef-dash-root[data-ocean] .ef-dash-body {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 85% 42% at 50% -12%, rgba(43, 179, 163, 0.1), transparent 68%),
+    linear-gradient(180deg, var(--efd-bg) 45%, #0c1724 100%);
+}
+[data-theme="light"] [data-ef-dashboard].ef-dash-root[data-ocean] .ef-dash-body,
+[data-theme="light"] [data-ef-dashboard] .ef-dash-root[data-ocean] .ef-dash-body {
+  background: linear-gradient(180deg, var(--efd-bg) 45%, #eaf5f9 100%);
+}
+.ef-dash-root[data-ocean] .ef-dash-panel { position: relative; z-index: 1; background-image: none; margin-bottom: 44px; }
+
+.ef-reef-edge {
+  --ef-kelp-opacity: 0.26;
+  --ef-floor-opacity: 0.72;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* The same shapes in shallow water: pale colours, so dark words stay easy to read over them. */
+[data-theme="light"] .ef-reef-edge { --ef-kelp-opacity: 0.7; --ef-floor-opacity: 1; }
+[data-theme="light"] .ef-reef-edge path[fill="#06121f"] { fill: #a9d3df; }
+[data-theme="light"] .ef-reef-edge path[fill="#143250"] { fill: #d2eaf1; }
+[data-theme="light"] .ef-reef-edge path[fill="#236b66"] { fill: #b7e2d9; }
+[data-theme="light"] .ef-reef-floor path[fill="#3f86ad"] { fill: #9bd0e4; }
+/* With nothing on the page but the sleeping worker, the scenery can show more. */
+.ef-dash-body:has(.ef-empty-page:not([data-compact])) .ef-reef-edge { --ef-kelp-opacity: 0.75; }
+[data-theme="light"] .ef-dash-body:has(.ef-empty-page:not([data-compact])) .ef-reef-edge { --ef-kelp-opacity: 1; }
+
+/* Beside the chat the cards fill the whole width, so the kelp stands behind them: only a hint of it. */
+@container efd (max-width: 760px) {
+  .ef-reef-edge { --ef-kelp-opacity: 0.12; }
+  [data-theme="light"] .ef-reef-edge { --ef-kelp-opacity: 0.3; }
+}
+
+.ef-reef-floor { position: absolute; left: 0; right: 0; bottom: 0; opacity: var(--ef-floor-opacity); }
+.ef-reef-floor > svg { display: block; }
+.ef-reef-floor > .ef-reef-left { position: absolute; left: 0; bottom: 0; }
+.ef-reef-floor > .ef-reef-right { position: absolute; right: 0; bottom: 0; }
+.ef-reef-kelp { position: absolute; bottom: 8px; line-height: 0; opacity: var(--ef-kelp-opacity); transform-origin: 50% 100%; animation: efOceanSway 7s ease-in-out infinite alternate; }
+
+.ef-bubble {
+  position: absolute;
+  bottom: 24px;
+  border: 1.5px solid #3f86ad;
+  border-radius: 50%;
+  opacity: 0;
+  animation: efOceanRise 16s linear infinite;
+}
+
+/* ---- small touches ---- */
+.ef-dash-root .ef-btn:is(.primary, .primary-cyan, .primary-emerald, .primary-indigo) { position: relative; }
+.ef-dash-root .ef-btn:is(.primary, .primary-cyan, .primary-emerald, .primary-indigo)::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  top: -5px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #6ac8ff;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-6px) scale(1.5);
+  transition: transform 420ms ease-out, opacity 420ms ease-out;
+}
+.ef-dash-root .ef-btn:is(.primary, .primary-cyan, .primary-emerald, .primary-indigo):active:not(:disabled)::after {
+  opacity: 1;
+  transform: translateY(2px) scale(0.5);
+  transition: none;
+}
+
+.ef-dash-root :is(.ef-progress-fill, .ef-now-budget-fill) { position: relative; overflow: hidden; }
+.ef-dash-root :is(.ef-progress-fill, .ef-now-budget-fill)::after {
+  content: "";
+  position: absolute;
+  inset: 0 -24px 0 0;
+  background:
+    radial-gradient(circle at 5px 60%, rgba(255, 255, 255, 0.75) 1.5px, transparent 2px) 0 0 / 24px 100%,
+    radial-gradient(circle at 16px 30%, rgba(255, 255, 255, 0.5) 1px, transparent 1.5px) 0 0 / 24px 100%;
+  animation: efOceanDrift 2.4s linear infinite;
+}
+.ef-board-progress { position: relative; margin: 0 0 12px; }
+.ef-burst { position: absolute; right: 4px; top: 50%; width: 0; height: 0; pointer-events: none; }
+.ef-burst i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -4px;
+  border: 1.5px solid #6ac8ff;
+  border-radius: 50%;
+  opacity: 0;
+  animation: efOceanBurst 900ms ease-out 2;
+}
+.ef-burst i:nth-child(1) { --dx: -26px; --dy: -14px; }
+.ef-burst i:nth-child(2) { --dx: -10px; --dy: -22px; }
+.ef-burst i:nth-child(3) { --dx: 8px; --dy: -18px; }
+.ef-burst i:nth-child(4) { --dx: -34px; --dy: 2px; }
+.ef-burst i:nth-child(5) { --dx: 12px; --dy: -4px; }
+
+@keyframes efOceanBob { 50% { transform: translateY(-4px); } }
+@keyframes efOceanSnore { 0%, 100% { opacity: 0.35; transform: translateY(3px); } 50% { opacity: 1; transform: translateY(-3px); } }
+@keyframes efOceanSway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+@keyframes efOceanRise {
+  0% { opacity: 0; transform: translateY(0); }
+  15%, 70% { opacity: 0.35; }
+  100% { opacity: 0; transform: translateY(-220px); }
+}
+@keyframes efOceanDrift { to { transform: translateX(-24px); } }
+@keyframes efOceanBurst { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.2); } }
+
+.ef-dash-root[data-page-hidden="true"] *,
+.ef-dash-root[data-page-hidden="true"] *::after { animation-play-state: paused !important; }
+
+/* Completely still: the system setting, or the app's own (it writes data-motion on the page). */
+@media (prefers-reduced-motion: reduce) {
+  .ef-creature-body, .ef-snore, .ef-reef-kelp, .ef-bubble, .ef-burst i,
+  .ef-dash-root :is(.ef-progress-fill, .ef-now-budget-fill)::after { animation: none !important; }
+  .ef-dash-root .ef-btn::after { display: none; }
+}
+:root[data-motion="reduce"] :is(*, *::before, *::after) {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-motion="reduce"] :is(.ef-creature-body, .ef-snore, .ef-reef-kelp, .ef-bubble, .ef-burst i),
+:root[data-motion="reduce"] .ef-dash-root :is(.ef-progress-fill, .ef-now-budget-fill)::after { animation: none !important; }
+:root[data-motion="reduce"] .ef-dash-root .ef-btn::after { display: none; }

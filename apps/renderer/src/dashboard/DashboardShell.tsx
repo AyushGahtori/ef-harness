@@ -1,12 +1,11 @@
 import { runStatus } from "../shell/run-status.js";
-import { StatusPill } from "./StatusPill.js";
 import { ConnectionStrip, Placeholder, useConnectionProblem } from "./ConnectionStrip.js";
 import { NewerDataBanner, ReadOnlyBanner } from "./RecoveryControls.js";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
 import { CanvasApp } from "../canvas/CanvasApp.js";
 import type { CenterTabId } from "../shell/types.js";
-import { DASHBOARD_TABS, type DashboardProps } from "./types.js";
+import type { DashboardProps } from "./types.js";
 import { errorInfo } from "./errors.js";
 import { NowPanel } from "./NowPanel.js";
 import { OfficePanel } from "./OfficePanel.js";
@@ -26,6 +25,10 @@ import { useOpenDesignOnce } from "./open-design-once.js";
 import { ModelsPanel } from "./ModelsPanel.js";
 import { TaskDrawer } from "./TaskDrawer.js";
 import { ConnectionsPanel } from "./ConnectionsPanel.js";
+import { ReefEdge, usePageHidden } from "../ocean/Ocean.js";
+
+/** Forms, logs and figures stay plain, and the Reef and the Canvas draw their own scene. */
+const SCENIC_TABS: ReadonlySet<CenterTabId> = new Set(["now", "board", "office", "spec-plan", "preview", "ship", "projects", "xray", "combination"]);
 
 const EMPTY_NODES: readonly never[] = [];
 const EMPTY_EDGES: readonly never[] = [];
@@ -74,6 +77,8 @@ export function DashboardShell(props: DashboardProps) {
     theme = "dark",
   } = props;
 
+  const pageHidden = usePageHidden();
+  const scenic = SCENIC_TABS.has(activeTab);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const closeTask = useCallback(() => setOpenTaskId(null), []);
   // A task belongs to one project.
@@ -175,7 +180,7 @@ export function DashboardShell(props: DashboardProps) {
   const handleSwitchCanvas = useCallback(() => onSelectTab("canvas"), [onSelectTab]);
 
   return (
-    <div className="ef-dash-root" data-ef-dashboard="true" data-active-tab={activeTab} data-offline={view.link?.offline === true}>
+    <div className="ef-dash-root" data-ef-dashboard="true" data-active-tab={activeTab} data-offline={view.link?.offline === true} data-ocean={scenic || undefined} data-page-hidden={pageHidden || undefined}>
       <DashboardNav
         view={view}
         activeTab={activeTab}
@@ -195,6 +200,7 @@ export function DashboardShell(props: DashboardProps) {
 
       {/* Active Surface Body */}
       <div className="ef-dash-body">
+        {scenic ? <ReefEdge /> : null}
         {firstWait ? (
           <Placeholder />
         ) : activeTab === "now" ? (

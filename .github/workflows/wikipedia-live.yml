@@ -1,0 +1,29 @@
+# One real look-up at Wikipedia with EF's own reader (scripts/ci/wikipedia-live.mjs). Sends only the words "bakery order
+# app" and "dog walking schedule". No secrets, no AI. By hand, or by changing this file.
+name: wikipedia-live
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/vigilant-faraday-n1es51]
+    paths:
+      - .github/workflows/wikipedia-live.yml
+
+permissions:
+  contents: read
+
+jobs:
+  look-up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npx tsc -b
+      - run: node scripts/ci/wikipedia-live.mjs "bakery order app"
+      - run: node scripts/ci/wikipedia-live.mjs "dog walking schedule"

@@ -6,6 +6,8 @@ export interface HostTheme {
   readonly mode: "light" | "dark";
   /** EF Center colour name (the part after `--efd-`) to a CSS colour. */
   readonly colors: Readonly<Record<string, string>>;
+  /** The app's Reduce motion setting, already resolved against the system's: EF Center keeps its creatures still. */
+  readonly still: boolean;
 }
 
 /** The app's theme variable behind each EF Center colour. */
@@ -39,7 +41,7 @@ export function readHostColors(read: (variable: string) => string): Record<strin
 
 /** The few page things used here: this file is also compiled without the DOM types. */
 interface Page {
-  readonly document: { readonly documentElement: object; readonly head: object };
+  readonly document: { readonly documentElement: { getAttribute(name: string): string | null }; readonly head: object };
   getComputedStyle(element: object): { getPropertyValue(name: string): string };
   MutationObserver: new (run: () => void) => { observe(target: object, options: object): void; disconnect(): void };
 }
@@ -56,7 +58,7 @@ export function watchHostTheme(mode: () => "light" | "dark", send: (theme: HostT
   let timer: ReturnType<typeof setTimeout> | undefined;
   const publish = (): void => {
     const style = getComputedStyle(document.documentElement);
-    const theme: HostTheme = { mode: mode(), colors: readHostColors((name) => style.getPropertyValue(name)) };
+    const theme: HostTheme = { mode: mode(), colors: readHostColors((name) => style.getPropertyValue(name)), still: document.documentElement.getAttribute("data-motion") === "reduce" };
     const key = JSON.stringify(theme);
     if (key === last) return;
     last = key;

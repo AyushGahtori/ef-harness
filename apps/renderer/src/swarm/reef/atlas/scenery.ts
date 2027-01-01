@@ -25,20 +25,23 @@ export function sceneryFloor(height: number): number {
   return height - Math.max(8, Math.round(height * 0.055));
 }
 
-export function sceneryRaster(width: number, height: number, seed = 0x5ea): Raster {
+/** Which layers to draw. The Reef draws all of it; the ordinary pages repeat the ground and place the corners once. */
+export type SceneryPart = "all" | "ground" | "corners";
+
+export function sceneryRaster(width: number, height: number, seed = 0x5ea, part: SceneryPart = "all"): Raster {
   const r = new Raster(Math.max(1, width), Math.max(1, height));
   const rng = createRng(seed);
   const floor = sceneryFloor(height);
 
   // Far ridge: a soft silhouette behind everything.
-  for (let x = 0; x < width; x += 1) {
+  for (let x = 0; part !== "corners" && x < width; x += 1) {
     const top = floor - 6 - Math.round(5 * Math.sin(x * 0.035) + 3 * Math.sin(x * 0.11 + 2));
     for (let y = top; y < floor; y += 1) {
       if (y >= top + 3 || bayerThreshold(x, y) < 0.5) r.set(x, y, C.bgBottom);
     }
   }
   // Sand floor: lit at its upper edge, darker toward the viewer.
-  for (let x = 0; x < width; x += 1) {
+  for (let x = 0; part !== "corners" && x < width; x += 1) {
     const top = floor + Math.round(1.5 * Math.sin(x * 0.06 + 1));
     r.set(x, top, C.water);
     for (let y = top + 1; y < height; y += 1) {
@@ -47,12 +50,13 @@ export function sceneryRaster(width: number, height: number, seed = 0x5ea): Rast
     }
   }
   // Pebbles.
-  for (let i = 0; i < Math.round(width / 14); i += 1) {
+  for (let i = 0; part !== "corners" && i < Math.round(width / 14); i += 1) {
     const x = Math.floor(rng() * width);
     const y = floor + 3 + Math.floor(rng() * Math.max(1, height - floor - 4));
     r.fillRect(x, y, 2, 1, C.outline);
   }
   // Rocks and corals in the two corners.
+  if (part === "ground") return r;
   rock(r, 6, floor + 4, 16, 9);
   rock(r, width - 8, floor + 5, 20, 11);
   domeCoral(r, 27, floor + 5, 5, hueRamp(4).shade, hueRamp(4).base);

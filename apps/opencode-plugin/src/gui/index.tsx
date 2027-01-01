@@ -82,22 +82,6 @@ const CONTEXT_TAB_PLUGIN = "context";
  * - Needs-you notices become desktop notifications; a session switch makes its EF project harnessd's foreground.
  */
 
-const PANEL_ICONS = {
-  center: "workspace",
-  office: "workspace",
-  board: "checklist",
-  canvas: "dot-grid",
-  "spec-plan": "file-document",
-  preview: "monitor",
-  ship: "cloud-upload",
-  diagnostics: "speed-test",
-  projects: "sessions-stack",
-  xray: "magnifying-glass",
-  combination: "flask",
-  swarm: "split",
-  connections: "models",
-} as const satisfies Record<PanelId, string>;
-
 const SETTINGS_PAGE = "ef-harness";
 const KEY_PROVIDERS = ["deepseek", "anthropic", "openai", "openrouter", "gemini"] as const;
 /** How long a status change waits before it is written to the paint cache. */
@@ -567,7 +551,8 @@ function SettingsView(props: {
             options={CREW_AGENTS}
             value={String(crew.crew(props.directory()).maxAgents ?? "")}
             onChange={(value) => {
-              const { maxAgents: _, ...rest } = crew.crew(props.directory());
+              const rest = { ...crew.crew(props.directory()) };
+              delete rest.maxAgents;
               saveCrew(value ? { ...rest, maxAgents: Number(value) } : rest);
             }}
           />

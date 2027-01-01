@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { EMBED_PRELOAD_CJS } from "../../../opencode-plugin/src/gui/preload.js";
 import { HOST_COLOR_SOURCES, readHostColors } from "../../../opencode-plugin/src/gui/theme-colors.js";
-import { hostColorsCss } from "../../src/app/embed.js";
+import { hostColorsCss, readStillMessage } from "../../src/app/embed.js";
 import { RUNTIME_NAMES } from "../../src/dashboard/runtime-status.js";
 import { UndoCard } from "../../src/dashboard/UndoCard.js";
 import { ManualClock } from "../../src/shell/clock.js";
@@ -25,6 +26,25 @@ describe("the app's colours in EF Center", () => {
     expect(hostColorsCss({ type: "other", colors: { bg: "#000" } })).toBeNull();
     expect(hostColorsCss({ type: "ef-theme", theme: "dark", colors: { bg: "red} body {display:none", text: "url(x);" } })).toBeNull();
     expect(hostColorsCss({ type: "ef-theme", theme: "light", colors: { bg: "rgba(0, 0, 0, 0.5)" } })).toContain("--efd-bg: rgba(0, 0, 0, 0.5)");
+  });
+});
+
+describe("the app's Reduce motion setting in EF Center", () => {
+  it("reaches the page with the theme, through the plugin's own preload", () => {
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    const posted: unknown[] = [];
+    const electron = { contextBridge: { exposeInMainWorld: () => undefined }, ipcRenderer: { on: (name: string, run: (...args: unknown[]) => void) => handlers.set(name, run), send: () => undefined } };
+    const page = { location: { search: "" }, postMessage: (message: unknown) => posted.push(message), addEventListener: () => undefined };
+    new Function("require", "window", EMBED_PRELOAD_CJS)(() => electron, page);
+    handlers.get("ef-theme")!({}, "dark", { bg: "#000" }, true);
+    handlers.get("ef-theme")!({}, "dark", { bg: "#000" }, false);
+    handlers.get("ef-theme")!({}, "dark", { bg: "#000" }, undefined);
+    expect(posted.map(readStillMessage)).toEqual([true, false, null]);
+  });
+
+  it("is not taken from any other message", () => {
+    expect(readStillMessage({ type: "other", still: true })).toBeNull();
+    expect(readStillMessage({ type: "ef-theme", theme: "dark", still: "yes" })).toBeNull();
   });
 });
 

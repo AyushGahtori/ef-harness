@@ -1,3 +1,4 @@
+import { Creature } from "../ocean/Ocean.js";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { CodingToolCard } from "./CodingToolCard.js";
 import { ActionButton } from "./ActionButton.js";
@@ -128,9 +129,9 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
             {logAction?.status === "failed" ? <div className="ef-fix-line" role="alert">{logAction.message}</div> : null}
             <div className="ef-code-box" style={{ maxHeight: 340, overflowY: "auto" }}>
               {report?.log === undefined ? (
-                <div>Not loaded yet.</div>
+                <div className="ef-with-creature"><Creature mood="asleep" size={36} /><div>Not loaded yet.</div></div>
               ) : report.log.length === 0 ? (
-                <div>No log lines match.</div>
+                <div className="ef-with-creature"><Creature mood="asleep" size={36} /><div>No log lines match.</div></div>
               ) : (
                 report.log.map((line, index) => (
                   <div key={index} style={{ padding: "2px 0" }}>

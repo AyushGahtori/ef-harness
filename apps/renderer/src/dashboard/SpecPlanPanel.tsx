@@ -1,16 +1,17 @@
-import { PLAN_ONLY_TEXT, runStatus } from "../shell/run-status.js";
+import { PLAN_ONLY_TEXT } from "../shell/run-status.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { BudgetField, dollars as money } from "./BudgetField.js";
 import { planChecks } from "./plan-checks.js";
 import { PlanControls, PlanWarnings } from "./PlanControls.js";
-import { EarlierVersions, PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
+import { EarlierVersions, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
 import { isOpenDecisionNode } from "../canvas/categories.js";
 
 import { ErrorCard } from "./ErrorCard.js";
+import { Creature, Sign } from "../ocean/Ocean.js";
 import { OwnerNotes } from "./PlanNotes.js";
 import { Product, ReviewNotes } from "./PlanProduct.js";
 import type { CenterTabId } from "../shell/types.js";
@@ -114,6 +115,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
     `Your limit ${budget && budget.capMicroUsd !== null && budget.capMicroUsd > 0 ? money(budget.capMicroUsd) : "none set"}`,
   ].join("  ·  ");
 
+  const noPlan = !planRejected && !planRunning && view.projectInfo?.phase !== "complete" && !preview?.available;
+
   return (
     <div className="ef-dash-panel" data-panel="spec-plan">
       <div className="ef-sub-bar">
@@ -142,16 +145,17 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
             }`}
             style={{ marginBottom: 14, padding: "11px 15px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
           >
-            <div style={{ fontSize: 14 }}>
+            {noPlan ? <Creature mood="asleep" /> : null}
+            <div style={{ fontSize: 14, flex: 1 }}>
               {planRejected ? (
-                <strong style={{ color: "var(--efd-rose)" }}>Planning stopped at {plan.stage}.</strong>
+                <strong style={{ color: "var(--efd-rose)" }}><Sign name="failed" /> Planning stopped at {plan.stage}.</strong>
               ) : planRunning ? (
                 <>
                   <strong style={{ color: "var(--efd-cyan)" }}>Planning running ({plan?.stage ?? "starting"}):</strong>{" "}
                   Generating architecture, feature plans, and verification checks for "{projectTitle}"…
                 </>
               ) : view.projectInfo?.phase === "complete" ? (
-                <strong style={{ color: "var(--efd-emerald)" }}>Built. Open Result to try the app.</strong>
+                <strong style={{ color: "var(--efd-emerald)" }}><Sign name="done" /> Built. Open Result to try the app.</strong>
               ) : preview?.available && view.discovery?.planOnly ? (
                 <>
                   <strong style={{ color: "var(--efd-emerald)" }}>{PLAN_ONLY_TEXT}.</strong>{" "}

@@ -105,7 +105,7 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
     let ownsSystemTicker = false;
     const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(REDUCED_MOTION_QUERY) : null;
     let osReduced = mq?.matches ?? false;
-    const isReduced = (): boolean => resolveReducedMotion({ matches: osReduced }, propsRef.current.reducedMotion ?? false);
+    const isReduced = (): boolean => resolveReducedMotion({ matches: osReduced }, (propsRef.current.reducedMotion ?? false) || document.documentElement.dataset.motion === "reduce");
 
     TextureStyle.defaultOptions.scaleMode = "nearest";
 

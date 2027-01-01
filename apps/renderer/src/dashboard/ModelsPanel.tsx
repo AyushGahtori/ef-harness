@@ -138,8 +138,8 @@ export const ModelsPanel = memo(function ModelsPanel({ view, onCommand }: Models
           </label>
         </div>
         <p className="ef-muted-line">
-          Your AI provider's search gets only the kind of product and common words for it, never your own text. 1 cent per search, at most 3 each time,
-          plus the model's tokens.
+          Only the kind of product and common words for it are sent, never your own text. Your AI provider's search costs 1 cent each, at most 3
+          each time, plus the model's tokens. If your AI has no web search, EF reads Wikipedia instead, at no search fee.
         </p>
       </div>
     </div>

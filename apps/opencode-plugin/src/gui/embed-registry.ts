@@ -5,7 +5,7 @@
 export interface EmbedHandle {
   readonly id: string;
   dispose(): void;
-  setTheme(theme: "light" | "dark", colors?: Readonly<Record<string, string>>): void;
+  setTheme(theme: "light" | "dark", colors?: Readonly<Record<string, string>>, still?: boolean): void;
   setBackend?(backend: { state: string; step: string; reason: string }): void;
 }
 

@@ -4,6 +4,7 @@ import type { CenterTabId, DaemonView } from "../shell/types.js";
 import { ActionButton } from "./ActionButton.js";
 import { errorInfo, type ErrorFix } from "./errors.js";
 import { PlanningChoices } from "./RecoveryControls.js";
+import { Creature } from "../ocean/Ocean.js";
 
 interface ErrorCardProps {
   readonly view: DaemonView;
@@ -24,12 +25,17 @@ export function ErrorCard({ view, title, message, onCommand, onSelectTab }: Erro
   const target: Partial<Record<ErrorFix, CenterTabId>> = { connections: "connections", budget: "connections", board: "board" };
   return (
     <section className="ef-card ef-error-card" role="alert">
-      <h3 className="ef-error-title">
-        <span aria-hidden="true">✗ </span>
-        {title}
-      </h3>
-      <p>{info.plain}</p>
-      <p className="ef-muted">What to do: {info.todo}</p>
+      <div className="ef-with-creature">
+        <Creature mood="sad" hue={2} sign="failed" />
+        <div>
+          <h3 className="ef-error-title">
+            <span aria-hidden="true">✗ </span>
+            {title}
+          </h3>
+          <p>{info.plain}</p>
+          <p className="ef-muted">What to do: {info.todo}</p>
+        </div>
+      </div>
       <div className="ef-row">
         {info.fixes.map(({ fix, label }) =>
           fix === "retry" ? (
