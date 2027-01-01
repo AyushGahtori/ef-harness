@@ -170,7 +170,9 @@ async function repair(
     const outcome = applyRepairResponse(reply.text, draft);
     if (outcome.kind !== "draft") return null;
     // The patched draft stands in for the model: the stage checks it, and keeps the first design when it fails.
-    const { initialDraftRaw: _seed, initialViolations: _found, ...clean } = input;
+    const clean = { ...input };
+    delete clean.initialDraftRaw;
+    delete clean.initialViolations;
     const result = await stage.run({
       ...clean,
       revisionId: `${input.revisionId ?? "arch"}-walk`,

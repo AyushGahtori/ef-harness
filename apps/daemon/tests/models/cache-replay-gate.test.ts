@@ -1,11 +1,9 @@
 // covers: AREA-CONN — cache replay gate passes only on a matching baseline
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { TelemetryDb } from "@ef-harness/db";
-import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { readUsageReceiptRows } from "../../src/connections/usage-and-keys.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
@@ -140,7 +138,7 @@ describe("P07 prefix-cache replay regression gate", () => {
       projectId: "proj-p07-ds",
       providerOverride: { provider: "deepseek", apiKey: "deepseek-p07-test-key-0001" },
       transport: {
-        async post(_req: ChatTransportRequest) {
+        async post() {
           return {
             status: 200,
             body: sseChatReply({ prompt_tokens: 1200, completion_tokens: 80, prompt_cache_hit_tokens: 960 }),
@@ -163,7 +161,7 @@ describe("P07 prefix-cache replay regression gate", () => {
       projectId: "proj-p07-oai",
       providerOverride: { provider: "openai", apiKey: "openai-p07-test-key-0001" },
       transport: {
-        async post(_req: ChatTransportRequest) {
+        async post() {
           return {
             status: 200,
             body: sseChatReply({
@@ -190,7 +188,7 @@ describe("P07 prefix-cache replay regression gate", () => {
       projectId: "proj-p07-ant",
       providerOverride: { provider: "anthropic", apiKey: "anthropic-p07-test-key-0001" },
       transport: {
-        async post(_req: ChatTransportRequest) {
+        async post() {
           return {
             status: 200,
             body: sseAnthropicReply({

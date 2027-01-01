@@ -2,7 +2,7 @@ import { execGit } from "./git-exec.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
+import type { ProjectStateDb, TelemetryDb } from "@ef-harness/db";
 import { TEST_RUNNER, type GitWorkspace } from "@ef-harness/planner";
 import { observeKnowledgePort, type KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import {

@@ -1,6 +1,5 @@
 // covers: AREA-BOOT — frame codec splits oversized event batches and rpc replies instead of crashing
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";

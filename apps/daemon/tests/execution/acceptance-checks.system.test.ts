@@ -401,6 +401,7 @@ describe("check execution through the sandbox", () => {
       expect(mismatched.failure).toBe("assertion");
       expect(mismatched.observed).toBe("Hello, World!");
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 
@@ -417,6 +418,7 @@ describe("check execution through the sandbox", () => {
       expect(run.status).toBe("fail");
       expect(run.failure).toBe("stub_marker");
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 });
@@ -439,6 +441,7 @@ describe("red-before-green", () => {
         expect(verdict.reds[0]?.failure).toBe("stub_marker");
       }
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 
@@ -456,6 +459,7 @@ describe("red-before-green", () => {
       expect(verdict.ok).toBe(false);
       if (!verdict.ok) expect(verdict.reason).toBe("false_green_on_base");
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 
@@ -476,6 +480,7 @@ describe("red-before-green", () => {
         expect(verdict.failure).toBe("import_error");
       }
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 
@@ -492,6 +497,7 @@ describe("red-before-green", () => {
       expect(verdict.ok).toBe(false);
       if (!verdict.ok) expect(verdict.reason).toBe("missing_required_checks");
     } finally {
+      /* shared check sandbox closes in afterAll */
     }
   });
 });

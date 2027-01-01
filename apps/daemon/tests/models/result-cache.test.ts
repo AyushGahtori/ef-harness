@@ -1,6 +1,5 @@
 // covers: AREA-CONN — result cache returns a stored reply for an identical prompt
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CasBlobStore } from "@ef-harness/db";
@@ -52,7 +51,7 @@ function baseInput(overrides: Partial<ResultCacheKeyInput> = {}): ResultCacheKey
 
 describe("DeterministicResultCache (CAS-backed K3)", () => {
   it("caches temp-0 and seeded calls in real CasBlobStore and skips non-deterministic calls", async () => {
-    let clock = 1_000_000;
+    const clock = 1_000_000;
     const { globalConn, cache } = createStore(() => clock);
     try {
       expect(isDeterministicCacheable({ temperature: 0 })).toBe(true);

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { inProcessDaemon } from "@ef-harness/test-kit";
 import { preloadDaemonBundle } from "@ef-harness/test-kit";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
+import type { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { scriptedArchitectModel, seedSettledDiscoveryDecisions } from "../pipeline/offline-pipeline-fixture.js";
 
@@ -85,11 +86,14 @@ describe.skipIf(!process.env.EF_RECORD)("record an EF Center run", () => {
     await capture("created");
 
     // Reaching inside is the only way to give planning a scripted architect.
-    const inside = daemon.raw as unknown as { currentContext(): any; projectRuntime: any };
+    const inside = daemon.raw as unknown as {
+      currentContext(): { pipeline: { architectModel: unknown; allowDeterministicFallback: boolean; run(input: { discoveryReadiness: unknown }): Promise<unknown> } };
+      projectRuntime: ProjectRuntimeManager;
+    };
     const context = inside.currentContext();
     context.pipeline.architectModel = scriptedArchitectModel();
     context.pipeline.allowDeterministicFallback = true;
-    const runtime = inside.projectRuntime.activeProject();
+    const runtime = inside.projectRuntime.activeProject()!;
     const outcome = await context.pipeline.run({ discoveryReadiness: seedSettledDiscoveryDecisions(runtime) });
     await capture("planned");
 

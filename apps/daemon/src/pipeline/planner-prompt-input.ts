@@ -15,8 +15,7 @@ export function plannerPromptInput(input: unknown): unknown {
   const out: Json = { ...input };
 
   if (context && records(context["contracts"]).every((contract) => listed.has(contract["id"]))) {
-    const { contracts: _repeated, ...rest } = context;
-    out["architectureContext"] = rest;
+    out["architectureContext"] = without(context, ["contracts"]);
   }
   if (contracts.length > 0) {
     out["contracts"] = contracts.map((contract) => {

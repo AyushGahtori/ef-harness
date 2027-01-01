@@ -1,6 +1,5 @@
 // covers: AREA-DAEMON-FEAT — preview falls back to the last good build
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { LastGoodPreviewFallbackStore } from "../../src/preview/last-good-preview-fallback-store.js";

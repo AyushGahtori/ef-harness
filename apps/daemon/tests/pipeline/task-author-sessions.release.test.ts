@@ -1,7 +1,5 @@
 // covers: AREA-PLAN — task author sessions write tasks per feature
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   authorTasks,

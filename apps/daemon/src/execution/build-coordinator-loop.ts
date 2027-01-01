@@ -40,7 +40,6 @@ import { wireSharedFiles } from "./merge-agent.js";
 import { readLeftOut } from "./held-tasks.js";
 import { preflightPorts } from "./build-coordinator.js";
 import { claimBuildFolder, preflightBuild, recordStarterCommit, starterFilesPresent } from "./build-preflight.js";
-import fs from "node:fs";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";

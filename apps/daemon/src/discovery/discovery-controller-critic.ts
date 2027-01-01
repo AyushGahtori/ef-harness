@@ -191,7 +191,8 @@ export function applyNegativeConstraintsToOpenDecisions(
       summary: `Exclude ${dec.fields.criterion} per negative constraint`,
     });
     const fresh = runtime.discovery.repo.getDecision(dec.id) ?? dec;
-    const { delegation: _chosen, ...carried } = fresh.fields;
+    const carried = { ...fresh.fields };
+    delete carried.delegation;
     runtime.discovery.repo.updateDecision({
       id: fresh.id,
       title: fresh.title,

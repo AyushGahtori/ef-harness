@@ -95,7 +95,7 @@ for (const [name, file, find, replace, test] of cases) {
     rebuild(file);
     const run = sh(`pnpm exec vitest run ${test}`);
     console.log(`${run.status === 0 ? "NOT CAUGHT" : "caught    "}: ${name}`);
-  } catch (error) {
+  } catch {
     console.log(`caught (does not compile): ${name}`);
   } finally {
     restore();

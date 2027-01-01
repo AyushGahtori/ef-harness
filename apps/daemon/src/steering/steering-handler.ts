@@ -483,8 +483,6 @@ export class SteeringHandler {
     const sorted = await this.classify(runtime, trimmed);
     this.classified.delete(runtime.projectId);
     runtime.stateDb.setMeta(META_UNCLEAR, sorted.kind === "unclear" ? trimmed : "");
-    const resolveTargets = (clauseTargets: readonly string[]): string[] =>
-      resolveSteeringTargets(shortTasks, clauseTargets, target, trimmed);
     const stateOf = (taskId: string): string => String(sqlGet(runtime.stateDb, "SELECT state FROM task_runtime WHERE task = ?", [taskId])?.state ?? "");
     const matched = (): string[] => targetsOf(shortTasks, sorted, target, trimmed);
     const titled = (taskId: string): string => `${taskId} ("${shortTasks.find((task) => task.taskId === taskId)?.title ?? taskId}")`;

@@ -1,6 +1,5 @@
 // covers: AREA-DAEMON-FEAT — visual steer service applies a steering edit to the preview
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CodeIndexDb } from "@ef-harness/db";

@@ -1,7 +1,6 @@
 // covers: AREA-DAEMON-FEAT — persistent demo database is leased per preview
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PreviewMigrationRejectedError } from "../../src/preview/errors.js";
@@ -10,7 +9,6 @@ import { LocalTemplateDbSeeder, LocalTestEnvOrchestrator } from "../../src/previ
 import { PersistentDemoDbManager } from "../../src/preview/persistent-demo-db-manager.js";
 import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, RESET_DEMO_BUDGET_MS } from "../../src/preview/timings.js";
 import { tempDir } from "@ef-harness/test-kit";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const roots: string[] = [];
 

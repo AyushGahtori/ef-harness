@@ -15,7 +15,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bindKnowledgeGraph, resolveOwnProcessStartTime, resolveProjectPaths, seedProcessIdentity, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { resolveOwnProcessStartTime, resolveProjectPaths, seedProcessIdentity, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
@@ -227,6 +227,13 @@ import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.
 import { preflightPorts } from "../execution/build-coordinator.js";
 import { ThinkingCheckpointer } from "../durable/thinking-checkpoint.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
+
+/** Copies a value without the named keys: the client gets the receipt, not the payload it was made from. */
+function withoutKeys<T extends object, K extends keyof T>(value: T, keys: readonly K[]): Omit<T, K> {
+  const copy: Partial<T> = { ...value };
+  for (const key of keys) delete copy[key];
+  return copy as Omit<T, K>;
+}
 
 /** How long the startup sandbox probe may run before every tier reads as timed out. The isolation stays the worktree either way. */
 export const DEFAULT_SANDBOX_PROBE_TIMEOUT_MS = 10_000;
@@ -1115,7 +1122,7 @@ export class HarnessDaemon {
       ...(this.multiProjectBroker ? { multiProjectBroker: this.multiProjectBroker } : {}),
       ...(dailyCap !== undefined ? { globalDailySpendCapMicroUsd: dailyCap } : {}),
       ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
-      modelCheck: (runtime): Promise<string | null> => noModelReason(build, runtime, this.hostBridge.hasHost("models")),
+      modelCheck: (runtime): Promise<string | null> => noModelReason(build, runtime),
       networkCheck: async (runtime) =>
         networkRefusal((await this.sandboxDetector.detect()).enforcing.tier, runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true"),
       onEvents: (events) => inProject(() => this.publishBusEvents(events)),
@@ -2894,7 +2901,7 @@ export class HarnessDaemon {
     });
     this.askAboutDocuments(runtime);
     this.maybeTriggerPipelineAfterDiscovery(parsed.threadId ?? null);
-    return receipts.length > 0 ? { ...res, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : res;
+    return receipts.length > 0 ? { ...res, attachments: receipts.map((receipt) => withoutKeys(receipt, ["text", "picture"])) } : res;
   }
 
   /** M6: the interview may be answered through cards alone, so the documents question is put here too. */
@@ -3702,7 +3709,7 @@ export class HarnessDaemon {
       threadId,
     );
     const withWorkItem = workItemId !== null ? { ...result, workItemId } : result;
-    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : withWorkItem;
+    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map((receipt) => withoutKeys(receipt, ["text", "picture"])) } : withWorkItem;
   }
 
   /**

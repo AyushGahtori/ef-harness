@@ -48,12 +48,10 @@ import {
   bumpOptionsVersion,
   type CachedAnswerResult,
   type CatalogPackData,
-  combinedUserTranscript,
   projectUserTranscript,
   formatDiscoveryReply,
   META_ACTIVE_CORPUS_PACKS,
   META_ACTIVE_SEAMS,
-  NO_PROVIDER_KEY_NOTICE,
   readAutopilotState,
   readOpeningReviewSnapshot,
   settledPurposeText,
@@ -69,7 +67,7 @@ import {
 } from "./discovery-catalog.js";
 import { emptySnapshotSection, toDiscoveryReadiness } from "./discovery-readiness.js";
 import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
-import { discoverySignals, englishOf } from "./owner-language.js";
+import { englishOf } from "./owner-language.js";
 import { ownerSources } from "./owner-text.js";
 import { ASK_OWN_WORDS, rejectsGuess, chosenWords, GUESS_QUESTION_ID, guessReply, isVagueIdea, makeGuess, META_GUESS, readGuess, type Guess } from "./vague-idea.js";
 import { isPlanOnly } from "./plan-only.js";

@@ -22,9 +22,20 @@ export type Said = { readonly text: string; readonly finishReason?: string } | {
 /** What the stand-in does with a request. `undefined` leaves it to the well-behaved model. */
 export type Answer = (request: ModelRequest) => Said | undefined;
 
+/** The host.request params the stand-in reads: the role and the layout of the stage prompt. */
+interface HostRequestPayload {
+  readonly role: string;
+  readonly layout: {
+    readonly role: string;
+    readonly stageGuide?: string;
+    readonly history: readonly { readonly text?: unknown }[];
+    readonly volatile: readonly { readonly text?: unknown }[];
+  };
+}
+
 export interface BusEvent {
   readonly type: string;
-  readonly payload: any;
+  readonly payload: Record<string, unknown>;
 }
 
 export interface RunOptions {
@@ -106,9 +117,9 @@ async function connect(root: string, options: RunOptions) {
   channel.onNotification((method, params) => {
     if (method === "events.batch") events.push(...((params as { events?: BusEvent[] }).events ?? []));
     if (method !== "host.request") return;
-    const { requestId, params: payload } = params as { requestId: string; params: any };
+    const { requestId, params: payload } = params as { requestId: string; params: HostRequestPayload };
     const layout = payload.layout;
-    const turns = [...layout.history, ...layout.volatile].map((message: any) => String(message.text));
+    const turns = [...layout.history, ...layout.volatile].map((message) => String(message.text));
     const request = { role: String(payload.role), text: [layout.role, layout.stageGuide, ...turns].join("\n"), turns };
     requests.push(request);
     const said = stand.answer?.(request) ?? goodAnswer(request);
@@ -116,7 +127,7 @@ async function connect(root: string, options: RunOptions) {
     const body =
       "error" in said
         ? { requestId, ok: false, error: { message: said.error } }
-        : { requestId, ok: true, result: { text: said.text, finishReason: said.finishReason ?? "stop", tokens: { input: 1, output: 1 } } };
+        : { requestId, ok: true, result: { text: said.text, finishReason: ("finishReason" in said ? said.finishReason : undefined) ?? "stop", tokens: { input: 1, output: 1 } } };
     void call("host.respond", body).catch(() => undefined);
   });
   await call("events.subscribe", { since_seq: 0 });

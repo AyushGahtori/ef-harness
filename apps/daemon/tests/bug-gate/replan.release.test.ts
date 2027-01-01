@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
-import { answerQuestions, approveAndStart, buildEnd, git, planEnd, planNow, projectDir, sendIdea, settled, snapshot, waitFor } from "./gate-steps.js";
+import { answerQuestions, approveAndStart, buildEnd, git, planEnd, planNow, projectDir, sendIdea, settled, waitFor } from "./gate-steps.js";
 import { featureId, replanModel, SECOND } from "./replan-model.js";
 import { bootRun, type GateRun } from "./scripted-host.js";
 

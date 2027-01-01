@@ -14,7 +14,25 @@ export const ASK = {
   later: "Move marking orders as ready to a later version.",
 } as const;
 
-type Plan = Record<string, any>;
+/** One row of the plan (a capability, permission, rule, ...), read and edited by its id and fields. */
+interface PlanRow {
+  [field: string]: unknown;
+}
+
+/** The plan the fixture builds. Its lists are rows; the other fields are text or flags. */
+interface Plan {
+  [field: string]: unknown;
+  actors: PlanRow[];
+  capabilities: PlanRow[];
+  permissions: PlanRow[];
+  rules: PlanRow[];
+  assumptions: PlanRow[];
+}
+
+/** A field of a parsed JSON reply read as a record; anything else reads as no fields. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
 
 /** The parts whose tasks a model would name for each change; a new thing has none yet. */
 const TOUCHES: Record<keyof typeof ASK, readonly string[]> = { add: [], remove: ["F-News"], rename: ["F-Counter"], turn: ["F-Orders"], later: ["F-Counter"] };
@@ -22,7 +40,7 @@ const TOUCHES: Record<keyof typeof ASK, readonly string[]> = { add: [], remove: 
 /** The plan a model writes: the base plan, then each change asked for, applied in order. */
 export function shopPlan(cited: readonly string[], changes: readonly { readonly id: string; readonly text: string }[] = []): Plan {
   const basis = [...cited];
-  const capability = (id: string, title: string, actor: string, story: string, more: Plan = {}): Plan => ({
+  const capability = (id: string, title: string, actor: string, story: string, more: PlanRow = {}): PlanRow => ({
     id, title, actor, story, priority: "must", reason: `Asked for: ${title}`, basis,
     acceptance: [
       { given: "the shop is open", when: `the ${actor} uses ${title.toLowerCase()}`, then: `they see the result of ${title.toLowerCase()}` },
@@ -69,43 +87,43 @@ export function shopPlan(cited: readonly string[], changes: readonly { readonly 
     ],
     settled_conflicts: [],
   };
-  const removed: Plan[] = [];
-  const find = (id: string): Plan => plan.capabilities.find((item: Plan) => item.id === id);
+  const removed: PlanRow[] = [];
+  const find = (id: string): PlanRow => plan.capabilities.find((item) => item.id === id)!;
   for (const change of changes) {
     const by = [...basis, change.id];
     if (change.text === ASK.add) {
       plan.capabilities.push(capability("CAP-opening-hours", "See opening hours", "customer", "Customers see when the shop is open.", { basis: [change.id] }));
       plan.permissions.push({ actor: "customer", capability: "CAP-opening-hours", action: "see", object: "opening hours", allowed: true, reaches: "shared_view", basis: [change.id] });
     } else if (change.text === ASK.remove) {
-      plan.capabilities = plan.capabilities.filter((item: Plan) => item.id !== "CAP-post-news");
-      plan.permissions = plan.permissions.filter((item: Plan) => item.capability !== "CAP-post-news");
-      plan.rules = plan.rules.filter((item: Plan) => item.id !== "RULE-news-short");
+      plan.capabilities = plan.capabilities.filter((item: PlanRow) => item.id !== "CAP-post-news");
+      plan.permissions = plan.permissions.filter((item: PlanRow) => item.capability !== "CAP-post-news");
+      plan.rules = plan.rules.filter((item: PlanRow) => item.id !== "RULE-news-short");
       removed.push({ id: "CAP-post-news", by: change.id }, { id: "RULE-news-short", by: change.id });
     } else if (change.text === ASK.rename) {
       Object.assign(find("CAP-mark-ready"), { title: "Pickup list", story: "The owner opens the Pickup list and marks an order as ready.", basis: by });
     } else if (change.text === ASK.turn) {
-      Object.assign(plan.actors[0], { signs_in: true });
+      Object.assign(plan.actors[0]!, { signs_in: true });
       plan.capabilities.push(capability("CAP-sign-in", "Sign in", "customer", "A customer makes an account and signs in before ordering.", { basis: [change.id] }));
       plan.permissions.push({ actor: "customer", capability: "CAP-sign-in", action: "sign in to", object: "their account", allowed: true, reaches: "own", basis: [change.id] });
       Object.assign(find("CAP-place-order"), { story: "A signed in customer picks products and a pickup time and gets an order number.", basis: by });
     } else if (change.text === ASK.later) {
       Object.assign(find("CAP-mark-ready"), { priority: "later", reason: "You asked to do it later", basis: [change.id], acceptance: [], failure_cases: [] });
-      plan.permissions = plan.permissions.filter((item: Plan) => item.capability !== "CAP-mark-ready");
+      plan.permissions = plan.permissions.filter((item: PlanRow) => item.capability !== "CAP-mark-ready");
     }
   }
   return removed.length > 0 ? { ...plan, removed } : plan;
 }
 
 /** A task text that passes EF's checks, written from the task and feature parts of the request. */
-function taskDetail(request: ModelRequest): Plan | undefined {
-  const part = (lead: string): Plan | null => {
+function taskDetail(request: ModelRequest): Record<string, unknown> | undefined {
+  const part = (lead: string): Record<string, unknown> | null => {
     const turn = [...request.turns].reverse().find((text) => text.startsWith(lead));
-    return turn === undefined ? null : (JSON.parse(turn.slice(turn.indexOf("\n") + 1)) as Plan);
+    return turn === undefined ? null : (JSON.parse(turn.slice(turn.indexOf("\n") + 1)) as Record<string, unknown>);
   };
   const task = part("Write task-detail@1 for this task.");
   const feature = part("Feature context");
   if (task === null) return undefined;
-  const scope = (task.writeScope ?? task.task?.writeScope ?? task.files ?? []) as string[];
+  const scope = (task.writeScope ?? asRecord(task.task).writeScope ?? task.files ?? []) as string[];
   const file = scope.find((item) => !item.includes("*")) ?? scope[0] ?? "src/index.ts";
   const source = ((feature?.citable ?? []) as string[])[0] ?? "";
   const said = String(task.goal ?? task.title ?? file);
@@ -171,14 +189,14 @@ interface Product {
 }
 
 /** One task for the whole part, which delivers what the part was given, stores its tables and shows every case. */
-function featurePlan(input: PlannerInput): Plan {
+function featurePlan(input: PlannerInput): Record<string, unknown> {
   const slug = input.featureId.slice(2).toLowerCase();
   const product = input.product ?? input.architectureContext?.product ?? {};
   const delivers = (product.items ?? []).map((item) => item.id);
   const proves = (product.capabilities ?? []).flatMap((item) => item.acceptance.map((_, index) => `${item.id}#${String(index + 1)}`));
   const name = `${slug}Work`;
   const file = `src/${slug}/work.ts`;
-  const unit = (id: string, requirementIds: string[], entry: string): Plan => ({
+  const unit = (id: string, requirementIds: string[], entry: string): PlanRow => ({
     id, kind: "unit", requirement_ids: requirementIds, visibility: "visible", entry_point: entry, export_name: name,
     example: { input: "x", expected: `"${name}:x"`, assertion: `expect(${name}("x")).toBe("${name}:x")` },
   });
@@ -212,15 +230,15 @@ const unescape = (text: string): string => text.replaceAll("&lt;", "<").replaceA
  */
 export function drifting(plan: Plan, changes: readonly { id: string; text: string }[]): Plan {
   if (changes.length === 0) return plan;
-  const news = shopPlan(["proposed"]).capabilities.find((item: Plan) => item.id === "CAP-post-news");
+  const news = shopPlan(["proposed"]).capabilities.find((item: PlanRow) => item.id === "CAP-post-news")!;
   return {
     ...plan,
     problem: `${String(plan.problem)} Really.`,
     capabilities: [
-      ...plan.capabilities.map((item: Plan) => (item.basis.includes(changes.at(-1)!.id) ? item : { ...item, story: `${String(item.story)} It is easy.`, reason: "Core" })),
-      ...(plan.capabilities.some((item: Plan) => item.id === news.id) ? [] : [{ ...news, basis: ["proposed"] }]),
+      ...plan.capabilities.map((item: PlanRow) => ((item.basis as string[]).includes(changes.at(-1)!.id) ? item : { ...item, story: `${String(item.story)} It is easy.`, reason: "Core" })),
+      ...(plan.capabilities.some((item: PlanRow) => item.id === news.id) ? [] : [{ ...news, basis: ["proposed"] }]),
     ],
-    rules: plan.rules.map((item: Plan) => ({ ...item, text: `${String(item.text)} Always.` })),
+    rules: plan.rules.map((item: PlanRow) => ({ ...item, text: `${String(item.text)} Always.` })),
     assumptions: plan.assumptions.slice(1),
   };
 }

@@ -1,7 +1,5 @@
 // covers: AREA-CONN — role model settings are saved and read back
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { GlobalBrokerDb } from "@ef-harness/db";
 import { GATEWAY_ROLES, GatewayRoleModelsSchema } from "@ef-harness/shared-contracts";
 import { afterEach, describe, expect, it } from "vitest";

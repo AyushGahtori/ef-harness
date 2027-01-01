@@ -144,8 +144,10 @@ async function bodiesSent(test: Case, requests: readonly ExecutorModelTurnReques
   });
   for (const request of requests) {
     try {
-      for await (const _event of model.stream(request, { signal: new AbortController().signal, stallTimeoutMs: 60_000 })) {
-        // The refusal ends each call; only what was sent matters here.
+      const events = model.stream(request, { signal: new AbortController().signal, stallTimeoutMs: 60_000 })[Symbol.asyncIterator]();
+      // The refusal ends each call; only what was sent matters here, so the stream is read to its end.
+      while (!(await events.next()).done) {
+        // nothing to keep from the events
       }
     } catch {
       // Expected: the refusal is thrown after the body was sent.

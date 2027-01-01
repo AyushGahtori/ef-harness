@@ -7,6 +7,7 @@ import {
   bindKnowledgeGraph,
   closeOpenProjectStateDbs,
   KnowledgeGraphRepo,
+  type ProjectStateDb,
 } from "@ef-harness/db";
 import {
   ArchitectureStore,
@@ -22,7 +23,6 @@ import {
 } from "../../src/canvas/session.js";
 import { FlightRecorder } from "../../src/diagnostics/flight-recorder.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
-import { buildArchitectureRequirements, buildPlanningInputs } from "../../src/pipeline/pipeline-orchestrator.js";
 import { DEFAULT_MAX_LEAF_TASKS_TOTAL, PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
 
@@ -1099,7 +1099,7 @@ describe("architecture persistence replaces a previous skeleton", () => {
 });
 
 async function runArchitecture(
-  stateDb: ReturnType<typeof openProjectStateDb>,
+  stateDb: ProjectStateDb,
   skeleton: SystemSkeleton,
   revisionId: string,
   projectId: string,
@@ -1155,7 +1155,7 @@ function swapSkeleton(authRoute: string, shellRoute: string): SystemSkeleton {
   return skeleton;
 }
 
-function nameOwner(stateDb: ReturnType<typeof openProjectStateDb>, kind: string, value: string): string | null {
+function nameOwner(stateDb: ProjectStateDb, kind: string, value: string): string | null {
   const rows = stateDb.writer.all("SELECT kind, value, owner_node FROM names") as readonly {
     kind: string;
     value: string;
@@ -1164,12 +1164,12 @@ function nameOwner(stateDb: ReturnType<typeof openProjectStateDb>, kind: string,
   return rows.find((row) => row.kind === kind && row.value === value)?.owner_node ?? null;
 }
 
-function nodeStatus(stateDb: ReturnType<typeof openProjectStateDb>, id: string): string | null {
+function nodeStatus(stateDb: ProjectStateDb, id: string): string | null {
   const rows = stateDb.writer.all("SELECT id, status FROM nodes") as readonly { id: string; status: string }[];
   return rows.find((row) => row.id === id)?.status ?? null;
 }
 
-function currentEdges(stateDb: ReturnType<typeof openProjectStateDb>): readonly { src: string; type: string; dst: string }[] {
+function currentEdges(stateDb: ProjectStateDb): readonly { src: string; type: string; dst: string }[] {
   return stateDb.writer.all(
     "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
   ) as readonly { src: string; type: string; dst: string }[];

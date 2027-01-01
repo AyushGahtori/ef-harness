@@ -146,7 +146,8 @@ export async function runOpeningStep(
         const fresh = runtime.discovery.repo.getDecision(current.id) ?? current;
         // The value was read from the opening message, not answered as the question this decision was asked as. Drop the
         // question id so the row describes itself (BUG-034); the reader also treats old rows that keep both as "message".
-        const { question_id: _askedAs, ...carried } = fresh.fields;
+        const carried = { ...fresh.fields };
+        delete carried.question_id;
         runtime.discovery.repo.updateDecision({
           id: fresh.id,
           title: fresh.title,

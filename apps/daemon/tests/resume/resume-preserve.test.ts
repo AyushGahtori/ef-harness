@@ -1,6 +1,5 @@
 // covers: AREA-DB — resume preserves the work already done
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResumeController } from "../../src/resume/resume-controller.js";

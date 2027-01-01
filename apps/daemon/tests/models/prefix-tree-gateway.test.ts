@@ -1,6 +1,5 @@
 // covers: AREA-CONN — prefix tree gateway reuses the shared prompt prefix
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TelemetryDb } from "@ef-harness/db";

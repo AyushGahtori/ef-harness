@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { createHarnessDaemon, type HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { optionsFromEnv } from "../../src/bootstrap/harnessd-main.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const started: HarnessDaemon[] = [];
 const profiles: string[] = [];

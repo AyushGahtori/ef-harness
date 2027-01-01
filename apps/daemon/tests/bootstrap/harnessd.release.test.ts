@@ -263,16 +263,3 @@ describe("bootstrap harnessd", () => {
   });
 });
 
-function batchEvents(notes: readonly unknown[]): Array<{ seq: number; payload: { state: string } }> {
-  const events: Array<{ seq: number; payload: { state: string } }> = [];
-  for (const note of notes) {
-    if (!note || typeof note !== "object") continue;
-    const record = note as {
-      method?: string;
-      params?: { events?: Array<{ seq: number; payload: { state: string } }> };
-    };
-    if (record.method !== "events.batch" || !record.params?.events) continue;
-    events.push(...record.params.events);
-  }
-  return events;
-}

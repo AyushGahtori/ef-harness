@@ -144,7 +144,9 @@ const PAGE_NAME = /^[A-Z]\w*(?:Page|Screen|View)$/;
 /** An empty patch is an answer: asking the same again only costs money. */
 function changesNothing(patch: unknown): boolean {
   if (typeof patch !== "object" || patch === null || !Array.isArray((patch as { changeTasks?: unknown }).changeTasks)) return false;
-  const { reasons: _reasons, schema: _schema, ...rest } = patch as Record<string, unknown>;
+  const rest: Record<string, unknown> = { ...(patch as Record<string, unknown>) };
+  delete rest.reasons;
+  delete rest.schema;
   return Object.values(rest).every((value) => value === null || value === undefined || (Array.isArray(value) && value.length === 0));
 }
 

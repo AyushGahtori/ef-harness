@@ -49,7 +49,9 @@ export async function composeAttemptBase(input: {
       continue;
     }
     const tree = await git(input.repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", current, other.out]);
-    let [treeSha = "", ...conflicts] = tree.out.split(/\r?\n/).filter((line) => line !== "");
+    const lines = tree.out.split(/\r?\n/).filter((line) => line !== "");
+    let treeSha = lines[0] ?? "";
+    const conflicts = lines.slice(1);
     if (tree.status !== 0) {
       // Packages both sides added are no conflict worth a model call: the lists are joined.
       if (tree.status !== 1) return { ok: false, conflictWith: ref, partialSha: current };

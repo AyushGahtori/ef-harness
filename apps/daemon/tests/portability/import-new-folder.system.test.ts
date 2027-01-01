@@ -5,6 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "@ef-harness/test-kit";
 import { bootInProcess, type InProcess } from "../bootstrap/in-process.js";
 
+/** The portability.import and portability.export replies this test reads. */
+interface PortabilityReply {
+  readonly projectId: string;
+  readonly message: string;
+  readonly restoredTurns: number;
+  readonly project: { readonly title: string };
+  readonly chatTurns: readonly { readonly text: string }[];
+}
+
 let daemon: InProcess | null = null;
 afterEach(async () => {
   await daemon?.stop();
@@ -15,7 +24,7 @@ describe("portability.import into a new folder", () => {
   it("makes the project there and brings the conversation over once", async () => {
     daemon = await bootInProcess();
     const client = await daemon.connect();
-    const call = async (method: string, params: Record<string, unknown>): Promise<any> => client.request(method, params);
+    const call = async (method: string, params: Record<string, unknown>): Promise<PortabilityReply> => (await client.request(method, params)) as PortabilityReply;
     const target = path.join(tempDir("import-new"), "moved-app");
     const exported = {
       version: 1,

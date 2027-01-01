@@ -82,7 +82,8 @@ export function fitStoredChecks(stateDb: ProjectStateDb): number {
     const signature = signatureFor(check, knownFor(id, fields));
     const fitted = signature === null ? null : fitCheck(check, signature);
     if (fitted === null) return [];
-    const { note: _note, ...example } = fitted;
+    const example = { ...fitted };
+    delete example.note;
     return [{ op: "update" as const, id, class: "compatible" as const, fields: { ...fields, ...example } }];
   });
   // The worker reads the check in its brief, so a brief that still quotes the old one is brought in line too.

@@ -176,7 +176,6 @@ describe("a model that never answers", () => {
       await waitFor("the first coding call", 300_000, async () => (run.requests.some((request) => request.role === "worker") ? true : undefined));
       await run.call("build.stop", {}, "stop-silent-model");
       // The call in flight may be waited out (its limit is 120 s), but the run must then end and say so.
-      const asked = Date.now();
       const end = await buildEnd(run, from, 300_000);
       expect(end.status, end.message).not.toBe("completed");
       expectPlain(end.message);

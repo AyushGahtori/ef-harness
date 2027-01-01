@@ -1,6 +1,5 @@
 // covers: AREA-BROWN — brownfield attempt root is isolated from the user's repo
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { ATTEMPT_ROOT_SENTINEL } from "@ef-harness/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

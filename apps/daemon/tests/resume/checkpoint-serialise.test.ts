@@ -9,7 +9,6 @@ import {
   serialiseCheckpointWrite,
   type DevCompletedFeature,
 } from "../../src/resume/checkpoint-store.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 afterEach(() => {

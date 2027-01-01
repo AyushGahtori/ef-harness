@@ -1,8 +1,7 @@
 // covers: AREA-PLAN — wave architecture refuses duplicate feature ids
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type {
   PlanningFeatureSpec,

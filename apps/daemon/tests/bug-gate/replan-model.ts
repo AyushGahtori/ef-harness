@@ -39,9 +39,10 @@ export function replanModel(options: { readonly fail?: () => string | null } = {
       return reply({ say: "ok", tool_calls: calls });
     }
     if (role === "architect") {
-      const base = JSON.parse((goodAnswer(request) as { text: string }).text) as Record<string, any>;
+      const base = JSON.parse((goodAnswer(request) as { text: string }).text) as { feature_map?: unknown; [key: string]: unknown };
       if (!Array.isArray(base.feature_map)) return undefined;
-      const ids = (base.feature_map[0].requirements as string[]).slice().sort((a, b) => numberOf(a) - numberOf(b));
+      const firstFeature = base.feature_map[0] as { requirements: string[] };
+      const ids = firstFeature.requirements.slice().sort((a, b) => numberOf(a) - numberOf(b));
       const { features } = state.shape;
       const owner = new Map(ids.map((id, index) => [id, features[index % features.length]!]));
       base.feature_map = features.map((slug, index) => ({

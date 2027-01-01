@@ -1,6 +1,5 @@
 // covers: AREA-BOOT — daemon lifecycle: drain, idle shutdown, suspend and resume
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";

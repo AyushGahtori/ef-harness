@@ -1,6 +1,5 @@
 // covers: AREA-SWARM — swipematch replay reproduces the recorded run
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindKnowledgeGraph, openProjectStateDb } from "@ef-harness/db";

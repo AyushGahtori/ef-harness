@@ -1,4 +1,4 @@
-// covers: AREA-EXECUTION — a new app's first data file, as a real model wrote it, is not refused for its own names or for the word "todo"
+// covers: AREA-EXECUTION — a new app's first data file, as a real model wrote it, is not refused for its own names or for a marker-like word
 import { describe, expect, it } from "vitest";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { createBuildAuditRunner } from "../../src/execution/audit-blocking.js";

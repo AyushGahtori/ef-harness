@@ -1,5 +1,4 @@
 // covers: AREA-DB — auto run reuses a finished checkpoint
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeDecisionsHash, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";

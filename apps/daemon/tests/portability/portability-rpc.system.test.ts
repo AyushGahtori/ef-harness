@@ -1,6 +1,5 @@
 // covers: AREA-SHIP — portability rpc exports and imports a project
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { handleIntegratedMethod, type IntegratedDaemonContext } from "../../src/server.js";

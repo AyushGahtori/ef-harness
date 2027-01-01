@@ -1,6 +1,5 @@
 // covers: AREA-DAEMON-FEAT — cockpit inspector inbox lists items that need a human
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openProjectStateDb, GlobalBrokerDb } from "@ef-harness/db";

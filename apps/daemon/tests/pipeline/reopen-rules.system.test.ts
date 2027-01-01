@@ -85,7 +85,8 @@ describe("an erased answer is put back", () => {
       author: "architecture",
       summary: "Reopen actors.roles from architecture",
     });
-    const { basis: _basis, ...fields } = before.fields;
+    const fields = { ...before.fields };
+    delete fields.basis;
     discovery.repo.updateDecision({
       id: before.id,
       title: before.title,

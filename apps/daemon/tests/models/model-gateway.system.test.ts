@@ -1,7 +1,6 @@
 // covers: AREA-CONN — model gateway routes a role to its provider and budget
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { GlobalBrokerDb, TelemetryDb, openProjectStateDb } from "@ef-harness/db";

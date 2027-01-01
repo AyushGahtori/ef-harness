@@ -1,8 +1,5 @@
 // covers: AREA-PLAN — feature sessions open and close per feature
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ModelSessions } from "../../src/models/model-session.js";
 import { layoutToTurn } from "../../src/models/prompt-layout.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";

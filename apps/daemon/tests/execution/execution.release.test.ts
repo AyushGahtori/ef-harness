@@ -1,5 +1,5 @@
 // covers: AREA-EXEC — full execution journeys: plan gate, opencode build, agent cap, steering, worker-loop, investigations, toolbox
-import { FAKE_OPENCODE_ACP, hashOf, seedProjectWithWaveTasks } from "./execution-test-helpers.js";
+import { FAKE_OPENCODE_ACP, seedProjectWithWaveTasks } from "./execution-test-helpers.js";
 import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

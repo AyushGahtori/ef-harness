@@ -99,7 +99,7 @@ describe.each(SHAPES)("delivers, asked of the feature planner: $name", (shape) =
     const run = await plan(shape, 2);
     expect(run.result.ok).toBe(true);
     expect(run.asked).toHaveLength(2);
-    for (const id of run.items) expect(run.asked[1]).toContain(`Nothing delivers`);
+    expect(run.asked[1]).toContain("Nothing delivers");
     for (const id of run.items) expect(run.asked[1]).toContain(id);
     expect(run.asked[1]).toContain("groundwork task names the capability");
     expect(run.completed[0]!.delivers).toEqual(run.items);

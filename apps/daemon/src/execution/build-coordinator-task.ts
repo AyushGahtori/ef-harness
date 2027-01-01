@@ -737,12 +737,9 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: canRetryEmpty ? "retry" : "failed" };
     }
 
-    let { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(
-      git,
-      baseCommitSha,
-      candidateSha,
-      worktreePath,
-    );
+    const changed = readChangedWorkspaceFiles(git, baseCommitSha, candidateSha, worktreePath);
+    let { workspaceFiles, changedFiles } = changed;
+    const { diffText } = changed;
     self.emitCodedFiles(runtime, worktreePath, task.title, changedFiles);
     self.recordCandidateAndDiff(runtime.stateDb, task.taskId, attemptId, candidateSha, diffText);
 

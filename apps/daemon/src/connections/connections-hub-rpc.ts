@@ -815,7 +815,7 @@ export async function startBrowserOAuthRpc(
   let currentState = base64Url(crypto.randomBytes(16));
   let currentNonce = base64Url(crypto.randomBytes(16));
 
-  let hostIdRow = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", ["siwc_ext_agent_host_id"]) as
+  const hostIdRow = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", ["siwc_ext_agent_host_id"]) as
     | { value?: unknown }
     | undefined;
   let extAgentHostId = "";

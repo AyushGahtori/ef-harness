@@ -51,7 +51,6 @@ import { priceCall } from "../models/model-catalog.js";
 import {
   buildArchReopenQuestionCard,
   resolveArchReopenTarget,
-  summarizeIssueMessage,
 } from "./pipeline-orchestrator-reopen.js";
 import { StageStalledError, StageWatchdog, type StageWatchdogOptions } from "./stage-watchdog.js";
 import { gapsFromPlanResult, joinRepairLabels, readPlanningSpend, repairPlanning, type RepairGap } from "./planning-repair.js";
@@ -282,7 +281,8 @@ export async function executePipeline(
     }
   }
   if (productRecord) retireMatrixRecords(stateDb);
-  const { productPlan: _earlier, ...expanded } = specResult.expandedSpec;
+  const expanded = { ...specResult.expandedSpec };
+  delete expanded.productPlan;
   specResult = { ...specResult, expandedSpec: { ...expanded, ...(productRecord ? { productPlan: productRecord.plan } : {}) } };
   const specElapsedMs = Math.max(0, self.now() - startedAt);
   if (!dev.reuseSpec) activity({ stage: "spec_expansion", kind: "step", status: "done", text: "Finished expanding the product spec" });

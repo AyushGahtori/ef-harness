@@ -202,7 +202,8 @@ export async function answer(
         end: resolvedValue.length,
         quote: resolvedValue,
       };
-      const { being_checked: _checked, ...previousFields } = fresh.fields;
+      const previousFields = { ...fresh.fields };
+      delete previousFields.being_checked;
       runtime.discovery.repo.updateDecision({
         id: fresh.id,
         title: fresh.title,

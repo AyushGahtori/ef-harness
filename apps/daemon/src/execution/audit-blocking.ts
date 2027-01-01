@@ -160,7 +160,7 @@ function isFalsePositiveFinding(
   const fullText = fileTextByPath.get(normalizedPath) ?? "";
   const lineText = fullText ? (fullText.split(/\r?\n/)[finding.line - 1] ?? finding.snippet) : finding.snippet;
 
-  // Domain word "todo" in identifiers, HTML ids, imports, or JSDoc prose (not an uppercase TODO or `// todo:` directive).
+  // A lowercase marker-like word in identifiers, HTML ids, imports or JSDoc prose is not a marker. Only an uppercase marker word or a directive comment counts.
   if (finding.ruleId === "ast.marker" && /Unfinished marker "todo"/i.test(finding.message)) {
     const hasUppercaseTodo = /\bTODO\b/.test(lineText);
     const hasTodoDirective = /(?:\/\/|\/\*|<!--|#)\s*todo(?:\s*[:\-(]|\s*$)/i.test(lineText);

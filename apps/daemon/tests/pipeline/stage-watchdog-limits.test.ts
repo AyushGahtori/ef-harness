@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StageStalledError, StageWatchdog, type StageTick } from "../../src/pipeline/stage-watchdog.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 describe("StageWatchdog soft limit and heartbeat", () => {
   beforeEach(() => vi.useFakeTimers());

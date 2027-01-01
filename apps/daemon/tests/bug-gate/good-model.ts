@@ -50,13 +50,19 @@ export function goodAnswer(request: ModelRequest): { text: string } {
   return { text: "{}" };
 }
 
+/** The stage input a model request carries as its JSON turn: the requirements, and for a feature its id. */
+export interface StageInput {
+  readonly requirements: { readonly id: string; readonly trivial?: boolean }[];
+  readonly featureId: string;
+}
+
 /** The newest turn that is a whole JSON object (the stage's input). */
-export function jsonTurn(turns: readonly string[]): any {
+export function jsonTurn(turns: readonly string[]): StageInput | null {
   for (const turn of turns) {
     if (!turn.trimStart().startsWith("{")) continue;
     try {
       const parsed = JSON.parse(turn);
-      if (Array.isArray(parsed.requirements)) return parsed;
+      if (Array.isArray(parsed.requirements)) return parsed as StageInput;
     } catch {
       // Not the input turn.
     }

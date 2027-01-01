@@ -4,6 +4,13 @@ import type { ModelGateway } from "../../src/models/model-gateway.js";
 import { fixesForWorker, readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
 import { reviewBeforeTexts, reviewTasks } from "../../src/pipeline/task-review.js";
 
+/** The part of a completed feature the review reads. */
+/** The completed feature the review reads: its plan (tasks and journey) and the worker briefs. */
+type CompletedFeature = {
+  featurePlan: { tasks: { goal: string; wiringNeeds?: unknown }[]; journey: unknown[] };
+  workerBriefs: unknown[];
+};
+
 const task = (id: string, goal: string, extra: object = {}) => ({
   id, goal, writeScope: [`src/loans/${id}.ts`], files: [`src/loans/${id}.ts`], touches: ["route"], requirementIds: [], dependsOn: [], level: "Junior",
   behaviors: [goal], taskType: "leaf", integrationSlot: null, contractIds: [], entityIds: [], exports: [], consumes: [], checks: [], ...extra,
@@ -35,7 +42,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
     }),
   } as unknown as ModelGateway;
   const completedFeatures = Object.fromEntries((options.features ?? ["F-Loans"]).map((id) => [id, { completedAt: 1, featurePlan: planFor(id), sealReceipt: {}, workerBriefs: [[formId(id), {}]] }])) as never;
-  const goals = (): string[] => Object.values(completedFeatures as any).map((feature: any) => feature.featurePlan.tasks[0].goal as string);
+  const goals = (): string[] => Object.values(completedFeatures as Record<string, CompletedFeature>).map((feature) => feature.featurePlan.tasks[0]!.goal);
   const checked: string[][] = [];
   const seen: string[] = [];
   const first = { ok: true, planId: "first" } as never;
@@ -58,7 +65,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
       return { ok: true, planId: goals().join(" | ") } as never;
     },
   });
-  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, consistency: readPlanReview(stateDb).consistency, feature: (completedFeatures as any)["F-Loans"], goals: goals() };
+  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, consistency: readPlanReview(stateDb).consistency, feature: (completedFeatures as Record<string, CompletedFeature>)["F-Loans"]!, goals: goals() };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -66,7 +73,7 @@ describe("the walk through a feature's tasks", () => {
     const run = await reviewed([{ findings: [FINDING] }, { findings: [] }]);
     expect(run.asked.map((call) => call.label)).toEqual(["F-Loans · walk-through", "F-Loans · walk repair", "F-Loans · walk-through again"]);
     expect(run.seen).toEqual(["Send toolId to POST /api/loans."]);
-    expect(run.feature.featurePlan.tasks[0].wiringNeeds).toEqual(form.wiringNeeds);
+    expect(run.feature.featurePlan.tasks[0]!.wiringNeeds).toEqual(form.wiringNeeds);
     expect(run.feature.workerBriefs).toEqual([]);
     expect(run.kept).toEqual(["Send toolId to POST /api/loans."]);
     expect(run.result.planId).toContain("toolId");
@@ -283,7 +290,7 @@ describe("the walk before the task texts are written", () => {
       }),
     } as unknown as ModelGateway;
     const completedFeatures = { "F-Loans": { completedAt: 1, featurePlan: planFor("F-Loans"), sealReceipt: {}, workerBriefs: [] } } as never;
-    const goal = (): string => (completedFeatures as any)["F-Loans"].featurePlan.tasks[0].goal as string;
+    const goal = (): string => (completedFeatures as Record<string, CompletedFeature>)["F-Loans"]!.featurePlan.tasks[0]!.goal;
     const kept: string[] = [];
     const changed = await reviewBeforeTexts({
       gateway,

@@ -15,12 +15,6 @@ import { ResearchStage } from "../../src/pipeline/research-stage.js";
 import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 
-interface Outcome {
-  readonly status: string;
-  readonly stage?: string;
-  readonly reason?: string;
-}
-
 function removeQuietly(dir: string): void {
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });

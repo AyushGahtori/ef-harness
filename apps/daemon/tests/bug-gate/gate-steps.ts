@@ -18,9 +18,52 @@ export async function waitFor<T>(what: string, ms: number, read: () => Promise<T
   }
 }
 
-export const snapshot = async (run: GateRun) => ((await run.call("snapshot.get")) as any).sections;
+/** The snapshot sections the gate tests read. The tests assume these parts are present. */
+export interface GateSections {
+  readonly project: { readonly phase: string; readonly projectId?: string };
+  readonly discovery?: {
+    readonly readiness?: { readonly known?: { readonly settledTotal?: number } };
+    readonly currentCard?: { readonly status: string; readonly batchId: string; readonly questions: readonly GateQuestion[] };
+  };
+  readonly planPreview: GatePlanPreview;
+}
 
-export const planNow = (run: GateRun) => run.call("plan.get", { noWait: true }) as Promise<any>;
+/** The plan preview the plan screen shows: the product view, and the review notes. */
+export interface GatePlanPreview {
+  readonly available: boolean;
+  readonly reviewNotes?: readonly string[];
+  readonly product: {
+    readonly version1: readonly string[];
+    readonly openPoints: readonly string[];
+    readonly assumptions: readonly { readonly text: string }[];
+    readonly later: readonly { readonly title: string; readonly reason: string }[];
+    readonly changes: readonly string[];
+  };
+}
+
+export interface GateQuestion {
+  readonly questionId: string;
+  readonly optionsVersion: unknown;
+  readonly status: string;
+  readonly options: readonly { readonly id: string }[];
+}
+
+/** One task of the plan, as plan.get lists it. */
+export interface GatePlanTask {
+  readonly taskId: string;
+  readonly title: string;
+  readonly featureId: string;
+}
+
+/** The plan.get reply the gate tests read. */
+export interface GatePlanReply {
+  readonly plan: { readonly status: string; readonly error: string | null; readonly tasks: GatePlanTask[] };
+  readonly planPreview: { readonly available: boolean };
+}
+
+export const snapshot = async (run: GateRun): Promise<GateSections> => ((await run.call("snapshot.get")) as { sections: GateSections }).sections;
+
+export const planNow = (run: GateRun) => run.call("plan.get", { noWait: true }) as Promise<GatePlanReply>;
 
 export const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -42,7 +85,7 @@ export async function sendIdea(run: GateRun): Promise<{ reply?: string; error?: 
   // And one inside the app's folder, not saved in git.
   fs.writeFileSync(path.join(projectDir(run), OWN_FILE), OWN_TEXT);
   try {
-    return { reply: String(((await run.call("chat.send", { text: run.idea })) as any).reply ?? "") };
+    return { reply: String(((await run.call("chat.send", { text: run.idea })) as { reply?: string }).reply ?? "") };
   } catch (error) {
     return { error: (error as Error).message };
   }
@@ -61,11 +104,11 @@ export async function answerQuestions(run: GateRun): Promise<void> {
     const card = discovery?.currentCard;
     if (!card || card.status !== "open") break;
     if (!answeredByHand) {
-      const question = card.questions.find((item: any) => item.status === "open");
+      const question = card.questions.find((item) => item.status === "open")!;
       await run.call("discovery.answer", {
         questionId: question.questionId,
         optionsVersion: question.optionsVersion,
-        selectedOptionIds: [question.options[0].id],
+        selectedOptionIds: [question.options[0]!.id],
       });
       answeredByHand = true;
       continue;
@@ -96,9 +139,9 @@ export function planEnd(run: GateRun, ms = 120_000): Promise<PlanEnd> {
 
 /** The explicit Start build click, as the plugin does it. */
 export async function approveAndStart(run: GateRun, crew = "allow-internet"): Promise<void> {
-  const approval = (await run.call("plan.approveStart", { explicitStartBuildClick: true })) as any;
+  const approval = (await run.call("plan.approveStart", { explicitStartBuildClick: true })) as { approved: boolean };
   expect(approval.approved).toBe(true);
-  const started = (await run.call("build.start", { wait: false, crew }, `build-${String(Date.now())}`)) as any;
+  const started = (await run.call("build.start", { wait: false, crew }, `build-${String(Date.now())}`)) as { started: boolean };
   expect(started.started).toBe(true);
 }
 

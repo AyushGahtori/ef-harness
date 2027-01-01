@@ -146,16 +146,6 @@ function stringValue(node: ts.Expression | undefined): string | null {
   return null;
 }
 
-function templateRouteValue(node: ts.Expression | undefined): string | null {
-  if (!node) return null;
-  const literal = stringValue(node);
-  if (literal !== null) return literal;
-  if (ts.isTemplateExpression(node)) {
-    return node.head.text + node.templateSpans.map((span) => `/:param${span.literal.text}`).join("").replace(/\/\/:param/g, "/:param");
-  }
-  return null;
-}
-
 /** Runs the checks of `rules` on one file's text. */
 export function checkFile(file: string, text: string, rules: ReadonlySet<string>): RuleViolation[] {
   const found: RuleViolation[] = [];

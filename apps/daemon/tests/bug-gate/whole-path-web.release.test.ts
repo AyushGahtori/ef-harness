@@ -13,6 +13,25 @@ import { startRegistry } from "./web-registry.js";
 // Every checkout installs its packages, so a build takes minutes on a small computer.
 vi.setConfig({ testTimeout: 3_600_000, hookTimeout: 120_000 });
 
+/** The build.completed payload the whole-path tests read: the behaviour checks by feature, and the final audit. */
+interface BuildCompletedPayload {
+  [field: string]: unknown;
+  readonly behaviour: {
+    readonly tested: readonly { readonly featureId: string }[];
+    readonly failed: readonly { readonly featureId: string; readonly detail?: string }[];
+    readonly notTested: readonly unknown[];
+  };
+  readonly finalAudit: {
+    readonly ran: boolean;
+    readonly passed: boolean;
+    readonly reason: string;
+    readonly notChecked?: readonly string[];
+    readonly layerB: unknown;
+    readonly routesChecked: number;
+    readonly screenshots: readonly { readonly ok: boolean; readonly path: string }[];
+  };
+}
+
 let registry: Awaited<ReturnType<typeof startRegistry>>;
 beforeAll(async () => {
   registry = await startRegistry();
@@ -111,7 +130,7 @@ async function build(run: GateRun, ms = 1_500_000) {
   const from = run.events.length;
   await approveAndStart(run, "install allow-internet");
   const end = await buildEnd(run, from, ms);
-  const result = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as any;
+  const result = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as BuildCompletedPayload;
   return { from, end, result, trail: trail(run, from) };
 }
 
@@ -133,7 +152,7 @@ function expectStartedAndClickedThrough(built: Awaited<ReturnType<typeof build>>
   }
   expect(built.result.behaviour.failed, built.trail).toEqual([]);
   expect(built.result.behaviour.notTested, built.trail).toEqual([]);
-  expect(built.result.behaviour.tested.map((feature: any) => feature.featureId).sort()).toEqual(["F-Add", "F-Delete"]);
+  expect(built.result.behaviour.tested.map((feature) => feature.featureId).sort()).toEqual(["F-Add", "F-Delete"]);
 }
 
 const finishedFile = (run: GateRun, file: string): string => git(projectDir(run), "show", `harness/integration:${file}`);
@@ -186,7 +205,7 @@ describe("the whole path for an app with screens", () => {
       expect(second.result.finalAudit.passed, second.trail).toBe(true);
       expect(second.result.finalAudit.layerB, second.trail).toMatchObject({ ran: true, reason: "all routes clean" });
       expect(second.result.behaviour.failed, second.trail).toEqual([]);
-      expect(second.result.behaviour.tested.map((feature: any) => feature.featureId).sort()).toEqual(["F-Add", "F-Delete"]);
+      expect(second.result.behaviour.tested.map((feature) => feature.featureId).sort()).toEqual(["F-Add", "F-Delete"]);
       expect(`${finishedFile(run, "src/add/words.js")}${finishedFile(run, "src/add/todos.js")}`, `${offered}\n${kept}`).toContain("Add task");
       expect(finishedFile(run, "src/main.js")).toContain("textContent: footerNote()");
       expectOwnFileKept(run);
@@ -203,7 +222,7 @@ describe("the whole path for an app with screens", () => {
 
   it("does not say completed while a button does nothing, and repairs it when the model can", async () => {
     const model = webModel({ deleteBroken: true, repairs: false }, true);
-    let run = await webRun(model, PLAIN_IDEA);
+    const run = await webRun(model, PLAIN_IDEA);
     const root = path.dirname(run.workspaceDir);
     try {
       const answers = await planApp(run);
@@ -212,8 +231,8 @@ describe("the whole path for an app with screens", () => {
       const failed = await build(run);
       expect(failed.end.status, failed.trail).not.toBe("completed");
       expectPlain(failed.end.message);
-      expect(failed.result.behaviour.failed.map((feature: any) => feature.featureId), failed.trail).toEqual(["F-Delete"]);
-      expect(failed.result.behaviour.failed[0].detail).toContain("Nothing to do");
+      expect(failed.result.behaviour.failed.map((feature) => feature.featureId), failed.trail).toEqual(["F-Delete"]);
+      expect(failed.result.behaviour.failed[0]!.detail).toContain("Nothing to do");
       expect(failed.trail).toContain("build.repair_started");
       await waitFor("a stopped state", 30_000, async () => ((await snapshot(run)).project.phase === "building" ? undefined : true));
       expect((await snapshot(run)).project.phase).not.toBe("complete");
@@ -223,10 +242,10 @@ describe("the whole path for an app with screens", () => {
       // Build again with a model that can: the same clicks find it, it is repaired, and only then is the app finished.
       model.faults.repairs = true;
       const from = run.events.length;
-      const started = (await run.call("build.start", { wait: false, crew: "install allow-internet" }, `again-${String(Date.now())}`)) as any;
+      const started = (await run.call("build.start", { wait: false, crew: "install allow-internet" }, `again-${String(Date.now())}`)) as { started: boolean };
       expect(started.started).toBe(true);
       const end = await buildEnd(run, from, 1_500_000);
-      const result = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as any;
+      const result = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as BuildCompletedPayload;
       const again = { from, end, result, trail: trail(run, from) };
       expect(again.trail).toContain("build.repair_done");
       expectStartedAndClickedThrough(again);

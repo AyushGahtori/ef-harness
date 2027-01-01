@@ -1,7 +1,5 @@
 // covers: AREA-PLAN — full lifecycle simulation repairs a poisoned plan and caps research
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeOpenProjectStateDbs } from "@ef-harness/db";
 import { useTestClock } from "@ef-harness/test-kit";
@@ -273,12 +271,6 @@ describe("zero-token full lifecycle simulation", () => {
     expect(forwarded.temperature).toBeUndefined();
   });
 });
-
-function tempDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  dirs.push(dir);
-  return dir;
-}
 
 function stripeSpec(projectId: string): ExpandedSpecArtifact {
   return {

@@ -1,7 +1,5 @@
 // covers: AREA-BOOT — ready file: stale pid removed, live pid kept, malformed and missing files read as null
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isProcessAlive, readLiveReadyFile, removeStaleReadyFile } from "../../src/bootstrap/ready-file.js";
 import { readyFilePath } from "../../src/bootstrap/paths.js";

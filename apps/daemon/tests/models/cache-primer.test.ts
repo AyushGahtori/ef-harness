@@ -1,6 +1,5 @@
 // covers: AREA-CONN — a primer stores the shared prefix once, before the sibling calls, and only on per-token API routes
 import fs from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openProjectStateDb } from "@ef-harness/db";
 import { tempDir } from "@ef-harness/test-kit";
@@ -43,7 +42,7 @@ function sessionFor(gateway: SessionGateway, rolePrompt: string) {
 const result = { text: "{}", usage: { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, reasoningTokens: 0 } } as unknown as GatewayTurnResult;
 
 function gatewayWith(options: { perToken?: boolean; reject?: unknown } = {}) {
-  const completeRoleTurn = vi.fn(async (_role: GatewayRole, _input: GatewayTurnInput) => {
+  const completeRoleTurn = vi.fn(async () => {
     if (options.reject !== undefined) throw options.reject;
     return result;
   });
@@ -93,7 +92,7 @@ describe("ModelSession.primeCache", () => {
     const before = session.history().length;
     await expect(session.primeCache({ siblings: 3 })).resolves.toBe(true);
     expect(completeRoleTurn).toHaveBeenCalledTimes(1);
-    const [role, input] = completeRoleTurn.mock.calls[0]!;
+    const [role, input] = completeRoleTurn.mock.calls[0] as [GatewayRole, GatewayTurnInput];
     expect(role).toBe("taskAuthor");
     expect(input.messages).toEqual([]);
     expect(input.layout?.volatile).toEqual([]);

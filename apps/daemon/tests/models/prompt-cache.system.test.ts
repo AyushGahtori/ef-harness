@@ -1,6 +1,5 @@
 // covers: AREA-CONN — prompt cache keys and reuse
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TelemetryDb } from "@ef-harness/db";

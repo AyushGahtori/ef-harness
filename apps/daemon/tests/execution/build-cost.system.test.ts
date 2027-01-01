@@ -22,7 +22,7 @@ import { seedMultiFeatureProject } from "./execution-test-helpers.js";
 import { commit, git, initRepo, write } from "./landing-repo.js";
 
 /** The level each worker run was given, and the edit it makes. */
-const worker = vi.hoisted(() => ({ levels: [] as string[], edit: (_worktree: string): void => undefined }));
+const worker = vi.hoisted(() => ({ levels: [] as string[], edit: (() => undefined) as (worktree: string) => void }));
 vi.mock("../../src/execution/coding-run.js", async (original) => ({
   ...(await original<typeof import("../../src/execution/coding-run.js")>()),
   codingEndpoint: async () => ({ baseConnection: { model: "m" }, connection: { model: "m" }, driver: {} }),

@@ -2,7 +2,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GlobalBrokerDb } from "@ef-harness/db";
 import { TelemetryDb } from "@ef-harness/db";
 import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers";
 import {
