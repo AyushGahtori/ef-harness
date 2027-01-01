@@ -56,7 +56,7 @@ The builds ran on Linux, with a small AI model answering through a test connecti
 - Code that the AI writes runs on your PC with your rights. It is not sandboxed.
 - Your AI provider charges you for what the app uses. Treat the amounts the app shows as estimates and watch your provider's bill.
 - Your idea, answers and code are sent to the AI provider you choose. See the [privacy notice draft](docs/privacy.md).
-- While planning, EF can look up apps like yours with your AI provider's web search (with an Anthropic or OpenAI API key). Only the kind of product and common words for it are searched, never your own text. The provider charges for each search. It is on by default; turn it off with "Look things up on the web while planning" in the settings.
+- While planning, EF can look up apps like yours with your AI provider's web search (with an Anthropic or OpenAI API key). Only the kind of product and common words for it are searched, never your own text. The provider charges for each search. If your AI has no such search, EF reads Wikipedia instead, with the same words and no search fee. It is on by default; turn it off with "Look things up on the web while planning" in the settings.
 
 ## What it needs
 

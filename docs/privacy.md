@@ -23,7 +23,8 @@ statistics to the makers of EF Harness. It does send data to other companies, li
 | EF installs your app's packages | Package names and versions | The npm registry, or the registry your settings name |
 | The app looks for models | A request for the model list | models.opencode.ai |
 | The app checks for updates or shows what is new | A request for the latest release or the release notes | GitHub |
-| EF plans your app (Anthropic API key only; on unless you turn off "Look things up on the web while planning") | The kind of product and common words for its people and things, never your own text. Anthropic runs the search and charges for it | Anthropic, and the search service it uses |
+| EF plans your app (on unless you turn off "Look things up on the web while planning"), and your AI provider has a web search EF can use | The kind of product and common words for its people and things, never your own text. The provider runs the search and charges for it | That provider, and the search service it uses |
+| The same, and your AI provider has no such search | The same words | Wikipedia (en.wikipedia.org, run by the Wikimedia Foundation) |
 | A web search tool is used | The search words | A search service (Exa, Parallel or Firecrawl) |
 | You ask EF to publish your code | Your code | Your GitHub repository |
 
