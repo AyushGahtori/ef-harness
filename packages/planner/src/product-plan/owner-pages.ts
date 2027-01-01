@@ -2,7 +2,7 @@
  * Who else reaches the app. When strangers without an account and somebody who manages things use one app, the managing
  * pages ask for a password unless the owner said in so many words that they want none.
  */
-import type { ProductActor, ProductPermission, ProductPlan } from "./types.js";
+import type { ProductActor, ProductPlan } from "./types.js";
 
 const same = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
 
@@ -67,13 +67,24 @@ function withDecision(plan: ProductPlan, locked: readonly string[]): ProductPlan
   return { ...plan, assumptions: [...plan.assumptions, { text, why: "The plan did not say who manages, so EF went by what each may do", if_wrong: "Say whose pages need a password", by_code: true }] };
 }
 
-const plainQuote = (text: string): string => text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d"]/g, "").replace(/\s+/g, " ").replace(/^[\s'.,;:!?]+|[\s'.,;:!?]+$/g, "");
+/** Where a sentence ends in any script: after "." "!" "?" and a space, or right after a mark that needs none. */
+const SENTENCE_END = /(?<=[.!?])\s+|(?<=[。！？｡।॥؟۔])\s*|\n+/u;
+
+export const sentencesOf = (text: string): string[] => text.split(SENTENCE_END).map((part) => part.trim()).filter((part) => part !== "");
+
+/** Marks a copy of a sentence may drop or add: quotation marks, and what stands at either end. */
+const QUOTE_MARKS = /["“”„‟«»‹›「」『』]/gu;
+const EDGES = /^[\s'.,;:!?。、！？｡।॥؟۔،¿¡]+|[\s'.,;:!?。、！？｡।॥؟۔،]+$/gu;
+
+/** The same characters however they were typed: composed or not, full or half width, without direction marks. */
+const plainQuote = (text: string): string =>
+  text.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'").replace(QUOTE_MARKS, "").replace(/[\u200b\u200e\u200f\u061c\u2066-\u2069\ufeff]/g, "").replace(/\s+/g, " ").replace(EDGES, "");
 
 /** The owner's sentence that holds the quote word for word; undefined when they never wrote it. */
 export function quotedSentence(quote: string, said: readonly string[]): string | undefined {
   const wanted = plainQuote(quote);
   if (wanted === "") return undefined;
-  return said.flatMap((text) => text.split(/(?<=[.!?\n])/)).map((text) => text.trim()).find((sentence) => plainQuote(sentence).includes(wanted));
+  return said.flatMap(sentencesOf).find((sentence) => plainQuote(sentence).includes(wanted));
 }
 
 const entriesFor = (plan: ProductPlan, actor: string, said: readonly string[]) =>

@@ -1,5 +1,4 @@
 import { deleteOwnedFolderAsync } from "@ef-harness/db";
-import fs from "node:fs/promises";
 import path from "node:path";
 
 import { LocalBaselineTestHealthRunner } from "./baseline.js";

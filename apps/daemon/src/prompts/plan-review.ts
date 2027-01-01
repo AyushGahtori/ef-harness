@@ -18,7 +18,7 @@ Walk:
 4. A request sent twice, or whose answer is lost.
 5. These must be decided whenever the app has them; one left open is a finding:
    - how long a sign-in lasts, and how to sign out;
-   - what a person does who forgot the password;
+   - what a person does who forgot the password: they change it when signed in, whoever manages the accounts hands them a one-time reset code, and the last manager runs "npm run reset-password" (the app's starter has this command and the safe storing of codes: never a finding);
    - the format of every date and time that crosses a contract, with or without a time zone;
    - what is written to logs, and what never;
    - the first setup, and who may do it;
@@ -49,5 +49,5 @@ Example from a tool library. Task "loan-form" sends {"tool": id} to POST /api/lo
 "section" is the id of the task to change. For a step that no task does, give the id of the task closest to it.
 ${ANSWER}`;
 
-export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.3.0", text: ARCHITECTURE_WALK_TEXT });
+export const ARCHITECTURE_WALK_PROMPT = definePrompt({ id: "plan.architecture-walk", version: "1.4.0", text: ARCHITECTURE_WALK_TEXT });
 export const TASK_WALK_PROMPT = definePrompt({ id: "plan.task-walk", version: "1.5.0", text: TASK_WALK_TEXT });

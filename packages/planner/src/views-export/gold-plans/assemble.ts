@@ -188,7 +188,8 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const hasTables = entities.length > 0 && (input.masterPlan?.phase0.some((recipe) => recipe.id === "P0.2") ?? false);
-  const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule });
+  const passwords = rule !== null && entities.some((raw) => arrayOf((raw as unknown as Record<string, unknown>).columns ?? (raw as unknown as Record<string, unknown>).fields).some((column) => isRecord(column) && column.name === "password_hash"));
+  const blocks = buildingBlocks({ database: hasTables, routes: starterRoutes, sides: rule, passwords });
   // How people get from page to page, from the screens of the design. An existing repository has its own menus.
   const nav = rule === null ? null : navPlan(navScreens(active.filter((node) => node.fields.arch_role === "screen").map((node) => node.fields)), contracts);
   const menu = nav === null || rule === null ? [] : navLines(nav, menuFile(rule));

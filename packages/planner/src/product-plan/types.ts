@@ -100,7 +100,7 @@ export interface ProductDecision {
   readonly basis: string;
 }
 
-/** A fact from the web: its page was among the provider's search results. The quote is empty unless the provider cited those words. */
+/** A fact from the web: its page was among the results of the provider's search, or of Wikipedia's where the provider has none. The quote is empty unless the provider cited those words. */
 export interface ResearchFact {
   readonly claim: string;
   readonly url: string;

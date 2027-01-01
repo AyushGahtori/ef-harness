@@ -12,7 +12,8 @@ import { META_USER_DOCUMENTS } from "../discovery/discovery-existing-code.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { relativeFile } from "../steering/plan-added-feature.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
-import { CHANGE_OFFER, discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runOfferedStartCheck, runOfferedTests, runQuickChange, startOffered, testsOffered } from "./quick-change.js";
+import { CHANGE_OFFER, discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runOfferedStartCheck, runOfferedTests, runQuickChange, startOffered, testsOffered, keptTitle, undoKept, undoneAlready, undoProposed } from "./quick-change.js";
+import { chooseUndo, namesSmallFix } from "./undo-chat.js";
 
 export { META_PENDING_FEATURE };
 
@@ -27,7 +28,7 @@ const RUN_TESTS = /^(?:please )?run the tests\s*[.!]*$/i;
 const PROGRAM = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|html|vue|svelte)$/i;
 
 export type Route =
-  | { readonly kind: "keep" | "discard" | "stop" | "quick" | "drop_feature" | "build_feature" | "look" | "start_check" | "test_check" }
+  | { readonly kind: "keep" | "discard" | "stop" | "quick" | "drop_feature" | "build_feature" | "look" | "start_check" | "test_check" | "undo" }
   | { readonly kind: "feature"; readonly words: string }
   | { readonly kind: "ask"; readonly question: string };
 
@@ -101,9 +102,19 @@ export async function frontDesk(runtime: ActiveProjectRuntime, text: string, dep
   if (quickChangeRunning(runtime.projectId) && steeringRouter.isGlobalControl(words)) return { kind: "stop" };
   if (feature?.questions && NO.test(words)) return { kind: "drop_feature" };
   const unplanned = isExistingUnplanned(runtime) && deps.openCard?.() !== true;
-  if (runtime.phase !== "complete" && !unplanned) return null;
+  // "Undo" may be about a small fix, kept or only proposed, in any phase after one was made.
+  const proposed = Boolean(feature?.files) || pendingChange(runtime) !== null;
+  const undoable =
+    (proposed || keptTitle(runtime) !== null || undoneAlready(runtime)) && deps.openCard?.() !== true && (runtime.phase !== "discovering" || unplanned);
+  if (undoable && namesSmallFix(runtime, words, lastSaid(runtime))) return { kind: "undo" };
+  if (runtime.phase !== "complete" && !unplanned && !undoable) return null;
 
   const sorted = await deps.classify(runtime, text);
+  if (undoable && sorted.kind === "undo") {
+    const move = chooseUndo(runtime, words, sorted, proposed);
+    if (move) return move;
+  }
+  if (runtime.phase !== "complete" && !unplanned) return null;
   // With no model to read it, nothing can be changed either: the message goes where it always went.
   if (sorted.byWords) return null;
   if (feature?.questions && sorted.kind !== "question" && sorted.kind !== "talk") {
@@ -172,6 +183,14 @@ export async function takeRoute(runtime: ActiveProjectRuntime, text: string, rou
       return deps.build.isRunning ? "A build is running. Say yes again when it has finished." : keepChange(runtime);
     case "discard":
       return discardChange(runtime);
+    case "undo": {
+      if (pendingFeature(runtime)?.files || pendingChange(runtime)) return undoProposed(runtime);
+      // The same guard as the Undo button: nothing is touched while EF is changing code.
+      if (deps.build.isRunning || quickChangeRunning(runtime.projectId)) return "EF is changing code. Try again when it has finished.";
+      const title = keptTitle(runtime);
+      const result = undoKept(runtime);
+      return result.undone ? `Taken back the small fix "${title ?? ""}". ${result.reply}` : result.reply;
+    }
     case "start_check":
       return runOfferedStartCheck(runtime);
     case "test_check":

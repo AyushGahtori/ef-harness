@@ -106,7 +106,8 @@ function finalChecksUsed(packet: TaskContextPacket): TaskContextPacket["shared"]
 export function taskDetailHash(packet: TaskContextPacket, promptVersion: string = TASK_AUTHOR_PROMPT_VERSION): string {
   // `citable` is only the list of ids the text may name, and every new answer or change lengthens it. A stored text
   // that names an id no longer there fails its check and is written again.
-  const { upstream, downstream, citable: _citable, ...task } = packet.task;
+  const { upstream, downstream, ...rest } = packet.task;
+  const task = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== "citable"));
   const used = {
     shared: { ...packet.shared, final_checks: finalChecksUsed(packet) },
     feature: packet.feature,

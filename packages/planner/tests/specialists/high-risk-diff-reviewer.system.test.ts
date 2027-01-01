@@ -59,21 +59,6 @@ function request(overrides: Partial<HighRiskReviewRequest> = {}): HighRiskReview
   };
 }
 
-function cssDiff(): string {
-  const lines = [
-    "diff --git a/src/tokens.css b/src/tokens.css",
-    "--- a/src/tokens.css",
-    "+++ b/src/tokens.css",
-    "@@ -1,2 +1,18 @@",
-    " :root {",
-  ];
-  for (let index = 0; index < 16; index += 1) {
-    lines.push(`+  --space-${String(index)}: 4px;`);
-  }
-  lines.push(" }");
-  return lines.join("\n");
-}
-
 describe("high-risk diff reviewer wiring (system core)", () => {
   const dbs: SpecialistStateDb[] = [];
   const labs: Lab[] = [];

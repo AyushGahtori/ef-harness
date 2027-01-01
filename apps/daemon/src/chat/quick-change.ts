@@ -31,6 +31,8 @@ export const META_PENDING_CHANGE = "quick_change_pending";
 export const META_PENDING_FEATURE = "feature_route_pending";
 /** The last kept change, so that it can be undone. */
 const META_KEPT_CHANGE = "quick_change_kept";
+/** The title of a kept change that was taken out again, until another one is kept. */
+const META_UNDONE_CHANGE = "quick_change_undone";
 /** Set while the start check of a kept change is offered. */
 const META_START_OFFER = "quick_change_start_offer";
 /** Set while the tests of a kept change are offered. */
@@ -126,6 +128,7 @@ function checksFollow(runtime: ActiveProjectRuntime, from: string, to: string): 
 function rememberKept(runtime: ActiveProjectRuntime, pending: PendingChange): void {
   checksFollow(runtime, pending.base, pending.sha);
   runtime.stateDb.setMeta(META_KEPT_CHANGE, JSON.stringify(pending));
+  runtime.stateDb.setMeta(META_UNDONE_CHANGE, "");
 }
 
 function readMeta<T>(runtime: ActiveProjectRuntime, key: string): T | null {
@@ -136,6 +139,11 @@ function readMeta<T>(runtime: ActiveProjectRuntime, key: string): T | null {
     return null;
   }
 }
+
+/** The last kept change that can still be undone, from the project's database, so a restart keeps it. */
+export const keptTitle = (runtime: ActiveProjectRuntime): string | null => readMeta<PendingChange>(runtime, META_KEPT_CHANGE)?.title ?? null;
+
+export const undoneAlready = (runtime: ActiveProjectRuntime): boolean => Boolean(runtime.stateDb.getMeta(META_UNDONE_CHANGE));
 
 export interface QuickState {
   /** What a yes or no would answer now: a planned feature first, as in chat. */
@@ -168,6 +176,7 @@ export function undoKept(runtime: ActiveProjectRuntime): { readonly undone: bool
   const repo = runtime.workspaceDir;
   const done = (reply: string) => {
     runtime.stateDb.setMeta(META_KEPT_CHANGE, "");
+    runtime.stateDb.setMeta(META_UNDONE_CHANGE, kept.title);
     checksFollow(runtime, kept.sha, kept.base);
     return { undone: true, reply };
   };
@@ -228,6 +237,17 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
     ...(pending.testsUnchecked ? [`The tests have not been run. ${TEST_OFFER}`] : []),
     ...(pending.startUnchecked ? [`The start check has not been run. ${START_OFFER}`] : []),
   ].join("\n");
+}
+
+/** "Undo" about something only proposed: it is dropped, and what is still in the project is said. */
+export function undoProposed(runtime: ActiveProjectRuntime): string {
+  const plan = readMeta<{ files?: string[] }>(runtime, META_PENDING_FEATURE);
+  let reply = "Dropped the planned feature. Nothing was changed.";
+  if (plan?.files) runtime.stateDb.setMeta(META_PENDING_FEATURE, "");
+  else reply = discardChange(runtime);
+  const kept = keptTitle(runtime);
+  if (kept === null) runtime.stateDb.setMeta(META_UNDONE_CHANGE, "waiting");
+  return kept === null ? reply : `${reply} The earlier fix "${kept}" is still in; say "undo" again to take it back.`;
 }
 
 export const startOffered = (runtime: ActiveProjectRuntime): boolean => runtime.stateDb.getMeta(META_START_OFFER) === "1";
@@ -392,7 +412,6 @@ async function runChecks(
   noTests: string | null,
 ): Promise<Check[]> {
   const checks: Check[] = [];
-  const pkg = readPackage(tree);
   const missing = packagesAreMissing(tree);
   const attempt = async (name: string, has: boolean, why: string, work: () => Promise<string | null>): Promise<void> => {
     if (!has) return void checks.push({ name, failure: null, why });

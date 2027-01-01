@@ -21,9 +21,17 @@ const facts: ProductPlanFacts = {
   exclusions: ["no_payments", "no_messaging"],
 };
 
+/** The fixture with every part open to being changed into something wrong. */
+type Loose = Omit<ReturnType<typeof bakeryPlan>, "capabilities" | "permissions" | "rules"> & {
+  capabilities: { actor: string; basis: string[]; acceptance: { given: string }[]; [key: string]: unknown }[];
+  permissions: { actor: string; action: string; [key: string]: unknown }[];
+  rules: { basis: string[]; [key: string]: unknown }[];
+  [key: string]: unknown;
+};
+
 /** The problems of the fixture after one change to it. */
-function problems(change: (plan: any) => void, given: ProductPlanFacts = facts): string[] {
-  const raw = bakeryPlan();
+function problems(change: (plan: Loose) => void, given: ProductPlanFacts = facts): string[] {
+  const raw = bakeryPlan() as unknown as Loose;
   change(raw);
   return validateProductPlan(parseProductPlan(raw)!, given);
 }
@@ -73,7 +81,7 @@ describe("the checks", () => {
 
   it("3: the actor exists and may do something, and nobody without an account is asked to sign in", () => {
     has(problems((plan) => (plan.capabilities[0].actor = "guest")), /actor "guest" is not in actors/);
-    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: any) => one.actor !== "owner"))), /no permission lets the owner do it/);
+    has(problems((plan) => (plan.permissions = plan.permissions.filter((one: { actor: string }) => one.actor !== "owner"))), /no permission lets the owner do it/);
     has(problems((plan) => (plan.permissions[1].action = "sign in and place")), /permissions\[1\]: the customer has no account/);
     has(problems((plan) => (plan.capabilities[1].acceptance[0].given = "the customer is logged in")), /CAP-place-order.*no acceptance case may ask them to sign in/);
     has(problems((plan) => (plan.rules[0].text = "A customer must register before ordering.")), /no rule may ask them to sign in/);
@@ -236,7 +244,7 @@ describe("what planning reads from it", () => {
   });
 
   it("writes sources, permissions and assumptions so a person can read them", () => {
-    const changed = bakeryPlan() as any;
+    const changed = bakeryPlan() as unknown as Loose;
     changed.capabilities[0].basis = ["D1", "D2", "D3", "D4"];
     changed.rules[0].basis = ["D2"];
     changed.permissions[0] = { ...changed.permissions[0], action: "mark ready or cancelled placed orders", object: "placed or ready orders" };

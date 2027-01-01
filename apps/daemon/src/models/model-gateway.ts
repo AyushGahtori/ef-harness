@@ -87,6 +87,7 @@ import {
   WEB_SEARCH_MICRO_USD,
 } from "./model-catalog.js";
 import { WEB_LOOKUP_TOLD_SETTING } from "./web-lookup-settings.js";
+import { readWikipedia, type WikipediaReader } from "../pipeline/wikipedia.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
 import {
   THINKING_DELTA_CHAR_FLUSH,
@@ -711,7 +712,7 @@ export class ModelGateway {
   private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
   private readonly planningEffortSettings: (() => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined) | undefined;
   private readonly webLookUpSetting: (() => boolean) | undefined;
-  private webLookUpTold = false;
+  private readonly webLookUpTold = new Set<string>();
   private readonly now: () => number;
   private readonly resolveProjectSnapshot: (() => unknown) | undefined;
   private turnPictures: readonly TurnPicture[] = [];
@@ -845,12 +846,18 @@ export class ModelGateway {
     return this.webLookUpSetting?.() === false;
   }
 
-  /** True only for the first look-up ever, so the activity feed can say once that it happens. */
-  takeFirstWebLookUp(): boolean {
+  /** EF's own reading of Wikipedia, for a provider without web search. Tests never reach outside. */
+  wikipediaReader(role: GatewayRole): WikipediaReader | null {
+    return this.overrideAdapters[role] || process.env.NODE_ENV === "test" ? null : readWikipedia;
+  }
+
+  /** True only the first time for each place looked in, so the activity feed can say once that it happens. */
+  takeFirstWebLookUp(place: "provider" | "wikipedia" = "provider"): boolean {
     const broker = this.connectionsCtx?.broker;
-    if (this.webLookUpTold || broker?.getSetting(WEB_LOOKUP_TOLD_SETTING) === "true") return false;
-    this.webLookUpTold = true;
-    broker?.setSetting(WEB_LOOKUP_TOLD_SETTING, "true");
+    const key = place === "provider" ? WEB_LOOKUP_TOLD_SETTING : `${WEB_LOOKUP_TOLD_SETTING}_wikipedia`;
+    if (this.webLookUpTold.has(key) || broker?.getSetting(key) === "true") return false;
+    this.webLookUpTold.add(key);
+    broker?.setSetting(key, "true");
     return true;
   }
 

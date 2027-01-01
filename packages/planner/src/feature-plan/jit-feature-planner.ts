@@ -95,7 +95,7 @@ export class JitFeaturePlanner {
 function withProofs(document: FeaturePlanDocument, context: PlanContext): FeaturePlanDocument {
   if (document.journey === undefined) return document;
   const requirements = context.requirements.map((requirement) => ({ id: requirement.id, title: requirement.title, text: requirement.ears }));
-  return { ...document, journey: strengthenJourney(requirements, document.journey) };
+  return { ...document, journey: strengthenJourney(requirements, document.journey, { contracts: context.contracts }) };
 }
 
 function assertArchitectureReady(architecture: FeatureArchitectureConsistency, featureId: string): void {

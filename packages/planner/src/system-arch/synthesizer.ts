@@ -286,7 +286,9 @@ export class SystemArchitectureSynthesizer {
     }
     const report = await this.gate.run(this.store);
     const budget = wordBudgetViolation(skeleton);
-    return dedupe([...(budget ? [budget] : []), ...report.blocking, ...skeletonKeyViolations(skeleton)]);
+    // An existing repository keeps its own sign-in; the ready-made way back is for apps EF sets up.
+    const keys = skeletonKeyViolations(skeleton).filter((item) => input.mode !== "brownfield" || item.code !== "password_recovery_missing");
+    return dedupe([...(budget ? [budget] : []), ...report.blocking, ...keys]);
   }
 
   private async complete(

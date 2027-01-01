@@ -1,7 +1,5 @@
 // covers: AREA-PLAN — plans two features, seals checks, and compiles an acyclic wave into ProjectStateDb
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -14,38 +12,6 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-
-function tempDb(): string {
-  const root = mkdtempSync(join(tmpdir(), "ef-c37-wave-"));
-  roots.push(root);
-  return join(root, "state.db");
-}
-
-function walkCycles(edges: readonly { src: string; dst: string }[]): boolean {
-  const next = new Map<string, string[]>();
-  for (const edge of edges) {
-    const list = next.get(edge.src) ?? [];
-    list.push(edge.dst);
-    next.set(edge.src, list);
-  }
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const visit = (id: string): boolean => {
-    if (visiting.has(id)) return true;
-    if (visited.has(id)) return false;
-    visiting.add(id);
-    for (const dependency of next.get(id) ?? []) {
-      if (visit(dependency)) return true;
-    }
-    visiting.delete(id);
-    visited.add(id);
-    return false;
-  };
-  for (const id of next.keys()) {
-    if (visit(id)) return true;
-  }
-  return false;
-}
 
 describe("C37 project state wave", () => {
 

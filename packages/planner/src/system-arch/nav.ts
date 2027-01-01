@@ -3,6 +3,7 @@
  * ways in and out, and says what nobody could reach. Pure, so the plan files, the writers and the journeys agree.
  */
 import type { JourneyStep } from "../feature-plan/journey-steps.js";
+import { RECOVERS_PASSWORD } from "./password-recovery.js";
 
 export interface PageLink {
   readonly from: string;
@@ -77,7 +78,8 @@ const ONLY_ONE = /(?:OWNER|ADMIN|SETUP)_?(?:EXISTS|SET|DONE)|ALREADY_(?:SET|CONF
 const takesPassword = (contract: NavContract): boolean => PASSWORD.test(contract.request_type ?? contract.requestType ?? "");
 const creates = (contract: NavContract): boolean => takesPassword(contract) && (contract.statuses ?? []).some((status) => status.code === 201 || status.code === 409);
 const onlyOne = (contract: NavContract): boolean => creates(contract) && (contract.statuses ?? []).some((status) => ONLY_ONE.test(status.errorCode ?? status.error_code ?? ""));
-const signsIn = (contract: NavContract): boolean => takesPassword(contract) && !creates(contract);
+// The way back after a forgotten password takes one too, and is no way in.
+const signsIn = (contract: NavContract): boolean => takesPassword(contract) && !creates(contract) && !RECOVERS_PASSWORD.test(contract.route ?? "");
 
 /** Which page is the sign-in, the sign-up and the first-run setup; undefined where it cannot be told. */
 function entrancesOf(screens: readonly NavScreen[], contracts: readonly NavContract[]): { signIn?: string; signUp?: string; setup?: string } {

@@ -18,6 +18,7 @@ import {
   keepUnconcerned,
   namesTheChange,
   quotedSentence,
+  sentencesOf,
   withoutCodeWritten,
   protectManagers,
   withoutEmptyPromises,
@@ -467,7 +468,9 @@ async function asksForOpenPages(input: ProductPlanInput, stop: AbortSignal, aske
       attempt: 1,
     }));
     const answer = (response.parsed as { open_to_anyone?: unknown } | null)?.open_to_anyone;
-    return typeof answer === "boolean" ? answer : undefined;
+    // "unclear" is an answer too: the password stays, and the same words are not asked about again.
+    if (answer === "yes" || answer === true) return true;
+    return answer === "no" || answer === "unclear" || answer === false ? false : undefined;
   } catch (error) {
     stop.throwIfAborted();
     input.onLog?.("warn", "product_plan.open_pages_unanswered", describeError(error));
@@ -480,8 +483,6 @@ function forModelOf(plan: ProductPlan): ProductPlan {
   const clean = withoutCodeWritten(plan);
   return clean.access === undefined ? clean : { ...clean, access: clean.access.map(({ actor, open_by }) => ({ actor, open_by })) };
 }
-
-const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter((part) => part !== "");
 
 /** "owner_only" says too little on its own: the plan writer is given the whole sentence. */
 export function saidWhole(value: string): string {
@@ -507,9 +508,9 @@ function ownerHistory(words: string, decisions: readonly ProductDecision[], chan
   return [...said, ...more.flatMap(sentencesOf).filter((part) => !all.includes(part))];
 }
 
-/** What follows the last place the quoted words stand; everything when they stand only in a document. */
+/** What follows the first place the quoted words stand, so that no later taking back is missed; everything when they stand only in a document. */
 function writtenAfter(history: readonly string[], quote: string): string[] {
-  const at = history.findLastIndex((sentence) => quotedSentence(quote, [sentence]) !== undefined);
+  const at = history.findIndex((sentence) => quotedSentence(quote, [sentence]) !== undefined);
   return history.slice(at + 1);
 }
 

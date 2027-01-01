@@ -603,7 +603,8 @@ export function buildDesignDocumentBundle(
 
   const documents: DesignDocumentSpec[] = [];
   const root = rootPaths(plan, diagrams, taskFileOf);
-  const { tasks: _archOmittedTasks, ...archRootPaths } = root;
+  // The architecture document lists no tasks.
+  const archRootPaths = Object.fromEntries(Object.entries(root).filter(([key]) => key !== "tasks"));
   documents.push({
     id: "architecture",
     kind: "architecture",

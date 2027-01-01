@@ -1,3 +1,4 @@
+import { passwordRecoveryViolations, RECOVERS_PASSWORD } from "./password-recovery.js";
 import { type ArchitectureViolation, type MissingKeyCode, type SystemSkeleton, violation } from "./types.js";
 
 /** The WP14 keys a new plan must carry. The key names are the architect's JSON keys. */
@@ -49,7 +50,7 @@ export function skeletonKeyViolations(skeleton: SystemSkeleton): ArchitectureVio
         ]),
       ),
   );
-  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...firstRowViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton), ...onceViolations(skeleton), ...limitViolations(skeleton)];
+  return [...missing, ...calls, ...accountViolations(skeleton), ...signInViolations(skeleton), ...passwordRecoveryViolations(skeleton), ...firstRowViolations(skeleton), ...methodViolations(skeleton), ...statusViolations(skeleton), ...onceViolations(skeleton), ...limitViolations(skeleton)];
 }
 
 const SIGN_IN_PAGE = /^\/(?:[\w-]+\/)?(?:log-?in|sign-?in)$/i;
@@ -59,7 +60,9 @@ const MAKES_ACCOUNT = /sign-?up|register|set-?up|invit|first (?:visit|start|run)
 function accountViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
   const page = (skeleton.screens ?? []).find((screen) => SIGN_IN_PAGE.test(screen.route));
   if (page === undefined || !/password/i.test(JSON.stringify([skeleton.auth, page]))) return [];
-  const made = MAKES_ACCOUNT.test(JSON.stringify([skeleton.screens, skeleton.contracts, skeleton.routes]));
+  // "Set a new password" on the way back in makes no account.
+  const others = (items: readonly unknown[]): unknown[] => items.filter((item) => !RECOVERS_PASSWORD.test(JSON.stringify(item)));
+  const made = MAKES_ACCOUNT.test(JSON.stringify([others(skeleton.screens ?? []), others(skeleton.contracts), others(skeleton.routes)]));
   if (made || skeleton.env_manifest.some((item) => /PASSWORD/i.test(item.name))) return [];
   return [
     violation(
@@ -251,5 +254,5 @@ function limitViolations(skeleton: SystemSkeleton): ArchitectureViolation[] {
 
 /** True for the codes a run is never failed on: the architect may still omit them after repair. */
 export function isSoftKeyCode(code: string): boolean {
-  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "first_row_missing" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "feature_too_small" || code === "decision_unweighed" || code === "risk_missing" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
+  return code === "idempotency_not_stored" || code === "field_limit_missing" || code === "route_status_disagrees" || code === "session_not_kept" || code === "first_row_missing" || code === "protected_routes_unchecked" || code === "protected_read_open" || code === "route_method_disagrees" || code === "account_never_created" || code === "password_recovery_missing" || code === "pages_unreachable" || code === "unasked_by_itself" || code === "feature_too_small" || code === "decision_unweighed" || code === "risk_missing" || code === "missing_product" || code === "missing_quality_targets" || code === "missing_screens" || code === "missing_operations" || code === "missing_open_questions";
 }

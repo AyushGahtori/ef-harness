@@ -47,14 +47,17 @@ const SIDES = {
   next: 'Browser and server: a file that starts with "use client", and what it imports, runs in the browser: no node: module, database or secret in it (type imports are fine).',
 };
 
+const PASSWORDS = `Passwords (src/db/password.ts, there already: build no other hashing or reset): hashPassword(password) is what goes into password_hash; verifyPassword(password, storedHashOrNull) checks a sign-in, also call it with null when there is no such account and answer the same. A sign-in table has expires_at and the account's id. changePassword(db, { table, accountId, currentPassword, newPassword, nowUtc }) answers "changed", "wrong", "too_short" or "too_many" and ends every sign-in of the account, so the handler then signs the person in anew. createResetCode(db, table, accountId, nowUtc) is only for a signed-in manager of accounts: the page shows the code and the link /reset-password?code=<code> once, and neither is logged. resetPassword(db, { code, newPassword, nowUtc }) answers "changed", "invalid" (one answer for every bad code) or "too_short".`;
+
 /** Said to the architect, who plans before a stack is fixed. */
 export const STARTER_HAS =
-  `already there (a new TypeScript app on Node starts with these): one database, opened by getDatabase() in db/app.sqlite; the router; the one error shape of every answer; the setup code of a hosted app; a limit on writes anyone may send (${SAVE_LIMIT_WORDS}, then 429 ${SAVE_LIMIT_CODE}, never on reading; say these numbers wherever too many requests are mentioned). Design no component, contract, rule or feature whose work is only to provide one of these.`;
+  `already there (a new TypeScript app on Node starts with these): one database, opened by getDatabase() in db/app.sqlite; the router; the one error shape of every answer; the setup code of a hosted app; a limit on writes anyone may send (${SAVE_LIMIT_WORDS}, then 429 ${SAVE_LIMIT_CODE}, never on reading; say these numbers wherever too many requests are mentioned); and, where a table has a password_hash column, storing and checking passwords, one-time reset codes and the command "npm run reset-password". Design no component, contract, rule or feature whose work is only to provide one of these.`;
 
 /** The lines the architecture, the planners, the task author and the workers all get. */
-export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null; readonly saveLimit?: boolean }): string[] {
+export function buildingBlocks(has: { readonly database: boolean; readonly routes: boolean; readonly sides?: "vite" | "next" | null; readonly saveLimit?: boolean; readonly passwords?: boolean }): string[] {
   return [
     ...(has.sides ? [SIDES[has.sides]] : []),
+    ...(has.passwords ? [PASSWORDS] : []),
     ...(has.database
       ? ['Database (src/db/database.ts): getDatabase() is the one open database, in db/app.sqlite or the file DATABASE_FILE names, so no task chooses where data is kept. A route handler calls it and passes it to stores and services, which take it as their first parameter. A test opens its own with openDatabase(":memory:").']
       : []),

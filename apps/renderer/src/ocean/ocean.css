@@ -63,7 +63,7 @@
 [data-theme="light"] .ef-dash-body:has(.ef-empty-page:not([data-compact])) .ef-reef-edge { --ef-kelp-opacity: 1; }
 
 /* Beside the chat the cards fill the whole width, so the kelp stands behind them: only a hint of it. */
-@container efd (max-width: 760px) {
+@container efd (max-width: 1000px) {
   .ef-reef-edge { --ef-kelp-opacity: 0.12; }
   [data-theme="light"] .ef-reef-edge { --ef-kelp-opacity: 0.3; }
 }

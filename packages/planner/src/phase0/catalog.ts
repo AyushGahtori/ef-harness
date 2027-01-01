@@ -2,6 +2,7 @@ import { DATABASE_MODULE } from "./worker.js";
 import { isUiProjectKind, normalizeProjectKind } from "@ef-harness/shared-contracts";
 
 import { filesForTask } from "./foundation-files.js";
+import { PASSWORD_FILES } from "./password-files.js";
 import { Phase0Error } from "./errors.js";
 import { scopesOverlap } from "./scope.js";
 import type { Phase0Capabilities, Phase0Plan, Phase0Recipe, Phase0SelectionInput, ProjectKind } from "./types.js";
@@ -89,7 +90,7 @@ function omissionReason(id: string, projectKind: ProjectKind, capabilities: Phas
 function recipeFor(id: string, projectKind: ProjectKind, stackOverview?: string): Phase0Recipe {
   const files = filesForTask(id, projectKind, stackOverview);
   // The planned tables bring one more file (see worker.ts); a plan without tables has none.
-  const extra = id === "P0.1" ? ["pnpm-lock.yaml"] : id === "P0.2" ? [DATABASE_MODULE] : [];
+  const extra = id === "P0.1" ? ["pnpm-lock.yaml"] : id === "P0.2" ? [DATABASE_MODULE, ...Object.keys(PASSWORD_FILES)] : [];
   const writeScope = [...Object.keys(files), ...extra];
   if (writeScope.length === 0) {
     throw new Phase0Error("phase0_order", `No foundation files for ${id}`);

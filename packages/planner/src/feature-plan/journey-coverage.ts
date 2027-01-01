@@ -4,7 +4,7 @@
  * "It works, but wrongly" is only seen when the journey does a thing and then looks at the result: a tick that is
  * still there after a reload, a deleted row that is gone while the others stay, a search that leaves something out.
  */
-import type { JourneyStep } from "./journey-steps.js";
+import { MOST_STEPS, type JourneyStep } from "./journey-steps.js";
 import type { ContractInput } from "./types.js";
 
 export type Behaviour = "create" | "change" | "delete" | "tick" | "filter" | "search" | "sort" | "signIn" | "signOut" | "option" | "control";
@@ -228,7 +228,7 @@ export function journeyGaps(requirements: readonly CoverageRequirement[], steps:
  * Adds the proofs that follow from the journey's own steps, so no model is asked again. Only what cannot fail on a
  * correct app is added: a second look where the requirements say the data is kept.
  */
-export function strengthenJourney(requirements: readonly CoverageRequirement[], steps: readonly JourneyStep[], options: CoverageOptions = {}): JourneyStep[] {
+export function strengthenJourney(requirements: readonly CoverageRequirement[], steps: readonly JourneyStep[], options: CoverageOptions & { readonly contracts?: readonly ContractInput[] } = {}): JourneyStep[] {
   const out = [...steps];
   if (out.length === 0) return out;
   const all = requirements.map(textOf).join(" ");
@@ -264,10 +264,64 @@ export function strengthenJourney(requirements: readonly CoverageRequirement[], 
       break;
     }
   }
-  return out;
+  // Last, because it changes the password: the proofs above still belong to what the journey did itself.
+  return [...out, ...passwordSteps(steps, options.contracts ?? [])];
 }
 
 const SIGN_IN = /\/(?:log-?in|sign-?in)$/i;
+const PASSWORD_SIGN_IN = /\/(?:log-?in|sign-?in|sessions?)$/i;
+
+const jsonObject = (value: string | undefined): Record<string, unknown> | null => {
+  try {
+    const parsed: unknown = JSON.parse(value ?? "");
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+const codesOf = (contract: ContractInput, from: number, to: number): number[] => (contract.statuses ?? []).map((status) => status.code).filter((code) => code >= from && code < to && code !== 429);
+
+/**
+ * The way back after a forgotten password, really tried where the journey itself shows a password that works: change it,
+ * find the old one refused and the new one taken. And a reset code nobody made is refused. Built only from the journey's
+ * own sign-in request and the contracts' own field names and statuses; where one of them is not clear, nothing is added.
+ */
+export function passwordSteps(steps: readonly JourneyStep[], contracts: readonly ContractInput[]): JourneyStep[] {
+  const writes = contracts.filter((contract) => /^(?:POST|PUT|PATCH)$/i.test(contract.method ?? "") && !/[:{]/.test(contract.route));
+  const called = (route: string): boolean => steps.some((step) => step.do === "request" && samePath(route, step.path));
+  const added: JourneyStep[] = [];
+  const send = (contract: ContractInput, body: Record<string, unknown>, status: number): void => {
+    added.push({ do: "request", method: contract.method!.toUpperCase(), path: contract.route, body: JSON.stringify(body) }, { do: "expectStatus", status });
+  };
+
+  const change = writes.find((contract) => /\bcurrentPassword\b/.test(contract.requestType ?? "") && /\bnewPassword\b/.test(contract.requestType ?? ""));
+  const signIn = change === undefined ? undefined : writes.find((contract) => contract !== change && PASSWORD_SIGN_IN.test(contract.route) && /\bpassword\b/.test(contract.requestType ?? ""));
+  const done = change === undefined ? [] : codesOf(change, 200, 300);
+  if (change !== undefined && signIn !== undefined && done.length === 1 && !called(change.route)) {
+    // The last sign-in the journey itself expects to work.
+    for (let index = steps.length - 2; index >= 0; index -= 1) {
+      const step = steps[index]!;
+      const next = steps[index + 1]!;
+      if (step.do !== "request" || !samePath(signIn.route, step.path) || next.do !== "expectStatus" || next.status >= 300) continue;
+      const body = jsonObject(step.body);
+      const refused = codesOf(signIn, 400, 500);
+      const password = body?.["password"];
+      if (body === null || typeof password !== "string" || !refused.includes(401)) break;
+      const changed = `${password}-changed`;
+      send(signIn, body, next.status);
+      send(change, { currentPassword: password, newPassword: changed, ...(/\bconfirm\w*Password\b/.test(change.requestType ?? "") ? { confirmPassword: changed } : {}) }, done[0]!);
+      send(signIn, body, 401);
+      send(signIn, { ...body, password: changed }, next.status);
+      break;
+    }
+  }
+
+  const redeem = writes.find((contract) => /reset|recover|forgot/i.test(contract.route) && /\bcode\b/.test(contract.requestType ?? "") && /\bnewPassword\b/.test(contract.requestType ?? ""));
+  const bad = redeem === undefined ? [] : codesOf(redeem, 400, 500);
+  if (redeem !== undefined && bad.length === 1 && !called(redeem.route)) send(redeem, { code: "AAAAA-AAAAA-AAAAA-AAAAA", newPassword: "not-a-real-password-1" }, bad[0]!);
+
+  return steps.length === 0 || steps.length + added.length > MOST_STEPS ? [] : added;
+}
 /** A class or a workout has "sessions" too: that is a sign-in only under an auth path, or with a password. */
 const SESSION = /\/sessions?$/i;
 const AUTH_PATH = /\/auth[\w-]*\//i;

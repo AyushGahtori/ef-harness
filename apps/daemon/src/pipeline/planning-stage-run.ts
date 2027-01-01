@@ -416,7 +416,7 @@ export async function run(
   const pageNav = sides === null ? null : navPlan(navScreens([...screensByFeature.values()].flat()), input.contracts ?? []);
   const blocks = [
     // A router from before the save limit does not have it.
-    ...buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides, saveLimit: !databaseExists || (starterRoutes && fs.readFileSync(path.join(self.workspaceDir, ROUTER_MODULE), "utf8").includes("tooManySaves")) }),
+    ...buildingBlocks({ database: !existing && (input.entities?.length ?? 0) > 0, routes: starterRoutes, sides, passwords: !existing && (!databaseExists || fs.existsSync(path.join(self.workspaceDir, "src/db/password.ts"))) && (input.entities ?? []).some((entity) => entity.columns?.some((column) => column.name === "password_hash")), saveLimit: !databaseExists || (starterRoutes && fs.readFileSync(path.join(self.workspaceDir, ROUTER_MODULE), "utf8").includes("tooManySaves")) }),
     ...(pageNav === null || sides === null ? [] : navLines(pageNav, menuFile(sides))),
   ];
   const factsWithBlocks = { ...architectureFacts, conventions: [...architectureFacts.conventions, ...blocks] };

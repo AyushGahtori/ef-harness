@@ -1,20 +1,5 @@
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { bindKnowledgeGraph, openProjectStateDb } from "@ef-harness/db";
-import { parseDataEnvelope, responseText } from "../../../mcp-server/src/index.js";
-import type { AttemptMcpServer, CallToolResult } from "../../../mcp-server/src/index.js";
-import { createWorld } from "../../../mcp-server/tests/support.js";
-import {
-  InMemorySearchReadStore,
-  InMemoryTelemetryStore,
-  KbPullToolHandlers,
-  PullReadAnalyticsRecorder,
-  projectStateFtsRepo,
-} from "../../src/rule-matching/index.js";
 import {
   BROWNFIELD_CONVENTION_TOKEN_CAP,
   KnowledgePacketSlicer,

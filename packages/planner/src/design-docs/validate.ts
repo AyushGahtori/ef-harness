@@ -255,8 +255,8 @@ export function validateDesignDocument(
   const outsideOpenQuestions = withoutSection(markdown, openQuestionsHeading)
     .replace(/\]\([^)]*\)/g, "]()")
     .replace(/`[^`]*`/g, "``");
-  // Match real placeholder tokens ("TBD", "TODO:", "[TODO]", "TODO -") without falsely rejecting
-  // domain terms like "TODO app", hyphenated identifiers like "todo-server", or markdown task links.
+  // Match real placeholder marks (the usual "decide later" and "still to be done" ones, with their colon, bracket or
+  // dash) without falsely rejecting the same word as a domain term, in a hyphenated name or in a markdown task link.
   if (/\bTBD\b|\bTODO(?:\s*[:(\[]|\s+-)|\[TODO\]/i.test(outsideOpenQuestions)) {
     problems.push("the document leaves a TODO/TBD outside the open-questions section");
   }

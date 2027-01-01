@@ -1,5 +1,4 @@
 // covers: AREA-WORKTREE — a miss populates the worktree, a refill fills the pool to the slot cap, and the next checkout is a hit
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

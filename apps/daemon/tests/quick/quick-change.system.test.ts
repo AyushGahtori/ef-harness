@@ -139,7 +139,14 @@ async function existing(answers: Answer[], sorted: Record<string, unknown>, plan
   };
   const commits = () => Number(run("rev-list", "--count", "HEAD"));
   const page = () => fs.readFileSync(path.join(folder, "src", "button.js"), "utf8");
-  return { say, run, commits, page, folder, runtime, build, modelCalls: () => asked.length + coder.calls.length };
+  /** EF closed and opened again: only what is on disk is left. */
+  const reopen = async () => {
+    manager.close();
+    const again = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
+    closers.push(() => again.close());
+    return again.openProject({ workspaceDir: folder });
+  };
+  return { say, run, commits, page, folder, runtime, build, deps, reopen, modelCalls: () => asked.length + coder.calls.length };
 }
 
 /** Only Windows has the guard that runs an app's tests without asking. Elsewhere the person says yes first. */
@@ -393,6 +400,111 @@ describe("a small change to an existing project (B14)", () => {
     expect(await app.say("yes")).toContain("Nothing was changed.");
     expect(app.page()).toBe("mine\n");
     expect(app.commits()).toBe(1);
+  });
+});
+
+describe('"undo" typed in chat for a small fix', () => {
+  /** A finished app with one kept fix. The model sorts every later message as `sorted` says. */
+  async function kept() {
+    const sorted: Record<string, unknown> = { kind: "change", small: true };
+    const app = await existing([editButton("Store")], sorted);
+    allowWhereNoGuard(app);
+    await app.say("change the button text to Store");
+    const keep = async () => void (await app.say("yes"));
+    const undo = () => {
+      delete sorted.small;
+      sorted.kind = "undo";
+    };
+    return { ...app, sorted, keep, undo };
+  }
+  const task = (app: Awaited<ReturnType<typeof kept>>, id: string, title: string, state: string): void => {
+    const db = app.runtime.stateDb.writer;
+    db.run("INSERT OR IGNORE INTO change_sets(id, rev, origin, author, created_at, summary) VALUES ('c', 900, 'chat', 'steering', 1, 's')");
+    db.run("INSERT INTO nodes (id, kind, title, text, fields, status, version, content_hash, created_rev, updated_rev, change_set) VALUES (?, 'task', ?, '', '{}', 'active', 1, 'h', 1, 1, 'c')", [id, title]);
+    db.run("INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, 'f', ?, 'L1', 1, 0, 1)", [id, state]);
+  };
+
+  it("takes the last fix out, says which, and a second undo takes nothing else", async () => {
+    const app = await kept();
+    await app.keep();
+    app.undo();
+    const reply = await app.say("take it back");
+    expect(reply).toContain('Taken back the small fix "change the button text to Store".');
+    expect(app.page()).toBe(PAGE);
+    expect(app.commits()).toBe(3);
+    expect(await app.say("undo")).toContain("The last small fix is already taken back.");
+    expect(app.commits()).toBe(3);
+  });
+
+  it("drops a fix that is only proposed", async () => {
+    const app = await kept();
+    app.undo();
+    expect(await app.say("undo that")).toBe("Thrown away. Your project is as it was.");
+    expect(quickState(app.runtime).waiting).toBeNull();
+    expect(app.commits()).toBe(1);
+    expect(await app.say("undo")).toContain("already taken back");
+  });
+
+  it("leaves a named feature to the usual road", async () => {
+    const app = await kept();
+    await app.keep();
+    task(app, "task-1", "Daily reminders", "ACCEPTED");
+    // With planned work the app is no longer "unplanned"; it is a finished one.
+    vi.spyOn(app.runtime, "phase", "get").mockReturnValue("complete");
+    app.undo();
+    app.sorted.targets = ["task-1"];
+    for (const words of ["undo the reminders", "remove the daily reminders feature"]) {
+      expect(await frontDesk(app.runtime, words, app.deps)).not.toEqual({ kind: "undo" });
+    }
+    expect(app.commits()).toBe(2);
+    // Said alone it is the fix, whatever the model guessed it was about.
+    expect(await frontDesk(app.runtime, "undo", app.deps)).toEqual({ kind: "undo" });
+  });
+
+  it("asks when it could be either, and waits for the answer", async () => {
+    const app = await kept();
+    await app.keep();
+    task(app, "task-steer-1", "Add a countdown timer", "READY");
+    vi.spyOn(app.runtime, "phase", "get").mockReturnValue("complete");
+    app.undo();
+    const asked = await app.say("undo that");
+    expect(asked).toContain('the last small fix ("change the button text to Store") or "Add a countdown timer"?');
+    expect(app.commits()).toBe(2);
+    expect(await app.say("undo the small fix")).toContain("Taken back the small fix");
+    expect(app.page()).toBe(PAGE);
+  });
+
+  it("does not guess at words that match nothing", async () => {
+    const app = await kept();
+    await app.keep();
+    app.undo();
+    expect(await app.say("undo the dark mode")).toContain('Do you mean the last small fix ("change the button text to Store")?');
+    expect(app.commits()).toBe(2);
+    expect(await app.say("annule ça")).toContain("Taken back the small fix");
+  });
+
+  it("shows the refusal as it is, and does nothing while a build runs", async () => {
+    const app = await kept();
+    await app.keep();
+    app.undo();
+    vi.spyOn(app.build, "isRunning", "get").mockReturnValue(true);
+    expect(await app.say("undo")).toBe("EF is changing code. Try again when it has finished.");
+    expect(app.commits()).toBe(2);
+    vi.restoreAllMocks();
+    fs.writeFileSync(path.join(app.folder, "src", "button.js"), "mine\n");
+    expect(await app.say("undo")).toBe("You have edits of your own in the same files. Commit or move them, then try again. Nothing was changed.");
+    expect(app.page()).toBe("mine\n");
+  });
+
+  it("still works after EF was closed and opened again", async () => {
+    const app = await kept();
+    await app.keep();
+    app.undo();
+    const runtime = await app.reopen();
+    const route = await frontDesk(runtime, "undo the last change", app.deps);
+    expect(route).toEqual({ kind: "undo" });
+    expect(await takeRoute(runtime, "undo the last change", route!, app.deps)).toContain("Taken back the small fix");
+    expect(app.page()).toBe(PAGE);
   });
 });
 

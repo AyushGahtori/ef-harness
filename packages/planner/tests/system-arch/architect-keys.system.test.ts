@@ -12,6 +12,23 @@ import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js"
 import { renderArchitectureMd } from "../../src/views-export/gold-plans/render-architecture-md.js";
 import { kitchenInput, kitchenJson } from "./kitchen-fixture.js";
 
+/** The architect's raw answer, as the tests reshape it before it is read. */
+interface RawList extends Record<string, unknown> {
+  id?: string;
+}
+interface Raw {
+  entities: RawList[];
+  contracts: RawList[];
+  feature_map: RawList[];
+  env_manifest: RawList[];
+  screens: RawList[];
+  routes: RawList[];
+  rules: unknown[];
+  conventions: unknown[];
+  auth: { session: string; model: string };
+  [key: string]: unknown;
+}
+
 const NOW = 1_700_000_000_000;
 const NOT_DECIDED = "Not decided yet — see open questions.";
 const WP14_CODES = ["missing_product", "missing_quality_targets", "missing_screens", "missing_operations", "missing_open_questions"];
@@ -156,14 +173,14 @@ describe("a password page needs a way to make the first account", () => {
 });
 
 describe("a sign-in needs a place for its sessions, and routes that refuse strangers", () => {
-  const skeletonWith = (change: (raw: any) => void): string[] => {
+  const skeletonWith = (change: (raw: Raw) => void): string[] => {
     const raw = JSON.parse(kitchenJson());
     change(raw);
     const parsed = parseArchitectOutput(JSON.stringify(raw));
     if (parsed.kind !== "skeleton") throw new Error("the draft did not parse");
     return skeletonKeyViolations(parsed.skeleton).map((item) => item.code);
   };
-  const signIn = (raw: any): void => {
+  const signIn = (raw: Raw): void => {
     raw.contracts.push({ ...raw.contracts[0], id: "contract:sign-in", method: "POST", route: "/api/login", statuses: [] });
     raw.auth.session = "A cookie.";
     raw.rules = [];

@@ -1,7 +1,6 @@
 // covers: AREA-WORKTREE — deletes a leftover removing tree when the workspace starts, and leaves a sibling folder outside it untouched
 import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { GitWorkspace } from "../../src/sequential-runner/git-workspace.js";

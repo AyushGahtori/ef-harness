@@ -22,7 +22,7 @@ export type JourneyStep =
   | { readonly do: "expectExit"; readonly code: number };
 
 /** Proving what a feature does takes a second look after each thing done. */
-const MAX_STEPS = 60;
+export const MOST_STEPS = 60;
 const MAX_FILE_CHARS = 20_000;
 /** A plain file name: nothing written for a command leaves its own folder. */
 const FILE_NAME = /^(?!\.\.?$)[\w.-]{1,80}$/;
@@ -117,7 +117,7 @@ function stepOf(value: unknown): JourneyStep | null {
  * nothing, so it is dropped whole and the feature is reported as not behaviour-tested.
  */
 export function parseJourneySteps(value: unknown): JourneyStep[] {
-  if (!Array.isArray(value) || value.length > MAX_STEPS) return [];
+  if (!Array.isArray(value) || value.length > MOST_STEPS) return [];
   const steps = value.map(stepOf);
   if (steps.some((step) => step === null)) return [];
   const all = steps as JourneyStep[];

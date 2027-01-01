@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EARLIER_API_ENTRY, filesForTask } from "./foundation-files.js";
 import { ENVELOPE_MODULE, ENVELOPE_SOURCE, ROUTER_MODULE, ROUTER_SOURCE, SERVER_SOURCE } from "./handlers.js";
+import { keepsPasswords, PASSWORD_FILES, PASSWORD_MODULE, PASSWORD_README, RESET_COMMAND } from "./password-files.js";
 import type { Phase0TaskWorker, TaskExecution, TaskExecutionContext } from "./ports.js";
 
 const PLANNED_TABLE = /^CREATE TABLE IF NOT EXISTS (\w+) \($/gm;
@@ -53,6 +54,7 @@ export function plannedDatabaseFiles(repoPath: string): Readonly<Record<string, 
     "db/schema.sql": sql,
     "db/migrations/0001_up.sql": sql,
     [DATABASE_MODULE]: DATABASE_SOURCE,
+    ...(keepsPasswords(sql) ? PASSWORD_FILES : {}),
     "db/migrations/0001_down.sql": `PRAGMA foreign_keys = OFF;\n${down.map((name) => `DROP TABLE IF EXISTS ${name};\n`).join("")}`,
   };
 }
@@ -66,6 +68,17 @@ export function renewedStarterFiles(serverSource: string): Readonly<Record<strin
   return { "src/server.ts": SERVER_SOURCE, [ROUTER_MODULE]: ROUTER_SOURCE, [ENVELOPE_MODULE]: ENVELOPE_SOURCE };
 }
 
+/** The command and the lines about it, in the first files of an app that keeps passwords. */
+function passwordAdditions(repoPath: string, files: Readonly<Record<string, string>>): Record<string, string> {
+  if (plannedDatabaseFiles(repoPath)?.[PASSWORD_MODULE] === undefined) return {};
+  const out: Record<string, string> = {};
+  const manifest = JSON.parse(files["package.json"]!) as { scripts: Record<string, string> };
+  manifest.scripts["reset-password"] = RESET_COMMAND;
+  out["package.json"] = `${JSON.stringify(manifest, null, 2)}\n`;
+  if (files["README.md"] !== undefined) out["README.md"] = files["README.md"] + PASSWORD_README;
+  return out;
+}
+
 export class DefaultPhase0Worker implements Phase0TaskWorker {
   constructor(private readonly stackOverview?: string) {}
 
@@ -74,6 +87,7 @@ export class DefaultPhase0Worker implements Phase0TaskWorker {
     // A README somebody wrote stays; only EF's empty first one is replaced.
     const readme = path.join(context.repoPath, "README.md");
     if (fs.existsSync(readme) && !/^# (?:Project|harness integration)\s*$/.test(fs.readFileSync(readme, "utf8"))) delete files["README.md"];
+    if (context.task.id === "P0.1") Object.assign(files, passwordAdditions(context.repoPath, files));
     return {
       files: {
         ...files,

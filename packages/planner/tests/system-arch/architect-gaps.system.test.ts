@@ -6,17 +6,34 @@ import { skeletonDraft } from "../../src/system-arch/persist-skeleton.js";
 import type { SystemSkeleton } from "../../src/system-arch/types.js";
 import { kitchenJson } from "./kitchen-fixture.js";
 
-function parsed(change: (raw: Record<string, any>) => void): SystemSkeleton {
-  const raw = JSON.parse(kitchenJson()) as Record<string, any>;
+/** The architect's raw answer, as the tests reshape it before it is read. */
+interface RawList extends Record<string, unknown> {
+  id?: string;
+}
+interface Raw {
+  entities: RawList[];
+  contracts: RawList[];
+  feature_map: RawList[];
+  env_manifest: RawList[];
+  screens: RawList[];
+  routes: RawList[];
+  rules: unknown[];
+  conventions: unknown[];
+  auth: { session: string; model: string };
+  [key: string]: unknown;
+}
+
+function parsed(change: (raw: Raw) => void): SystemSkeleton {
+  const raw = JSON.parse(kitchenJson()) as Raw;
   change(raw);
   const result = parseArchitectOutput(JSON.stringify(raw));
   if (result.kind !== "skeleton") throw new Error(JSON.stringify(result).slice(0, 500));
   return result.skeleton;
 }
-const codes = (change: (raw: Record<string, any>) => void): string[] => skeletonKeyViolations(parsed(change)).map((item) => item.code);
+const codes = (change: (raw: Raw) => void): string[] => skeletonKeyViolations(parsed(change)).map((item) => item.code);
 
 /** A small to-do app: one table and one way to add to it. */
-const todo = (raw: Record<string, any>, request: string, title: Record<string, unknown>, more: Record<string, unknown>[] = []): void => {
+const todo = (raw: Raw, request: string, title: Record<string, unknown>, more: Record<string, unknown>[] = []): void => {
   const owner = raw.feature_map[0].id as string;
   raw.entities.push({
     id: "entity:Todo", table: "todos", owner, relations: [],

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { packageManagerEnv } from "@ef-harness/sandbox";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { installStage } from "../../src/sequential-runner/dependency-population.js";
 
 /** Writes what it can see; run both as a package's install script and as the project's `.pnpmfile.cjs`. */

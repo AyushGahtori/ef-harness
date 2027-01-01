@@ -23,8 +23,7 @@ function withoutContracts(skeleton: SystemSkeleton, gone: ReadonlySet<string>): 
             ...flow,
             steps: flow.steps.map((step) => {
               if (step.contract === undefined || keep(step.contract)) return step;
-              const { contract: _gone, ...rest } = step;
-              return rest;
+              return Object.fromEntries(Object.entries(step).filter(([key]) => key !== "contract")) as Omit<typeof step, "contract">;
             }),
           })),
         }
