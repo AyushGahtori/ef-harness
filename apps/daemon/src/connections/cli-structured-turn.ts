@@ -1174,6 +1174,8 @@ async function executeSingleAttempt(
       });
 
       // Deliver prompt cleanly via stdin so Windows 8191-char command-line limits never apply (W1)
+      // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the "close" handler reports it.
+      child.stdin?.on("error", () => undefined);
       try {
         child.stdin?.write(stdinText, "utf8");
         child.stdin?.end();

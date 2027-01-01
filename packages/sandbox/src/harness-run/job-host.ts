@@ -143,6 +143,8 @@ class NestedCommandJob implements CommandJob {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the run's result reports the exit.
+    child.stdin?.on("error", () => undefined);
     let abortSent = false;
     const sendAbort = (reason: string): void => {
       if (abortSent) return;

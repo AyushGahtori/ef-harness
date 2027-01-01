@@ -434,6 +434,8 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     child.stderr.on("data", (chunk: string) => {
       this.stderr = (this.stderr + chunk).slice(-4_000);
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; "exit" below rejects what was asked.
+    child.stdin.on("error", () => undefined);
     child.on("exit", () => {
       // Fails only the requests written to this attempt. A killed child exits later and must not reject a newer attempt.
       for (const [id, pending] of this.pending) {

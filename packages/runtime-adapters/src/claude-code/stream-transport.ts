@@ -77,6 +77,8 @@ export class ClaudeStreamJsonTransport {
       cwd: input.plan.cwd,
       env: input.plan.env,
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the exit handler reports it.
+    child.stdin?.on("error", () => undefined);
     const live: LiveProcess = {
       sessionId: input.sessionId,
       child,

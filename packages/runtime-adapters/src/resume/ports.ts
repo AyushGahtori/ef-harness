@@ -86,6 +86,8 @@ export class OsChildProcesses implements ChildProcessPort {
     if (child.pid === undefined) {
       throw new ResumeError("spawn", "Wrapped child process did not receive a pid");
     }
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; isAlive() reports the exit.
+    child.stdin?.on("error", () => undefined);
     this.live.set(child.pid, child);
     return { pid: child.pid };
   }

@@ -25,6 +25,8 @@ export class LiveCliTransport {
     child.once("error", (error) => {
       this.failAll(error instanceof Error ? error.message : "live CLI failed");
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; "exit" below rejects what was asked.
+    child.stdin?.on("error", () => undefined);
     child.once("exit", () => {
       this.failAll("live CLI exited");
     });

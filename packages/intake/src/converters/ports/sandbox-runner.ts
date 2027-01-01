@@ -51,6 +51,8 @@ export class NodeSandboxRunner implements SandboxRunner {
     child.stderr?.on("data", (chunk: string) => {
       stderr += chunk;
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the exit code reports it.
+    child.stdin?.on("error", () => undefined);
     const exited = new Promise<number>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (code) => resolve(code ?? 1));

@@ -129,6 +129,8 @@ export function createNodeSpawner(): ProcessSpawner {
       child.stderr.on("data", (chunk: string) => {
         if (stderr.length < 1_000_000) stderr += chunk;
       });
+      // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; "close" below reports the exit.
+      child.stdin.on("error", () => undefined);
       const onAbort = (): void => {
         child.kill();
       };

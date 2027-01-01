@@ -72,6 +72,8 @@ class WindowsSecurityHost {
     unrefStream(child.stdin);
     unrefStream(child.stdout);
     unrefStream(child.stderr);
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the call it belongs to is rejected by its own callback.
+    child.stdin.on("error", () => undefined);
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
@@ -94,8 +96,14 @@ class WindowsSecurityHost {
         }
         hostBox.host.onLine(line);
       });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
       child.once("exit", (code) => {
         clearTimeout(timer);
+        // Ended after it had started: the next call starts a new one.
+        if (hostBox.host) forgetHost(hostBox.host);
         if (!hostBox.host) reject(new Error(`Windows pipe ACL host exited ${code ?? 0}: ${stderr}`));
       });
     });
@@ -174,6 +182,16 @@ class WindowsSecurityHost {
 }
 
 let hostPromise: Promise<WindowsSecurityHost> | undefined;
+
+function forgetHost(host: WindowsSecurityHost): void {
+  const current = hostPromise;
+  void current?.then(
+    (held) => {
+      if (held === host && hostPromise === current) hostPromise = undefined;
+    },
+    () => undefined,
+  );
+}
 
 /**
  * Test seam (no production caller). Replaces the PowerShell-backed security host with a fake so fast tests never start

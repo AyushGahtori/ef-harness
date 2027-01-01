@@ -66,6 +66,8 @@ export class AcpConnection {
     stderr.on("data", (chunk: string) => {
       this.stderrText = `${this.stderrText}${chunk}`.slice(-65_536);
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; "exit" below rejects what was asked.
+    child.stdin.on("error", () => undefined);
     child.on("exit", () => {
       this.rejectAll(new OpenCodeAdapterError("protocol", "The engine ACP connection exited"));
     });

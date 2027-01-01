@@ -46,6 +46,8 @@ export class StdioJsonRpcPeer {
     this.proc.stdout.on("data", (chunk: Buffer | string) => {
       this.onStdout(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; onExit below rejects what was asked.
+    this.proc.stdin.on("error", () => undefined);
     this.proc.onExit(() => {
       this.closed = true;
       const error = new CodexRuntimeError("process_exit", "codex process exited");

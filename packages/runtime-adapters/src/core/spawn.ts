@@ -58,6 +58,8 @@ function spawnInsideJobGate(request: ForeignSpawnRequest): ForeignProcess {
     child.kill();
     throw new SupervisionError("spawn_failed", `Failed to spawn ${request.command}`);
   }
+  // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; whoever supervises it sees the exit.
+  child.stdin?.on("error", () => undefined);
   let released = false;
   return withRelease(child, () => {
     if (released) return;

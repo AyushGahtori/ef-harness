@@ -72,6 +72,8 @@ export class LocalGenericAcpAdapter {
     await this.job.prepare();
     const child = this.spawner(request);
     this.child = child;
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the exit rejects what was asked.
+    child.stdin?.on("error", () => undefined);
     await this.job.attach(child);
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");

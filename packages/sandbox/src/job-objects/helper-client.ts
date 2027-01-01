@@ -91,6 +91,8 @@ export class Win32HelperClient {
     child.stderr.on("data", (chunk: string) => {
       this.stderr = `${this.stderr}${chunk}`.slice(-8000);
     });
+    // A write to a program that has just ended fails here too. Unheard, that error would end the whole backend; the request it belongs to is rejected by its own callback.
+    child.stdin.on("error", () => undefined);
     child.on("error", (error) => {
       this.fail(error);
     });
