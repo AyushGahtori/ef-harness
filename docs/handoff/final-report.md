@@ -148,7 +148,7 @@ correct apps broken. So about one fault in fourteen of these kinds can still sli
 - For a to-do list for one person, and for a shop open to anyone, EF suggested user accounts, which is more than such an app needs.
 - "Undo" in chat does not undo a small fix you already kept. The button in EF Center does.
 - If EF cannot tell who manages an app, no page gets a password. The plan says so before you build.
-- "No password wanted" is only understood in English and German. In other languages the password stays.
+- "No password wanted" was only understood in English and German; since `ef72a490` in every language.
 - There is no way back in after a forgotten owner password, except with access to the computer the app runs on.
 - With this test model EF found no real web sources for its feature research.
 - The first start after an install or update is slower: about 2.6 seconds until EF's backend answers, then about 0.8 to 1 on GitHub's

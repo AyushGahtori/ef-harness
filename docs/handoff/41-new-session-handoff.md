@@ -106,35 +106,39 @@ cumulative.
 Code: `apps/daemon/src/connections/cli-antigravity-policy.ts` (warning, stop rules), `cli-command-catalog.ts`,
 `cli-structured-turn.ts`, `apps/daemon/src/execution/antigravity-{build,job}.ts`.
 
-### 4. Cute ocean theme (approved idea, pictures of two screens shown, waiting for the owner's answer)
+### 4. Cute ocean theme: done
 
-The Reef is the style guide: pixel art, round creatures with helmets, soft glows, coral, bubbles, one sign and colour
-per state. See `docs/plans/REEF-SWARM-SPEC.md`, `docs/plans/owner/EF_BRAND_PLAN.md` (Inko and the Deep Sea theme) and
-`apps/renderer/src/swarm`.
+`f627488c`. Opening screen that wakes up (`opencode/packages/desktop/src/renderer/startup/splash*`), a sleeping creature on
+empty pages, the Reef's characters for finished, failed and "needs you", sea floor around EF Center, Board and Office, small
+touches on progress bars (`apps/renderer/src/ocean/`). Chat, code and settings are unchanged. The app's own "Reduce motion"
+setting now reaches EF Center. All 13 steps of the walk through the real desktop app passed with it (Linux).
 
-- Opening screen: a little sea creature wakes up while EF connects.
-- Empty pages: a sleepy creature and one short line.
-- Finished, failed and "needs you" messages: the Reef's characters and signs, always with the same meaning.
-- EF Center, Board and Office: the same colours, with coral and bubbles around the edges.
-- Buttons and progress bars: small touches, like bubbles when something finishes.
+### 5. Later: done as far as the cloud allows
 
-Chat, code and settings text stay plain and easy to read. Animations stay light and respect reduced motion. Show the
-owner pictures of one or two screens before changing the rest.
+| Work | State |
+|---|---|
+| Undo in chat for a kept quick fix; "no password wanted" in every language; password reset in generated apps; research through Wikipedia when the AI has no web search | `ef72a490` |
+| Final audit | 68 of 71 broken apps caught, 0 of 26 good ones called broken (`41c2dfd8`). The other three break something their plan never asks for, so a real plan gives nothing to check against |
+| Lint | `npx eslint .` finds nothing (was 513) |
+| Low guard | Other attempts and EF's own processes are closed to it, proven on Windows (run 53153033872) |
+| A helper program that ends while EF writes to it | No longer ends the backend (`a1d1fb03`) |
 
-### 5. Later
+Not proven, or open:
 
-- About 513 lint issues; final audit score 66 of 71.
-- Undo in chat for a kept quick fix; "no password wanted" is understood only in English and German; no password reset in
-  generated apps; research without web search.
-- The low guard's gaps: `AppData\LocalLow` and other attempts' work folders stay writable; a guarded process can end
-  other programs of the same user (reasoned, not measured).
+- **Password reset:** no built app was run with the new screens by a real model. If sign-in joins a plan later, only the two
+  files arrive, not the npm script and the README lines. Projects that exist already get neither.
+- **Wikipedia research:** works against the real site (`wikipedia-live.yml`); for unusual kinds of app the finds are so-so.
+- **Guards** (`spikes/windows-sandbox/REPORT.md`): `AppData\LocalLow` stays writable (closing it needs a lasting change in the
+  user's own Windows profile: the owner decides); guarded code can end the user's other programs; under the strict guard it
+  can delete, not change, files in another attempt's folder.
 - The real cache rate with a paid API. The owner said DeepSeek cannot be used for now.
 - One live build that ends green with a real AI, in the real app.
 
 ### Only the owner can do
 
 Installer certificate, `[owner name]` and `[contact address]` in `docs/privacy.md`, a decision on the Copilot sign-in
-(it uses another app's identity, against GitHub's terms), personal paths in the git history, and the merge to `main`.
+(it uses another app's identity, against GitHub's terms), personal paths in the git history, the merge to `main`, a new
+replay baseline (see 1), and `AppData\LocalLow` (see 5).
 
 ## How to work
 
