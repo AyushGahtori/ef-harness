@@ -17,6 +17,9 @@ import { InMemoryLocalTracer, TelemetryDb } from "../../src/harness-run/telemetr
 import { TierCRestrictedTokenProvider } from "../../src/tier-c-d-selector/tier-c-provider.js";
 import { WorktreeIsolationSelector } from "../../src/worktree-isolation/selector.js";
 
+// The guard's PATH does not hold it.
+const POWERSHELL = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
 const roots: string[] = [];
 
 afterAll(() => {
@@ -104,7 +107,7 @@ describe.skipIf(process.platform !== "win32")("the low guard", () => {
         `attempt('temp', () => fs.writeFileSync(${JSON.stringify(path.join(`${other}`, "..", `${path.basename(other)}.tmp-probe`))}, 'x'));`,
         "const ask = \"Add-Type -Namespace W -Name K -MemberDefinition '[DllImport(\\\"kernel32.dll\\\")] public static extern System.IntPtr OpenProcess(uint a, bool b, int c);';\"",
         `  + "foreach ($p in ${String(process.pid)}, ${String(bystander.pid)}) { 'END ' + $p + ' ' + ([W.K]::OpenProcess(1, $false, $p) -ne 0) }";`,
-        "const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ask, 'utf16le').toString('base64')], { encoding: 'utf8' });",
+        `const r = spawnSync(${JSON.stringify(POWERSHELL)}, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ask, 'utf16le').toString('base64')], { encoding: 'utf8' });`,
         "if (r.error) throw r.error;",
         "console.log(r.stdout + r.stderr);",
       ].join("\n");
@@ -137,7 +140,9 @@ describe.skipIf(process.platform !== "win32")("the low guard", () => {
         expect(result.exitCode, output).toBe(0);
         expect(result.guard, output).toBe("low");
         expect(output).toContain("DID own");
-        for (const name of ["write", "change", "delete", "temp"]) expect(output).toContain(`REFUSED ${name} EPERM`);
+        for (const name of ["write", "change", "temp"]) expect(output).toContain(`REFUSED ${name} EPERM`);
+        // The code differs by Windows version here. That the file is still there and whole is checked below.
+        expect(output).toContain("REFUSED delete ");
         expect(output).toContain(`END ${String(process.pid)} False`);
         expect(output).toContain(`END ${String(bystander.pid)} True`);
       }
