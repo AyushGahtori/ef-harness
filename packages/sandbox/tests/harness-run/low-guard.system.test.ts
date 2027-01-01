@@ -99,6 +99,9 @@ describe.skipIf(process.platform !== "win32")("the low guard", () => {
       [
         "const fs = require('node:fs');",
         "const { spawnSync } = require('node:child_process');",
+        // The strict guard, which is tried first, stops here with EPERM: what follows is asked of the low guard only.
+        "const first = spawnSync(process.execPath, ['-v'], { encoding: 'utf8' });",
+        "if (first.error) throw first.error;",
         "const attempt = (name, act) => { try { act(); console.log('DID ' + name); } catch (error) { console.log('REFUSED ' + name + ' ' + error.code); } };",
         "attempt('own', () => { fs.writeFileSync('own.txt', 'x'); fs.renameSync('own.txt', 'own2.txt'); fs.unlinkSync('own2.txt'); });",
         `attempt('write', () => fs.writeFileSync(${JSON.stringify(path.join(other, "planted.txt"))}, 'x'));`,
