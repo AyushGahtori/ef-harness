@@ -67,11 +67,10 @@ login. Two leftovers of the ban do not touch the app: `packages/providers/src/po
 connection's own guard against starting another program.
 
 **Green.** Full run 53047063605 on `f4986db2`: 22 of 23 jobs passed, start 617 ms. The one failure was a missing step: the
-`release` group did not patch the upstream copy. With it, run 53049547155 on `359f42af` passed that part, 153 of 153. No
-single run has all 23 green yet. Three release tests are skipped there: they need a real model or record a run by hand.
+`release` group did not patch the upstream copy. With it, run 53049547155 on `359f42af` passed that part, 153 of 153.  Three release tests are skipped there: they need a real model or record a run by hand.
 "50 workers DB write" (p99 88 ms once, limit 50) has not come back in two runs; its cause is not proven.
 
-Three more full runs on 1 January 2027: 53154139532 (21 of 23), 53159935987 (21 of 23), 53184061422 (22 of 23, start 596 ms).
+**All 23 jobs green in one run: 53187530220 on `893d892b`, 1 January 2027, start 598 ms.** Before it, the same day: 53154139532 (21 of 23), 53159935987 (21 of 23), 53184061422 (22 of 23, start 596 ms).
 What they found is fixed: a backend stopped by a helper that ends while EF writes to it, a constant lost in a clean-up, and
 the project setup, which started git 213 times in the slowest test and now 124 times.
 
