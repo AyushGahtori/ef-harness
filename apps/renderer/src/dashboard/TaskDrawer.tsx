@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
-import { formatElapsed } from "@ef-harness/shared-contracts/activity-text.js";
+import { formatElapsed } from "@ef-harness/shared-contracts";
 import { ActionButton } from "./ActionButton.js";
 import { boardModel, laneLabel } from "./board-cards.js";
 import type { DashboardCommand } from "../shell/commands.js";

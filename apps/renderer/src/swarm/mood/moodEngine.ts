@@ -1,4 +1,4 @@
-import { SWARM_PHASES } from "@ef-harness/shared-contracts/swarm-events.js";
+import { SWARM_PHASES } from "@ef-harness/shared-contracts";
 import { budgetView, displayStatus, liveWorkers } from "../store/selectors.js";
 import type { SwarmModel } from "../store/model.js";
 

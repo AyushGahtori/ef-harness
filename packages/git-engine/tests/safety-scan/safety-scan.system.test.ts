@@ -1,6 +1,5 @@
 // covers: AREA-WORKTREE — allows placeholder env examples and blocks real env files and live keys
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

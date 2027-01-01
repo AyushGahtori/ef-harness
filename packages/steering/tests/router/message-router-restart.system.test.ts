@@ -7,7 +7,6 @@ import {
   cleanupRouters,
   openRouters,
   tempDirs,
-  focus,
   harness,
   seedKitchen,
   message,

@@ -1,11 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SandboxTierSelector, type SandboxTierProvider } from "@ef-harness/sandbox";
 import { FeatureUndoEngine } from "../../src/undo/engine.js";
-import { HistoryRewriteError } from "../../src/undo/errors.js";
 import { GitRepo, renderTrailers } from "../../src/undo/git.js";
 
 // Cheap git for this file: skip the system and global config files and the automatic housekeeping. Identity comes from GitRepo.

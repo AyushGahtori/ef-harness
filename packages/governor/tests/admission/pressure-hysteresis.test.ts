@@ -58,7 +58,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("absorbs a 3 second RAM spike with zero flapping transitions", async () => {
-    let clock = useTestClock(0);
+    const clock = useTestClock(0);
     const provider = new SyntheticTelemetryProvider();
     provider.setFrom(0, orangeRam);
     provider.setFrom(3_000, greenRam);
@@ -82,7 +82,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("stays ORANGE when headroom returns for only 15s and then dips again", async () => {
-    let clock = useTestClock(0);
+    const clock = useTestClock(0);
     const provider = new SyntheticTelemetryProvider();
     provider.setFrom(0, orangeRam);
     const machine = new PressureHysteresisStateMachine(provider);
@@ -121,7 +121,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("jumps to RED in 0s on LowMemoryResourceNotification", () => {
-    let clock = useTestClock(4_000);
+    useTestClock(4_000);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     machine.observe(0, greenRam);
     const shift = machine.observe(
@@ -145,7 +145,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("jumps to RED in 0s when a drive drops under 2 GB", () => {
-    let clock = useTestClock(2_500);
+    useTestClock(2_500);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     const shift = machine.observe(
       Date.now(),
@@ -160,7 +160,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("does not treat a sub-4% RAM reading as an instant emergency", () => {
-    let clock = useTestClock();
+    useTestClock();
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     machine.observe(0, redRam);
     expect(machine.observe(3_000, redRam)).toBeNull();

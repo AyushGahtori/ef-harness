@@ -21,7 +21,7 @@ app already shows ("fault-specific"), so the report needs the `base` cases among
 
 | Variable | Meaning |
 | --- | --- |
-| `EF_BENCH_FILTER` | `base`, `harmless`, `dev`, `held_back`, `new`, `outcome` or `all`; commas join them |
+| `EF_BENCH_FILTER` | `base`, `harmless`, `dev`, `held_back`, `new`, `outcome`, `choice` or `all`; commas join them |
 | `EF_BENCH_IDS` | comma-separated case ids, to rerun a few |
 | `EF_BENCH_JOURNEYS` | `planned` uses `planned-journeys.ts`: what the planner is now asked to write, not measured with a model |
 | `EF_BENCH_OUT` | where the report goes, without `--update` |
@@ -37,5 +37,7 @@ app already shows ("fault-specific"), so the report needs the `base` cases among
   only then tune.
 - The planner is not measured: each app carries a written plan. A check the planner would never write is not tested.
 - `outcome` is the "it works, but wrongly" group (`variants-outcome.ts`): 12 broken apps and 6 correct ones.
+- `choice` (`variants-choice.ts`): a choice between views that cannot be made, and a discount that raises the total, each
+  with correct apps beside it. The report counts these under the new cases.
 - With `EF_BENCH_JOURNEYS=planned` the journeys were written by hand from fixed templates, one per kind of behaviour.
   They show what the checks catch when the planner writes such journeys, not that a model does.

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
-import * as apiKeys from "@ef-harness/providers/api-keys/index.js";
+import { TelemetryDb } from "@ef-harness/db";
+import { openProjectStateDb } from "@ef-harness/db";
+import { apiKeys } from "@ef-harness/providers";
 import type { UsageReceiptRow } from "@ef-harness/shared-contracts";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { readUsageReceiptRows } from "../../src/connections/usage-and-keys.js";
@@ -20,7 +20,7 @@ import {
 import { ModelSessions, type SessionGateway } from "../../src/models/model-session.js";
 import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../../src/models/model-session-store.js";
 import { TokenLedger, promptTokensOf } from "../../src/models/token-ledger.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 const closers: Array<() => Promise<void> | void> = [];

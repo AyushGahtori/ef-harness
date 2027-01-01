@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
-import * as apiKeys from "@ef-harness/providers/api-keys/index.js";
+import { TelemetryDb } from "@ef-harness/db";
+import { apiKeys } from "@ef-harness/providers";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
 import { insertUsageReceipts, loadUsageLedger } from "../../src/connections/usage-and-keys.js";
 import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION, isDeepSeekPeak, repriceStaleDeepSeekReceipts } from "../../src/models/model-gateway.js";
 import { isDeepSeekOffPeakUtc } from "../../src/models/task-model-policy.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];

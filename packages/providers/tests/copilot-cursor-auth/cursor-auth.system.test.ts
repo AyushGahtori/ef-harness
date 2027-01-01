@@ -21,7 +21,6 @@ import {
   ScriptedCursor,
   openCopilotStores,
 } from "./fakes.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const FORTY_EIGHT_HOURS = 48 * 60 * 60 * 1000;
 

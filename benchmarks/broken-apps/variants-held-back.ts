@@ -96,7 +96,7 @@ export const HELD_BACK_VARIANTS: readonly BenchmarkVariant[] = [
     category: "blank-page",
     title: "App component returns null, rendering a blank page with zero errors",
     userImpact: "Page loads with HTTP 200 and zero JS errors, but shows an empty white screen.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "src/App.tsx": `export function App() {\n  return null;\n}\n`,
       },

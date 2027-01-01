@@ -1,18 +1,11 @@
 // covers: AREA-IPC — session token store: per-user pipe name, token replacement on daemon start
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  LocalSecretRedactor,
   SessionTokenStore,
-  createRedactingLogger,
-  currentUserSid,
-  readFileAccessSddl,
   sanitizeUserName,
-  securityTrustees,
-  timingSafeTokenEqual,
   userPipePath,
   warmWindowsSecurity,
 } from "../../src/transport/index.js";

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { useTestClock, type TestClock } from "@ef-harness/test-kit/clock.js";
+import { useTestClock, type TestClock } from "@ef-harness/test-kit";
 import type { BackendState } from "../src/rpc.js";
 import type { EfPluginConfig } from "../src/server/config.js";
 import { BackendUnavailableError, classifyLaunchError, DaemonSupervisor } from "../src/server/harnessd/supervisor.js";

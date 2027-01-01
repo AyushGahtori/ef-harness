@@ -1,9 +1,9 @@
 // covers: AREA-BROWN — quarantined tests round-trip through state.db
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
+import { openProjectStateDb } from "@ef-harness/db";
 import { StateQuarantinedTestsStore } from "../../src/brownfield/baseline-test-health.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

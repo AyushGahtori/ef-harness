@@ -2,7 +2,6 @@
 import net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedPipeClient, testPipePath } from "../../src/transport/index.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const rejections: unknown[] = [];
 const onRejection = (reason: unknown): void => {

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { READ_ME, START_CMD, START_SCRIPT, START_SH } from "@ef-harness/planner";
 import { execGit } from "../../src/execution/git-exec.js";
 import { renewAppFiles } from "../../src/execution/project-setup.js";

@@ -3,7 +3,7 @@
 // the session token, and the shutdown receipt and settle helpers. Nothing spawns.
 import fs from "node:fs";
 import path from "node:path";
-import type { InProcessDaemonOptions } from "../../../../packages/test-kit/src/daemon.js";
+import type { InProcessDaemonOptions } from "@ef-harness/test-kit";
 import type { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import type { ModelGateway } from "../../src/models/model-gateway.js";
 import type { TierAvailabilityProbe } from "@ef-harness/sandbox";
@@ -46,7 +46,7 @@ const FAR_AWAY_MS = 3_600_000;
 export async function bootInProcess(options: InProcessOptions = {}): Promise<InProcess> {
   const [{ inProcessDaemon }, { ensureDaemonBundle }] = await Promise.all([
     import("@ef-harness/test-kit"),
-    import("../../../../packages/test-kit/src/daemon-bundle.js"),
+    import("@ef-harness/test-kit"),
   ]);
   await ensureDaemonBundle();
   const kit = await inProcessDaemon({

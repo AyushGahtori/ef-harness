@@ -18,7 +18,6 @@ import {
   scanRedFlagRadar,
   stage0GlobToRegExp,
 } from "../../src/index.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const roots: string[] = [];
 

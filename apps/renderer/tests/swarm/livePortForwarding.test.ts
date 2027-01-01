@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JSON_RPC_CHANNEL } from "@ef-harness/ipc/transport/constants.js";
+import { JSON_RPC_CHANNEL } from "@ef-harness/ipc";
 import { LivePreloadPort, type FramePort } from "../../src/app/live-port.js";
 import { createLiveSwarmTransport } from "../../src/swarm/liveSwarmTransport.js";
 import { PROJECT } from "./fixtures.js";

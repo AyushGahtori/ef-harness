@@ -71,7 +71,7 @@ function StageGlyph({ state }: { readonly state: StageStep["state"] }) {
 export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }: NowPanelProps) {
   const projectId = view.projectInfo?.projectId ?? "";
   const [now, setNow] = useState(() => Date.now());
-  const model = nowModel(view, now);
+  const model = nowModel(view);
 
   // Spend is read again whenever the run moves to another stage.
   useEffect(() => {

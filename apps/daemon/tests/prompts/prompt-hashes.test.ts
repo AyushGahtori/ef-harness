@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { promptHashTable } from "@ef-harness/shared-contracts/prompts/prompt-entry.js";
+import { promptHashTable } from "@ef-harness/shared-contracts";
 import { DAEMON_PROMPTS, promptVersionOf } from "../../src/prompts/registry.js";
 import { ROLE_PROMPT_ENTRIES } from "../../src/prompts/role-prompts.js";
 

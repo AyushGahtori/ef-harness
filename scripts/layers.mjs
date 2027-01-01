@@ -83,9 +83,10 @@ export const DAG_RANK = {
   desktop: 30,
   renderer: 31,
   spikes: 32,
-  benchmarks: 33,
-  e2e: 34,
-  "opencode-plugin": 35,
+  e2e: 33,
+  "opencode-plugin": 34,
+  // The broken-apps benchmark reads the summary the plugin writes, so it stands above it. Nothing imports benchmarks.
+  benchmarks: 35,
   // The test tooling. Test files of any package may import it; src files may not (see TEST_ONLY_PACKAGES).
   "test-kit": 36,
 };

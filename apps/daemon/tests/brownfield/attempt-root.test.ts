@@ -2,10 +2,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ATTEMPT_ROOT_SENTINEL } from "@ef-harness/sandbox/attempt-folder/constants.js";
+import { ATTEMPT_ROOT_SENTINEL } from "@ef-harness/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensureBrownfieldAttemptRoot } from "../../src/brownfield/baseline-test-health.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 let base: string;
 

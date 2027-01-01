@@ -17,8 +17,7 @@ import {
   type CardDraft,
   type InboxCard,
 } from "../../src/cockpit/inbox/types.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
-import { repoRoot } from "@ef-harness/test-kit";
+import { useTestClock } from "@ef-harness/test-kit";
 
 function provenance(label = "Provenance"): CardDraft["provenance"] {
   return { label, href: "ef://provenance/source" };

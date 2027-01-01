@@ -3,12 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
+import { TelemetryDb } from "@ef-harness/db";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { conversationLineageKey, waveLineageKey, defaultLineageKey } from "../../src/models/cache-policy.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { createGatewayCacheHarness, type GatewayCacheHarness } from "../replay/gateway-cache-harness.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const harnesses: GatewayCacheHarness[] = [];
 const dirs: string[] = [];

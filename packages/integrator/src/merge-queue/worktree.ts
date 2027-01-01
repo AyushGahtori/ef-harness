@@ -1,6 +1,6 @@
 import { deleteOwnedFolder } from "@ef-harness/db";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { attemptLayout, checkoutAttemptFolder, disposeAttemptFolder } from "@ef-harness/sandbox";

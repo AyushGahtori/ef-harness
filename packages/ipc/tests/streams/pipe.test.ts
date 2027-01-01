@@ -588,6 +588,7 @@ describe("named-pipe artifact streaming", () => {
       );
       const codec = new StreamFrameCodec();
       const answered = new Promise<void>((resolve, reject) => {
+        probe.once("error", reject);
         probe.on("data", (chunk: Buffer) => {
           for (const event of codec.push(chunk)) {
             if (event.kind !== "frame" || event.channel !== 0) continue;

@@ -17,7 +17,6 @@ import {
   type BrowserRunSnapshot,
   type ReproOutcome,
 } from "../../src/localization/index.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const REGRESSION_FP = "REGRESSION_SUM_MISMATCH";
 const SYNTAX_FP = "SYNTAX_ERROR_UNRELATED";

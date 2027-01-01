@@ -2,7 +2,7 @@ import {
   decodeSwarmEvent,
   SWARM_EVENTS_SINCE_MAX_LIMIT,
   type SwarmEventsSinceResult,
-} from "@ef-harness/shared-contracts/swarm-events.js";
+} from "@ef-harness/shared-contracts";
 import type { ReducibleEnvelope } from "./store/model.js";
 import type { SwarmStore } from "./store/swarmStore.js";
 

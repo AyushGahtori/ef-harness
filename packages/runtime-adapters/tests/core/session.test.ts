@@ -11,7 +11,6 @@ import {
   LocalSandboxTierSelector,
   LocalSessionProcessCap,
   LocalSignedProviderPolicy,
-  PidTrackingJobSupervisor,
   SupervisedAgentRuntime,
   WrappedVsStrippedModeSelector,
   assertAgentRuntimeAdapter,
@@ -55,16 +54,6 @@ function spec(root: string, extra: Partial<SessionStartSpec> = {}): SessionStart
     brief: "implement orders",
     ...extra,
   };
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "EPERM") return true;
-    return false;
-  }
 }
 
 describe("supervised runtime", () => {

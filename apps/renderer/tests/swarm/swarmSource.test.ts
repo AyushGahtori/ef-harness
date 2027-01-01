@@ -5,7 +5,7 @@ import {
   type SwarmEventEnvelope,
   type SwarmEventsSinceResult,
   type SwarmEventsSinceSkipped,
-} from "@ef-harness/shared-contracts/swarm-events.js";
+} from "@ef-harness/shared-contracts";
 import { createSwarmStore, type SwarmStore } from "../../src/swarm/store/swarmStore.js";
 import {
   envelopeFromLive,

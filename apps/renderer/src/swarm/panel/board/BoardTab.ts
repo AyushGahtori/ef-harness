@@ -1,6 +1,6 @@
 import { createElement as h, useState } from "react";
 import { partyLabel } from "../../store/words.js";
-import { SWARM_PHASES } from "@ef-harness/shared-contracts/swarm-events.js";
+import { SWARM_PHASES } from "@ef-harness/shared-contracts";
 import type { BoardEntry, SwarmModel, WorkerRecord } from "../../store/model.js";
 import {
   ALL_BOARD_FILTER,

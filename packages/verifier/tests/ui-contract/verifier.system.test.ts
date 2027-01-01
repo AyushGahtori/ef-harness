@@ -13,7 +13,6 @@ import {
   type PwBrowser,
 } from "../../src/ui-contract/index.js";
 import { startFixtureServer, type FixtureServer } from "./fixture-server.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 class MemoryCas implements CasBlobStorePort {
   readonly records: {

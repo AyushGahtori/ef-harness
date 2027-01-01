@@ -1,5 +1,5 @@
 // covers: AREA-EXEC — allowance pacing throttles scheduler admissions on 429
-import { ThreePoolCapacityScheduler } from "@ef-harness/governor/capacity-pools/scheduler.js";
+import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import { describe, expect, it } from "vitest";
 import { DaemonAllowancePacingBridge } from "../../src/execution/allowance-pacing-bridge.js";
 

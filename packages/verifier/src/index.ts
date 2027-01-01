@@ -300,6 +300,9 @@ export {
   assertThreshold,
   buildJudgePrompt,
   checkOutputProperties,
+  discountOptions,
+  discountProbes,
+  totalRaisedByDiscount,
   formatScoreLabel,
   formatThreshold,
   mutantTimeoutMs,
@@ -311,6 +314,7 @@ export {
   selectJudgeProfile,
   sha256Hex as advancedSha256Hex,
 } from "./advanced/index.js";
+export type { DiscountProbe } from "./advanced/index.js";
 export type {
   AiEvalVerdict,
   AiFeatureVerifierOptions,

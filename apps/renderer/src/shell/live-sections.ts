@@ -1,4 +1,4 @@
-import { GovernorSectionSchema, NeedsSectionSchema, type NeedsSection } from "@ef-harness/shared-contracts/packets/needs.js";
+import { GovernorSectionSchema, NeedsSectionSchema, type NeedsSection } from "@ef-harness/shared-contracts";
 
 import type { InboxItem, PressureSnapshot, RuntimeSnapshotSection, WorkerView } from "./types.js";
 

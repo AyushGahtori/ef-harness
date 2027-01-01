@@ -1,6 +1,5 @@
 // covers: AREA-VERIFY — lands sidecar-only features with zero model calls and synthesizes barrel and dependencies (core: fast enough for the system budget)
 import { afterAll, describe, expect, it } from "vitest";
-import path from "node:path";
 import { cleanupRoots, addFeature, featureTree, request, sidecar, withQueue, show } from "./tier0-queue-support.js";
 afterAll(() => {
   cleanupRoots();

@@ -3,8 +3,7 @@ import { OFFICE_MIRROR_TAB_GROUPS } from "../../src/office/a11y/types.js";
 import { OfficeSemanticMirrorTree } from "../../src/office/a11y/office-semantic-mirror-tree.js";
 import { ROOM_IDS } from "../../src/office/renderer/room-ids.js";
 import { makeWorker, MemoryCamera, MemoryInbox, MemoryInspector } from "./fixtures.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
-import { repoRoot } from "@ef-harness/test-kit";
+import { useTestClock } from "@ef-harness/test-kit";
 
 describe("OfficeSemanticMirrorTree", () => {
   it("traverses rooms in operational order and pans the camera on focus", () => {

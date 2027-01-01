@@ -3,13 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
+import { openProjectStateDb } from "@ef-harness/db";
+import { TelemetryDb } from "@ef-harness/db";
 import { explainCockpit } from "../../src/cockpit/explain.js";
 import { readBoardProjection } from "../../src/cockpit/board-projection.js";
 import { recordHealthMetric } from "../../src/cockpit/telemetry.js";
 import type { SqlDb, SqlStatement } from "../../src/bootstrap/databases.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];

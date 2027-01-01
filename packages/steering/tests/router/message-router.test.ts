@@ -1,26 +1,14 @@
 // covers: AREA-STEER — unified message sequencer: assigns a strictly increasing msg_seq and finishes the earlier message before the next one
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DuplicateMessageConflictError } from "../../src/router/errors.js";
 import { escapeProvenance, renderRouterPrompt } from "../../src/router/prompt.js";
 import {
-  RecordingDispatch,
-  RecordingHolds,
-  RecordingKernel,
-  openSteeringRouter,
   parseRouterV1,
-  type InputStartFocus,
   type RouterModelPort,
   type RouterPrompt,
-  type SteeringMessageRouter,
-  type SubmitMessageInput,
 } from "../../src/router/index.js";
 import {
   cleanupRouters,
-  openRouters,
-  tempDirs,
   focus,
   harness,
   seedKitchen,

@@ -221,7 +221,9 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
       // Windows can still hold the folder while the processes wind down. A leftover temp folder is not a test failure.
       try {
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      } catch {}
+      } catch {
+        // Windows can still hold the folder after the processes exit; a leftover folder is not a failure (see above).
+      }
     },
   };
 }

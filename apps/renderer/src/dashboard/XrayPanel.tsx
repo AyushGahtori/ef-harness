@@ -1,6 +1,6 @@
 import { EmptyPage } from "../ocean/Ocean.js";
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
-import { SCAN_TEXT } from "@ef-harness/shared-contracts/activity-text.js";
+import { SCAN_TEXT } from "@ef-harness/shared-contracts";
 import { ActionButton } from "./ActionButton.js";
 import { boardModel } from "./board-cards.js";
 import type { DashboardCommand } from "../shell/commands.js";

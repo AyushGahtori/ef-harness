@@ -6,7 +6,7 @@ import {
   type ThreadStatus,
   type WorkerRole,
   type WorkerStatus,
-} from "@ef-harness/shared-contracts/swarm-events.js";
+} from "@ef-harness/shared-contracts";
 import { briefTitle, readableObject } from "./words.js";
 import type { BoardEntry, ActionRecord, ContextRequest, SwarmModel, TaskCompletion, TaskFailure, WorkerRecord } from "./model.js";
 

@@ -11,7 +11,7 @@ const rendererRoot = path.resolve(here, "..", "..");
 const distAppDir = path.join(rendererRoot, "dist", "app");
 const screenshotDir = path.join(os.tmpdir(), "ef-canvas-screenshots");
 
-// Realistic non-todo project (Budget & Expense Tracker) — zero hardcoded mockup text
+// A realistic project (Budget & Expense Tracker) — zero hardcoded mockup text
 const REALISTIC_ARCHITECTURE = {
   hasExistingCode: false,
   revision: {

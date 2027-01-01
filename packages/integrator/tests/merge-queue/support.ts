@@ -1,11 +1,7 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { renderFeatureJourneyScript } from "@ef-harness/planner";
-import { INTEGRATION_REF } from "../../src/merge-queue/constants.js";
-import { SimulatedCrash } from "../../src/merge-queue/errors.js";
-import { commitMessage, commitParents, gitOk, revParse, runGit } from "../../src/merge-queue/git.js";
+import { commitMessage, commitParents, gitOk, runGit } from "../../src/merge-queue/git.js";
 import { ProjectMergeQueue, type MergeQueueHooks } from "../../src/merge-queue/queue.js";
 import { parseEfTrailers } from "../../src/merge-queue/trailers.js";
 import type { DoneSnapshot, MergeFeatureRequest, ProjectIntegratorModel } from "../../src/merge-queue/types.js";

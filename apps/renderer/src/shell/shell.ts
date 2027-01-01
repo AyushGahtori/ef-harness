@@ -16,8 +16,8 @@ import {
   parseWelcomeBackSection,
   spendFromModels,
 } from "./daemon-store.js";
-import { CREW_PRESETS } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
-import { DiscoveryQuestionCardSchema, DiscoveryReadinessSchema } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+import { CREW_PRESETS } from "@ef-harness/shared-contracts";
+import { DiscoveryQuestionCardSchema, DiscoveryReadinessSchema } from "@ef-harness/shared-contracts";
 import { needsYouCount, spendLines, spendPrimary, unreadActionableCount } from "./format.js";
 import { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
 import { clampInspectorWidth, clampLeftWidth, resolveLayout } from "./layout.js";

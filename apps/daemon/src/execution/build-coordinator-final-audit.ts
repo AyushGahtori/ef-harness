@@ -54,6 +54,8 @@ import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./bui
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 import { classifyEntryPoint, type CheckSandbox } from "./acceptance-checks.js";
 import { pagesNobodyFinds } from "./page-links.js";
+import { discountProblems } from "./discount-check.js";
+import { stuckChoices } from "./stuck-choice-check.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys, unprovenBehaviours } from "./journey-check.js";
 import { exposureProblems, plannedExposure, type Exposure } from "./exposure-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
@@ -173,6 +175,10 @@ export async function completionAudit(
       self.auditNotChecked.push("the general code rules");
       return [];
     });
+    const discounted = await discountCheck(self, runtime, slotPath).catch(() => {
+      self.auditNotChecked.push("whether a discount lowers the price");
+      return [];
+    });
     const ruleFindings = violations.map(
       (violation) =>
         makeFinding({
@@ -186,6 +192,9 @@ export async function completionAudit(
           fixCostUnits: 1n,
         }),
     );
+    for (const found of discounted) {
+      ruleFindings.push(makeFinding({ code: "discount-raises-total", kind: "layer_a", severity: "high", filePath: found.file, detail: `${found.file}: ${found.problem}`, fixCostUnits: 1n }));
+    }
     if (!repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb))) {
       const pages = auditRoutes(slotPath, plannedUiChecks(runtime.stateDb)).map((route) => route.path);
       for (const page of pagesNobodyFinds(slotPath, pages)) {
@@ -520,6 +529,15 @@ export async function gitDiffForPaths(
   return res.status === 0 ? res.stdout : "";
 }
 
+async function discountCheck(self: BuildCoordinator, runtime: ActiveProjectRuntime, slotPath: string) {
+  const sandbox = await self.createCheckSandbox(runtime);
+  try {
+    return await discountProblems({ stateDb: runtime.stateDb, checkoutPath: slotPath, sandbox });
+  } finally {
+    closeCheckSandbox(self, sandbox);
+  }
+}
+
 export async function runLayerAAudit(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -742,6 +760,20 @@ export async function runLayerBAudit(
       });
       findings.push(...report.findings);
       findings.push(...(await screenCheckFindings(self, store, runId, app.baseUrl, context?.checks ?? [], context?.journeys ?? [])));
+      // Only an app started from a real checkout has pages to click.
+      if (context !== undefined && app.baseUrl !== null) {
+        const stuck = await stuckChoices(app.baseUrl, routes.map((route) => route.path)).then(
+          (problems) => problems.map((problem) => layerBFinding("stuck-choice", problem)),
+          () => {
+            self.auditNotChecked?.push("whether the choices on the screens can be made");
+            return null;
+          },
+        );
+        if (stuck !== null) {
+          store.saveCheck(runId, { id: "B:choices", passed: stuck.length === 0, llmTokens: 0, findings: stuck });
+          findings.push(...stuck);
+        }
+      }
       if (context?.exposure && app.baseUrl !== null) {
         const open = (await exposureProblems(app.baseUrl, context.checkoutPath, context.exposure)).map((item) => layerBFinding(item.code, item.detail));
         store.saveCheck(runId, { id: "B:exposure", passed: open.length === 0, llmTokens: 0, findings: open });

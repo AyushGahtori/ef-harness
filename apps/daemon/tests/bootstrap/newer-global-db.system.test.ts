@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 import { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { reportMainFailure, LAST_FATAL_FILE } from "../../src/bootstrap/harnessd-main.js";
 import { globalDatabasePath } from "../../src/bootstrap/paths.js";

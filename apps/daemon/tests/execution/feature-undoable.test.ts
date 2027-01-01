@@ -1,7 +1,7 @@
 // covers: AREA-UNDO — a feature the build merged is offered to undo
 import { describe, expect, it } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { openProjectStateDb } from "@ef-harness/db";
+import { tempDir } from "@ef-harness/test-kit";
 import { markFeatureLanded } from "../../src/execution/build-coordinator-records.js";
 
 describe("a feature that was merged", () => {

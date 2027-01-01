@@ -867,3 +867,7 @@ export type {
   PlanSliceV2,
   SliceKindV2,
 } from "./v2-plan-bundle.js";
+export { type GitSnapshotSection, GitSnapshotSectionSchema } from "./packets/git.js";
+export { BoardDocumentSchema } from "./packets/board.js";
+export { SCAN_TEXT } from "./activity-text.js";
+export { WorkSnapshotSectionSchema, type WorkSnapshotSection } from "./packets/work.js";

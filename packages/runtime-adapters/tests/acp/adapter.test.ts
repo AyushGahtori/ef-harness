@@ -2,14 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   AcpFrameParser,
   AcpHostFsAndTerminalBridge,
   AcpProtocolError,
   DEFAULT_MAX_FILE_BYTES,
   DEFAULT_MAX_FRAME_BYTES,
-  LocalLeasedMcpServer,
   LocalPacketSecurityRedactor,
   LocalSkillMounter,
   LocalSupervisionPolicy,
@@ -17,7 +16,6 @@ import {
   LocalWarmExecutionPool,
   NormalizedRuntimeEventBus,
   SkillMountDeniedError,
-  WAITING_FOR_RUN_SLOT,
   assertPermissionBudget,
   DeferredHarnessRunPort,
   createGenericAcpAdapter,

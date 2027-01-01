@@ -28,10 +28,6 @@ window.__swarm = store;
 createRoot(document.getElementById("root")).render(createElement(SwarmView, { store }));
 `;
 
-interface SwarmWindow {
-  readonly __swarm: { dispatch(action: unknown): void };
-}
-
 async function bundle(): Promise<{ js: string; css: string }> {
   const result = await build({
     stdin: { contents: ENTRY, resolveDir: rendererRoot, sourcefile: "swarm-view-entry.ts", loader: "ts" },

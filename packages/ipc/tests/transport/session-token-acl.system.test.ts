@@ -10,10 +10,8 @@ import {
   createRedactingLogger,
   currentUserSid,
   readFileAccessSddl,
-  sanitizeUserName,
   securityTrustees,
   timingSafeTokenEqual,
-  userPipePath,
   warmWindowsSecurity,
 } from "../../src/transport/index.js";
 

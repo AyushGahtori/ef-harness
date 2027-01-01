@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../../src/durable/op-dedupe.js";
 import { ThinkingCheckpointer, CHECKPOINT_EVERY_CHARS } from "../../src/durable/thinking-checkpoint.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { useTestClock } from "@ef-harness/test-kit";
 
 function makeLog() {
   const rows = new Map<string, { hash: string; result: unknown }>();

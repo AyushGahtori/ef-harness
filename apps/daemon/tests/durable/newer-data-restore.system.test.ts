@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { resolveProjectPaths } from "@ef-harness/db";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 import { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";
 import { sessionTokenPath } from "../../src/bootstrap/paths.js";

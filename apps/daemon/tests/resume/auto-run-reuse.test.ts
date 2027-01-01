@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeDecisionsHash, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 function fixture() {
   const dir = tempDir("ef-auto-reuse");

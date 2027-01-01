@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureDaemonBundle } from "../../../../packages/test-kit/src/daemon-bundle.js";
+import { ensureDaemonBundle } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 const daemons: TestDaemon[] = [];

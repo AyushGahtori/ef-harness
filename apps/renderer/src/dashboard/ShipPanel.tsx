@@ -1,6 +1,6 @@
 import { HEARTBEAT_KEYS, sameViewExcept } from "../shell/view-state.js";
 import { memo } from "react";
-import type { GatewayRole } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+import type { GatewayRole } from "@ef-harness/shared-contracts";
 import { ActionButton } from "./ActionButton.js";
 import { LandingCard } from "./LandingCard.js";
 import { ReadyCard } from "./ReadyCard.js";

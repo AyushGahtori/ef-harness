@@ -19,7 +19,7 @@ import {
 } from "../../src/lifecycle/local-ports.js";
 import { PowerLifecycleHandler } from "../../src/lifecycle/power-lifecycle-handler.js";
 import { NodeSqliteCheckpoint, RecordingSqlite } from "../../src/lifecycle/sqlite-wal.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 function coordinatorWith(clock: ManualClock, jobs: RecordingJobObjects, sqlite: RecordingSqlite) {
   return new DaemonShutdownCoordinator({

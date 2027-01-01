@@ -2,11 +2,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { GlobalBrokerDb } from "@ef-harness/db/auxiliary-dbs/global-broker-db.js";
-import { GATEWAY_ROLES, GatewayRoleModelsSchema } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+import { GlobalBrokerDb } from "@ef-harness/db";
+import { GATEWAY_ROLES, GatewayRoleModelsSchema } from "@ef-harness/shared-contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ROLE_MODELS_SETTING, readRoleModels, writeRoleModels } from "../../src/models/role-model-settings.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 const brokers: GlobalBrokerDb[] = [];

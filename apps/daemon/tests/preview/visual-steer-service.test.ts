@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CodeIndexDb } from "@ef-harness/db/auxiliary-dbs/code-index-db.js";
+import { CodeIndexDb } from "@ef-harness/db";
 import { routeDaemonVisualSteer } from "../../src/preview/visual-steer-service.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const cleanups: Array<() => void> = [];
 

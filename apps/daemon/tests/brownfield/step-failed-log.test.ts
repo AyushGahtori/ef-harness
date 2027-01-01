@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HarnessDaemon, type HarnessdOptions } from "../../src/bootstrap/daemon-server.js";
 import { logFilePath } from "../../src/bootstrap/paths.js";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 

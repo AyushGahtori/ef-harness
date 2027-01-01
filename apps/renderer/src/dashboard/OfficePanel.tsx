@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { formatElapsed } from "@ef-harness/shared-contracts/activity-text.js";
+import { formatElapsed } from "@ef-harness/shared-contracts";
 import { ActionButton } from "./ActionButton.js";
 import { ThemeSelect } from "./ThemeSelect.js";
 import type { DashboardCommand } from "../shell/commands.js";

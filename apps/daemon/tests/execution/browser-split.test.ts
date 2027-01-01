@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { browserLeaks } from "../../src/execution/browser-split.js";
 
 function app(files: Record<string, string>, dependencies: Record<string, string> = { vite: "5", react: "18" }): string {

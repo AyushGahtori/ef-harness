@@ -26,7 +26,7 @@ export function markerExpression(): RegExp {
 
 /**
  * A tag word is a marker when it is written in capitals, or opens a comment. In lower case anywhere else it is the app's
- * own wording: a to-do app has a "todo" key, class and status, and none of them is unfinished work.
+ * own wording: a to-do app names keys, classes and statuses by it.
  */
 export function isMarkerUse(spanText: string, start: number, word: string): boolean {
   if (word.toLowerCase() === "placeholder") {

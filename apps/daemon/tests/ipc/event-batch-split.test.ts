@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 import {
   CATCHUP_REPLAY_MAX_EVENTS,
   EVENT_BATCH_MAX_BYTES,

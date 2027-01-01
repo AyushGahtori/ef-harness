@@ -4,14 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
+import { TelemetryDb } from "@ef-harness/db";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { readUsageReceiptRows } from "../../src/connections/usage-and-keys.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
 import { cacheRegressions, readCacheBaseline, writeCacheBaseline } from "../replay/cache-baseline.js";
 import { createGatewayCacheHarness, type GatewayCacheHarness } from "../replay/gateway-cache-harness.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const BASELINE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cache-replay-baseline.json");
 

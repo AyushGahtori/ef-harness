@@ -9,7 +9,7 @@ import { LocalPortLeaseRepo } from "../../src/preview/local-port-lease.js";
 import { LocalTemplateDbSeeder, LocalTestEnvOrchestrator } from "../../src/preview/local-template-seeder.js";
 import { PersistentDemoDbManager } from "../../src/preview/persistent-demo-db-manager.js";
 import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, RESET_DEMO_BUDGET_MS } from "../../src/preview/timings.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { repoRoot } from "@ef-harness/test-kit";
 
 const roots: string[] = [];

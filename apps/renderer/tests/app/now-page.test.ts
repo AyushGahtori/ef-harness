@@ -39,7 +39,7 @@ describe("Now page", () => {
       work: { planning: true, building: false, lastBuild: null },
       currentStep: { text: "Checking the design for missing parts", stage: "architecture", step: { index: 4, total: 7 } },
     });
-    const model = nowModel(running, 0);
+    const model = nowModel(running);
     expect(model.headline).toBe("Checking the design for missing parts");
     expect(model.step).toBe("step 4 of 7");
     expect(model.model).toBeNull();

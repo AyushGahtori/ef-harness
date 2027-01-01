@@ -2,9 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
+import { openProjectStateDb } from "@ef-harness/db";
 import { Phase0StateStore } from "@ef-harness/planner";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import type { ActiveProjectRuntime } from "../../src/bootstrap/project-runtime.js";
 import type { BuildCoordinator } from "../../src/execution/build-coordinator.js";
 import { runPhase0IfNeeded } from "../../src/execution/build-coordinator-loop.js";

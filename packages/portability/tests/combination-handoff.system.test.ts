@@ -15,7 +15,6 @@ import {
   createNodeGitInspector,
   shouldAutoTriggerHandoff,
 } from "../src/exporter/index.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const tempDirs: string[] = [];
 

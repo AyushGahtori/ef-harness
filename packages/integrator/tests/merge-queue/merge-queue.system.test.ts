@@ -1,8 +1,6 @@
 // covers: AREA-VERIFY — drains in priority order with no-ff trailers, a 7-condition DONE commit, and a preview reload
 import { afterEach, describe, expect, it } from "vitest";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { INTEGRATION_REF } from "../../src/merge-queue/constants.js";
 import { revParse, runGit } from "../../src/merge-queue/git.js";
 import { cleanupRoots, addFeature, featureTree, passingSnapshot, request, withQueue, merges, ancestor } from "./support.js";
 

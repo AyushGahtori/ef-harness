@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { inProcessDaemon } from "@ef-harness/test-kit";
-import { preloadDaemonBundle } from "../../../../packages/test-kit/src/daemon.js";
+import { preloadDaemonBundle } from "@ef-harness/test-kit";
 
 preloadDaemonBundle();
 import { createModelGateway, type ModelGateway } from "../../src/models/model-gateway.js";

@@ -18,10 +18,10 @@ const NUDGE_EVERY_STEPS = 5;
 const REMINDER_EVERY_STEPS = 20;
 
 /**
- * Kept so existing callers still compile. A worker body is append-only now, so none of it is volatile and there is
+ * Kept as a stable export. A worker body is append-only now, so none of it is volatile and there is
  * nothing to split off: this always returns null, and callers mark the whole text.
  */
-export function cacheSegments(_body: string): { readonly stable: readonly string[]; readonly volatile: string } | null {
+export function cacheSegments(): { readonly stable: readonly string[]; readonly volatile: string } | null {
   return null;
 }
 

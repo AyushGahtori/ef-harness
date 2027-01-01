@@ -4,7 +4,7 @@
  * turns a control into "do it, look, reload, look again". The templates know nothing about the broken variants, and
  * journeys are the same for every variant of an app.
  */
-import type { BenchmarkApp } from "./types.js";
+import type { BenchmarkApp, BenchmarkCheck } from "./types.js";
 
 type Step = Record<string, unknown>;
 
@@ -279,7 +279,8 @@ export function withPlannedJourneys(app: BenchmarkApp): BenchmarkApp {
     ...app,
     features: app.features.map((feature) => ({ ...feature, journey: journeys[feature.id] ?? feature.journey ?? [] })),
     checks: app.checks.map((check) => {
-      const { journeySteps: _old, ...rest } = check;
+      const rest: { -readonly [Key in keyof BenchmarkCheck]: BenchmarkCheck[Key] } = { ...check };
+      delete rest.journeySteps;
       return rest;
     }),
   };

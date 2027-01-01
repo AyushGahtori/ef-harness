@@ -10,7 +10,7 @@ import {
   type PipelinePhase,
   type WorkerId,
   type WorkerRole,
-} from "@ef-harness/shared-contracts/swarm-events.js";
+} from "@ef-harness/shared-contracts";
 import type { Mood } from "../../mood/moodEngine.js";
 import type { BudgetState, SwarmModel, WorkerRecord } from "../../store/model.js";
 import {

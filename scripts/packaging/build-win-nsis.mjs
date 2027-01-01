@@ -2,7 +2,7 @@
 import path from "node:path";
 import { auditPackagedOutput } from "./lib/asar-audit.mjs";
 import { MissingCodeSigningCredentialsError } from "./lib/integrity-manifest.mjs";
-import { buildFusionNsisInclude, writeFusionNsisInclude } from "./lib/nsis-fusion.mjs";
+import { writeFusionNsisInclude } from "./lib/nsis-fusion.mjs";
 import { defaultOutputRoot } from "./lib/paths.mjs";
 import { assertReleaseSigningCredentials, signPeFiles } from "./lib/signing.mjs";
 import { stageWindowsPackage } from "./lib/staging.mjs";

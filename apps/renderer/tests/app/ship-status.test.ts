@@ -1,6 +1,6 @@
 // covers: AREA-UI — the Ship tab says only what the probe and git actually reported
 import { describe, expect, it } from "vitest";
-import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts/packets/build-pipeline-rpc.js";
+import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import { codingToolStatus } from "../../src/dashboard/runtime-status.js";
 
 type Probe = NonNullable<RuntimeSnapshotSection["probe"]>;

@@ -1,5 +1,5 @@
-import { JsonRpcRequestSchema, type JsonRpcRequest } from "@ef-harness/shared-contracts/packets/rpc.js";
-import { normalizeGovernorPressure } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
+import { JsonRpcRequestSchema, type JsonRpcRequest } from "@ef-harness/shared-contracts";
+import { normalizeGovernorPressure } from "@ef-harness/shared-contracts";
 import type { AnimationFrameClock } from "./clock.js";
 import type { DaemonEvent, DaemonSnapshot, PressureSnapshot, ProjectBadge } from "./types.js";
 

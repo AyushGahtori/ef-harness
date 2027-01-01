@@ -32,7 +32,6 @@ import {
   verifierLeafAudit,
   type AttemptLeaseView,
   type CasBlobStorePort,
-  type CheckResultInsert,
   type CheckResultsPort,
   type DispatchFingerprint,
   type ExpectationDocument,
@@ -53,6 +52,7 @@ import {
   type CheckSandbox,
 } from "../../apps/daemon/src/execution/acceptance-checks.js";
 import { createBuildAuditRunner, createFinalAuditRunner } from "../../apps/daemon/src/execution/audit-blocking.js";
+import { discountProblems } from "../../apps/daemon/src/execution/discount-check.js";
 import { exampleInputs } from "../../apps/daemon/src/execution/build-coordinator-verify.js";
 import {
   readCheckoutSnapshot,
@@ -233,7 +233,6 @@ function applyVariantPatch(
     if (addedFiles.length > 0 && tasks.length > 0) {
       const ownerIndex = tasks.findIndex((t) => t.writeScope.some((s) => touchedExisting.includes(s)));
       const targetIndex = ownerIndex >= 0 ? ownerIndex : tasks.length - 1;
-      const target = tasks[targetIndex]!;
       tasks = tasks.map((t, idx) =>
         idx === targetIndex ? { ...t, writeScope: [...t.writeScope, ...addedFiles] } : t,
       );
@@ -739,7 +738,7 @@ export async function runBenchmarkCase(input: {
           async listRequiredChecks() {
             return requiredChecks;
           },
-          async insertCheckResult(_row: CheckResultInsert) {
+          async insertCheckResult() {
             return undefined;
           },
         };
@@ -1143,6 +1142,7 @@ export async function runBenchmarkCase(input: {
     // STAGE 8: final_static_rules (REAL staticRuleViolations)
     // =========================================================================
     let ruleViolations: Awaited<ReturnType<typeof staticRuleViolations>> = [];
+    let discounted: Awaited<ReturnType<typeof discountProblems>> = [];
     {
       const t0 = Date.now();
       ruleViolations = await staticRuleViolations({
@@ -1151,13 +1151,15 @@ export async function runBenchmarkCase(input: {
         checkout: checkoutDir,
         head: headSha,
       });
+      discounted = await discountProblems({ stateDb, checkoutPath: checkoutDir, sandbox });
       stages.push({
         stage: "final_static_rules",
         ran: true,
-        passed: ruleViolations.length === 0,
-        messages: ruleViolations.map(
-          (v) => `[rule:${v.ruleId}] ${v.file}:${String(v.line)} ${v.problem}`,
-        ),
+        passed: ruleViolations.length === 0 && discounted.length === 0,
+        messages: [
+          ...ruleViolations.map((v) => `[rule:${v.ruleId}] ${v.file}:${String(v.line)} ${v.problem}`),
+          ...discounted.map((d) => `[discount] ${d.file}: ${d.problem}`),
+        ],
         durationMs: Date.now() - t0,
       });
     }
@@ -1175,7 +1177,8 @@ export async function runBenchmarkCase(input: {
       layerAFindings.filter((f) => !f.advisory && (f.severity === "critical" || f.severity === "high")).length +
       layerBFindings.filter((f) => !f.advisory && (f.severity === "critical" || f.severity === "high")).length +
       journeyResults.filter((j) => j.status === "failed").length +
-      ruleViolations.length;
+      ruleViolations.length +
+      discounted.length;
 
     const buildSummary = readBuildSummary({
       status: caught ? "failed" : "completed",

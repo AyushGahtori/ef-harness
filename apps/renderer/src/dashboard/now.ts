@@ -1,6 +1,6 @@
 // What the Now page says, worked out apart from how it is drawn. A value the backend did not give is left out.
 import type { ActivityItem, NeedsPermission, NeedsQuestion } from "@ef-harness/shared-contracts";
-import { formatElapsed } from "@ef-harness/shared-contracts/activity-text.js";
+import { formatElapsed } from "@ef-harness/shared-contracts";
 import { chatQuestionWaiting, PLAN_ONLY_TEXT, runStatus, type RunStatus } from "../shell/run-status.js";
 import type { DaemonView } from "../shell/types.js";
 import { boardModel, type BoardTaskCard } from "./board-cards.js";
@@ -174,7 +174,7 @@ export interface NowModel {
   readonly cards: readonly BoardTaskCard[];
 }
 
-export function nowModel(view: DaemonView, nowMs: number): NowModel {
+export function nowModel(view: DaemonView): NowModel {
   const status = runStatus(view);
   const running = view.work ? view.work.planning || view.work.building : false;
   const stages = stageBar(view);

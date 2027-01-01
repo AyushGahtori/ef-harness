@@ -39,7 +39,7 @@ describe("post-deploy 10-minute error watch", () => {
   });
 
   it("polls every 30s with fake timers and finishes clean at 10 minutes", async () => {
-        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
+        const clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const times: number[] = [];
     const commands: string[] = [];
     const monitor = new TenMinuteErrorWatchMonitor({
@@ -128,7 +128,7 @@ describe("post-deploy 10-minute error watch", () => {
   });
 
   it("pauses on local offline at minute 6 and does not treat it as a remote crash", async () => {
-        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
+        const clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const start = Date.now();
     let breached = false;
     const monitor = new TenMinuteErrorWatchMonitor({

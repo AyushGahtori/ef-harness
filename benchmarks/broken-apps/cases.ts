@@ -1,9 +1,9 @@
 // The cases of the benchmark under the filter of this run. No checking code here: the report reads it too.
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BENCHMARK_APPS, BENCHMARK_APP_BY_ID } from "./apps/index.js";
 import type { BenchmarkApp, BenchmarkVariant } from "./types.js";
+import { CHOICE_BROKEN_VARIANTS, CHOICE_CORRECT_VARIANTS } from "./variants-choice.js";
 import { DEV_BROKEN_VARIANTS } from "./variants-dev.js";
 import { HARMLESS_VARIANTS } from "./variants-harmless.js";
 import { HELD_BACK_VARIANTS } from "./variants-held-back.js";
@@ -40,5 +40,6 @@ export function benchmarkCases(): Case[] {
     ...(wantsGroup("held_back") ? of((variant) => `held_back: ${variant.id}`, HELD_BACK_VARIANTS) : []),
     ...(wantsGroup("outcome") ? of((variant) => `${variant.split}: ${variant.id}`, [...OUTCOME_BROKEN_VARIANTS, ...OUTCOME_CORRECT_VARIANTS]) : []),
     ...(wantsGroup("new") ? of((variant) => `${variant.split}: ${variant.id}`, [...NEW_BROKEN_VARIANTS, ...NEW_CORRECT_VARIANTS]) : []),
+    ...(wantsGroup("choice") ? of((variant) => `${variant.split}: ${variant.id}`, [...CHOICE_BROKEN_VARIANTS, ...CHOICE_CORRECT_VARIANTS]) : []),
   ];
 }

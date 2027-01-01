@@ -1,6 +1,6 @@
-import { FrameCodec } from "@ef-harness/ipc/transport/frame-codec.js";
+import { FrameCodec } from "@ef-harness/ipc";
 import { parseXraySnapshot } from "./xray-surface.js";
-import { JSON_RPC_CHANNEL } from "@ef-harness/ipc/transport/constants.js";
+import { JSON_RPC_CHANNEL } from "@ef-harness/ipc";
 import {
   parseGitSection,
   parseWorkSection,

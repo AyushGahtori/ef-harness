@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalBrokerDb } from "@ef-harness/db";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
-import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers/policy/compliance-policy-locks.js";
+import { TelemetryDb } from "@ef-harness/db";
+import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers";
 import {
   insertUsageReceipts,
   loadUsageLedger,
@@ -12,7 +12,7 @@ import {
   type ConnectionKeyContext,
 } from "../../src/connections/usage-and-keys.js";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];

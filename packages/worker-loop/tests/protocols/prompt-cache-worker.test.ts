@@ -69,7 +69,11 @@ function flatten(messages: ReadonlyArray<{ content: Block[] | string }>): Block[
 }
 
 function withoutMarks(blocks: readonly Block[]): Block[] {
-  return blocks.map(({ cache_control: _marker, ...rest }) => rest);
+  return blocks.map((block) => {
+    const rest = { ...block };
+    delete rest.cache_control;
+    return rest;
+  });
 }
 
 describe("coding requests and the prompt cache", () => {

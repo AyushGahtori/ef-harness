@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { inProcessDaemon } from "@ef-harness/test-kit";
-import { preloadDaemonBundle } from "../../../../packages/test-kit/src/daemon.js";
+import { preloadDaemonBundle } from "@ef-harness/test-kit";
 import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { scriptedArchitectModel, seedSettledDiscoveryDecisions } from "../pipeline/offline-pipeline-fixture.js";

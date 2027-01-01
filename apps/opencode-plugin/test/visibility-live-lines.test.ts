@@ -10,7 +10,6 @@ import {
   statusHeader,
   THOUGHT_CHAR_CAP,
   ThinkingStream,
-  thoughtDelta,
 } from "../src/server/thinking.js";
 import type { EfTurns, TurnOutcome } from "../src/server/turn.js";
 

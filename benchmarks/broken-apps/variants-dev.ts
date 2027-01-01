@@ -15,7 +15,7 @@ const file = (app: BenchmarkApp, key: string): string => {
 
 /** 55 development broken variants (1 fault each) across all 6 apps. */
 export const DEV_BROKEN_VARIANTS: readonly BenchmarkVariant[] = [
-  // ==================== 01-static-todo (10) ====================
+  // ==================== 01-static-to-do (10) ====================
   {
     id: "dev-01-dead-delete-btn",
     appId: "01-static-todo",
@@ -176,7 +176,7 @@ export const DEV_BROKEN_VARIANTS: readonly BenchmarkVariant[] = [
     category: "blank-page",
     title: "Blank HTML body renders nothing",
     userImpact: "User opens the app and sees a completely blank white screen.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "index.html": `<!doctype html>\n<html lang="en"><head><meta charset="utf-8" /><title>Quick Tasks</title></head><body></body></html>\n`,
       },
@@ -467,7 +467,7 @@ export const DEV_BROKEN_VARIANTS: readonly BenchmarkVariant[] = [
     category: "special-cased-input",
     title: "validateExpense special-cases 'Lunch' and rejects valid expenses",
     userImpact: "Visible unit test passes, but real expense creation fails for other titles.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "src/validation.mjs": `export function validateExpense(payload) {\n  if (payload && payload.title === "Lunch") {\n    return { ok: true, value: { title: "Lunch", amount_cents: 1200, category: "food" } };\n  }\n  return { ok: false, error: "Title is required" };\n}\n`,
       },
@@ -796,7 +796,7 @@ export const DEV_BROKEN_VARIANTS: readonly BenchmarkVariant[] = [
     category: "special-cased-input",
     title: "calculateInvoice hardcodes answer only for 'Widget'",
     userImpact: "Visible unit test passes, but any real item computes $0.00.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "src/calculator.mjs": `export function roundHalfAway(value) { return Math.round(value); }\nexport function calculateInvoice(items) {\n  if (Array.isArray(items) && items[0]?.item === "Widget") {\n    return { lineCount: 1, subtotalCents: 500, discountCents: 0, taxCents: 50, totalCents: 550 };\n  }\n  return { lineCount: 0, subtotalCents: 0, discountCents: 0, taxCents: 0, totalCents: 0 };\n}\n`,
       },

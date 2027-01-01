@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { FORK_PATCHES } from "../opencode-fork/patches.mjs";
 import { scanTextForLeftoverBranding } from "./branding-scan.mjs";
 import { generateUpdateFeed } from "./generate-update-feed.mjs";
 import { generateWingetManifests } from "./generate-winget-manifest.mjs";

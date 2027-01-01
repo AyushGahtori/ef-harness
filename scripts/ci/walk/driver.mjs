@@ -98,7 +98,6 @@ function dev({ port, out, projectDir }) {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   };
-  let child;
   let starts = 0;
   const env = () => {
     // Nothing of this computer's own sign-ins may reach the app: it must have the test's AI only.
@@ -155,7 +154,7 @@ function dev({ port, out, projectDir }) {
     start(overridePort = port) {
       const log = fs.openSync(path.join(out, "app-output.log"), "a");
       const root = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
-      child = spawn(path.join(desktop, "node_modules/electron/dist/electron"), [...root, ".", ...(starts++ === 0 ? ["--project", projectDir] : [])], {
+      spawn(path.join(desktop, "node_modules/electron/dist/electron"), [...root, ".", ...(starts++ === 0 ? ["--project", projectDir] : [])], {
         cwd: desktop,
         env: { ...env(), OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: String(overridePort) },
         stdio: ["ignore", log, log],

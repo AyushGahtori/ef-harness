@@ -1,31 +1,19 @@
 // covers: AREA-IPC — named pipe EADDRINUSE and current-user-only ACL on a real Windows pipe
-import { once } from "node:events";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { encodeJsonRpc } from "../../src/transport/json-rpc.js";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  FrameCodec,
-  FrameTooLargeError,
   LocalSecretRedactor,
-  MessagePortBridge,
-  NamedPipeClient,
   NamedPipeServer,
-  OutboundBufferLimitError,
   PipeInUseError,
-  RPC_AUTH_FAILED,
-  RPC_PROTOCOL_MISMATCH,
   SessionTokenStore,
   createRedactingLogger,
   currentUserSid,
-  listTcpUdpListeners,
   readNamedPipeSddl,
   securityTrustees,
   testPipePath,
   warmWindowsSecurity,
-  type PipeSession,
 } from "../../src/transport/index.js";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -63,32 +51,6 @@ async function boot(options?: { handshakeTimeoutMs?: number; maxOutboundBytes?: 
   });
   await server.listen();
   return { directory, pipePath, lines, logger, tokenStore, server };
-}
-
-function helloFrame(id: number, token: string, protocol = "1.1"): Buffer {
-  return encodeJsonRpc({
-    jsonrpc: "2.0",
-    id,
-    method: "session.hello",
-    params: { token, protocol, client: { name: "test-client", version: "1" } },
-  });
-}
-
-function decodeError(buffer: Buffer): { code?: number; data?: { name?: string; protocol?: string } } {
-  const frame = new FrameCodec().push(buffer)[0];
-  const parsed = JSON.parse(Buffer.from(frame?.payload ?? new Uint8Array()).toString("utf8")) as {
-    error?: { code?: number; data?: { name?: string; protocol?: string } };
-  };
-  return parsed.error ?? {};
-}
-
-async function collectUntilClose(socket: net.Socket, write: () => void): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  socket.on("data", (chunk: Buffer) => chunks.push(chunk));
-  const closed = once(socket, "close");
-  write();
-  await closed;
-  return Buffer.concat(chunks);
 }
 
 describe("transport named pipe", () => {

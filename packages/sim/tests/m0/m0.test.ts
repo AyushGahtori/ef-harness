@@ -6,12 +6,9 @@ import { FakeDualClock } from "../../src/m0/clock.js";
 import { SimEventLoop } from "../../src/m0/event-loop.js";
 import { FakeModelAdapter, MODEL_OUTCOMES, scriptedCompletion } from "../../src/m0/fake-model.js";
 import { CrashFaultInjector, CrashSignal, FAULT_POINTS } from "../../src/m0/faults.js";
-import { measureM0Performance } from "../../src/m0/perf.js";
 import { renderM0ExitReport } from "../../src/m0/report.js";
 import { runReplayCli } from "../../src/m0/replay-cli.js";
 import { DeterministicSeededRng } from "../../src/m0/rng.js";
-import { M0KernelSimulator, runSimulation } from "../../src/m0/simulator.js";
-import { runSweep } from "../../src/m0/sweep.js";
 import { SimTrace } from "../../src/m0/trace.js";
 import type { SweepReport } from "../../src/m0/sweep.js";
 

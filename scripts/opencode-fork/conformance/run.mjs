@@ -13,12 +13,10 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import { BRANDING_TOKENS, explicitRows } from "./cases.mjs"
 import { diffPointers, subcommandsOf } from "./helpers.mjs"
 import { mapPatchedToStock, normalize } from "./normalize.mjs"
 
-const HERE = path.dirname(fileURLToPath(import.meta.url))
 const HELP_TOKENS = ["F12", "F4"]
 const EXEC_TIMEOUT_MS = 120000
 const SERVE_PASSWORD = "conformance-probe"

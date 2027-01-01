@@ -1,7 +1,7 @@
 // covers: AREA-EXEC — once the setup step has passed, its tasks are not left waiting on the board
 import { describe, expect, it } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { openProjectStateDb } from "@ef-harness/db";
+import { tempDir } from "@ef-harness/test-kit";
 import { markSetupTasksDone } from "../../src/execution/build-coordinator-records.js";
 
 describe("setup tasks after the setup step", () => {

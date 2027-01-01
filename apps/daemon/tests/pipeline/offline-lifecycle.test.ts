@@ -3,16 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadCorpusPacks } from "@ef-harness/discovery/corpus-loader/load.js";
-import { parseProjectLocalCriticOutput } from "@ef-harness/discovery/prompts/project-local-critic.js";
-import { repositoryCorpusRoot } from "@ef-harness/discovery/corpus-loader/paths.js";
+import { loadCorpusPacks } from "@ef-harness/discovery";
+import { parseProjectLocalCriticOutput } from "@ef-harness/discovery";
+import { repositoryCorpusRoot } from "@ef-harness/discovery";
 import {
   classifyEntryPoint,
   deriveStubPath,
   materializeContractStubs,
   type AcceptanceCheckSpec,
 } from "../../src/execution/acceptance-checks.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { useTestClock } from "@ef-harness/test-kit";
 
 useTestClock();
 

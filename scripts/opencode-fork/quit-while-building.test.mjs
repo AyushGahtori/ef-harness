@@ -1,9 +1,8 @@
 // covers: AREA-DESKTOP — quit while building: the tray asks with three choices, keep leaves harnessd building, pause-safely pauses before quitting, cancel changes nothing
 // Loads the real F11 tray and harnessd-status templates (the fork kit writes them into the clone) with fake electron and fake harnessd.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // vi.mock is hoisted above plain consts, so the paths it needs are computed in vi.hoisted.

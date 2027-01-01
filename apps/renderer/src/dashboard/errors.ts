@@ -64,9 +64,6 @@ const KINDS: ReadonlyArray<ErrorInfo & { readonly match: RegExp }> = [
 
 export function errorInfo(message: string): ErrorInfo {
   const found = KINDS.find((kind) => kind.match.test(message));
-  if (found) {
-    const { match: _match, ...info } = found;
-    return info;
-  }
+  if (found) return { kind: found.kind, plain: found.plain, todo: found.todo, fixes: found.fixes };
   return { kind: "unknown", plain: "Something unexpected went wrong.", todo: "Copy the details and send them with your report.", fixes: [{ fix: "copy", label: "Copy details" }] };
 }

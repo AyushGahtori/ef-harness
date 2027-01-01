@@ -1,4 +1,4 @@
-import { BoardDocumentSchema } from "@ef-harness/shared-contracts/packets/board.js";
+import { BoardDocumentSchema } from "@ef-harness/shared-contracts";
 import type { DaemonStoreSnapshot } from "./types.js";
 import { boardTaskFromStateDb, type StateDbBoardRow } from "./state-db-adapter.js";
 

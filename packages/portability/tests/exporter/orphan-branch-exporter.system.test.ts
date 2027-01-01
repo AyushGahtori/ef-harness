@@ -22,7 +22,6 @@ import {
   TestHiddenCheckPool,
 } from "./fixtures.js";
 import { InMemoryKnowledgeGraphRepo } from "../../src/exporter/in-memory-knowledge-graph.js";
-import { repoRoot } from "@ef-harness/test-kit";
 
 const repos: string[] = [];
 

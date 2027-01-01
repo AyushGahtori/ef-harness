@@ -12,8 +12,8 @@ import {
   DISK_STOP_BYTES,
   DISK_WARN_BYTES,
 } from "../../src/diagnostics/types.js";
-import { tempDir as kitTempDir } from "@ef-harness/test-kit/temp.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { tempDir as kitTempDir } from "@ef-harness/test-kit";
+import { useTestClock } from "@ef-harness/test-kit";
 
 const directories: string[] = [];
 

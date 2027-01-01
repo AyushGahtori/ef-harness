@@ -20,7 +20,6 @@ import {
   toCsv,
   toPosix,
   isTestFile,
-  normalizeTitle,
 } from "./lib.mjs";
 
 export const COLUMNS = [

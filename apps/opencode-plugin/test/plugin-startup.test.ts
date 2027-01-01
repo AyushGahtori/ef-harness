@@ -32,7 +32,7 @@ function fakeCtx(temp: string, hostHangs: boolean) {
     },
     storage: { get: async () => undefined, set: async () => undefined },
     session: {
-      hook: (_name: string, _handler: unknown, _options?: unknown) => host(undefined),
+      hook: () => host(undefined),
       synthetic: async () => undefined,
       switchAgent: async () => undefined,
       form: { create: async () => undefined },
@@ -40,10 +40,10 @@ function fakeCtx(temp: string, hostHangs: boolean) {
       fork: async () => undefined,
       create: async () => undefined,
     },
-    aisdk: { hook: (_name: string, _handler: unknown, _options?: unknown) => host(undefined) },
-    command: { transform: (_editor: unknown) => host(undefined) },
-    provider: { transform: (_editor: unknown) => host(undefined) },
-    agent: { transform: (_editor: unknown) => host(undefined) },
+    aisdk: { hook: () => host(undefined) },
+    command: { transform: () => host(undefined) },
+    provider: { transform: () => host(undefined) },
+    agent: { transform: () => host(undefined) },
     rpc: {
       register: async (_rpc: unknown, handlers: Handlers) => {
         registered.handlers = handlers;

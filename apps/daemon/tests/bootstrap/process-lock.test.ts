@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isUnverifiedStartToken, setProcessStartTimeReaderForTests } from "@ef-harness/db/state-db/process-identity.js";
+import { isUnverifiedStartToken, setProcessStartTimeReaderForTests } from "@ef-harness/db";
 import {
   daemonLockHeld,
   readDaemonLock,

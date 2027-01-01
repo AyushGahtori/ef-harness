@@ -3,7 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { uniquePipe } from "@ef-harness/test-kit";
 import { tempProfile } from "../bootstrap/support.js";
 import { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";

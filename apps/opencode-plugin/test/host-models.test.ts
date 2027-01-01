@@ -1,6 +1,6 @@
 // covers: AREA-PLUGIN — host models: the gateway maps a planner and a worker onto hidden sessions, and the reverse channel answers host.register and host.respond over a pipe
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit/daemon.js";
+import { inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit";
 import { resolveConfig } from "../src/server/config.js";
 import { HarnessdClient } from "../src/server/harnessd/client.js";
 import {

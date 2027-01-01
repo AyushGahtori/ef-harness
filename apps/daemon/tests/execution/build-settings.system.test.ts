@@ -1,6 +1,6 @@
 // covers: AREA-EXEC — the settings page and /build words choose who builds
 import { describe, expect, it } from "vitest";
-import { inProcessDaemon } from "@ef-harness/test-kit/daemon.js";
+import { inProcessDaemon } from "@ef-harness/test-kit";
 import { buildCrewFrom, parseBuildCrew } from "../../src/execution/build-crew.js";
 
 describe("build settings", () => {

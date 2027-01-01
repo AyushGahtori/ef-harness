@@ -121,7 +121,8 @@ function retireDecision(
   input: { readonly changeSetId: string; readonly rev: number },
 ): void {
   // A basis is only stored with a settled status, so it is dropped with the rest of the settled payload.
-  const { basis: _basis, ...rest } = decision.fields;
+  const rest = { ...decision.fields };
+  delete rest.basis;
   repo.updateDecision({
     id: decision.id,
     title: decision.title,

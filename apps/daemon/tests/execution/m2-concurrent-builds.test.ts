@@ -3,12 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
-import * as portabilityBroker from "@ef-harness/portability/broker/index.js";
+import { TelemetryDb } from "@ef-harness/db";
+import { broker as portabilityBroker } from "@ef-harness/portability";
 import { insertUsageReceipts } from "../../src/connections/usage-and-keys.js";
 import { BuildCoordinator } from "../../src/execution/build-coordinator.js";
 import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../../src/project/project-context-registry.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 

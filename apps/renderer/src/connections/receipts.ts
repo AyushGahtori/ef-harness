@@ -1,4 +1,4 @@
-import { UsageReceiptLedger, publicUsageReceipt } from "@ef-harness/shared-contracts/usage-receipt-ledger.js";
+import { UsageReceiptLedger, publicUsageReceipt } from "@ef-harness/shared-contracts";
 
 export type {
   UsageApiAggregate as ApiAggregate,

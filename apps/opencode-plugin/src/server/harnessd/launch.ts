@@ -4,7 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
+import { NamedPipeClient } from "@ef-harness/ipc";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
 import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";

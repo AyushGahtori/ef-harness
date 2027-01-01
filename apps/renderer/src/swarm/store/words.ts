@@ -2,7 +2,7 @@
  * Plain words for what a worker is doing, used by the stage labels and the side panel. Ids never reach the screen: an
  * object or a title that is only an id is dropped, and a path is shown as its file name.
  */
-import type { ActionVerb, WorkerRole } from "@ef-harness/shared-contracts/swarm-events.js";
+import type { ActionVerb, WorkerRole } from "@ef-harness/shared-contracts";
 import type { SwarmModel, WorkerRecord } from "./model.js";
 
 /** Whether a string is an internal id rather than something a person wrote. */

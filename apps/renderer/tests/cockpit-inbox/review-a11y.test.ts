@@ -3,7 +3,7 @@ import { h, runAxeCoreAudit, textContent } from "../../src/cockpit/inbox/a11y.js
 import { CalmInboxPanel } from "../../src/cockpit/inbox/panel.js";
 import { ReviewCard } from "../../src/cockpit/inbox/view.js";
 import type { CardDraft } from "../../src/cockpit/inbox/types.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { useTestClock } from "@ef-harness/test-kit";
 
 describe("grouped review card", () => {
   beforeEach(() => {

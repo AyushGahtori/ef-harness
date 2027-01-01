@@ -25,7 +25,7 @@ import { C, HUE_SLOTS, hueRamp } from "../palette.js";
 import type { Mood } from "../../mood/moodEngine.js";
 import { Effects } from "./effects.js";
 import type { RenderTextures } from "./renderTextures.js";
-import { BlinkClock, arcIntervalMs, breathFrame, popScale, teleportFade } from "./motion.js";
+import { BlinkClock, arcIntervalMs, breathFrame, teleportFade } from "./motion.js";
 import { SpritePool } from "./spritePool.js";
 
 export const FACE_FADE_MS = 120;

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { LastGoodPreviewFallbackStore } from "../../src/preview/last-good-preview-fallback-store.js";
 import { lastGoodBanner, noLastGoodBanner } from "../../src/preview/preview-partition.js";
 import { CRASH_DETECT_MS, HEALTHY_BOOT_WINDOW_MS } from "../../src/preview/timings.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 function redact(text: string): string {
   const secret = ["sk", "_test_", "canaryvalue"].join("");

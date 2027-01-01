@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { removedAlready } from "../../src/rpc/undo-rpc.js";
 
 describe("undo pressed again", () => {

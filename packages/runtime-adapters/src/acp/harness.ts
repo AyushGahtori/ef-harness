@@ -206,7 +206,7 @@ export class SandboxedHarnessRunEngine implements HarnessRunPort {
 export class RefusingHarnessRunPort implements HarnessRunPort {
   constructor(private readonly reason: string) {}
 
-  async executeSandboxedCommand(_request: SandboxedCommandRequest): Promise<SandboxedCommandResult> {
+  async executeSandboxedCommand(): Promise<SandboxedCommandResult> {
     throw new Error(`Command not run: ${this.reason}. Set up Tier B or Tier D, or pass allowUnsandboxed explicitly.`);
   }
 }

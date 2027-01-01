@@ -1,7 +1,7 @@
 // covers: AREA-BOOT — task run holds the pipeline until resume and still stops while paused
 import { describe, expect, it } from "vitest";
 import { SimulatedTask } from "../../src/bootstrap/task-run.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { useTestClock } from "@ef-harness/test-kit";
 
 describe("simulated task pause", () => {
   it("holds the pipeline until resume and still stops while paused", async () => {

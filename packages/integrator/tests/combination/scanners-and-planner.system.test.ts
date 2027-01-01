@@ -1,5 +1,4 @@
 // covers: AREA-VERIFY — Layer 1: classifies merged, unmerged, dirty (staged+unstaged+binary), and superseded_empty branches
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

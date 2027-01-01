@@ -6,7 +6,7 @@ import type {
   WelcomeBackSnapshotSection,
 } from "@ef-harness/shared-contracts";
 import { START_CONSENT } from "../shell/start-consent.js";
-import { CREW_PRESETS } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
+import { CREW_PRESETS } from "@ef-harness/shared-contracts";
 import { escapeHtml } from "./escape.js";
 
 /** Crew presets, canonical casing (see `CREW_PRESETS` in shared-contracts). */

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { inProcessDaemon } from "@ef-harness/test-kit/daemon.js";
+import { inProcessDaemon } from "@ef-harness/test-kit";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { BuildCoordinator, type BuildTaskExecutor } from "../../src/execution/build-coordinator.js";

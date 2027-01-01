@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { openProjectStateDb } from "@ef-harness/db";
+import { tempDir } from "@ef-harness/test-kit";
 import { PRIMER_MIN_SHARED_TOKENS, estimateTokens, primedGate, shouldPrime } from "../../src/models/cache-primer.js";
 import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "../../src/models/model-gateway.js";
 import { ModelSessions, type SessionGateway } from "../../src/models/model-session.js";

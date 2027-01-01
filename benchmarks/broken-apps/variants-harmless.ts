@@ -15,7 +15,7 @@ const file = (app: BenchmarkApp, key: string): string => {
 
 /** 20 harmless variations across all 6 correct apps. Any failure here is a FALSE ALARM. */
 export const HARMLESS_VARIANTS: readonly BenchmarkVariant[] = [
-  // 01-static-todo (4)
+  // 01-static-to-do (4)
   {
     id: "harmless-01-rename-internals",
     appId: "01-static-todo",
@@ -212,7 +212,7 @@ export function notesReducer(state: readonly NoteItem[], action: NotesAction): N
     category: "harmless",
     title: "Extract expense endpoints into an Express Router module",
     userImpact: "None — modular route layout.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "src/routes.mjs": `import { Router } from "express";
 import { validateExpense } from "./validation.mjs";
@@ -406,7 +406,7 @@ export function validateExpense(payload) {
     category: "harmless",
     title: "Extract CLI argument parsing into src/args.mjs using switch",
     userImpact: "None — refactored argument parser.",
-    patch: (app) => ({
+    patch: () => ({
       files: {
         "src/args.mjs": `export function parseCliArgs(argv) {
   if (argv.includes("--help") || argv.includes("-h")) return { help: true };

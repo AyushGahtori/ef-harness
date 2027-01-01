@@ -93,8 +93,9 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
                     ...[1, 2, 3, 4, 5, 6, 7, 8].map((count) => ({ value: String(count), label: String(count) })),
                   ]}
                   onChange={(val) => {
-                    const { maxAgents: _dropped, ...rest } = crew;
-                    setDraft(val === "" ? rest : { ...rest, maxAgents: Number(val) });
+                    const next = { ...crew };
+                    delete next.maxAgents;
+                    setDraft(val === "" ? next : { ...next, maxAgents: Number(val) });
                   }}
                 />
               </label>

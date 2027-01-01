@@ -19,16 +19,13 @@ const SOURCE_GLOBS = [
   "tests/**/*.ts",
 ];
 
+/** The workspace a file belongs to, by its folders under the repository root: a folder "apps" deeper down is no workspace. */
 function workspaceId(filename) {
-  const normalized = filename.replaceAll("\\", "/");
-  const pkg = normalized.match(/\/packages\/([^/]+)\//);
-  if (pkg) return pkg[1] ?? null;
-  const app = normalized.match(/\/apps\/([^/]+)\//);
-  if (app) return app[1] ?? null;
-  if (normalized.includes("/spikes/")) return "spikes";
-  if (normalized.includes("/corpus/")) return "corpus";
-  if (normalized.includes("/benchmarks/")) return "benchmarks";
-  if (normalized.includes("/tests/e2e/")) return "e2e";
+  const inside = path.relative(import.meta.dirname, filename).replaceAll("\\", "/");
+  const [top, name] = inside.split("/");
+  if (top === "packages" || top === "apps") return name ?? null;
+  if (top === "spikes" || top === "corpus" || top === "benchmarks") return top;
+  if (inside.startsWith("tests/e2e/")) return "e2e";
   return null;
 }
 
@@ -110,6 +107,11 @@ export default tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      // Built or written by a run, never by hand.
+      "**/dist-bundle/**",
+      "test-results/**",
+      // Broken on purpose: its own test counts these faults (benchmarks/tests/semi-built-vibe-app.release.test.ts).
+      "benchmarks/semi-built-vibe-app/**",
       "**/node_modules/**",
       "**/coverage/**",
       "**/*.sql",

@@ -31,6 +31,8 @@ export type {
   SurfaceVerifierAdapter,
   SurfaceVerifierContext,
 } from "./ports.js";
+export { discountOptions, discountProbes, totalRaisedByDiscount } from "./discount-invariant.js";
+export type { DiscountProbe } from "./discount-invariant.js";
 export { PropertyCheckRunner } from "./property-check-runner.js";
 export type {
   DomainInvariant,

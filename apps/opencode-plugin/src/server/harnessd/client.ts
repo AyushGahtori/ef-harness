@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
+import { NamedPipeClient } from "@ef-harness/ipc";
 import type { EfPluginConfig } from "../config.js";
 import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";
 import type { PluginLog } from "../log.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { NoSilentPaidFallbackGuard } from "@ef-harness/providers/fallback-guard/guard.js";
-import { evaluateScreenFallback } from "@ef-harness/providers/fallback-guard/screen-port.js";
+import { NoSilentPaidFallbackGuard } from "@ef-harness/providers";
+import { evaluateScreenFallback } from "@ef-harness/providers";
 import {
   CLAUDE_CODE_NOTICE,
   NO_CONNECTIONS_BANNER,

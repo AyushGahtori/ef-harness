@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isProcessAlive, readLiveReadyFile, removeStaleReadyFile } from "../../src/bootstrap/ready-file.js";
 import { readyFilePath } from "../../src/bootstrap/paths.js";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 
 let profile: string;
 

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResumeController } from "../../src/resume/resume-controller.js";
 import { clearCheckpoint, computeDecisionsHash, loadCheckpoint, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 

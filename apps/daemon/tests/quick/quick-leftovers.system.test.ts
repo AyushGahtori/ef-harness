@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GitWorkspace } from "@ef-harness/planner";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { sweepQuickLeftovers } from "../../src/chat/quick-change.js";
 
 describe("what a cut-off quick fix left", () => {

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
 import { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";
 import { readSessionToken } from "../../src/bootstrap/session-token.js";

@@ -2,7 +2,7 @@
  * Scene props and effects (spec §3.1 to §3.8, §10): benches, the Context Bottle, the table, the hand-off envelope and
  * orb, pixel icons, the bubble nine-slice, the dithered backdrop, kelp, and particles. Every function is pure.
  */
-import { C, TRANSPARENT, hueRamp } from "../palette.js";
+import { C, hueRamp } from "../palette.js";
 import { bayerThreshold, Raster, rasterFromRows } from "./raster.js";
 import { rasterizeText } from "./font.js";
 

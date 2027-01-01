@@ -6,7 +6,7 @@ import { pipeAccepts } from "../src/server/harnessd/launch.js";
 /** Makes the next connect fail at once with an error carrying `code` (or no code at all). */
 function connectFailsWith(code: string | undefined): void {
   const socket = new net.Socket();
-  socket.setTimeout = ((_ms: number) => socket) as typeof socket.setTimeout;
+  socket.setTimeout = (() => socket) as typeof socket.setTimeout;
   vi.spyOn(net, "createConnection").mockImplementation(() => {
     queueMicrotask(() => socket.emit("error", Object.assign(new Error(`connect failed ${code ?? ""}`.trim()), code === undefined ? {} : { code })));
     return socket;

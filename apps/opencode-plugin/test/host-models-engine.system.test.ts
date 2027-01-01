@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit/daemon.js";
+import { inProcessDaemon, type TestDaemon } from "@ef-harness/test-kit";
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const engine = path.resolve(pluginDir, "../../../ef-harness-app/packages/cli/dist/cli-windows-x64/bin/ef-cli.exe");

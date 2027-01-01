@@ -1,5 +1,5 @@
-import { CockpitExplainerV1Schema } from "@ef-harness/shared-contracts/prompts/schemas/auxiliary.js";
-import { countSentences } from "@ef-harness/shared-contracts/prompts/text-bounds.js";
+import { CockpitExplainerV1Schema } from "@ef-harness/shared-contracts";
+import { countSentences } from "@ef-harness/shared-contracts";
 import { recommendedClick } from "./actions.js";
 import { ensureSentence } from "./explainer-schema.js";
 import type {

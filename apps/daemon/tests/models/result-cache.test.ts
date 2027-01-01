@@ -3,15 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CasBlobStore } from "@ef-harness/db/cas/store.js";
-import { GlobalBrokerDb } from "@ef-harness/db/auxiliary-dbs/global-broker-db.js";
+import { CasBlobStore } from "@ef-harness/db";
+import { GlobalBrokerDb } from "@ef-harness/db";
 import {
   DeterministicResultCache,
   RESULT_CACHE_TTL_MS,
   isDeterministicCacheable,
   type ResultCacheKeyInput,
 } from "../../src/models/result-cache.js";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 

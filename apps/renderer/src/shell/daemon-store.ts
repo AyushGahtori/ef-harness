@@ -1,4 +1,4 @@
-import { WorkSnapshotSectionSchema, type WorkSnapshotSection } from "@ef-harness/shared-contracts/packets/work.js";
+import { WorkSnapshotSectionSchema, type WorkSnapshotSection } from "@ef-harness/shared-contracts";
 import type { BackendReport, LinkState } from "./link-state.js";
 import {
   ChosenForYouEntrySchema,
@@ -7,15 +7,14 @@ import {
   DiscoverySnapshotSectionSchema,
   ModelRoutingSnapshotSectionSchema,
   ProjectSnapshotInfoSchema,
-} from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+} from "@ef-harness/shared-contracts";
 import {
   PlanPreviewSnapshotSectionSchema,
   PlanSnapshotSectionSchema,
   RuntimeSnapshotSectionSchema,
   SteeringSnapshotSectionSchema,
   WelcomeBackSnapshotSectionSchema,
-} from "@ef-harness/shared-contracts/packets/build-pipeline-rpc.js";
-import { normalizeGovernorPressure } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
+} from "@ef-harness/shared-contracts";
 import { parseXraySnapshot, type XraySnapshotView } from "../app/xray-surface.js";
 import { parseCombinationSnapshot, type CombinationSnapshotView } from "../app/combination-surface.js";
 import {
@@ -25,13 +24,13 @@ import {
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
 import type { ActionStates } from "./action-tracker.js";
-import { GitSnapshotSectionSchema, type GitSnapshotSection } from "@ef-harness/shared-contracts/packets/git.js";
+import { GitSnapshotSectionSchema, type GitSnapshotSection } from "@ef-harness/shared-contracts";
 import type { AnimationFrameClock } from "./clock.js";
 import type { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
 import { freezeView } from "./view-state.js";
 import { ActivityStore } from "./activity-store.js";
-import { activityLine } from "@ef-harness/shared-contracts/activity-text.js";
-import { StatePatchSchema } from "@ef-harness/shared-contracts/packets/state-patch.js";
+import { activityLine } from "@ef-harness/shared-contracts";
+import { StatePatchSchema } from "@ef-harness/shared-contracts";
 import { governorView, NO_LOAD_READING, needsItems, parseNeeds, parseRevisions, workersFrom } from "./live-sections.js";
 import { cloneLiveActivity, emptyLiveActivity, parseLiveActivity, reduceLiveActivity, THINKING_TEXT_CAP } from "./live-activity-state.js";
 import type {
@@ -78,10 +77,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isRunMode(value: string): value is RunMode {
-  return value === "idle" || value === "running" || value === "paused" || value === "stopped";
-}
-
 function isSpendEntry(value: unknown): value is SpendEntry {
   if (!isRecord(value) || typeof value.connectionLabel !== "string") return false;
   if (value.kind === "api") {
@@ -96,23 +91,6 @@ function isSpendEntry(value: unknown): value is SpendEntry {
 function isSpendState(value: unknown): value is SpendState {
   if (!isRecord(value) || !isSpendEntry(value.active) || !Array.isArray(value.breakdown)) return false;
   return value.breakdown.every(isSpendEntry);
-}
-
-function isInboxItem(value: unknown): value is InboxItem {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === "string" &&
-    (value.bucket === "needs-you" || value.bucket === "chat" || value.bucket === "fyi") &&
-    typeof value.title === "string" &&
-    typeof value.unread === "boolean"
-  );
-}
-
-function readPressure(value: unknown): PressureSnapshot | null {
-  if (!isRecord(value) || typeof value.driver !== "string" || typeof value.level !== "string") return null;
-  const level = normalizeGovernorPressure(value.level);
-  if (!level) return null;
-  return { level, driver: value.driver };
 }
 
 export function emptyDiscoveryReadiness(): DiscoveryReadiness {

@@ -23,7 +23,7 @@ function gitRunner(): GitRunner {
   };
 }
 
-function slotWorkspace(repoDir: string): { readonly wtRoot: string; readonly git: GitRunner } {
+function slotWorkspace(): { readonly wtRoot: string; readonly git: GitRunner } {
   const wtRoot = path.join(tempDir("slot-pool-wt"), "wt");
   mkdirSync(wtRoot, { recursive: true });
   return { wtRoot, git: gitRunner() };
@@ -33,7 +33,7 @@ describe("worktree slot pool (system core)", () => {
   it("acquires and releases a worktree slot", async () => {
     const repo = gitRepo("one-commit");
     const base = repo.git("rev-parse", "HEAD");
-    const { wtRoot, git } = slotWorkspace(repo.dir);
+    const { wtRoot, git } = slotWorkspace();
     const slots = new WorktreeSlotManager({ wtRoot, git });
 
     const handle = await slots.acquireSlot({
@@ -72,7 +72,7 @@ describe("worktree slot pool (system core)", () => {
   it("reuses a released worktree slot on the next acquire", async () => {
     const repo = gitRepo("one-commit");
     const base = repo.git("rev-parse", "HEAD");
-    const { wtRoot, git } = slotWorkspace(repo.dir);
+    const { wtRoot, git } = slotWorkspace();
     const slots = new WorktreeSlotManager({ wtRoot, git });
 
     const first = await slots.acquireSlot({

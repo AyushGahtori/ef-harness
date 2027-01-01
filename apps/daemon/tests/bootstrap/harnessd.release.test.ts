@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import os from "node:os";
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { tempDir } from "../../../../packages/test-kit/src/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { buildDetachedHarnessdSpawn } from "../../src/bootstrap/spawn.js";
 import { JSON_IPC_MAX_BYTES } from "../../src/bootstrap/constants.js";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";

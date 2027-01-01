@@ -1,19 +1,12 @@
 // Shared helpers for the message router tests (not a test file).
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { expect } from "vitest";
-import { DuplicateMessageConflictError } from "../../src/router/errors.js";
-import { escapeProvenance, renderRouterPrompt } from "../../src/router/prompt.js";
+import { rmSync } from "node:fs";
 import {
   RecordingDispatch,
   RecordingHolds,
   RecordingKernel,
   openSteeringRouter,
-  parseRouterV1,
   type InputStartFocus,
   type RouterModelPort,
-  type RouterPrompt,
   type SteeringMessageRouter,
   type SubmitMessageInput,
 } from "../../src/router/index.js";

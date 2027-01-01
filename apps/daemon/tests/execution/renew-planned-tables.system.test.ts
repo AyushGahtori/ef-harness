@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { EARLIER_API_ENTRY } from "../../../../packages/planner/src/phase0/foundation-files.js";
 import { execGit } from "../../src/execution/git-exec.js";
 import { featureWorkLanded, renewJourneys, renewPlanDocuments, renewPlannedTables, renewStarter } from "../../src/execution/project-setup.js";

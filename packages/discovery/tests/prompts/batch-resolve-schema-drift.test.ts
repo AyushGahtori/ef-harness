@@ -83,7 +83,8 @@ describe("clarify digit rule", () => {
 describe("harmless variants a cheaper model writes", () => {
   it("are read without another call: camelCase keys, no character offsets, empty keys left out", () => {
     const example = promptExample().proposals[0]!;
-    const { criterion, question: _question, ...rest } = example;
+    const { criterion, ...rest } = example;
+    delete (rest as { question?: unknown }).question;
     for (const key of ["rule", "premises", "delegation", "conflict", "missing_detail"]) delete rest[key];
     const parsed = parseBatchDocument({
       proposals: [{ ...rest, criterionId: criterion, questionId: "Q-1", evidence: [{ turn: "turn-0001", quote: "local only" }] }],

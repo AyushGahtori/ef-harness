@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TIER0_RECEIPT_KIND } from "../../src/merge-queue/constants.js";
 import { gitOk, runGit } from "../../src/merge-queue/git.js";
 import { ProjectMergeQueue, type Stage0QueueOptions } from "../../src/merge-queue/queue.js";
 import type { DoneSnapshot, MergeFeatureRequest, ProjectIntegratorModel } from "../../src/merge-queue/types.js";

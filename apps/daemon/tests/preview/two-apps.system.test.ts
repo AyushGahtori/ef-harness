@@ -3,7 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { lineForPort } from "../../src/preview/dev-process.js";
 import { devTargetOf, ProjectDevServer } from "../../src/preview/project-dev-server.js";
 

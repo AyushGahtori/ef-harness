@@ -4,49 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  AdapterRegistry,
-  EgressBreachMonitor,
-  LocalCliMinVersionGate,
-  LocalPacketSecurityRedactor,
-  LocalSandboxTierSelector,
-  LocalSessionProcessCap,
-  LocalSignedProviderPolicy,
   PidTrackingJobSupervisor,
   SupervisedAgentRuntime,
-  WrappedVsStrippedModeSelector,
-  assertAgentRuntimeAdapter,
-  scrubChildEnvironment,
-  type ForeignSpawnRequest,
   type SessionStartSpec,
-  type WindowsJobSupervisorPort,
 } from "../../src/core/index.js";
 import { settle } from "../support/wait.js";
-
-class RecordingJob implements WindowsJobSupervisorPort {
-  readonly killed: string[] = [];
-  private readonly jobs = new Map<string, Set<number>>();
-
-  create(sessionId: string): { readonly jobId: string } {
-    const jobId = `job-${sessionId}`;
-    this.jobs.set(jobId, new Set());
-    return { jobId };
-  }
-
-  attach(jobId: string, pid: number): void {
-    this.jobs.get(jobId)?.add(pid);
-  }
-
-  list(jobId: string): readonly number[] {
-    return [...(this.jobs.get(jobId) ?? [])];
-  }
-
-  kill(jobId: string, reason: string): readonly number[] {
-    this.killed.push(reason);
-    const pids = [...(this.jobs.get(jobId) ?? [])];
-    this.jobs.set(jobId, new Set());
-    return pids;
-  }
-}
 
 function spec(root: string, extra: Partial<SessionStartSpec> = {}): SessionStartSpec {
   return {

@@ -1,4 +1,4 @@
-import { ActivityItemSchema, type ActivityItem } from "@ef-harness/shared-contracts/packets/activity.js";
+import { ActivityItemSchema, type ActivityItem } from "@ef-harness/shared-contracts";
 
 const KEEP = 500;
 

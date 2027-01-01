@@ -1,6 +1,6 @@
 // covers: AREA-FORK — conformance helpers: normalize, patched-to-stock token mapping, route and subcommand diffs (unit, no binary)
 // Release tier: part of the conformance gate. The real binary run is gate:release, this file is the helper unit tests.
-import { describe, expect, it } from "vitest"
+import { expect, it } from "vitest";
 import { removeSeededDocument } from "./cases.mjs"
 import { diffPointers, routesOf, subcommandsOf } from "./helpers.mjs"
 import { mapPatchedToStock, normalize } from "./normalize.mjs"

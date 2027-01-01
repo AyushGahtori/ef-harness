@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { GitSnapshotSection } from "@ef-harness/shared-contracts/packets/git.js";
+import type { GitSnapshotSection } from "@ef-harness/shared-contracts";
 
 export type GitRunner = (args: readonly string[], cwd: string) => Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;
 

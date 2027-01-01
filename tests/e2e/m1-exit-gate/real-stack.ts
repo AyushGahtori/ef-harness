@@ -29,7 +29,7 @@ import {
   type CleanVerifierDeps,
 } from "@ef-harness/verifier";
 import { createHarnessDaemon } from "@ef-harness/daemon";
-import { uniquePipe } from "../../../packages/test-kit/src/temp.js";
+import { uniquePipe } from "@ef-harness/test-kit";
 import { createCheckSandbox } from "../../../apps/daemon/src/execution/acceptance-checks.js";
 
 export interface KitchenStatement {

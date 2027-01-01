@@ -145,13 +145,6 @@ async function dump(name: string, searched: string): Promise<string> {
   return file;
 }
 
-async function windowShown(selector: string, ms = STEP_MS): Promise<boolean> {
-  return fused.window.locator(selector).first().waitFor({ state: "visible", timeout: ms }).then(
-    () => true,
-    () => false,
-  );
-}
-
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /** The session composer. Its hint is a div, not a placeholder attribute, so getByPlaceholder never matches it. */

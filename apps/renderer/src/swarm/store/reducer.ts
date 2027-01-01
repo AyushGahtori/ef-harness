@@ -5,7 +5,7 @@ import {
   type PipelinePhase,
   type SwarmEvent,
   type WorkerId,
-} from "@ef-harness/shared-contracts/swarm-events.js";
+} from "@ef-harness/shared-contracts";
 import {
   ACTION_HISTORY_LIMIT,
   BUDGET_HISTORY_LIMIT,

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inProcessDaemon, tempDir, type TestDaemon } from "@ef-harness/test-kit";
-import { createModelGateway, type ModelGateway } from "../../daemon/src/models/model-gateway.js";
+import { createModelGateway } from "../../daemon/src/models/model-gateway.js";
 import type { FormReply } from "../src/server/action-forms.js";
 import type { EfPluginConfig } from "../src/server/config.js";
 import { HarnessdClient } from "../src/server/harnessd/client.js";

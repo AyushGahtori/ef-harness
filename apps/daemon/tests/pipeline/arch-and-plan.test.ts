@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { closeOpenProjectStateDbs } from "@ef-harness/db/state-db/project-state-db.js";
+import { closeOpenProjectStateDbs } from "@ef-harness/db";
 import { buildArchitectureRequirements, buildPlanningInputs } from "../../src/pipeline/pipeline-planning-inputs.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";

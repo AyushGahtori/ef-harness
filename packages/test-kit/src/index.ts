@@ -17,6 +17,7 @@ export {
 } from "./fakes.js";
 export {
   inProcessDaemon,
+  preloadDaemonBundle,
   RpcChannel,
   type BootTiming,
   type DaemonEvent,
@@ -25,6 +26,7 @@ export {
   type TestDaemon,
 } from "./daemon.js";
 export { gitRepo, buildGitTemplate, runGit, GIT_SHAPES, type GitRepo, type GitShape } from "./git.js";
+export { ensureDaemonBundle } from "./daemon-bundle.js";
 export { measureShippedStart, type ShippedStart } from "./shipped-start.js";
 export { newPage, type TestPage } from "./browser.js";
 export { closeFusedApp, fusedApp, useStandInModel, type FusedApp } from "./fused-app.js";

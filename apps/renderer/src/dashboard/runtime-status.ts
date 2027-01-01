@@ -1,4 +1,4 @@
-import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts/packets/build-pipeline-rpc.js";
+import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 
 export type StatusTone = "emerald" | "amber" | "rose" | "grey";
 

@@ -37,7 +37,9 @@ it("runs installed tools under the Windows guard, where no package manager is on
     expect(build?.ok).toBe(true);
   } finally {
     gate.close();
-    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    try { rmSync(root, { recursive: true, force: true }); } catch {
+      // Best-effort cleanup: a folder a child process still holds is left for the OS to clear.
+    }
   }
 }, 180_000);
 
@@ -69,6 +71,8 @@ it("runs a build with pre and post steps, quotes and a pipe under the guard, thr
     expect(build?.ok).toBe(true);
   } finally {
     gate.close();
-    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    try { rmSync(root, { recursive: true, force: true }); } catch {
+      // Best-effort cleanup: a folder a child process still holds is left for the OS to clear.
+    }
   }
 }, 180_000);

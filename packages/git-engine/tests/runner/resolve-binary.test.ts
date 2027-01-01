@@ -1,7 +1,6 @@
 // covers: AREA-WORKTREE — git binary resolution: bundled MinGit, Settings override, and the 2.38 minimum
 import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {

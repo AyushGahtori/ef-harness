@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
+import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import { releaseRemainingInFlightTasks, settleBuild, settleBuildFailure } from "../../src/execution/build-outcome.js";
 import type { BuildCoordinator, BuildRunResult } from "../../src/execution/build-coordinator.js";
 import type { ActiveProjectRuntime } from "../../src/project/project-runtime.js";

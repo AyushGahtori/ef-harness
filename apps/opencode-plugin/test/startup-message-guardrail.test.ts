@@ -28,7 +28,7 @@ const quiet = (): void => undefined;
 
 function deferred(): { promise: Promise<void>; resolve(): void; reject(err: Error): void } {
   let resolve = (): void => undefined;
-  let reject = (_err: Error): void => undefined;
+  let reject: (err: Error) => void = () => undefined;
   const promise = new Promise<void>((res, rej) => {
     resolve = res;
     reject = rej;

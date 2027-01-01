@@ -1,6 +1,6 @@
 // covers: AREA-EXEC — a plan saved before the starter stopped writing two test settings files still builds its setup
 import { describe, expect, it } from "vitest";
-import { tempDir } from "@ef-harness/test-kit/temp.js";
+import { tempDir } from "@ef-harness/test-kit";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { BuildCoordinator } from "../../src/execution/build-coordinator.js";

@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";
 import { FrameTooLargeError } from "../../src/bootstrap/errors.js";
 import { HarnessDaemon, type HarnessdOptions } from "../../src/bootstrap/daemon-server.js";
-import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
-import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit";
+import { useTestClock } from "@ef-harness/test-kit";
 
 const dirs: string[] = [];
 
