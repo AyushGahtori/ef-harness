@@ -61,6 +61,8 @@ async function bundle(): Promise<string> {
     write: false,
     format: "iife",
     platform: "browser",
+    // Only the front door of a shared package names these; what the page uses does not.
+    external: ["node:*"],
     outfile: path.join(rendererRoot, "graph-replay-entry.js"),
     // Only the swarm contract is needed, so the bundle takes that file directly, as the other browser suites do.
     alias: swarmContractAlias(rendererRoot),

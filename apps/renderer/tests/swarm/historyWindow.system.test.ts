@@ -137,6 +137,7 @@ function seededSeqs(count: number, max: number, seed: number): number[] {
 
 describe("history window: the cap", () => {
   it("holds the log and the snapshots under the window with 100k events", () => {
+    const total = 100_000;
     const all = ALL_100K;
     const store = feedStore(all);
     const history = store.getState().history;
@@ -155,6 +156,7 @@ describe("history window: the cap", () => {
 
 describe("history window: replay equivalence with the uncapped history", () => {
   it("answers five random seqs (live window and older) exactly as the uncapped replay does", async () => {
+    const total = 100_000;
     const all = ALL_100K;
     const store = feedStore(all);
     const pager = pagerOver(all);
@@ -265,6 +267,7 @@ describe("history window: a live event during a back-load lands in the right pla
 
 describe("history window: playback across windows", () => {
   it("plays from the start of the run through several loads and matches the uncapped answer at the end", async () => {
+    const total = 100_000;
     const all = ALL_100K;
     const store = feedStore(all);
     const pager = pagerOver(all);

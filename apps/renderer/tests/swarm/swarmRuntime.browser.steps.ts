@@ -38,6 +38,8 @@ async function bundleRuntime(): Promise<{ script: string; css: string }> {
     write: false,
     format: "iife",
     platform: "browser",
+    // Only the front door of a shared package names these; what the page uses does not.
+    external: ["node:*"],
     outfile: path.join(rendererRoot, "swarm-runtime-entry.js"),
     loader: { ".css": "css" },
     alias: swarmContractAlias(rendererRoot),

@@ -68,6 +68,8 @@ export async function bundle(): Promise<string> {
     write: false,
     format: "iife",
     platform: "browser",
+    // Only the front door of a shared package names these; what the page uses does not.
+    external: ["node:*"],
     outfile: path.join(rendererRoot, "reef-smoke-entry.js"),
     // Same as swarmView.browser.test.ts: the swarm contract file, not the package index (which pulls in Node modules).
     alias: swarmContractAlias(rendererRoot),

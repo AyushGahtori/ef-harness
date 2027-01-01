@@ -26,7 +26,8 @@ async function bundlePage(): Promise<string> {
     target: "es2022",
     minify: true,
     loader: { ".tmj": "text" },
-    external: ["web-worker"],
+    // Only the front door of a shared package names node's own modules; what the page uses does not.
+    external: ["web-worker", "node:*"],
   });
   return bundled.outputFiles?.[0]?.text ?? "";
 }

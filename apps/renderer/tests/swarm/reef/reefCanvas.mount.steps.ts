@@ -36,6 +36,8 @@ async function bundle(): Promise<string> {
     write: false,
     format: "iife",
     platform: "browser",
+    // Only the front door of a shared package names these; what the page uses does not.
+    external: ["node:*"],
     outfile: path.join(rendererRoot, "reef-canvas-mount-entry.js"),
     alias: swarmContractAlias(rendererRoot),
     define: { "process.env.NODE_ENV": '"production"' },

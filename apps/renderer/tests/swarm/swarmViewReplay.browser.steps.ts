@@ -54,6 +54,8 @@ async function bundle(): Promise<{ js: string; css: string }> {
     write: false,
     format: "iife",
     platform: "browser",
+    // Only the front door of a shared package names these; what the page uses does not.
+    external: ["node:*"],
     outfile: path.join(rendererRoot, "swarm-replay-entry.js"),
     loader: { ".css": "css" },
     alias: swarmContractAlias(rendererRoot),
