@@ -72,3 +72,20 @@ export function revFromFiles(cwd: string, args: readonly string[], env: NodeJS.P
     return null;
   }
 }
+
+/** The branch checked out in `cwd`, or null when git itself has to say. */
+export function branchFromFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (NAMED_BY_ENV.some((name) => env[name])) return null;
+  const git = gitFolders(cwd);
+  const branch = git === null ? undefined : /^ref: refs\/heads\/(\S+)\r?\n?$/.exec(read(path.join(git.own, "HEAD")) ?? "")?.[1];
+  return branch !== undefined && NAME.test(branch) ? branch : null;
+}
+
+/** True when no branch of this name exists. False also means "not sure": then git is asked. */
+export function noSuchBranch(cwd: string, branch: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!NAME.test(branch) || NAMED_BY_ENV.some((name) => env[name])) return false;
+  const git = gitFolders(cwd);
+  if (git === null || fs.existsSync(path.join(git.common, "refs", "heads", branch))) return false;
+  const packed = path.join(git.common, "packed-refs");
+  return !fs.existsSync(packed) || read(packed)?.includes(` refs/heads/${branch}\n`) === false;
+}

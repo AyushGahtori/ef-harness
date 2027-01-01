@@ -7,6 +7,7 @@ import { Phase0Error } from "./errors.js";
 import { assertInsideRoot } from "./scope.js";
 import { INTEGRATION_BRANCH } from "./types.js";
 import { onDisk } from "../sequential-runner/git-workspace.js";
+import { branchFromFiles, noSuchBranch, revFromFiles } from "../sequential-runner/ref-files.js";
 
 export interface GitResult {
   readonly code: number;
@@ -39,6 +40,8 @@ function gitEnv(): NodeJS.ProcessEnv {
 }
 
 export function runGit(cwd: string, args: readonly string[]): Promise<GitResult> {
+  const known = revFromFiles(cwd, args);
+  if (known !== null) return Promise.resolve({ code: 0, stdout: known, stderr: "" });
   return new Promise((resolve, reject) => {
     const child = spawn("git", [...IDENTITY, ...args], {
       cwd,
@@ -90,6 +93,8 @@ export class GitIntegrationRepo {
   }
 
   async branch(): Promise<string> {
+    const known = branchFromFiles(this.root);
+    if (known !== null) return known;
     const symbolic = await this.git(["symbolic-ref", "--short", "HEAD"]);
     if (symbolic.code === 0) return symbolic.stdout.trim();
     return (await this.must(["rev-parse", "--abbrev-ref", "HEAD"])).trim();
@@ -122,8 +127,8 @@ export class GitIntegrationRepo {
     await fs.mkdir(path.dirname(dest), { recursive: true });
     // The setup tasks add their folders at the same moment, and git can refuse one of them for a lock another holds.
     for (let attempt = 1; ; attempt += 1) {
-      const existing = await this.git(["rev-parse", "--verify", "--quiet", branch]);
-      if (existing.code === 0) {
+      const existing = noSuchBranch(this.root, branch) ? null : await this.git(["rev-parse", "--verify", "--quiet", branch]);
+      if (existing?.code === 0) {
         const removed = await this.git(["branch", "-D", branch]);
         if (removed.code !== 0) throw new Phase0Error("git_branch", removed.stderr || removed.stdout);
       }
@@ -155,13 +160,13 @@ export class GitIntegrationRepo {
     await this.assertIntegrationWhenMain(cwd);
     const added = await runGit(cwd, ["add", "-A"]);
     if (added.code !== 0) throw new Phase0Error("git_add", added.stderr || added.stdout);
-    const status = await runGit(cwd, ["status", "--porcelain"]);
-    if (status.code !== 0) throw new Phase0Error("git_status", status.stderr || status.stdout);
-    if (status.stdout.trim() === "") {
-      throw new Phase0Error("empty_commit", "Phase 0 task produced no changes");
-    }
     const committed = await runGit(cwd, ["commit", "-m", message]);
-    if (committed.code !== 0) throw new Phase0Error("git_commit", committed.stderr || committed.stdout);
+    if (committed.code !== 0) {
+      const status = await runGit(cwd, ["status", "--porcelain"]);
+      if (status.code !== 0) throw new Phase0Error("git_status", status.stderr || status.stdout);
+      if (status.stdout.trim() === "") throw new Phase0Error("empty_commit", "Phase 0 task produced no changes");
+      throw new Phase0Error("git_commit", committed.stderr || committed.stdout);
+    }
     const sha = await runGit(cwd, ["rev-parse", "HEAD"]);
     if (sha.code !== 0) throw new Phase0Error("git_sha", sha.stderr || sha.stdout);
     return sha.stdout.trim();

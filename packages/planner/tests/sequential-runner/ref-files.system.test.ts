@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { tempDir } from "@ef-harness/test-kit";
 import { afterEach, expect, it, vi } from "vitest";
-import { revFromFiles } from "../../src/sequential-runner/ref-files.js";
+import { branchFromFiles, noSuchBranch, revFromFiles } from "../../src/sequential-runner/ref-files.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -69,4 +69,31 @@ it("leaves everything else to git", () => {
   expect(revFromFiles(path.dirname(dir), ["rev-parse", "HEAD"])).toBeNull();
   vi.stubEnv("GIT_DIR", path.join(dir, ".git"));
   expect(ask("rev-parse", "HEAD")).toBeNull();
+});
+
+it("names the branch that is checked out, and knows when a branch does not exist", () => {
+  const { dir, git } = repo();
+  git("checkout", "-q", "-b", "harness/integration");
+  git("branch", "harness/t/P0.1/1");
+  const tree = path.join(path.dirname(dir), "tree");
+  git("worktree", "add", "-q", "-b", "harness/t/P0.2/1", tree);
+  const same = () => {
+    expect(branchFromFiles(dir)).toBe("harness/integration");
+    expect(branchFromFiles(tree)).toBe("harness/t/P0.2/1");
+    for (const cwd of [dir, tree]) {
+      for (const name of ["main", "harness/integration", "harness/t/P0.1/1", "harness/t/P0.2/1"]) expect(noSuchBranch(cwd, name), name).toBe(false);
+      for (const name of ["harness/t/P0.1/2", "P0.1/1", "none"]) expect(noSuchBranch(cwd, name), name).toBe(true);
+    }
+  };
+  same();
+  git("pack-refs", "--all");
+  same();
+  // Not sure is never "does not exist", and a commit without a branch has no name.
+  expect(noSuchBranch(dir, "../none")).toBe(false);
+  expect(noSuchBranch(path.dirname(dir), "none")).toBe(false);
+  git("checkout", "-q", "--detach");
+  expect(branchFromFiles(dir)).toBeNull();
+  vi.stubEnv("GIT_DIR", path.join(dir, ".git"));
+  expect(branchFromFiles(tree)).toBeNull();
+  expect(noSuchBranch(tree, "none")).toBe(false);
 });

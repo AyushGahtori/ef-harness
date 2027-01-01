@@ -71,6 +71,13 @@ connection's own guard against starting another program.
 single run has all 23 green yet. Three release tests are skipped there: they need a real model or record a run by hand.
 "50 workers DB write" (p99 88 ms once, limit 50) has not come back in two runs; its cause is not proven.
 
+Three more full runs on 1 January 2027: 53154139532 (21 of 23), 53159935987 (21 of 23), 53184061422 (22 of 23, start 596 ms).
+What they found is fixed: a backend stopped by a helper that ends while EF writes to it, a constant lost in a clean-up, and
+the project setup, which started git 213 times in the slowest test and now 124 times.
+
+`tests/e2e/tests/m4-exit-gate.release.test.ts` can fail on a small machine when other heavy tests run beside it: it measures
+"stops within 2 s". Alone it passes, and on Windows too. `m1-exit-gate` needs a screen (`xvfb-run -a` on Linux).
+
 `windows-slow-tests.yml` times single tests: it runs
 when that file changes.
 
