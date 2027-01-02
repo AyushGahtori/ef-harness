@@ -1225,21 +1225,19 @@ export class HarnessDaemon {
     }
     for (const conn of [...this.clients]) this.drop(conn);
     this.hostBridge.dispose();
-    // Model calls still in flight (planning, discovery, any stage) are aborted first, so no run keeps planning after a stop.
     this.projectRuntime?.leaveOpenRepliesForNextStart();
-    this.modelGateway?.abortAllInFlight("daemon shutdown");
-    // Every project's pipeline and build stops, not only the foreground one.
-    const contexts = this.contexts;
-    if (contexts) {
-      for (const context of contexts.all()) {
-        await context.close().catch((err: unknown) => {
-          this.log("warn", "project context close failed", {
-            projectId: context.projectId,
-            cause: err instanceof Error ? err.message : "unknown",
-          });
+    // Every project's pipeline and build is told to stop, not only the foreground one, and only then are the model calls
+    // still in flight cut off: a run that does not know it is stopping takes a cut call for a bad line and tries again.
+    const closing = (this.contexts?.all() ?? []).map((context) =>
+      context.close().catch((err: unknown) => {
+        this.log("warn", "project context close failed", {
+          projectId: context.projectId,
+          cause: err instanceof Error ? err.message : "unknown",
         });
-      }
-    }
+      }),
+    );
+    this.modelGateway?.abortAllInFlight("daemon shutdown");
+    await Promise.all(closing);
     const telemetry = this.resourceTelemetry ?? (this.resourceTelemetryPromise ? await this.resourceTelemetryPromise : null);
     await telemetry?.close();
     this.resourceTelemetry = null;
@@ -1300,6 +1298,8 @@ export class HarnessDaemon {
     if (server) {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
+        // The app connects again while this runs, and a server waits for every open connection before it is closed.
+        for (const conn of [...this.clients]) this.drop(conn);
       });
     }
     this.log("info", "harnessd stopped", { reason });
@@ -1362,6 +1362,10 @@ export class HarnessDaemon {
   }
 
   private onSocket(socket: net.Socket): void {
+    if (this.server === null) {
+      socket.destroy();
+      return;
+    }
     socket.setNoDelay(true);
     const conn: Conn = {
       socket,

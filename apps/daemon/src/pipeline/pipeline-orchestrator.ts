@@ -363,6 +363,8 @@ export class PipelineOrchestrator {
     }
     const run = this.inFlight;
     if (!run) return;
+    // Every step of the run reads this signal, also one between two stages that the stage's own stop does not reach.
+    this.runAbort?.abort(new Error("EF is closing."));
     this.stopActiveStage?.();
     await boundedWait(run.catch(() => undefined), waitMs);
   }

@@ -11,7 +11,7 @@ import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { ResearchStage } from "../../src/pipeline/research-stage.js";
-import { runStoppable } from "../../src/pipeline/run-stop.js";
+import { runStopSignal, runStoppable } from "../../src/pipeline/run-stop.js";
 import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 
@@ -132,6 +132,20 @@ describe("shutdown during a long planning stage", () => {
     expect(elapsedMs).toBeLessThan(15_000);
     expect(runtimeMgr.getPhase()).toBe("stopped");
     await expect(run).resolves.toMatchObject({ status: "rejected", stage: "planning", reason: "cancelled" });
+  }, 60_000);
+
+  it("also ends a step that only knows the signal of the whole run", async () => {
+    const { orchestrator } = await setUp();
+    const { planningStarted } = stubStagesUpToAHangingPlan("stuck");
+    const research = vi.spyOn(ResearchStage.prototype, "run").mockImplementation(
+      () => new Promise((_, reject) => runStopSignal()!.addEventListener("abort", () => reject(new Error("stopped")))) as never,
+    );
+    void planningStarted;
+    void orchestrator.runIfReady().catch(() => undefined);
+    await vi.waitFor(() => expect(research).toHaveBeenCalled(), { timeout: 20_000 });
+    const startedAt = Date.now();
+    await orchestrator.abortAndAwait(8_000);
+    expect(Date.now() - startedAt).toBeLessThan(4_000);
   }, 60_000);
 
   it("a run that ignores the stop is abandoned after the bounded wait, so shutdown still returns", async () => {
