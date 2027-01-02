@@ -275,7 +275,7 @@ export class GrantSqlSession {
     if (ATTACH_SQL.test(sql)) {
       throw new AttachedDatabaseForbiddenError();
     }
-    this.execRaw(sql);
+    this.runImmediate(() => this.execRaw(sql));
   }
 
   private assertRole(): void {

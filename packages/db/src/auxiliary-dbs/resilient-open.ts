@@ -55,7 +55,8 @@ export function openResilientDatabase(options: ResilientOpenOptions): SqliteConn
 function createFresh(options: ResilientOpenOptions): SqliteConnection {
   const connection = openSqliteConnection(options.filePath, options.profile);
   try {
-    connection.exec(loadCanonicalSchema(options.schema));
+    // All tables or none: a kill in between leaves a file without them, which the next open makes again.
+    connection.runImmediate(() => connection.exec(loadCanonicalSchema(options.schema)));
     return connection;
   } catch (error) {
     connection.close();

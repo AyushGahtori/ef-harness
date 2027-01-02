@@ -60,6 +60,7 @@ const SHARDS = {
     "apps/daemon/tests/bootstrap/harnessd.release.test.ts",
     "apps/daemon/tests/bootstrap/hello-profile.system.test.ts",
     "apps/daemon/tests/bootstrap/single-writer.system.test.ts",
+    "apps/daemon/tests/bootstrap/quick-stop.system.test.ts",
     "apps/opencode-plugin/test/profile-mismatch.system.test.ts",
     "apps/daemon/src/connections/__tests__/cli-connections-hub.test.ts",
     "apps/daemon/tests/connections/cli-on-path.test.ts",

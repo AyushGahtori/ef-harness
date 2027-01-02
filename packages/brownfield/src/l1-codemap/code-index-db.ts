@@ -10,6 +10,10 @@ function schemaSql(): string {
   return fs.readFileSync(schemaPath, "utf8");
 }
 
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
 export interface StoredFileRow {
   readonly path: string;
   readonly fileHash: string;
@@ -26,7 +30,8 @@ export class CodeIndexDatabase {
       try {
         const probe = new DatabaseSync(dbPath);
         try {
-          corrupt = !this.quickCheck(probe);
+          // Without its last table the file is the rest of a run that was killed while it made them.
+          corrupt = !this.quickCheck(probe) || !hasTable(probe, "file_rank");
         } finally {
           probe.close();
         }
@@ -54,7 +59,7 @@ export class CodeIndexDatabase {
       bootstrap = true;
     }
     if (bootstrap) {
-      this.db.exec(schemaSql());
+      this.db.exec(`BEGIN IMMEDIATE;\n${schemaSql()}\nCOMMIT;`);
     }
   }
 

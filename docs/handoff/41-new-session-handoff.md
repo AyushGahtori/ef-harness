@@ -160,6 +160,8 @@ answered every request of EF through a local mailbox; nothing was scripted. What
 - **A wiring task that only edits files of the app's last task** could never be built. Its work goes to the feature's
   integration task.
 - **Closing the app during a long plan** counted as a failed attempt; the third time EF gave up. It no longer counts.
+- **A kill while `steering-focus.sqlite` was being made** left half of its tables, and no later start could show the
+  project. The tables are now made in one step, and a half-made file without content is made again. Same for the code index.
 - **After a full restart** a run that goes on writes into the last chat again (tested, not yet seen live).
 
 Open:

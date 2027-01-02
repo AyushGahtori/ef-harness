@@ -1,6 +1,7 @@
 // covers: AREA-BROWN — l1-codemap: initializes web-tree-sitter WASM runtime
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AiderPageRankCalculator,
@@ -175,6 +176,18 @@ describe("l1-codemap", () => {
     fresh.beginCommit(commit);
     fresh.close();
     expect(fs.existsSync(dbPath)).toBe(true);
+  });
+
+  it("makes an index again that a killed process left without its last tables", () => {
+    const dbPath = path.join(track(tempRepo("cut-off")), ".ef", "code-index.db");
+    new CodeIndexDatabase(dbPath).close();
+    const cut = new DatabaseSync(dbPath);
+    cut.exec("DROP TABLE file_rank");
+    cut.close();
+
+    const db = new CodeIndexDatabase(dbPath);
+    expect(() => db.wipeAndRebuild()).not.toThrow();
+    db.close();
   });
 
   it("ranks hub modules highest globally with cyclic imports", () => {
