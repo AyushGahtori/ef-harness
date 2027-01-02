@@ -48,7 +48,7 @@ describe("settings schema", () => {
     const moved = decode(saved)
     expect(moved.general.timelineDetail.thinking).toEqual({ placement: "separate", details: "collapsed" })
 
-    const chosen = { ...encode(moved), general: { ...encode(moved).general, timelineDetail: saved.general.timelineDetail } }
+    const chosen = { ...moved, general: { ...moved.general, timelineDetail: saved.general.timelineDetail } }
     expect(decode(chosen).general.timelineDetail.thinking).toEqual({ placement: "grouped", details: "collapsed" })
 
     const hidden = { general: { timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "hidden", details: "collapsed" } } } }
