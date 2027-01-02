@@ -156,15 +156,21 @@ export class KnowledgePacketSlicer implements SlicerPromotionHook {
       text = this.render(level, request.project, collected, must, kept, could, headers);
     }
     let total = countTokens(text);
+    // The app's rules stand in front of every task and grow with the app; no split makes them smaller. So the level's
+    // ceiling holds for the task's own text, and the largest level's ceiling for everything together.
+    const tooLong = (): boolean => {
+      const ceiling = LEVEL_BUDGETS[level].hardCeiling;
+      return total > ceiling && (total - this.layout.regions(text).prefix > ceiling || total > LEVEL_BUDGETS.principal.hardCeiling);
+    };
     // Steps and edge cases are never trimmed; the invariant rule text and handoffs are the first to go.
     for (const kind of ["task_handoffs", "task_invariants"]) {
-      if (total <= LEVEL_BUDGETS[level].hardCeiling) break;
+      if (!tooLong()) break;
       if (!must.some((item) => item.kind === kind)) continue;
       must = must.filter((item) => item.kind !== kind);
       text = this.render(level, request.project, collected, must, kept, could, headers);
       total = countTokens(text);
     }
-    if (total > LEVEL_BUDGETS[level].hardCeiling) {
+    if (tooLong()) {
       const overflow = this.guard.inspect({
         taskId: graph.taskId,
         level,

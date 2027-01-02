@@ -206,6 +206,18 @@ describe("knowledge packet slicer", () => {
     }
   });
 
+  it("does not refuse a small task for the app's own rules, which no split makes smaller", () => {
+    const db = createSliceDatabase();
+    insertNode(db, { id: "T-Small", kind: "task", title: "T-Small", text: words(800, "small"), fields: {} });
+    insertRuntime(db, { task: "T-Small", feature: "F-Small", level: "junior" });
+    insertScope(db, "T-Small", "src/small/**", "write");
+    const graph = new SqliteSliceGraph(db).neighborhood("T-Small");
+    const withRules = (count: number) => () => new KnowledgePacketSlicer().compile(graph, { project: { ...PROJECT, universalRules: [words(count, "rule")] } });
+    expect(withRules(2600)().text).toContain("rule");
+    // Together a task is never longer than the longest brief there is.
+    expect(withRules(8000)).toThrow();
+  });
+
   it("strips sealed oracle nodes and logs OracleLeakPreventedAssertion", () => {
     const db = createSliceDatabase();
     insertNode(db, { id: "T-Leak", kind: "task", title: "T-Leak", text: "Keep the oracle sealed", fields: { tags: ["api"] } });

@@ -1081,7 +1081,7 @@ export async function run(
   ];
   for (const item of sized) {
     const brief = await self.compileBriefSafe(item.base(), projectPrefix, item.id, item.level, item.writeScope);
-    if (isOversizeRefusal(brief)) return sliceRefusal("oversized_must_task", [`${item.id}: ${brief.summary}`]);
+    if (isOversizeRefusal(brief)) return sliceRefusal("oversized_must_task", [`The task "${item.id}" is too big for one step: its facts take ${String(brief.mustTokens)} tokens and ${String(brief.ceiling)} fit. Ask for that part in smaller pieces, or leave some of it for later, then Retry.`]);
   }
   if (signal.aborted) return cancelled();
   if (input.checkOnly === true) {
