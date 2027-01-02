@@ -97,5 +97,9 @@ describe("a page that calls what its screen names", () => {
     expect(after!.integration.requirementIds).toContain("REQ-in");
     expect(after!.integration.delivers).toEqual(["Sign in"]);
     expect(after!.integration.checks).toContainEqual(check);
+
+    // The same plan taken up again after a stop: the file left the scope on the first pass.
+    const again = { ...before, tasks: before.tasks.map((item) => (item.id === "auth-wiring" ? { ...item, writeScope: ["tests/auth/auth-wiring.test.ts"] } : item)) };
+    expect(isolateSharedLeafScopes([again]).dropped).toEqual([{ taskId: "auth-wiring", featureId: "F-Auth" }]);
   });
 });

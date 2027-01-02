@@ -579,9 +579,12 @@ export function isolateSharedLeafScopes(plans: readonly FeaturePlanDocument[]): 
         }
       }
       // Never strip a task down to an empty writeScope.
-      if (removed.length === 0 || kept.length === 0) return task;
+      if (kept.length === 0) return task;
+      // A plan taken up again has the file out of its scope already; what the task says it edits still names it.
+      const edits = [...removed, ...task.files].map(normalizeScopePath).filter((file) => !TASK_TEST_FILE.test(file));
+      if (onlyTests(kept) && edits.length > 0 && edits.every((file) => WRITTEN_BY_LAST_TASK.has(file))) gone.set(task.id, { featureId: plan.featureId, dependsOn: task.dependsOn });
+      if (removed.length === 0) return task;
       stripped.push({ taskId: task.id, featureId: plan.featureId, removed });
-      if (onlyTests(kept) && removed.every((scope) => WRITTEN_BY_LAST_TASK.has(normalizeScopePath(scope)))) gone.set(task.id, { featureId: plan.featureId, dependsOn: task.dependsOn });
       const files = task.files.filter((file) => !removed.some((scope) => normalizeScopePath(scope) === normalizeScopePath(file)));
       return { ...task, writeScope: kept, files };
     }),

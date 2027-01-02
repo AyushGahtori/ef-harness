@@ -816,7 +816,7 @@ export async function run(
     featurePlans.splice(0, featurePlans.length, ...onRoutes.plans);
     const isolated = isolateSharedLeafScopes(featurePlans);
     featurePlans.splice(0, featurePlans.length, ...isolated.plans);
-    if (isolated.stripped.length > 0) {
+    if (isolated.stripped.length > 0 || isolated.dropped.length > 0) {
       self.onLog?.("info", "planning.shared_leaf_scopes.isolated", {
         count: isolated.stripped.length,
         items: isolated.stripped.slice(0, 20),
