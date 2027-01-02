@@ -113,6 +113,11 @@ export class RunClaimStore {
     return claim;
   }
 
+  /** EF was closed in good order while this ran: that is no failed attempt, however often it happens in a long run. */
+  keepForNextStart(id: string): void {
+    this.stateDb.writer.run("UPDATE run_claims SET attempts = 1 WHERE id = ? AND released_at IS NULL", [id]);
+  }
+
   /** Closes the claim. Closing twice is a no-op, so success and failure paths can both call it. */
   release(id: string, outcome: RunClaimOutcome): void {
     this.stateDb.writer.run("UPDATE run_claims SET released_at = ?, outcome = ? WHERE id = ? AND released_at IS NULL", [

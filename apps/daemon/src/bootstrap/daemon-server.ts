@@ -1097,6 +1097,10 @@ export class HarnessDaemon {
           if (!token || !runtime) return;
           new RunClaimStore(runtime.stateDb).release(token, outcome);
         },
+        keep: (token) => {
+          const runtime = projectRuntime.activeProject();
+          if (token && runtime) new RunClaimStore(runtime.stateDb).keepForNextStart(token);
+        },
       },
     });
     // A prompt-layout volatile part is logged to the daemon log (it is not fatal: the call still goes out).

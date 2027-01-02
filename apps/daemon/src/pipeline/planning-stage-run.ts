@@ -148,7 +148,7 @@ export async function run(
     status: "rejected",
     projectId,
     reason: "cancelled",
-    message: "Planning was cancelled before it finished; nothing from this run was saved.",
+    message: "Planning was stopped before it finished. What is planned so far is kept: Retry goes on from there.",
     masterPlan: null,
     phase0Recipes: [],
     featureArchitectures: null,

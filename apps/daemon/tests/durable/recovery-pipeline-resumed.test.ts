@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 import { StartupRecovery } from "../../src/durable/recovery.js";
-import { RunClaimStore } from "../../src/durable/run-claims.js";
+import { MAX_CLAIM_ATTEMPTS, RunClaimStore } from "../../src/durable/run-claims.js";
 
 function stateDbOver(db: DatabaseSync): ProjectStateDb {
   const writer = {
@@ -52,6 +52,22 @@ describe("a planning run resumed at startup is announced (B10.3)", () => {
     expect(report.pipelineResumed).toBe(true);
     const resumed = emitted.filter((event) => event.type === "recovery.pipeline_resumed");
     expect(resumed).toEqual([{ type: "recovery.pipeline_resumed", payload: { projectId: "project-1", claimId: claim.id } }]);
+    db.close();
+  });
+
+  it("gives up after three crashes, but not because the app was closed in good order during a long plan", () => {
+    const db = claimsDb();
+    const stateDb = stateDbOver(db);
+    const claims = new RunClaimStore(stateDb);
+    const claim = claims.open({ projectId: "project-1", kind: "pipeline_stage", opId: null });
+    for (let start = 0; start < 5; start += 1) {
+      claims.noteAttempt(claim.id);
+      claims.keepForNextStart(claim.id);
+    }
+    expect(claims.get(claim.id)?.attempts).toBe(1);
+    claims.noteAttempt(claim.id);
+    claims.noteAttempt(claim.id);
+    expect(claims.get(claim.id)?.attempts).toBe(MAX_CLAIM_ATTEMPTS);
     db.close();
   });
 });

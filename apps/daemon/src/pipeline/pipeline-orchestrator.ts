@@ -123,6 +123,8 @@ export interface PipelineOrchestratorOptions {
 export interface PipelineRunClaims {
   begin(runtime: ActiveProjectRuntime): string | null;
   end(token: string | null, outcome: "complete" | "failed"): void;
+  /** EF is closing in good order: the claim stays open for the next start, and this was no failed attempt. */
+  keep?(token: string | null): void;
 }
 
 export interface PersistedPlanSnapshot {
@@ -876,14 +878,24 @@ export class PipelineOrchestrator {
     return run.then(
       (outcome) => {
         // A daemon that is stopping leaves the claim open so the next start resumes the run.
-        if (!this.disposed) this.runClaims?.end(token, outcome.status === "rejected" ? "failed" : "complete");
+        if (this.disposed) this.keepClaim(token);
+        else this.runClaims?.end(token, outcome.status === "rejected" ? "failed" : "complete");
         return outcome;
       },
       (error: unknown) => {
-        if (!this.disposed) this.runClaims?.end(token, "failed");
+        if (this.disposed) this.keepClaim(token);
+        else this.runClaims?.end(token, "failed");
         throw error;
       },
     );
+  }
+
+  private keepClaim(token: string | null): void {
+    try {
+      this.runClaims?.keep?.(token);
+    } catch {
+      // The run ended after the wait for it: the project is closed already and the claim stays as it was.
+    }
   }
 
   reopenDiscovery(

@@ -8,7 +8,7 @@ import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths
 import { openCanvasDaemonSession } from "../../src/canvas/session.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
-import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { PipelineOrchestrator, type PipelineRunClaims } from "../../src/pipeline/pipeline-orchestrator.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { ResearchStage } from "../../src/pipeline/research-stage.js";
 import { runStopSignal, runStoppable } from "../../src/pipeline/run-stop.js";
@@ -29,7 +29,7 @@ function removeQuietly(dir: string): void {
   }
 }
 
-async function setUp(): Promise<{ orchestrator: PipelineOrchestrator; runtimeMgr: ProjectRuntimeManager }> {
+async function setUp(runClaims?: PipelineRunClaims): Promise<{ orchestrator: PipelineOrchestrator; runtimeMgr: ProjectRuntimeManager }> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-shutdown-plan-"));
   const profileDir = path.join(root, "profile");
   const workspace = path.join(root, "workspace");
@@ -49,6 +49,7 @@ async function setUp(): Promise<{ orchestrator: PipelineOrchestrator; runtimeMgr
     modelGateway: gateway,
     canvasSessionFor: (runtime) => openCanvasDaemonSession({ state: runtime.stateDb, profileDir }),
     researchNetwork: "denied",
+    ...(runClaims === undefined ? {} : { runClaims }),
     // The stall watchdog must not fire here: this test is about the shutdown, not about a stall.
     stageStallMs: 60_000,
   });
@@ -108,7 +109,7 @@ function stubStagesUpToAHangingPlan(mode: "cancellable" | "stuck"): { planningSt
             ok: false,
             status: "rejected",
             reason: "cancelled",
-            message: "Planning was cancelled before it finished; nothing from this run was saved.",
+            message: "Planning was stopped before it finished. What is planned so far is kept: Retry goes on from there.",
             errors: [],
           } as never),
         );
@@ -132,6 +133,18 @@ describe("shutdown during a long planning stage", () => {
     expect(elapsedMs).toBeLessThan(15_000);
     expect(runtimeMgr.getPhase()).toBe("stopped");
     await expect(run).resolves.toMatchObject({ status: "rejected", stage: "planning", reason: "cancelled" });
+  }, 60_000);
+
+  it("leaves the run to the next start, as no failed attempt", async () => {
+    const claims = { begin: vi.fn(() => "claim-1"), end: vi.fn(), keep: vi.fn() };
+    const { orchestrator } = await setUp(claims);
+    const { planningStarted } = stubStagesUpToAHangingPlan("cancellable");
+    const run = orchestrator.runIfReady();
+    await planningStarted;
+    await orchestrator.abortAndAwait();
+    await run;
+    expect(claims.keep).toHaveBeenCalledWith("claim-1");
+    expect(claims.end).not.toHaveBeenCalled();
   }, 60_000);
 
   it("also ends a step that only knows the signal of the whole run", async () => {
