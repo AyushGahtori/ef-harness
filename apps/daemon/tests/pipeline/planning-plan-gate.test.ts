@@ -182,6 +182,10 @@ describe("completeness gate (WP8)", () => {
     const issues = findContradictions(mapped.tasks, { contracts: [{ id: "contract:waitlist-create", route: "POST /api/waitlist" }], featureOfTask: mapped.featureOf });
     expect(issues.map((issue) => issue.type)).toContain("duplicate_route_owner");
 
+    const tested = { ...withRoute("a-2", "POST /api/waitlist"), writeScope: ["tests/onboarding/a-2.test.ts"] };
+    const callsIt = plannedTasksForContradictions([plan("F-Onboarding", [withRoute("a-1", "POST /api/waitlist"), tested])]);
+    expect(findContradictions(callsIt.tasks, { contracts: [{ id: "contract:waitlist-create", route: "POST /api/waitlist" }], featureOfTask: callsIt.featureOf })).toHaveLength(0);
+
     const single = plannedTasksForContradictions([plan("F-Onboarding", [withRoute("a-1", "POST /api/waitlist")])]);
     expect(findContradictions(single.tasks, { contracts: [{ id: "contract:waitlist-create", route: "POST /api/waitlist" }], featureOfTask: single.featureOf })).toHaveLength(0);
   });

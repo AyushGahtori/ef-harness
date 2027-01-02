@@ -2,6 +2,7 @@
  * Who may call an address and which pages really do: told from the contract's own answers, the screens of the design
  * and what the tasks say. The architect's "consumers" are feature names and often name the wrong side.
  */
+import { TASK_TEST_FILE } from "../../feature-plan/task-tests.js";
 import type { GoldContract, GoldTask } from "./types.js";
 
 export interface CallingScreen {
@@ -24,6 +25,17 @@ export function signInRule(contract: Pick<GoldContract, "statuses">): string {
 
 /** A browser file: the only kind of task whose words about an address mean that a page calls it. */
 const PAGE_FILE = /\/ui\/|\.[jt]sx$/;
+
+/**
+ * Whether the task builds the address, or only calls it. A page lists the contracts it calls exactly as the task that
+ * answers them does, so a page of the same feature is a caller as soon as another task there, without a page, lists it too.
+ */
+export function makesContract(task: GoldTask, contract: GoldContract, tasks: readonly GoldTask[]): boolean {
+  if (contract.producer !== task.featureId) return false;
+  const isPage = (one: GoldTask): boolean => one.writeScope.some((file) => PAGE_FILE.test(file) && !TASK_TEST_FILE.test(file));
+  if (!isPage(task)) return true;
+  return !tasks.some((other) => other.id !== task.id && other.featureId === task.featureId && other.contractIds?.includes(contract.id) === true && !isPage(other));
+}
 
 function namesCall(task: GoldTask, contract: GoldContract): boolean {
   if (!(task.writeScope.some((file) => PAGE_FILE.test(file)))) return false;

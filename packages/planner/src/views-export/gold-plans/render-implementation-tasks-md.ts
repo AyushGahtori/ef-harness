@@ -1,5 +1,6 @@
 import { testFileOf, TEST_RUNNER } from "../../feature-plan/task-tests.js";
 import type { AssembledPlan } from "./assemble.js";
+import { makesContract } from "./route-use.js";
 import type { GoldTask } from "./types.js";
 
 export interface DocFile {
@@ -187,7 +188,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
   };
   const detail = task.detail;
   const consumers = (detail?.handoff_to ?? []).map((item) => ref(item.task));
-  const consumed = (task.contractIds ?? []).filter((id) => plan.contracts.some((contract) => contract.id === id && contract.producer !== task.featureId));
+  const consumed = (task.contractIds ?? []).filter((id) => plan.contracts.some((contract) => contract.id === id && !makesContract(task, contract, plan.tasks)));
   const produced = (task.contractIds ?? []).filter((id) => !consumed.includes(id));
   const producedNote =
     produced.length === 0

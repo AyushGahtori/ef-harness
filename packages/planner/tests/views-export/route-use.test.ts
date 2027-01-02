@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
 import { renderArchitectureMd } from "../../src/views-export/gold-plans/render-architecture-md.js";
 import { renderApiReference } from "../../src/views-export/gold-plans/render-reference-docs.js";
-import { signInRule } from "../../src/views-export/gold-plans/route-use.js";
-import type { GoldPlanInput } from "../../src/views-export/gold-plans/types.js";
+import { makesContract, signInRule } from "../../src/views-export/gold-plans/route-use.js";
+import type { GoldContract, GoldPlanInput, GoldTask } from "../../src/views-export/gold-plans/types.js";
 
 const node = (id: string, kind: string, fields: Record<string, unknown>) => ({ id, kind, title: id, text: "", status: "active", fields });
 const contract = (id: string, method: string, route: string, statuses: unknown[]) =>
@@ -47,5 +47,22 @@ describe("who calls an address and who may", () => {
 
   it("says when an address is refused for another reason", () => {
     expect(signInRule({ statuses: [{ code: 403, errorCode: "FORBIDDEN", when: "not from this computer." }] })).toBe("anyone; refused when not from this computer");
+  });
+});
+
+describe("who builds an address", () => {
+  const orders = { id: "contract:list-orders", producer: "F-Orders", route: "/api/orders" } as GoldContract;
+  const task = (id: string, featureId: string, files: string[]) => ({ id, featureId, writeScope: [...files, `tests/${id}.test.ts`], contractIds: [orders.id] }) as unknown as GoldTask;
+  const api = task("orders-api", "F-Orders", ["src/orders/api.ts"]);
+  const page = task("orders-page", "F-Orders", ["src/orders/ui/page.tsx"]);
+
+  it("is the task that answers it, not the page of the same feature that calls it", () => {
+    expect(makesContract(api, orders, [api, page])).toBe(true);
+    expect(makesContract(page, orders, [api, page])).toBe(false);
+    expect(makesContract(task("owner-api", "F-Owner", ["src/owner/api.ts"]), orders, [api])).toBe(false);
+  });
+
+  it("is the page's task when that one does both", () => {
+    expect(makesContract(page, orders, [page])).toBe(true);
   });
 });

@@ -3,6 +3,7 @@
  * architecture rows, so the stage and the tests share one implementation.
  */
 import {
+  TASK_TEST_FILE,
   capabilitiesFromDecisions,
   type CapabilityNode,
   type CompletenessFailure,
@@ -279,6 +280,9 @@ export function routesForContradictions(
   };
 }
 
+/** Such a task calls the routes of others: it answers none itself. */
+const onlyTests = (writeScope: readonly string[]): boolean => writeScope.length > 0 && writeScope.every((file) => TASK_TEST_FILE.test(file));
+
 /**
  * The plan's tasks in the shape `findContradictions` reads. Each check's entry point is a step the task implements, and its
  * expected result is a verification line; `featureOf` maps a task number back to its feature.
@@ -298,8 +302,8 @@ export function plannedTasksForContradictions(plans: readonly FeaturePlanDocumen
       title: item.task.goal,
       fields: { "owned write scope": item.task.writeScope.join(", ") },
       // An ownership verb makes a route count as this task's: the checker reads owners from steps that say "implement".
-      steps: checks.map((check) => `Implement ${check.entryPoint}`),
-      edgeCases: [],
+      steps: onlyTests(item.task.writeScope) ? [] : checks.map((check) => `Implement ${check.entryPoint}`),
+      edgeCases: onlyTests(item.task.writeScope) ? checks.map((check) => check.entryPoint) : [],
       invariants: [],
       harmony: [],
       verification: checks.map((check) => check.example.expected),
