@@ -90,6 +90,7 @@ import {
   frameworkFromStack,
   nextAppRouterFromStack,
   plannedTasksForContradictions,
+  routesForContradictions,
   readArchitectGate,
   readCapabilities,
   readFeatureRoutes,
@@ -972,7 +973,7 @@ export async function run(
   // WP13: tasks that contradict the architecture (routes outside the contracts, duplicate owners, Next.js layout). Warnings only.
   const contradictionTasks = plannedTasksForContradictions(featurePlans);
   const contradictions = findContradictions(contradictionTasks.tasks, {
-    contracts: (input.contracts ?? []).map((contract) => ({ id: contract.id, route: contract.route })),
+    ...routesForContradictions(input.contracts ?? [], readFeatureRoutes(self.stateDb)),
     nextAppRouter: nextAppRouterFromStack(architectureFacts.stack.map((item) => item.name)),
     featureOfTask: contradictionTasks.featureOf,
   });

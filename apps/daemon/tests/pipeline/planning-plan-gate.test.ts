@@ -15,6 +15,7 @@ import {
   REVIEW_CHECKS,
   reviewPromptFor,
   reviewRepairsOf,
+  routesForContradictions,
   splitCompleteness,
 } from "../../src/pipeline/planning-plan-gate.js";
 
@@ -183,6 +184,25 @@ describe("completeness gate (WP8)", () => {
 
     const single = plannedTasksForContradictions([plan("F-Onboarding", [withRoute("a-1", "POST /api/waitlist")])]);
     expect(findContradictions(single.tasks, { contracts: [{ id: "contract:waitlist-create", route: "POST /api/waitlist" }], featureOfTask: single.featureOf })).toHaveLength(0);
+  });
+
+  it("knows a contract's route by its method and its path, and a page by its path", () => {
+    const check = (id: string, entryPoint: string) =>
+      ({ ...task(id), checks: [{ id: `chk-${id}`, entryPoint, example: { input: "x", expected: "200", assertion: "ok" } }] }) as unknown as PlannedTask;
+    const contracts = [
+      { id: "contract:sign-in", method: "post", route: "/api/session" },
+      { id: "contract:pet-update", method: "PATCH", route: "/api/pets/:id" },
+      { id: "contract:stock-consume", route: "" },
+      { id: "contract:older", route: "/api/older" },
+    ];
+    const known = routesForContradictions(contracts, [{ featureId: "F-Visits", kind: "page_route", value: "/visits/[id]" }]);
+    const issuesOf = (...entryPoints: string[]) => {
+      const mapped = plannedTasksForContradictions([plan("F-Visits", entryPoints.map((entry, index) => check(`v-${String(index)}`, entry)))]);
+      return findContradictions(mapped.tasks, { ...known, featureOfTask: mapped.featureOf }).map((issue) => issue.detail);
+    };
+    expect(issuesOf("POST /api/session", "PATCH /api/pets/missing-pet", "GET /visits/v1", "DELETE /api/older")).toEqual([]);
+    // The right path with the wrong method is still a contradiction.
+    expect(issuesOf("DELETE /api/session", "GET /api/nowhere")).toEqual(["DELETE /api/session is not a route of any contract", "GET /api/nowhere is not a route of any contract"]);
   });
 
   it("treats an unknown bare entry point as a soft repair trigger, and a prose G5 as a warning", () => {

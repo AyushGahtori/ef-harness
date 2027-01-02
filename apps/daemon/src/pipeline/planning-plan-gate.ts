@@ -258,6 +258,27 @@ export function readArchitectGate(db: { readonly writer: { all: (sql: string) =>
   };
 }
 
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
+
+/**
+ * Every "METHOD /path" the design knows, in the shape `findContradictions` reads. A contract keeps its method beside its path;
+ * without one any method fits. A page is opened with GET, and is no contract.
+ */
+export function routesForContradictions(
+  contracts: readonly { readonly id: string; readonly route?: string; readonly method?: string }[],
+  routes: readonly GateRoute[],
+): { readonly contracts: { id: string; route: string }[]; readonly phase0Routes: string[] } {
+  const colon = (path: string): string => path.trim().replace(/\[(?:\.\.\.)?([A-Za-z_]\w*)\]/g, ":$1");
+  const withMethod = (path: string, method?: string): string => {
+    if (!path.startsWith("/")) return path;
+    return method === undefined || method === "" ? METHODS.map((name) => `${name} ${path}`).join("\n") : `${method.toUpperCase()} ${path}`;
+  };
+  return {
+    contracts: contracts.map((contract) => ({ id: contract.id, route: withMethod(colon(contract.route ?? ""), contract.method) })),
+    phase0Routes: routes.filter((route) => route.kind === "page_route").map((route) => withMethod(colon(route.value), "GET")),
+  };
+}
+
 /**
  * The plan's tasks in the shape `findContradictions` reads. Each check's entry point is a step the task implements, and its
  * expected result is a verification line; `featureOf` maps a task number back to its feature.
