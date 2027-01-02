@@ -428,7 +428,9 @@ export function resolveOptionalLeafTaskBound(value: number | undefined): number 
   return bound >= 1 ? bound : undefined;
 }
 
-/** Time-box resolution; 0 is legal and means "deadline already blown" (fail closed). */
+/** A time limit in the words a person uses. */
+export const inMinutes = (ms: number): string => (ms < 60_000 ? `${String(Math.ceil(ms / 1_000))} seconds` : `${String(Math.round(ms / 60_000))} minutes`);
+
 /** Time allowed per planned task when the deadline is not set explicitly (BUG-017). */
 export const PLANNING_MS_PER_TASK = 45_000;
 
@@ -437,6 +439,7 @@ export function planningDeadlineFor(taskCount: number, floorMs: number = DEFAULT
   return Math.max(floorMs, Math.max(0, Math.floor(taskCount)) * PLANNING_MS_PER_TASK);
 }
 
+/** Time-box resolution; 0 is legal and means "deadline already blown" (fail closed). */
 export function resolvePlanningDeadlineMs(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.max(0, Math.floor(value));

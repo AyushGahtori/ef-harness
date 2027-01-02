@@ -60,6 +60,7 @@ import {
   toTouchTags,
   upstreamFeaturesOf,
   verifyCrossWaveConsistency,
+  inMinutes,
   planningDeadlineFor,
 } from "./planning-stage-support.js";
 import { repairRequirementLinks } from "./planning-gate-repair.js";
@@ -127,7 +128,12 @@ export async function run(
   const planningDeadlineMs =
     input.planningDeadlineMs ??
     (self.planningDeadlineExplicit ? self.planningDeadlineMs : planningDeadlineFor(input.requirements.length));
-  const deadlineAt = createdAt + planningDeadlineMs;
+  let deadlineAt = createdAt + planningDeadlineMs;
+  // A limit nobody set counts from the last finished piece of work, so a big app that keeps moving is never cut off.
+  const fixedLimit = input.planningDeadlineMs !== undefined || self.planningDeadlineExplicit;
+  const pieceFinished = (): void => {
+    if (!fixedLimit) deadlineAt = Math.max(deadlineAt, self.now() + planningDeadlineMs);
+  };
   // One controller per run. cancel() aborts the run that is current; this run passes `signal` down explicitly, so a later run
   // (a stall retry) never changes what an earlier, abandoned run reads.
   const abort = new AbortController();
@@ -598,6 +604,7 @@ export async function run(
               });
             }
             self.writeFeaturePlanFile(feature.id, planDoc);
+            pieceFinished();
             const doneAt = featureNumberById.get(feature.id) ?? 0;
             self.onPipelineActivity?.({ stage: "planning", kind: "feature", status: "done", index: doneAt, total: plannedFeatureIds.length, text: `Planned feature ${String(doneAt)} of ${String(plannedFeatureIds.length)}: ${feature.title}` });
             return { planDoc, receipt, briefs };
@@ -1103,6 +1110,7 @@ export async function run(
       });
     });
     if (spent !== undefined) return { ...sliceRefusal("spending_cap_reached", [spent]), message: keptAfterSpending(spent) } as PlanningStageResult;
+    pieceFinished();
   }
 
   const sliceGraphBase = self.readSliceGraphBase(planEpoch);
@@ -1223,7 +1231,7 @@ export async function run(
   }
 
   const planningElapsedMs = self.now() - createdAt;
-  const deadlineExceeded = briefExpansionStopped || planningElapsedMs >= planningDeadlineMs;
+  const deadlineExceeded = briefExpansionStopped || self.deadlineReached(deadlineAt);
   const mergedLeafCount = Math.max(0, leafSynthesis.sliceTaskCount - leafSynthesis.leafTaskCount);
   const leafWarnings: string[] = [];
   if (self.deterministicFallbackCount > 0) {
@@ -1233,7 +1241,7 @@ export async function run(
   }
   if (deadlineExceeded) {
     leafWarnings.push(
-      `Planning deadline ${String(planningDeadlineMs)} ms exceeded after ${String(planningElapsedMs)} ms; ${String(fallbackBriefCount)} task brief(s) kept deterministic goal text. Traceability is unaffected.`,
+      `Planning took longer than its limit of ${inMinutes(planningDeadlineMs)}, so ${String(fallbackBriefCount)} task(s) carry only their goal and not their steps.`,
     );
   }
   if (leafSynthesis.leafTaskCount > maxLeafTasksTotal) {

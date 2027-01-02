@@ -20,6 +20,7 @@ Every long step has two limits. The soft limit only tells you it is slow. The ha
 - When planning runs with no chat turn waiting on it (approval, a retry from outside, a daemon restart), the chat opens one live "Updates" turn: the step, each model call (started / finished with tokens and cost), a timer line about every 15 s, the slow notice, and the end with its duration or the failure reason and `/retry`.
 
 - Every 5 seconds an open step reports its elapsed time (`pipeline.stage` with `status: "running"`). The chat window can show this as a timer. It is not written into the transcript.
+- Planning as a whole has no fixed end. Its limit of 30 minutes (or 45 s per requirement, when that is more) counts from the last finished feature, so only a plan that finishes nothing for that long is stopped. What is planned is kept, and Retry goes on from there.
 - At the soft limit the transcript gets one line: "Planning is taking longer than usual… (3 min so far, still working)".
 - When the stuck part is restarted: "Planning stalled. Restarting only the stuck part; finished work is kept."
 - When a step stops for good: the line names the step, says `/retry`, and shows the failure packet path and the log path.

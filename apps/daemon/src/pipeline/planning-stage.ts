@@ -45,6 +45,7 @@ import {
   type FeatureSessionFactory,
   resolveLeafTaskBound,
   resolveOptionalLeafTaskBound,
+  inMinutes,
   resolvePlanningDeadlineMs,
 } from "./planning-stage-support.js";
 import { run } from "./planning-stage-run.js";
@@ -529,7 +530,7 @@ export class PlanningStage {
     readonly planningDeadlineMs: number;
     readonly stage: string;
   }): PlanningStageFailure {
-    const message = `Planning exceeded its ${String(args.planningDeadlineMs)} ms deadline ${args.stage}; refusing to emit an untraceable plan.`;
+    const message = `Planning went past its deadline of ${inMinutes(args.planningDeadlineMs)} without finishing (${args.stage}). What is planned so far is kept: Retry goes on from there.`;
     return {
       ok: false,
       status: "rejected",
