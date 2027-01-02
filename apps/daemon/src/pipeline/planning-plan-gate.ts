@@ -234,6 +234,7 @@ export function readArchitectGate(db: { readonly writer: { all: (sql: string) =>
           {
             id: record.id,
             ...(typeof record.mitigation === "string" ? { mitigation: record.mitigation } : {}),
+            ...(Array.isArray(record.covers) ? { covers: stringListValue(record.covers) } : {}),
             ...(typeof record.owner_feature === "string" ? { ownerFeature: record.owner_feature } : {}),
           },
         ];

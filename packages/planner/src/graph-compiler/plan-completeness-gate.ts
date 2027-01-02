@@ -52,10 +52,15 @@ export interface GateCapability {
   readonly keywords: readonly string[];
 }
 
-/** A risk the plan records (G7). `mitigation` must name a task or test that exists; `ownerFeature` is the feature it cites. */
+/**
+ * A risk the plan records (G7): a tested task builds something it `covers`, or its `mitigation` names a task or test
+ * that exists, or says that the risk is accepted. `ownerFeature` is the feature it cites.
+ */
 export interface GateRisk {
   readonly id: string;
   readonly mitigation?: string;
+  /** The contracts it is about. The architect writes risks before there are tasks, so only these lead to one. */
+  readonly covers?: readonly string[];
   readonly ownerFeature?: string;
 }
 
@@ -216,6 +221,15 @@ function namesTaskOrTest(text: string, tasks: readonly GateTask[]): boolean {
   );
 }
 
+/** The words the architect is asked to open with when nothing is built against a risk. */
+const ACCEPTED_RISK = /^\s*(?:accepted\b|the owner\b)/i;
+
+function riskIsMet(risk: GateRisk, tasks: readonly GateTask[]): boolean {
+  if (risk.mitigation === undefined) return false;
+  if (ACCEPTED_RISK.test(risk.mitigation) || namesTaskOrTest(risk.mitigation, tasks)) return true;
+  return tasks.some((task) => task.checks.length > 0 && task.contractIds.some((id) => risk.covers?.includes(id) === true));
+}
+
 /** Every task id reachable through `dependsOn` from `from`; a cycle does not loop forever. */
 function dependencyClosure(tasks: ReadonlyMap<string, GateTask>, from: string): Set<string> {
   const seen = new Set<string>();
@@ -307,9 +321,9 @@ export function checkPlanCompleteness(input: PlanCompletenessInput): Completenes
   // G7: each risk mitigation and each quality target names a task or test that exists. A risk's owner is the
   // feature it cites; a gap that no feature owns goes to phase0.
   for (const risk of input.risks ?? []) {
-    if (risk.mitigation === undefined || !namesTaskOrTest(risk.mitigation, input.tasks)) {
+    if (!riskIsMet(risk, input.tasks)) {
       const owner = risk.ownerFeature !== undefined && risk.ownerFeature.length > 0 ? risk.ownerFeature : "phase0";
-      add("G7", owner, risk.id, `risk ${risk.id} has no mitigation that names a task or test that exists.`);
+      add("G7", owner, risk.id, `risk ${risk.id} has no mitigation that names a task or test that exists, and no tested task builds what it covers.`);
     }
   }
   for (const target of input.qualityTargets ?? []) {
