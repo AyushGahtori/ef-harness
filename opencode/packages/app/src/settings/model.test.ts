@@ -97,7 +97,7 @@ describe("settings schema", () => {
   test("supplies the existing defaults for an empty document", () => {
     expect(decode({})).toEqual({
       general: {
-        timelineDetail: timelinePresets[2].value,
+        timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "separate", details: "collapsed" } },
         showCustomAgents: true,
         showTurnDiffs: false,
         backgroundActivity: "left",
@@ -177,7 +177,7 @@ describe("settings schema", () => {
     expect(settings.general).toMatchObject({
       showTerminal: true,
       autoSave: false,
-      timelineDetail: timelinePresets[2].value,
+      timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "separate", details: "collapsed" } },
       followUpBehavior: "steer",
       questionSubmitKey: "enter",
       backgroundActivity: "left",

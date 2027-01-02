@@ -1385,15 +1385,9 @@ export function createSessionTimelineRowRenderer(input: {
                     id={current().ref.partID}
                     content={content()}
                     streaming
-                    defaultOpen={
-                      input.timelineDetail
-                        ? input.timelineDetail().thinking.details === "expanded"
-                        : input.reasoningMode() === "full"
-                    }
-                    open={
-                      input.disclosure.value(current().ref.partID) ??
-                      (input.timelineDetail ? input.timelineDetail().thinking.details === "expanded" : undefined)
-                    }
+                    defaultOpen={input.timelineDetail ? true : input.reasoningMode() === "full"}
+                    // This row is there only while the thought is being written: shown on its own, it can be read then.
+                    open={input.disclosure.value(current().ref.partID) ?? (input.timelineDetail ? true : undefined)}
                     onOpenChange={(open) => input.disclosure.set(current().ref.partID, open)}
                     onContentRendered={onSizeChange}
                   />

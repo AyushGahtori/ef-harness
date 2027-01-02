@@ -357,7 +357,8 @@ export const settingsPersistence = Persistence.migrate(
 
 export const defaultSettings: Settings = {
   general: {
-    timelineDetail: { ...timelinePresets[2].value },
+    // EF reports a long run as thoughts: they are read while they are written, and fold to one line when they end.
+    timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "separate", details: "collapsed" } },
     showCustomAgents: true,
     showTurnDiffs: false,
     backgroundActivity: "left",
