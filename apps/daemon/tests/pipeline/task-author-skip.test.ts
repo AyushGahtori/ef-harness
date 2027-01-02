@@ -1,6 +1,15 @@
 // covers: AREA-COST — a templated feature or a failed key read does not start task authoring
 import { describe, expect, it } from "vitest";
-import { startAuthorTaskDetails } from "../../src/pipeline/planning-feature-model.js";
+import { BudgetExceededError } from "../../src/models/model-gateway.js";
+import { spendingLimitWords, startAuthorTaskDetails } from "../../src/pipeline/planning-feature-model.js";
+
+describe("a spending limit while the task texts are written", () => {
+  it("is told apart from every other failure, in the gateway's own words", () => {
+    const words = new BudgetExceededError(10_000_000, 0, 10_000_000).message;
+    expect(spendingLimitWords(`model call failed: ${words}`)).toBe(words);
+    expect(spendingLimitWords("the reply was not valid JSON")).toBeUndefined();
+  });
+});
 
 describe("task author start", () => {
   it("does not call author when a feature is templated", async () => {

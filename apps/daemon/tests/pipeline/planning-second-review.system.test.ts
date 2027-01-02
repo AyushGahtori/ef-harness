@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeOpenProjectStateDbs } from "@ef-harness/db";
 import { readPlanReview, reviewNotes } from "../../src/pipeline/plan-walk.js";
+import { BudgetExceededError } from "../../src/models/model-gateway.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { installMigratedStateDbTemplate } from "./state-db-template.js";
 
@@ -106,5 +107,28 @@ describe("weaker parts of a plan", () => {
     vi.spyOn(PlanningStage.prototype, "taskAuthorPort").mockReturnValue({ open: () => node });
     await planning.authorTaskDetails(result.featurePlans, result.masterPlan, { useModel: true, parallelism: 1 });
     expect(reviewNotes(readPlanReview(stateDb)).join("\n")).toMatch(/[1-9]\d* build steps have only a general description/);
+  }, 120_000);
+
+  it("stops when the money runs out, instead of going on with steps nobody wrote", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-spent-"));
+    dirs.push(rootDir);
+    const { stateDb, projectId } = stateDbPool.open();
+    const planning = new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "workspace"), now: () => 1_700_000_000_000, allowDeterministicFallback: true });
+    const result = await planning.run({ projectId, projectKind: "mobile_web", ...oneRequirementEach(), parallelism: FAST_PLANNING.parallelism });
+    if (!result.ok) throw new Error(result.message);
+
+    const asked: string[] = [];
+    const broke = new BudgetExceededError(10_000_000, 0, 10_000_000);
+    const ask = async (_words: unknown, meta: { taskId: string }): Promise<never> => {
+      asked.push(meta.taskId);
+      throw broke;
+    };
+    const node = { fork: () => node, prime: () => {}, ask, repair: ask };
+    vi.spyOn(PlanningStage.prototype, "taskAuthorPort").mockReturnValue({ open: () => node } as never);
+    // The built-in planner names its tasks after internal groups, which a prompt may never show.
+    const plans = JSON.parse(JSON.stringify(result.featurePlans).replaceAll("LEAFGROUP", "REQ")) as typeof result.featurePlans;
+    expect(plans.flatMap((plan) => plan.tasks).length).toBeGreaterThan(1);
+    expect(await planning.authorTaskDetails(plans, result.masterPlan, { useModel: true, parallelism: 1 })).toBe(broke.message);
+    expect(new Set(asked).size).toBe(1);
   }, 120_000);
 });

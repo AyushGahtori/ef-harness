@@ -74,6 +74,8 @@ export interface AuthorTasksInput {
   readonly onAuthored?: (task: AuthoredTask) => void;
   /** When aborted, authoring stops before the next model call. */
   readonly signal?: AbortSignal;
+  /** True from the moment no further task may be started. The ones being written are finished and kept. */
+  readonly stopped?: () => boolean;
 }
 
 /**
@@ -222,6 +224,7 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
   const worker = async (): Promise<void> => {
     for (;;) {
       input.signal?.throwIfAborted();
+      if (input.stopped?.() === true) return;
       const index = next;
       next += 1;
       const item = pending[index];

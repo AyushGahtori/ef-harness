@@ -63,7 +63,7 @@ import {
   planningDeadlineFor,
 } from "./planning-stage-support.js";
 import { repairRequirementLinks } from "./planning-gate-repair.js";
-import { FeaturePlanUnrecoverableError, PlanningProviderMissingError, startAuthorTaskDetailsForStage } from "./planning-feature-model.js";
+import { FeaturePlanUnrecoverableError, PlanningProviderMissingError, spendingLimitWords, startAuthorTaskDetailsForStage } from "./planning-feature-model.js";
 import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
 import {
   createRequirementGroupIdAllocator,
@@ -112,6 +112,7 @@ export async function run(
   const projectId = input.projectId ?? self.stateDb.projectId;
   const projectKind = input.projectKind ?? "web_saas";
   self.deterministicFallbackCount = 0;
+  self.headOfRun = undefined;
   const createdAt = self.now();
   const compiledAt = new Date(createdAt).toISOString();
   const planEpoch = input.planEpoch ?? 1;
@@ -669,13 +670,13 @@ export async function run(
     const names = failedIds.map(titleOf);
     const details = unrecoverableFailures.map((failure) => failure.message);
     // The model did nothing wrong when the money ran out: say that, not "could not plan".
-    const spent = details.map((detail) => /(?:Spending cap reached|Today's spending limit).*$/s.exec(detail)?.[0]).find((text) => text !== undefined);
+    const spent = details.map(spendingLimitWords).find((text) => text !== undefined);
     return {
       ok: false,
       status: "rejected",
       projectId,
       reason: spent !== undefined ? "spending_cap_reached" : "feature_plans_failed",
-      message: spent !== undefined ? `${spent} Then press Retry: what is already planned is kept.` : `Could not plan: ${names.join(", ")} — press Retry`,
+      message: spent !== undefined ? keptAfterSpending(spent) : `Could not plan: ${names.join(", ")} — press Retry`,
       masterPlan,
       phase0Recipes,
       featureArchitectures: wave1ArchResult,
@@ -1041,7 +1042,7 @@ export async function run(
   }
 
   // Everything that can refuse the plan without reading a task's text is asked first, so a refused plan costs no text.
-  const sliceRefusal = (reason: "oversized_must_task" | "feature_plan_rejected", errors: readonly string[]): PlanningStageResult => ({
+  const sliceRefusal = (reason: "oversized_must_task" | "feature_plan_rejected" | "spending_cap_reached", errors: readonly string[]): PlanningStageResult => ({
     ok: false,
     status: "rejected",
     projectId,
@@ -1092,13 +1093,15 @@ export async function run(
   // normalized graph. Rejected or repair-pass runs spend zero task-author tokens.
   if (input.skipTaskAuthor !== true) {
     if (signal.aborted) return cancelled();
-    await startAuthorTaskDetailsForStage(self, (connected) =>
-      self.authorTaskDetails(featurePlans, masterPlan, {
+    let spent: string | undefined;
+    await startAuthorTaskDetailsForStage(self, async (connected) => {
+      spent = await self.authorTaskDetails(featurePlans, masterPlan, {
         useModel: connected && input.featureModel === undefined && self.defaultFeatureModel === undefined,
         parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
         signal,
-      }),
-    );
+      });
+    });
+    if (spent !== undefined) return { ...sliceRefusal("spending_cap_reached", [spent]), message: keptAfterSpending(spent) } as PlanningStageResult;
   }
 
   const sliceGraphBase = self.readSliceGraphBase(planEpoch);
@@ -1295,6 +1298,8 @@ export async function run(
 }
 
 /** The names a feature's tasks make public, for the features planned after it. */
+const keptAfterSpending = (words: string): string => `${words} Then press Retry: what is already planned is kept.`;
+
 function exportedNames(plan: FeaturePlanDocument): string[] {
   return [...new Set([...plan.tasks, plan.integration].flatMap((task) => [...(task.exports ?? [])]))].sort();
 }

@@ -721,20 +721,28 @@ export function readArchitectureFacts(self: PlanningStage): ArchitectureFacts {
   }
 }
 
+/** The gateway's own words when a spending limit stopped a call; undefined for any other failure. */
+export function spendingLimitWords(reason: string): string | undefined {
+  return /(?:Spending cap reached|Today's spending limit).*$/s.exec(reason)?.[0];
+}
+
 /**
  * Writes the author's `task-detail@1` into `task.fields.detail` (with `detail_basis` and `detail_hash`) for
  * every task of the plan, so exports and worker briefs read the same text. With a model gateway the
  * `taskAuthor` role writes it through a session tree and a task whose packet hash is unchanged makes no
  * call; otherwise, or when the model cannot produce a valid detail, the deterministic author's text is stored.
+ * Returns the gateway's words when a spending limit stopped the writing.
  */
 export async function authorTaskDetails(
   self: PlanningStage,
   featurePlans: readonly FeaturePlanDocument[],
   masterPlan: MasterPlan,
   options: { readonly useModel: boolean; readonly parallelism: number; readonly signal?: AbortSignal },
-): Promise<void> {
+): Promise<string | undefined> {
   // A failed or cancelled stage must not start another task-author call.
-  if (options.signal?.aborted) return;
+  if (options.signal?.aborted) return undefined;
+  /** What the gateway said when the money ran out. */
+  let spent: string | undefined;
   try {
     const nodeRows = self.stateDb.writer.all(
       `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
@@ -813,10 +821,13 @@ export async function authorTaskDetails(
       parallelism: options.parallelism,
       onFallback: (taskId, reason) => {
         self.onLog?.("warn", "planning.task_author.fallback", { taskId, reason });
+        spent ??= spendingLimitWords(reason);
       },
+      // The built-in text is no stand-in for money: without it a plan would go on with most of its steps unwritten.
+      stopped: () => spent !== undefined,
       onAuthored: (task) => {
         // A cancelled run writes nothing: its late results are dropped, not stored.
-        if (options.signal?.aborted) return;
+        if (options.signal?.aborted || (spent !== undefined && task.basis === "derived")) return;
         remember(task);
         const node = nodeById.get(task.taskId);
         if (node !== undefined) {
@@ -867,6 +878,7 @@ export async function authorTaskDetails(
       },
     };
     const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);
+    if (spent !== undefined) return spent;
     // Set-up steps are fixed texts on purpose. Any other fixed text in a run with a model means the model failed.
     if (modelPort !== undefined) {
       const fixed = world.tasks.filter((task) => task.type !== "phase0" && authored.get(task.id)?.basis === "derived");
@@ -943,9 +955,9 @@ export async function authorTaskDetails(
       model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
       calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
     };
-    if (options.signal?.aborted) return;
+    if (options.signal?.aborted) return undefined;
     saveCheckNotes(self.stateDb, fitPlanChecks(self.stateDb, featurePlans, world, authored));
-    if (mutations.length === 0) return;
+    if (mutations.length === 0) return undefined;
     kg.commitChangeSet({
       origin: "planner",
       author: "task-author@1",
@@ -962,6 +974,7 @@ export async function authorTaskDetails(
       error: error instanceof Error ? error.message : String(error),
     });
   }
+  return undefined;
 }
 
 /**

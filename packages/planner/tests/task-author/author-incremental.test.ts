@@ -80,6 +80,14 @@ describe("authorTasks onAuthored", () => {
     }
   });
 
+  it("starts no further task once it is told to stop, and keeps the ones already begun", async () => {
+    const world = worldOfFirstTasks(5);
+    const seen: string[] = [];
+    const result = await authorTasks({ world, port: portHangingOn("never"), parallelism: 2, stopped: () => seen.length > 0, onAuthored: (task) => seen.push(task.taskId) });
+    expect(seen.length).toBeLessThanOrEqual(2);
+    expect([...result.keys()].sort()).toEqual([...seen].sort());
+  });
+
   it("does not let a failing storage callback cost the other tasks", async () => {
     const world = worldOfFirstTasks(3);
     const result = await authorTasks({

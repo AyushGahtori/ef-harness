@@ -111,7 +111,7 @@ describe("budget park form", () => {
     await forms.onOpenCodeEvent(reply(ADD_BUDGET, "20"));
     expect(calls.map((call) => call.method)).toEqual(["budget.status", "budget.setCap"]);
     expect(calls[1]?.params).toEqual({ capMicroUsd: 30_000_000 });
-    expect(says.at(-1)?.text).toBe("Budget raised from $10.00 to $30.00. Say /build to continue the parked work.");
+    expect(says.at(-1)?.text).toBe("Budget raised from $10.00 to $30.00. Say /build to continue the build, or /retry if the plan had stopped.");
   });
 
   it("Add budget takes a custom amount with cents", async () => {
@@ -147,7 +147,7 @@ describe("budget park form", () => {
     await forms.onOpenCodeEvent(reply(ADD_BUDGET, "50"));
     expect(calls.map((call) => call.method)).toEqual(["budget.status", "budget.setDailyCap"]);
     expect(calls[1]?.params).toEqual({ capMicroUsd: 60_000_000 });
-    expect(says.at(-1)?.text).toBe("Daily spend cap raised from $10.00 to $60.00. Say /build to continue the parked work.");
+    expect(says.at(-1)?.text).toBe("Daily spend cap raised from $10.00 to $60.00. Say /build to continue the build, or /retry if the plan had stopped.");
   });
 
   it("Add budget on a daily park says so when there is no daily cap to raise", async () => {

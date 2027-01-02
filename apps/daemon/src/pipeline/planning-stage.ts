@@ -573,7 +573,7 @@ export class PlanningStage {
     featurePlans: readonly FeaturePlanDocument[],
     masterPlan: MasterPlan,
     options: { readonly useModel: boolean; readonly parallelism: number; readonly signal?: AbortSignal },
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     return authorTaskDetails(this, featurePlans, masterPlan, options);
   }
 
@@ -657,8 +657,10 @@ export class PlanningStage {
     return readSliceGraphBase(this, epoch);
   }
 
+  /** Asked once per planning run: every brief names the same commit, and a big plan has a hundred briefs. */
+  headOfRun: Promise<string> | undefined;
   workspaceHead(): Promise<string> {
-    return workspaceHead(this);
+    return (this.headOfRun ??= workspaceHead(this));
   }
 
   compileBriefSafe(

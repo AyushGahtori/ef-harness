@@ -175,7 +175,7 @@ export class PlanForms {
         }
         const next = daily + amount;
         await this.client.call("budget.setDailyCap", { capMicroUsd: next }, { timeoutMs: 10_000 });
-        await this.say(sessionID, `Daily spend cap raised from ${usd(daily)} to ${usd(next)}. Say /build to continue the parked work.`);
+        await this.say(sessionID, `Daily spend cap raised from ${usd(daily)} to ${usd(next)}. Say /build to continue the build, or /retry if the plan had stopped.`);
         return;
       }
       const cap = typeof before.capMicroUsd === "number" ? before.capMicroUsd : 0;
@@ -185,7 +185,7 @@ export class PlanForms {
       }
       const next = cap + amount;
       await this.client.call("budget.setCap", { capMicroUsd: next }, { timeoutMs: 10_000 });
-      await this.say(sessionID, `Budget raised from ${usd(cap)} to ${usd(next)}. Say /build to continue the parked work.`);
+      await this.say(sessionID, `Budget raised from ${usd(cap)} to ${usd(next)}. Say /build to continue the build, or /retry if the plan had stopped.`);
       return;
     }
     if (decision === SWITCH_MODEL) {
