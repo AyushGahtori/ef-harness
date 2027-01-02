@@ -46,6 +46,14 @@ describe("how people get around", () => {
     expect(club("/trainings")).toContain("land on /trainings.");
   });
 
+  it("starts at the sign-in page when there is no page at /, and lands on the page that does the most", () => {
+    const sessions = [{ id: "in", route: "/api/session", method: "POST", request_type: "{ password: string }", statuses: [{ code: 200 }, { code: 401 }] }, { route: "/api/session", method: "DELETE" }];
+    // In the order of their names, as they come out of the store.
+    const clinic = [screen("/bills", { signed_in: true, calls: ["a"] }), screen("/calendar", { signed_in: true, calls: ["a", "b", "c"] }), screen("/reset-password"), screen("/settings", { signed_in: true, calls: ["a", "b", "c", "d"] }), screen("/setup"), screen("/sign-in", { calls: ["in"] })];
+    expect(navPlan(clinic, sessions).starts).toEqual(["Visitors start at /sign-in.", "Signed-in people start at /sign-in and land on /calendar."]);
+    expect(navPlan([...clinic, screen("/prices")], sessions).starts[0]).toBe("Visitors start at /prices.");
+  });
+
   it("writes the exact words for whoever draws the menu", () => {
     const lines = navLines(nav, "src/App.tsx").join("\n");
     expect(lines).toContain('"Order for pickup" to /order');

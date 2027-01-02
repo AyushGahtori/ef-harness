@@ -126,7 +126,10 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
   const open = screens.filter((item) => !signedIn(item)).map((item) => item.route);
   const words = (route: string): string => links.find((link) => link.to === route)?.words ?? titles.get(route)!;
   // After signing in people want what the app is for, not their password or settings.
-  const home = signed.includes("/") ? "/" : (signed.find((route) => fixed(route) && !ASIDE.test(route)) ?? signed.find(fixed));
+  // The pages come in the order of their names, so the one that does the most is taken, not the first.
+  const does = new Map(screens.map((item) => [item.route, item.calls.length] as const));
+  const busiest = (routes: readonly string[]): string | undefined => routes.reduce<string | undefined>((best, route) => (best === undefined || does.get(route)! > does.get(best)! ? route : best), undefined);
+  const home = signed.includes("/") ? "/" : (busiest(signed.filter((route) => fixed(route) && !ASIDE.test(route))) ?? signed.find(fixed));
   // A menu of one entry is no menu. Without a sign-in page, a sign-up page is like any other.
   const publicPages = open.filter((route) => fixed(route) && !(entry(route) && (route !== signUp || signIn !== undefined))).map((route) => ({ route, words: words(route) }));
   const publicMenu = [...publicPages, ...(signed.length > 0 && signIn !== undefined ? [{ route: signIn, words: words(signIn) }] : [])];
@@ -141,7 +144,8 @@ export function navPlan(screens: readonly NavScreen[], contracts: readonly NavCo
     ...(route === home && signIn !== undefined ? [{ from: signIn, text: `after signing in at ${signIn}` }] : []),
     ...(route === setup && signIn !== undefined ? [{ from: signIn, text: `sent there by ${signIn} while no account exists` }] : []),
   ];
-  const start = routes.has("/") ? "/" : open[0];
+  // Without a page at "/": what the app shows everybody, else the sign-in. Never the page for a forgotten password.
+  const start = routes.has("/") ? "/" : (open.find((route) => fixed(route) && !entry(route) && !ASIDE.test(route)) ?? signIn ?? open[0]);
   const reached = new Set<string>([...(start === undefined ? [] : [start])]);
   for (let grew = true; grew; ) {
     grew = false;
