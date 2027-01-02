@@ -17,7 +17,7 @@ import { ensureHarnessd, probeDaemon } from "./harnessd/launch.js";
 import { DaemonSupervisor } from "./harnessd/supervisor.js";
 import { createFileLog, createLog, defaultLogFile, type PluginLog } from "./log.js";
 import { defaultProfileDir } from "./config.js";
-import { leaveChats, takeChats } from "./chat-handover.js";
+import { lastChat, leaveChats, rememberChat, takeChats } from "./chat-handover.js";
 import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
 import { EfRpc } from "../rpc.js";
@@ -279,6 +279,20 @@ async function setupPlugin(ctx: PluginSetupContext) {
     });
     attachLiveUpdates = (sessionID) => live.attach(sessionID);
 
+    // The app was closed and opened again: the run that goes on writes into the chat the person last wrote in. Only once
+    // the project is known, or that chat would be told about the runs of other projects.
+    client.once("connected", () => {
+      void (async () => {
+        if (projects.sessionIDs.length > 0) return;
+        const chat = await lastChat(storage, ctx.location.directory);
+        if (chat === null) return;
+        await projects.lookup();
+        if (projects.project === null || projects.sessionIDs.length > 0) return;
+        projects.noteSession(chat.sessionID, chat.workItemId);
+        live.attach(chat.sessionID);
+      })().catch((error: unknown) => log("chat.last_failed", { error: String(error) }));
+    });
+
     // The end of a build: the "Your app is ready" card, `/land` and `/run`.
     const ready = new ReadyLandFlow({
       client,
@@ -451,6 +465,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
     // An EF turn or command names this folder's project for the first time: the opening hook runs for that session.
     // A chat of this project that opens joins the project's live planning view, even when the run started elsewhere (B10).
     projects.onSessionOpened = (sessionID) => {
+      void rememberChat(storage, ctx.location.directory, sessionID, projects.workItemFor(sessionID)).catch((error: unknown) => log("chat.remember_failed", { error: String(error) }));
       void openFolder(sessionID);
       live.attach(sessionID);
     };

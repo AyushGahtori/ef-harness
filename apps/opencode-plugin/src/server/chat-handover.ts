@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Storage } from "./turn.js";
 
 /**
  * OpenCode can load this plugin again while it runs (EF was updated, a setting changed). The new instance starts without
@@ -29,4 +30,18 @@ export function takeChats(directory: string, now: number = Date.now()): Handover
   const left = kept().get(key);
   kept().delete(key);
   return left !== undefined && now - left.at <= KEPT_MS ? left.chats : [];
+}
+
+const lastChatKey = (directory: string): string => `last-chat:${path.resolve(directory)}`;
+
+/** Written to disk as well: after the whole app was closed, a planning run goes on by itself and needs its chat. */
+export async function rememberChat(storage: Storage, directory: string, sessionID: string, workItemId?: string): Promise<void> {
+  await storage.set(lastChatKey(directory), (workItemId === undefined ? { sessionID } : { sessionID, workItemId }) as never);
+}
+
+/** The chat the person last wrote in for this folder, or null. */
+export async function lastChat(storage: Storage, directory: string): Promise<Handover["chats"][number] | null> {
+  const kept = (await storage.get(lastChatKey(directory)).catch(() => null)) as { sessionID?: unknown; workItemId?: unknown } | null | undefined;
+  if (typeof kept?.sessionID !== "string") return null;
+  return typeof kept.workItemId === "string" ? { sessionID: kept.sessionID, workItemId: kept.workItemId } : { sessionID: kept.sessionID };
 }
