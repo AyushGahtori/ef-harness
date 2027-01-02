@@ -49,6 +49,15 @@ describe("live planning view and chat turns", () => {
     follower.stop();
   });
 
+  it("ends its live turn when the plugin is loaded again, so the chat is free for the next one", async () => {
+    const { follower, turns } = setUp();
+    await new Promise((resolve) => setImmediate(resolve));
+    const closing = turns[0]!.run(() => undefined, new AbortController().signal);
+
+    follower.stop();
+    await expect(closing).resolves.toEqual({ text: "" });
+  });
+
   it("after an interrupt stays quiet until the chat sends again, then opens one new turn", async () => {
     const { follower, turns, feature } = setUp();
     await new Promise((resolve) => setImmediate(resolve));

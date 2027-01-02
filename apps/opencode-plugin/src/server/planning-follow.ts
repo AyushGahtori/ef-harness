@@ -110,8 +110,14 @@ export class PlanningFollower {
 
   stop(): void {
     this.deps.client.off("event", this.listener);
-    if (this.run?.timer) clearTimeout(this.run.timer);
+    const run = this.run;
     this.run = null;
+    if (!run || run.ended) return;
+    run.ended = true;
+    if (run.timer) clearTimeout(run.timer);
+    // The chat's live turn would wait for this run for ever, and hold every later message back: it closes here, and the
+    // view that starts next opens its own.
+    run.resolveEnd({ text: "" });
   }
 
   /** A chat of this project shows up (opened, sent to): it attaches to the live run, or gets the recovery card. */

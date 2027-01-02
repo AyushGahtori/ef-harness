@@ -17,6 +17,7 @@ import { ensureHarnessd, probeDaemon } from "./harnessd/launch.js";
 import { DaemonSupervisor } from "./harnessd/supervisor.js";
 import { createFileLog, createLog, defaultLogFile, type PluginLog } from "./log.js";
 import { defaultProfileDir } from "./config.js";
+import { leaveChats, takeChats } from "./chat-handover.js";
 import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
 import { EfRpc } from "../rpc.js";
@@ -88,6 +89,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
     const client = new HarnessdClient(config, log);
     const storage = ctx.storage as unknown as Storage;
     const projects = new ProjectMap(client, ctx.location.directory, log);
+    for (const chat of takeChats(ctx.location.directory)) projects.noteSession(chat.sessionID, chat.workItemId);
     const locationRec = ctx.location as unknown as { projectID?: string; project?: { id?: string } };
     const ocProjectId = locationRec.projectID ?? locationRec.project?.id;
     if (typeof ocProjectId === "string" && ocProjectId.length > 0) {
@@ -637,6 +639,13 @@ async function setupPlugin(ctx: PluginSetupContext) {
     log("setup.done", { directory: ctx.location.directory, pipePath: config.pipePath });
     return async () => {
       disposed = true;
+      leaveChats(
+        ctx.location.directory,
+        projects.sessionIDs.map((sessionID) => {
+          const workItemId = projects.workItemFor(sessionID);
+          return workItemId === undefined ? { sessionID } : { sessionID, workItemId };
+        }),
+      );
       live.stop();
       ready.stop();
       needsYou.stop();
