@@ -820,6 +820,7 @@ export async function run(
       self.onLog?.("info", "planning.shared_leaf_scopes.isolated", {
         count: isolated.stripped.length,
         items: isolated.stripped.slice(0, 20),
+        ...(isolated.dropped.length > 0 ? { dropped: isolated.dropped } : {}),
       });
     }
     // Where a page is reached by a link, a journey uses the link instead of typing the address.

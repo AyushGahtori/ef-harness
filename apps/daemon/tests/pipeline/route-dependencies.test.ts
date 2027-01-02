@@ -4,7 +4,7 @@ import { scopesOverlap } from "../../src/execution/build-coordinator-loop.js";
 import { isolateSharedLeafScopes } from "../../src/pipeline/planning-plan-gate.js";
 import { addRouteDependencies } from "../../src/pipeline/route-dependencies.js";
 
-const task = (id: string, extra: object = {}) => ({ id, goal: "", behaviors: [], contractIds: [], dependsOn: [], ...extra });
+const task = (id: string, extra: object = {}) => ({ id, goal: "", behaviors: [], files: [], requirementIds: [], checks: [], contractIds: [], dependsOn: [], ...extra });
 const plan = (featureId: string, tasks: object[]) => ({ featureId, tasks, integration: task(`${featureId}-done`) }) as unknown as FeaturePlanDocument;
 const routes = [{ id: "contract:tools", featureId: "F-Tools", route: "/api/tools" }];
 
@@ -77,5 +77,25 @@ describe("a page that calls what its screen names", () => {
         expect(scopesOverlap(wave0[i]!.writeScope, wave0[j]!.writeScope)).toBe(false);
       }
     }
+  });
+
+  it("drops a task that only listed its feature in a file of the last task, and loses nothing it stood for", () => {
+    const check = { id: "chk-routes", entryPoint: "GET /api/session", example: { input: "{}", expected: "401", assertion: "x" } };
+    const wiring = task("auth-wiring", { writeScope: ["src/server.ts", "tests/auth/auth-wiring.test.ts"], files: ["src/server.ts"], dependsOn: ["auth-api"], requirementIds: ["REQ-in"], delivers: ["Sign in"], checks: [check] } as never);
+    const before = plan("F-Auth", [
+      task("auth-api", { writeScope: ["src/auth/api.ts"], files: ["src/auth/api.ts"] }),
+      wiring,
+      task("auth-provider", { writeScope: ["src/auth/provider.tsx", "src/App.tsx"], files: ["src/auth/provider.tsx", "src/App.tsx"], dependsOn: ["auth-wiring"] }),
+      task("auth-load", { writeScope: ["package.json", "tests/auth/load.test.ts"], files: ["tests/auth/load.test.ts"] }),
+    ]);
+    const { plans: [after], dropped } = isolateSharedLeafScopes([{ ...before, integration: { ...before.integration, dependsOn: ["auth-wiring", "auth-provider"] } }]);
+
+    expect(dropped).toEqual([{ taskId: "auth-wiring", featureId: "F-Auth" }]);
+    expect(after!.tasks.map((item) => [item.id, item.dependsOn])).toEqual([["auth-api", []], ["auth-provider", ["auth-api"]], ["auth-load", []]]);
+    expect(after!.tasks[1]!.files).toEqual(["src/auth/provider.tsx"]);
+    expect(after!.integration.dependsOn).toEqual(["auth-api", "auth-provider"]);
+    expect(after!.integration.requirementIds).toContain("REQ-in");
+    expect(after!.integration.delivers).toEqual(["Sign in"]);
+    expect(after!.integration.checks).toContainEqual(check);
   });
 });

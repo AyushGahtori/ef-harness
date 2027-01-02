@@ -526,6 +526,9 @@ export const RESERVED_PHASE0_OR_FIAPP_PATHS: ReadonlySet<string> = new Set([
   "index.html",
 ]);
 
+/** Of these, the files the last task of the app writes: it lists every feature's pages and handlers in them. */
+const WRITTEN_BY_LAST_TASK: ReadonlySet<string> = new Set(["src/server.ts", "src/App.tsx", "src/main.tsx", "src/features/registry.ts", "src/app/layout.tsx", "app/layout.tsx"]);
+
 const OVERBROAD_LEAF_SCOPES: ReadonlySet<string> = new Set([
   "*",
   "**",
@@ -545,16 +548,21 @@ function normalizeScopePath(raw: string): string {
 export interface SharedLeafIsolationResult {
   readonly plans: FeaturePlanDocument[];
   readonly stripped: readonly { readonly taskId: string; readonly featureId: string; readonly removed: readonly string[] }[];
+  /** Tasks that only wrote such files: the last task of the app does that work, so they are gone. */
+  readonly dropped: readonly { readonly taskId: string; readonly featureId: string }[];
 }
 
 /**
  * W1.2 Shared-File Isolation: strips reserved Phase-0 / FI-APP root files and overly broad root globs
  * from parallel leaf tasks whenever the task still retains at least one feature-specific writeScope entry.
  * Integration tasks keep their scopes untouched so they can wire root entry points safely.
+ * A task left with nothing but its test would be asked for an edit it may not make: it is dropped, its requirements and
+ * checks go to the feature's integration task, and who waited for it waits for what it waited for.
  */
 export function isolateSharedLeafScopes(plans: readonly FeaturePlanDocument[]): SharedLeafIsolationResult {
   const stripped: { taskId: string; featureId: string; removed: string[] }[] = [];
-  const next = plans.map((plan) => ({
+  const gone = new Map<string, { featureId: string; dependsOn: readonly string[] }>();
+  const isolated = plans.map((plan) => ({
     ...plan,
     tasks: plan.tasks.map((task) => {
       if (task.id === "FI-APP" || task.id === plan.integration.id || String(task.taskType ?? "") === "integration") {
@@ -573,10 +581,36 @@ export function isolateSharedLeafScopes(plans: readonly FeaturePlanDocument[]): 
       // Never strip a task down to an empty writeScope.
       if (removed.length === 0 || kept.length === 0) return task;
       stripped.push({ taskId: task.id, featureId: plan.featureId, removed });
-      return { ...task, writeScope: kept };
+      if (onlyTests(kept) && removed.every((scope) => WRITTEN_BY_LAST_TASK.has(normalizeScopePath(scope)))) gone.set(task.id, { featureId: plan.featureId, dependsOn: task.dependsOn });
+      const files = task.files.filter((file) => !removed.some((scope) => normalizeScopePath(scope) === normalizeScopePath(file)));
+      return { ...task, writeScope: kept, files };
     }),
   })) as FeaturePlanDocument[];
-  return { plans: next, stripped };
+  const waitsFor = (id: string, seen: ReadonlySet<string> = new Set()): string[] => {
+    const task = gone.get(id);
+    if (task === undefined) return [id];
+    return seen.has(id) ? [] : task.dependsOn.flatMap((next) => waitsFor(next, new Set([...seen, id])));
+  };
+  const rewired = <T extends { readonly id: string; readonly dependsOn: readonly string[] }>(task: T): T =>
+    task.dependsOn.some((id) => gone.has(id)) ? { ...task, dependsOn: [...new Set(task.dependsOn.flatMap((id) => waitsFor(id)))].filter((id) => id !== task.id) } : task;
+  const next = isolated.map((plan) => {
+    const left = plan.tasks.filter((task) => gone.has(task.id));
+    const integration = rewired(plan.integration);
+    return {
+      ...plan,
+      tasks: plan.tasks.filter((task) => !gone.has(task.id)).map(rewired),
+      integration:
+        left.length === 0
+          ? integration
+          : {
+              ...integration,
+              requirementIds: [...new Set([...integration.requirementIds, ...left.flatMap((task) => task.requirementIds)])],
+              ...(left.some((task) => task.delivers !== undefined) ? { delivers: [...new Set([...(integration.delivers ?? []), ...left.flatMap((task) => task.delivers ?? [])])] } : {}),
+              checks: [...integration.checks, ...left.flatMap((task) => task.checks)],
+            },
+    };
+  }) as FeaturePlanDocument[];
+  return { plans: next, stripped, dropped: [...gone].map(([taskId, { featureId }]) => ({ taskId, featureId })) };
 }
 
 /** The ten plan checks the second-model review reads the plan against (the scorecard's checks 1 to 10). */
