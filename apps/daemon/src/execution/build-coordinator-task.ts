@@ -15,6 +15,7 @@ import { composeWithMergeAgent } from "./merge-agent.js";
 import { antigravityDispatch, antigravityStopped, antigravityTools, antigravityUnusable } from "./antigravity-job.js";
 import { grantedManifests } from "./dependency-grant.js";
 import { alreadyFits } from "./already-fits.js";
+import { briefForWorker } from "./task-brief.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -1270,7 +1271,7 @@ export function compileNarrowBrief(
   if (persistedCompiledBrief.length > 0) {
     // The stored brief predates anything the user asked to change (B5), so those words are added to it.
     const asked = (task.changes ?? []).map((change) => `\nChange you must make: ${change}`).join("");
-    const compactBrief = `${limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"))}${asked}${finishedModules(runtime, task)}`;
+    const compactBrief = `${briefForWorker(runtime.stateDb, task, persistedCompiledBrief)}${asked}${finishedModules(runtime, task)}`;
     return hintStep
       ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.${feedback}`
       : `${compactBrief}${feedback}`;
