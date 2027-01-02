@@ -140,6 +140,22 @@ Not proven, or open:
 - The real cache rate with a paid API. The owner said DeepSeek cannot be used for now.
 - One live build that ends green with a real AI, in the real app.
 
+### 6. A big app with a real model: under way (2 January 2027)
+The owner asked for a run of the real app with Haiku as the model and a big app: management of a small animal clinic
+(sign-in with three roles, calendar, visits, vaccinations, stock, bills, reports; 8 features, 86 tasks). Haiku helpers
+answered every request of EF through a local mailbox; nothing was scripted. What it found, all fixed with tests:
+- **A worker's brief was mostly project rules.** The brief was cut from the end, so all 78 written tasks lost steps, edge
+  cases or tests and 96% was rules. Now the task comes first and whole, about 70% of the text (`execution/task-brief.ts`).
+- **The 30-minute planning limit** counted from the start. It now counts from the last finished piece of the plan.
+- **"Too big" refusals** counted the rules of the whole app as part of the task. They no longer do.
+- **Spending limit:** what is finished is kept and the chat says why planning stopped.
+- **Cache:** the walk-throughs of a plan share their opening: 17% to 32%, worked out on this run's requests, not yet
+  seen live. Task texts were at 78%.
+- **Repairs of a plan** ran one after the other, over a minute each. They run side by side now.
+- **Stopping the backend** took 15 s while it planned. It now takes about a second.
+- **False alarms:** an address with two makers, a route without a contract, a risk without a test.
+- **Chat:** goes on in the same chats after a reload, and shows what EF does while it happens.
+
 ### Only the owner can do
 
 Installer certificate, `[owner name]` and `[contact address]` in `docs/privacy.md`, a decision on the Copilot sign-in
