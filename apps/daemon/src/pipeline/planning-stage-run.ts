@@ -61,6 +61,7 @@ import {
   upstreamFeaturesOf,
   verifyCrossWaveConsistency,
   inMinutes,
+  letOthersRun,
   planningDeadlineFor,
 } from "./planning-stage-support.js";
 import { repairRequirementLinks } from "./planning-gate-repair.js";
@@ -1089,6 +1090,7 @@ export async function run(
     ),
   ];
   for (const item of sized) {
+    await letOthersRun();
     const brief = await self.compileBriefSafe(item.base(), projectPrefix, item.id, item.level, item.writeScope);
     if (isOversizeRefusal(brief)) return sliceRefusal("oversized_must_task", [`The task "${item.id}" is too big for one step: its facts take ${String(brief.mustTokens)} tokens and ${String(brief.ceiling)} fit. Ask for that part in smaller pieces, or leave some of it for later, then Retry.`]);
   }
@@ -1141,6 +1143,7 @@ export async function run(
   };
 
   for (const recipe of phase0Recipes) {
+    await letOthersRun();
     const expandBrief = allowBriefExpansion();
     if (!expandBrief) fallbackBriefCount += 1;
     const sliceBrief = expandBrief
@@ -1184,6 +1187,8 @@ export async function run(
     const waveIndex = waveIndexByFeature.get(planDoc.featureId) ?? 1;
     const allTasks = [...planDoc.tasks, planDoc.integration];
     for (const task of allTasks) {
+      await letOthersRun();
+      if (signal.aborted) return cancelled();
       const expandBrief = allowBriefExpansion();
       if (!expandBrief) fallbackBriefCount += 1;
       const sliceBrief = expandBrief

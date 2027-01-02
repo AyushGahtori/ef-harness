@@ -428,6 +428,9 @@ export function resolveOptionalLeafTaskBound(value: number | undefined): number 
   return bound >= 1 ? bound : undefined;
 }
 
+/** Lets the backend answer the app between two pieces of a long list: nothing else runs while one is worked on. */
+export const letOthersRun = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 /** A time limit in the words a person uses. */
 export const inMinutes = (ms: number): string => (ms < 60_000 ? `${String(Math.ceil(ms / 1_000))} seconds` : `${String(Math.round(ms / 60_000))} minutes`);
 
