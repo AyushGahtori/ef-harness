@@ -138,6 +138,8 @@ const generalSchema = Persistence.struct({
     tools: placementOnlySchema,
     commentary: placementOnlySchema,
   }),
+  // EF: set once the old default of folded thoughts was replaced, so that a later choice of the person stays.
+  liveThoughts: Persistence.optional(Schema.Boolean),
   showCustomAgents: Schema.Boolean,
   showTurnDiffs: Schema.Boolean,
   backgroundActivity: Schema.Literals(["off", "left", "center", "right"]),
@@ -303,6 +305,8 @@ function legacyTimelineActivity(value: boolean | "hidden" | "compact" | "full" |
   } as const
 }
 
+const LIVE_THOUGHTS = { placement: "separate", details: "collapsed" } as const
+
 export const settingsPersistence = Persistence.migrate(
   settingsSchema,
   Persistence.legacy({
@@ -324,6 +328,7 @@ export const settingsPersistence = Persistence.migrate(
         reasoningMode: Schema.optional(Schema.NullOr(Schema.Literals(["hidden", "compact", "full"]))).pipe(
           Schema.catchDecoding(() => Effect.succeed(Option.some(null))),
         ),
+        liveThoughts: Persistence.optional(Schema.Boolean),
         showReasoningSummaries: Persistence.optional(Schema.Boolean),
         shellToolPartsExpanded: Persistence.optional(Schema.Boolean),
         editToolPartsExpanded: Persistence.optional(Schema.Boolean),
@@ -334,7 +339,15 @@ export const settingsPersistence = Persistence.migrate(
       decode: SchemaGetter.transform((value) => {
         const general = value.general
 
-        if (!general || general.timelineDetail !== undefined) return value
+        if (!general) return value
+
+        const thinking = general.timelineDetail?.thinking
+        // The whole document is stored, so the old default looks like a choice. It is moved once.
+        if (general.liveThoughts !== true && Predicate.isObject(thinking) && thinking.placement === "grouped" && thinking.details === "collapsed") {
+          return { ...value, general: { ...general, liveThoughts: true, timelineDetail: { ...general.timelineDetail, thinking: LIVE_THOUGHTS } } }
+        }
+
+        if (general.timelineDetail !== undefined) return value
 
         return {
           ...value,
@@ -358,7 +371,8 @@ export const settingsPersistence = Persistence.migrate(
 export const defaultSettings: Settings = {
   general: {
     // EF reports a long run as thoughts: they are read while they are written, and fold to one line when they end.
-    timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "separate", details: "collapsed" } },
+    timelineDetail: { ...timelinePresets[2].value, thinking: LIVE_THOUGHTS },
+    liveThoughts: true,
     showCustomAgents: true,
     showTurnDiffs: false,
     backgroundActivity: "left",

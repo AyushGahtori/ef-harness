@@ -42,6 +42,19 @@ describe("settings timeline detail migration", () => {
 })
 
 describe("settings schema", () => {
+  test("shows EF's live thoughts where the old default was saved, once, and keeps a later choice", () => {
+    const folded = { placement: "grouped", details: "collapsed" }
+    const saved = { general: { timelineDetail: { ...timelinePresets[2].value, thinking: folded } } }
+    const moved = decode(saved)
+    expect(moved.general.timelineDetail.thinking).toEqual({ placement: "separate", details: "collapsed" })
+
+    const chosen = { ...encode(moved), general: { ...encode(moved).general, timelineDetail: saved.general.timelineDetail } }
+    expect(decode(chosen).general.timelineDetail.thinking).toEqual({ placement: "grouped", details: "collapsed" })
+
+    const hidden = { general: { timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "hidden", details: "collapsed" } } } }
+    expect(decode(hidden).general.timelineDetail.thinking.placement).toBe("hidden")
+  })
+
   test("keeps the values plugins copy out once and discards retired preferences", () => {
     const settings = decode({
       general: {
@@ -98,6 +111,7 @@ describe("settings schema", () => {
     expect(decode({})).toEqual({
       general: {
         timelineDetail: { ...timelinePresets[2].value, thinking: { placement: "separate", details: "collapsed" } },
+        liveThoughts: true,
         showCustomAgents: true,
         showTurnDiffs: false,
         backgroundActivity: "left",
