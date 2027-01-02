@@ -151,6 +151,17 @@ function changesNothing(patch: unknown): boolean {
   return Object.values(rest).every((value) => value === null || value === undefined || (Array.isArray(value) && value.length === 0));
 }
 
+/** Why a repair is refused that adds a page another feature builds, or null. */
+function builtTwice(before: FeaturePlanDocument, after: FeaturePlanDocument, others: ReturnType<typeof builtInApp>): string | null {
+  const had = new Set(before.tasks.map((task) => task.id));
+  for (const task of after.tasks.filter((item) => !had.has(item.id))) {
+    const page = (task.exports ?? []).find((name) => PAGE_NAME.test(name));
+    const owner = page === undefined ? undefined : others.find((item) => item.exports.includes(page));
+    if (owner !== undefined) return `${page!} is already built by the task ${owner.task} of ${owner.feature}: link to that page, and let the task that needs it depend on ${owner.task}`;
+  }
+  return null;
+}
+
 /** The list of the whole app first, then this feature's plan, and last what this one repair is about. */
 const PATCH_ORDER = ["all_tasks", "feature", "tasks", "feature_integration", "journey", "gaps"];
 
@@ -181,12 +192,8 @@ async function patchFeature(
       contracts: input.contracts,
     });
     if (typeof patched === "string") return { why: patched };
-    const had = new Set(plan.tasks.map((task) => task.id));
-    for (const task of patched.plan.tasks.filter((item) => !had.has(item.id))) {
-      const page = (task.exports ?? []).find((name) => PAGE_NAME.test(name));
-      const owner = page === undefined ? undefined : others.find((item) => item.exports.includes(page));
-      if (owner !== undefined) return { why: `${page!} is already built by the task ${owner.task} of ${owner.feature}: link to that page, and let the task that needs it depend on ${owner.task}` };
-    }
+    const twice = builtTwice(plan, patched.plan, others);
+    if (twice !== null) return { why: twice };
     // A patch rewrites what a task does, not where the app reaches it.
     const before = new Map(tasksOf(plan).map((task) => [task.id, task] as const));
     const keep = (task: PlannedTask): PlannedTask => {
@@ -279,10 +286,16 @@ async function patchFeatures(
 ): Promise<Map<string, DevCompletedFeature>> {
   const originals = new Map<string, DevCompletedFeature>();
   const patches = new Map<string, DevCompletedFeature>();
-  for (const featureId of owners) {
+  // Each reads the plan as it is now, so they are asked for side by side, and taken over one after the other.
+  const made = await inBatches(owners, async (featureId) => {
     const current = input.completedFeatures[featureId]!;
-    let patch = await patchFeature(input, current, faults(featureId), known);
-    if ("why" in patch && patch.nothing !== true) patch = await patchFeature(input, current, faults(featureId), known, patch.why);
+    const patch = await patchFeature(input, current, faults(featureId), known);
+    return { featureId, current, patch: "why" in patch && patch.nothing !== true ? await patchFeature(input, current, faults(featureId), known, patch.why) : patch };
+  });
+  for (const { featureId, current, patch: first } of made) {
+    // Two repairs made side by side may both have added the same page: the later one is made again, now knowing the other.
+    const twice = "why" in first ? null : builtTwice(current.featurePlan, first.next.featurePlan, builtInApp(input.completedFeatures).filter((item) => item.feature !== featureId));
+    const patch = twice === null ? first : await patchFeature(input, current, faults(featureId), known, twice);
     if ("why" in patch) {
       notUsed(featureId, patch.why);
       continue;

@@ -31,12 +31,18 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
   const meta = new Map<string, string>();
   const stateDb = { writer: { all: () => [] }, getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) } as never;
   const asked: { label: string; text: string }[] = [];
+  let open = 0;
+  let mostAtOnce = 0;
   const gateway = {
     routingSummary: () => ({ configured: options.configured !== false }),
     adapterForRole: () => ({
       completeJson: async (call: { activityLabel: string; messages: { text: string }[] }) => {
         asked.push({ label: call.activityLabel, text: call.messages[0]!.text });
         const feature = call.activityLabel.split(" ")[0]!;
+        open += 1;
+        if (call.activityLabel.endsWith("repair")) mostAtOnce = Math.max(mostAtOnce, open);
+        await new Promise((resolve) => setImmediate(resolve));
+        open -= 1;
         return { parsed: call.activityLabel.endsWith("repair") ? (options.patches?.shift() ?? options.patch ?? patchFor(feature)) : walks.shift() };
       },
     }),
@@ -65,7 +71,7 @@ async function reviewed(walks: unknown[], options: { patch?: unknown; rerunFails
       return { ok: true, planId: goals().join(" | ") } as never;
     },
   });
-  return { fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, consistency: readPlanReview(stateDb).consistency, feature: (completedFeatures as Record<string, CompletedFeature>)["F-Loans"]!, goals: goals() };
+  return { mostAtOnce, fixes: JSON.parse(meta.get("plan_review_fixes") ?? "{}") as Record<string, string[]>, asked, seen, kept, checked, result: result as unknown as { planId: string }, record: readPlanReview(stateDb).tasks!, consistency: readPlanReview(stateDb).consistency, feature: (completedFeatures as Record<string, CompletedFeature>)["F-Loans"]!, goals: goals() };
 }
 
 describe("the walk through a feature's tasks", () => {
@@ -182,6 +188,19 @@ describe("a fault is repaired where it can be", () => {
     const run = await reviewed([{ findings: [A, B] }, { findings: [blemish] }, { findings: [B] }, { findings: [blemish] }, { findings: [] }], { features: ["F-Loans", "F-Returns"] });
     expect(labels(run).filter((label) => label.endsWith("repair"))).toEqual(["F-Loans · walk repair", "F-Returns · walk repair", "F-Loans · walk repair"]);
     expect(run.record).toMatchObject({ repaired: 2, open: [expect.objectContaining({ problem: blemish.problem })] });
+  });
+
+  it("repairs several features side by side, and a page two of them add is built once", async () => {
+    const blockers = [{ findings: [A] }, { findings: [blocker("returns-form", "No page shows the loan.", "Add the page.")] }];
+    const run = await reviewed([...blockers, { findings: [] }, { findings: [] }], { features: ["F-Loans", "F-Returns"] });
+    expect(run.mostAtOnce).toBe(2);
+    expect(run.record).toMatchObject({ repaired: 2, open: [] });
+
+    const page = (id: string, file: string) => ({ addTasks: [task(id, "Show one loan.", { writeScope: [file], files: [file], exports: ["LoanPage"] })], changeTasks: [], removeTaskIds: [], reasons: ["page"] });
+    const same = await reviewed([...blockers, { findings: [] }, { findings: [] }], { features: ["F-Loans", "F-Returns"], patches: [page("loan-page", "src/loans/page.ts"), page("return-page", "src/returns/page.ts"), patchFor("F-Returns")] });
+    expect(repairs(same)).toBe(3);
+    expect(same.asked.filter((call) => call.label.endsWith("repair"))[2]!.text).toContain("LoanPage is already built by the task loan-page");
+    expect(same.record).toMatchObject({ repaired: 2, open: [] });
   });
 
   it("does not ask again when the planner says there is nothing the tasks can change", async () => {
