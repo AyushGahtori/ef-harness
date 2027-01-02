@@ -193,7 +193,7 @@ export function failPipeline(
   self.emit([
     {
       type: "pipeline.stage",
-      payload: { projectId, workItemId, stage, status: "failed" },
+      payload: { projectId, workItemId, stage, status: "failed", message },
     },
     {
       type: "pipeline.failed",

@@ -1039,6 +1039,7 @@ export async function executePipeline(
           stage: "planning",
           status: "failed",
           elapsedMs: Math.max(0, self.now() - planningStartedAt),
+          message: planResult.message,
         },
       },
       {

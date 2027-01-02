@@ -110,6 +110,9 @@ describe("planning that fails the same way twice", () => {
     expect(await orchestrator.runIfReady()).toMatchObject({ status: "rejected", stage: "planning" });
     expect(planning).toHaveBeenCalledTimes(2);
     expect(events.filter((event) => event.type === "pipeline.failed")).toHaveLength(1);
+    // The chat ends on the stage's own event, so that one has to say why too.
+    const ended = events.find((event) => event.type === "pipeline.stage" && (event.payload as { status?: string }).status === "failed");
+    expect((ended?.payload as { message?: string }).message).toBe((events.find((event) => event.type === "pipeline.failed")!.payload as { message?: string }).message);
     const runtime = runtimeMgr.activeProject();
     if (!runtime) throw new Error("no active project");
     expect(readPersistedPlan(runtime.stateDb)).toMatchObject({ status: "rejected", error: "Could not plan: Core app surface \u2014 press Retry" });
