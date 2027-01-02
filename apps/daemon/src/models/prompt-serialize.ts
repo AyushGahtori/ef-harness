@@ -5,6 +5,16 @@ export function serializeForPrompt(value: unknown): string {
   return canonicalizeJson(value);
 }
 
+/**
+ * The same text with these top-level keys first, in this order, and the others behind them. A provider's cache reuses a
+ * prompt only up to the first difference, so what several calls share goes in front of what belongs to one call.
+ */
+export function serializeSharedFirst(value: Readonly<Record<string, unknown>>, order: readonly string[]): string {
+  const given = (key: string): boolean => value[key] !== undefined;
+  const keys = [...order.filter(given), ...Object.keys(value).filter((key) => given(key) && !order.includes(key)).sort()];
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${serializeForPrompt(value[key])}`).join(",")}}`;
+}
+
 /** Sorts by `id` with a fixed locale. Stable for equal ids. Returns a new array. */
 export function sortById<T extends { readonly id: string }>(items: readonly T[]): T[] {
   return items

@@ -1,6 +1,6 @@
 // covers: AREA-CONN — prompt serialization is deterministic
 import { describe, expect, it } from "vitest";
-import { assertNoVolatileText, serializeForPrompt, sortById } from "../../src/models/prompt-serialize.js";
+import { assertNoVolatileText, serializeForPrompt, serializeSharedFirst, sortById } from "../../src/models/prompt-serialize.js";
 
 describe("prompt-serialize", () => {
   it("serializes the same object to identical bytes regardless of key order", () => {
@@ -20,6 +20,11 @@ describe("prompt-serialize", () => {
     const sorted = sortById(input);
     expect(sorted.map((x) => x.n)).toEqual([2, 4, 1, 3]);
     expect(input.map((x) => x.n)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("puts what calls share in front, and stays the same JSON", () => {
+    const value = { b: 1, shared: { z: 1, a: 2 }, a: undefined, c: 3 };
+    expect(serializeSharedFirst(value, ["shared", "missing", "c"])).toBe('{"shared":{"a":2,"z":1},"c":3,"b":1}');
   });
 
   it.each([

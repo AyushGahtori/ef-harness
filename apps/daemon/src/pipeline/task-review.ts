@@ -6,7 +6,7 @@
 import { efFaults, openForOwner, type ConsistencyFinding, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { ModelGateway } from "../models/model-gateway.js";
-import { serializeForPrompt } from "../models/prompt-serialize.js";
+import { serializeSharedFirst } from "../models/prompt-serialize.js";
 import { TASK_WALK_PROMPT } from "../prompts/plan-review.js";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { REPAIR_PATCH_GUIDE, applyValidatedPatch } from "./planning-repair-patch.js";
@@ -79,18 +79,19 @@ function detailsOf(stateDb: ProjectStateDb): ReadonlyMap<string, string[]> {
   );
 }
 
-/** What the other features build: what is there already is no hole here, and must not be built twice. */
-function builtElsewhere(features: TaskReviewInput["completedFeatures"], featureId: string): { task: string; feature: string; builds: string; files: readonly string[]; exports: readonly string[] }[] {
+/**
+ * What every feature builds: what is there already is no hole, and must not be built twice. The list is the same for
+ * every feature, its own tasks included, so the calls about one plan share it from the provider's cache.
+ */
+function builtInApp(features: TaskReviewInput["completedFeatures"]): { task: string; feature: string; builds: string; files: readonly string[]; exports: readonly string[] }[] {
   return Object.entries(features).flatMap(([id, feature]) =>
-    id === featureId
-      ? []
-      : tasksOf(feature.featurePlan).map((task) => ({
-          task: task.id,
-          feature: id,
-          builds: task.goal.length > 200 ? `${task.goal.slice(0, 199)}…` : task.goal,
-          files: task.files.filter((file) => !file.startsWith("tests/")),
-          exports: task.exports ?? [],
-        })),
+    tasksOf(feature.featurePlan).map((task) => ({
+      task: task.id,
+      feature: id,
+      builds: task.goal.length > 200 ? `${task.goal.slice(0, 199)}…` : task.goal,
+      files: task.files.filter((file) => !file.startsWith("tests/")),
+      exports: task.exports ?? [],
+    })),
   );
 }
 
@@ -103,9 +104,9 @@ export function featureForWalk(
   const used = new Set(tasksOf(plan).flatMap((task) => task.contractIds));
   const ids = new Set(tasksOf(plan).map((task) => task.id));
   const unsettled = input.stateDb ? readUnsettledMoves(input.stateDb).filter((item) => ids.has(item.task)) : [];
-  const others = builtElsewhere(input.completedFeatures, plan.featureId);
+  const app = builtInApp(input.completedFeatures);
   return {
-    ...(others.length > 0 ? { other_features: others } : {}),
+    ...(app.some((item) => item.feature !== plan.featureId) ? { all_tasks: app } : {}),
     ...(unsettled.length > 0 ? { contradicts_contract: unsettled } : {}),
     feature: plan.featureId,
     cases: input.requirements.filter((item) => item.featureId === plan.featureId).map((item) => ({ case: item.id, text: item.ears })),
@@ -150,6 +151,9 @@ function changesNothing(patch: unknown): boolean {
   return Object.values(rest).every((value) => value === null || value === undefined || (Array.isArray(value) && value.length === 0));
 }
 
+/** The list of the whole app first, then this feature's plan, and last what this one repair is about. */
+const PATCH_ORDER = ["all_tasks", "feature", "tasks", "feature_integration", "journey", "gaps"];
+
 /** The existing task repair for one feature: one patch call, told why its last one was refused. */
 async function patchFeature(
   input: Pick<TaskReviewInput, "gateway" | "signal" | "requirements" | "contracts" | "completedFeatures">,
@@ -159,11 +163,12 @@ async function patchFeature(
   refused?: string,
 ): Promise<{ readonly next: DevCompletedFeature } | { readonly why: string; readonly nothing?: true }> {
   const plan = current.featurePlan;
-  const others = builtElsewhere(input.completedFeatures, plan.featureId);
+  const app = builtInApp(input.completedFeatures);
+  const others = app.filter((item) => item.feature !== plan.featureId);
   try {
     const reply = await input.gateway!.adapterForRole("featurePlanner").completeJson({
       systemPrompt: REPAIR_PATCH_GUIDE,
-      messages: [{ role: "user", text: serializeForPrompt({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, journey: plan.journey, ...(others.length > 0 ? { other_features: others } : {}), ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }) }],
+      messages: [{ role: "user", text: serializeSharedFirst({ gaps: blocks.map((item) => ({ task: item.section, problem: item.problem, change: item.change })), tasks: plan.tasks, feature_integration: plan.integration, journey: plan.journey, ...(others.length > 0 ? { all_tasks: app, feature: plan.featureId } : {}), ...(refused === undefined ? {} : { your_last_patch_was_refused: refused }) }, PATCH_ORDER) }],
       stage: "planning",
       feature: plan.featureId,
       activityLabel: `${plan.featureId} · walk repair`,

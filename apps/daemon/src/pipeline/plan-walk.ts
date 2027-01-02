@@ -1,6 +1,6 @@
 /** What both walk-throughs share: one question to the reviewer, its findings, and what is kept for the plan preview. */
 import type { ProjectStateDb } from "@ef-harness/db";
-import { serializeForPrompt } from "../models/prompt-serialize.js";
+import { serializeSharedFirst } from "../models/prompt-serialize.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
 export interface WalkFinding {
@@ -29,7 +29,7 @@ export interface WalkRecord {
   readonly handed?: string;
 }
 
-export type WalkAsk = (input: unknown, label: string) => Promise<WalkFinding[] | { readonly failed: string }>;
+export type WalkAsk = (input: Readonly<Record<string, unknown>>, label: string) => Promise<WalkFinding[] | { readonly failed: string }>;
 
 export const MAX_FINDINGS = 10;
 const META = "plan_review";
@@ -58,6 +58,9 @@ export function putOff(item: WalkFinding, versionOne: ReadonlySet<string>): bool
   return item.needsNewFeature && !(item.severity === "blocks" && versionOne.has(item.case));
 }
 
+/** What every feature's walk shares, then what a second walk of the same feature shares, then what only this call asks. */
+const WALK_ORDER = ["all_tasks", "feature", "contracts", "tasks", "journey", "cases"];
+
 /** One call to the reviewer in a fresh conversation. A failure is an answer, not an error, unless the run was stopped. */
 export function walkAsk(
   gateway: ModelGateway | undefined,
@@ -74,7 +77,7 @@ export function walkAsk(
         const result = await gateway.adapterForRole("architect").completeJson({
           systemPrompt: prompt.text,
           promptVersion: `${prompt.id}@${prompt.version}`,
-          messages: [{ role: "user", text: `<data source="walk">\n${serializeForPrompt(input)}\n</data>` }],
+          messages: [{ role: "user", text: `<data source="walk">\n${serializeSharedFirst(input, WALK_ORDER)}\n</data>` }],
           stage,
           activityLabel: label,
           taskProfile: stage === "architecture" ? { kind: "architecture", criticality: "critical" } : { kind: "planning", criticality: "critical" },

@@ -346,6 +346,12 @@ describe("the walk before the task texts are written", () => {
       log: (_event, data) => void refused.push(String(data.why)),
     });
     expect(texts[0]).toContain('"builds":"The list of tools at /."');
+    // Both walks open with the same list of the whole app, and the repair too: that part comes from the provider's cache.
+    const shared = texts[0]!.slice(texts[0]!.indexOf("{"), texts[0]!.lastIndexOf('],"feature":'));
+    expect(shared).toContain("list-page");
+    expect(texts[1]).toContain(shared);
+    expect(texts[2]!.startsWith(shared)).toBe(true);
+    expect(texts[2]!.indexOf('"gaps":')).toBeGreaterThan(texts[2]!.indexOf('"journey":'));
     expect(changed).toBe(0);
     expect(refused.join(" ")).toContain("ToolListPage is already built by the task list-page of F-List");
   });
