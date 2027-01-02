@@ -155,6 +155,17 @@ answered every request of EF through a local mailbox; nothing was scripted. What
 - **Stopping the backend** took 15 s while it planned. It now takes about a second.
 - **False alarms:** an address with two makers, a route without a contract, a risk without a test.
 - **Chat:** goes on in the same chats after a reload, and shows what EF does while it happens.
+- **Start page:** without a page at `/`, people started at `/reset-password`, the first by name. They start at sign-in now,
+  and land on the page that does the most work.
+- **A wiring task that only edits files of the app's last task** could never be built. Its work goes to the feature's
+  integration task.
+- **Closing the app during a long plan** counted as a failed attempt; the third time EF gave up. It no longer counts.
+- **After a full restart** a run that goes on writes into the last chat again (tested, not yet seen live).
+
+Open:
+- A quality target ("under 300 ms") is only a note in the plan. EF never measures it and says so as a warning (G7).
+- A freeze of 2 to 4 s in the backend between the last task text and the walk-throughs, and right after a start with a big
+  plan. The cause is not known yet.
 
 ### Only the owner can do
 
